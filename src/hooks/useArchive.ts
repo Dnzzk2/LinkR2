@@ -98,3 +98,5 @@ export function useArchive({ activeConnectionId, prefix, t }: ArchiveInput) {
 
   return { archiveJob, setArchiveJob, startArchive, cancelArchive };
 }
+
+export type UseArchiveApi = ReturnType<typeof useArchive>;

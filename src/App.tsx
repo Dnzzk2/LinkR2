@@ -1,20 +1,15 @@
+import { LOCATION_KEY } from "./lib/location";
 import {
   lazy,
   Suspense,
-  useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
-import { flushSync } from "react-dom";
 
-import { Button } from "@/components/ui/button";
 import { Toaster } from "@/components/ui/sonner";
 import { cn } from "@/lib/utils";
-import { Brand } from "./components/Brand";
-import { ConnectionDialog } from "./components/ConnectionDialog";
-import { Onboarding } from "./components/Onboarding";
 import { OverviewPage } from "./components/OverviewPage";
 import { CommandPalette, type PalettePage } from "./components/CommandPalette";
 import { DetailsDialog } from "./components/DetailsDialog";
@@ -25,27 +20,20 @@ import { FileActionDialogs } from "./components/dialogs/FileActionDialogs";
 import { SearchDialogs } from "./components/dialogs/SearchDialogs";
 import { UploadDialogs } from "./components/dialogs/UploadDialogs";
 import { BatchTransferDialog } from "./components/BatchTransferDialog";
-import { ShareDialog } from "./components/ShareDialog";
 const PreviewDialog = lazy(() =>
   import("./components/PreviewDialog").then((module) => ({ default: module.PreviewDialog })),
 );
 
-const supportsViewTransition =
-  typeof document !== "undefined" && "startViewTransition" in document;
-const prefersReducedMotion =
-  typeof window !== "undefined" &&
-  window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 import { UsageCenter } from "./components/UsageCenter";
 import { PreferencesPanel, DEFAULT_QUOTA_POLICY } from "./components/PreferencesPanel";
-import { VaultGate } from "./components/VaultGate";
-import { api, setActiveConnection } from "./lib/api";
-import { messageOf } from "./lib/format";
-import { clearPreviewCache } from "./lib/previewCache";
 import { countResumable } from "./lib/upload";
 import { useI18n } from "./lib/i18n";
 import { ArchiveJobNotice } from "./components/ArchiveJobNotice";
-import { ConnectionFixDialog } from "./components/ConnectionFixDialog";
+import { useDownloads } from "./hooks/useDownloads";
+import { useVaultSession } from "./hooks/useVaultSession";
 import { ConnectionIssueCard } from "./components/ConnectionIssueCard";
+import { AppGate } from "./components/AppGate";
+import { ConnectionFixDialog } from "./components/ConnectionFixDialog";
 import { AppHeader } from "./components/AppHeader";
 import { AppSidebar } from "./components/AppSidebar";
 import { useArchive } from "./hooks/useArchive";
@@ -58,14 +46,11 @@ import { useUploads } from "./hooks/useUploads";
 import { useSelection } from "./hooks/useSelection";
 import { useTheme } from "./hooks/useTheme";
 import { useUsage } from "./hooks/useUsage";
-import { logActivity } from "./lib/activity";
-import { LOCATION_KEY, ONBOARDING_KEY, readSavedLocation } from "./lib/location";
-import { notify } from "./lib/notify";
 import type {
   ConnectionInfo,
   FileEntry,
   QuotaPolicy,
-  VaultStatus,
+
 } from "./types";
 
 /**
@@ -75,7 +60,6 @@ import type {
  */
 export default function App() {
   const { t } = useI18n();
-  const [vault, setVault] = useState<VaultStatus | null>(null);
   const [activeConnectionId, setActiveConnectionId] = useState("");
   const [commandOpen, setCommandOpen] = useState(false);
   const [view, setView] = useState<"objects" | "usage" | "preferences">("objects");
@@ -85,8 +69,6 @@ export default function App() {
   const [usageSettings, setUsageSettings] = useState<ConnectionInfo | null>(null);
   const [preview, setPreview] = useState<FileEntry | null>(null);
   const [detailsFile, setDetailsFile] = useState<FileEntry | null>(null);
-  const [booting, setBooting] = useState(true);
-  const [bootError, setBootError] = useState<string | null>(null);
 
   // `patchListing` must also invalidate cached search hits, but the search hook
   // is created after the listing hook. A latest-value ref breaks that cycle.
@@ -124,8 +106,6 @@ export default function App() {
     selectedFiles: searchSelectedFiles,
   } = search;
 
-
-
   const actions = useFileActions({
     activeConnectionId,
     bucket,
@@ -141,8 +121,6 @@ export default function App() {
     searchSelectedFiles,
   });
   const {
-    shareTargets,
-    setShareTargets,
     openShare,
     batchTransfer,
     setBatchTransfer,
@@ -192,6 +170,7 @@ export default function App() {
     fixMode,
     openFix,
     applyBucketPin,
+    retryConnection,
     loadingBuckets,
     setBucketCreateFor,
     setPendingBucketDelete,
@@ -201,7 +180,6 @@ export default function App() {
     openOverview,
     changeBucket,
     changeConnection,
-    retryConnection,
     toggleConnectionGroup,
     openBucketEntry,
     handleConnectionSaved,
@@ -241,7 +219,6 @@ export default function App() {
   });
   const {
     uploads,
-    setUploads,
     setResumableCount,
     handleDragEnter,
     handleDragOver,
@@ -256,79 +233,29 @@ export default function App() {
     t,
   });
 
+  const session = useVaultSession({
+    activateConnection,
+    setConnections,
+    setConnectionHealth,
+    setPreferences,
+    setView,
+    resetListingState,
+    resetUploads,
+    resetUsage,
+    setUsageSettings,
+    setActiveConnectionId,
+    setSelected,
+    setPreview,
+    setPendingDelete,
+    syncResumableCount: () => setResumableCount(countResumable()),
+  });
+  const { locking, logout } = session;
+
   useEffect(() => {
     clearSearchCacheRef.current = clearSearchCache;
   }, [clearSearchCache]);
 
-  const [locking, setLocking] = useState(false);
-  const [onboardingActive, setOnboardingActive] = useState(false);
-
   const searchInput = useRef<HTMLInputElement>(null);
-
-  const bootstrap = useCallback(async () => {
-    setBooting(true);
-    setBootError(null);
-
-    try {
-      const auth = await api.authStatus();
-      const status = auth.vault ?? {
-        initialized: auth.required,
-        unlocked: auth.authenticated,
-      };
-      setVault(auth.authenticated ? status : { ...status, unlocked: false });
-      setResumableCount(countResumable());
-
-      if (!status.initialized || !auth.authenticated) {
-        setConnections([]);
-        setBuckets([]);
-        setBucket("");
-        setListing(null);
-        return;
-      }
-
-      try {
-        const prefs = await api.preferences();
-        setPreferences(prefs.preferences);
-      } catch {
-        // Preferences are optional for boot; defaults are safe.
-      }
-
-      const result = await api.connections();
-      setConnections(result.connections);
-      setConnectionHealth({});
-      if (result.connections.length === 0) {
-        if (!localStorage.getItem(ONBOARDING_KEY)) setOnboardingActive(true);
-        setBuckets([]);
-        setBucket("");
-        setListing(null);
-        return;
-      }
-
-      const saved = readSavedLocation();
-      const initial =
-        result.connections.find((item) => item.id === saved?.connectionId) ??
-        result.connections[0];
-      try {
-        await activateConnection(
-          initial,
-          true,
-          saved?.bucket,
-          saved?.prefix ?? "",
-        );
-        if (saved?.view) setView(saved.view);
-      } catch {
-        // activateConnection records the failure inline; startup stays quiet.
-      }
-    } catch (cause) {
-      setBootError(messageOf(cause));
-    } finally {
-      setBooting(false);
-    }
-  }, [activateConnection]);
-
-  useEffect(() => {
-    void bootstrap();
-  }, [bootstrap]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -408,140 +335,6 @@ export default function App() {
     t,
   );
 
-  async function logout() {
-    if (locking) return;
-    setLocking(true);
-    try {
-      await api.lockVault();
-    } catch (cause) {
-      setLocking(false);
-      notify(messageOf(cause), "error");
-      return;
-    }
-
-    const applyLock = () => {
-      resetUploads();
-      setActiveConnection("");
-
-      setVault((current) => (current ? { ...current, unlocked: false } : current));
-      setConnections([]);
-      setConnectionHealth({});
-      setActiveConnectionId("");
-      resetListingState();
-      setUploads([]);
-      setPreview(null);
-      setPendingDelete(null);
-      setSelected(new Set());
-      setResumableCount(0);
-      resetUsage();
-      clearPreviewCache();
-      setView("objects");
-    };
-
-    const doc = document as Document & {
-      startViewTransition?: (callback: () => void) => {
-        finished: Promise<unknown>;
-      };
-    };
-    if (supportsViewTransition && !prefersReducedMotion) {
-      document.documentElement.classList.add("auth-transition");
-      try {
-        const transition = doc.startViewTransition?.(() => {
-          flushSync(applyLock);
-        });
-        if (!transition) applyLock();
-        transition?.finished.finally(() => {
-          document.documentElement.classList.remove("auth-transition");
-        });
-      } catch {
-        document.documentElement.classList.remove("auth-transition");
-        applyLock();
-      }
-    } else {
-      applyLock();
-    }
-    setLocking(false);
-  }
-
-  async function enterApp(result: {
-    vault: VaultStatus;
-    connections: ConnectionInfo[];
-  }) {
-    setConnections(result.connections);
-    setConnectionHealth({});
-    setBootError(null);
-    if (result.connections.length === 0 && !localStorage.getItem(ONBOARDING_KEY)) {
-      setOnboardingActive(true);
-    }
-
-    try {
-      const prefs = await api.preferences();
-      setPreferences(prefs.preferences);
-    } catch {
-      // Preferences are optional; defaults are safe.
-    }
-
-    const saved = readSavedLocation();
-    const initial =
-      result.connections.find((item) => item.id === saved?.connectionId) ??
-      result.connections[0];
-    if (initial) {
-      try {
-        await activateConnection(
-          initial,
-          true,
-          saved?.bucket,
-          saved?.prefix ?? "",
-        );
-        if (saved?.view) setView(saved.view);
-      } catch (cause) {
-        notify(messageOf(cause), "error");
-      }
-    }
-
-    const applyUnlock = () => {
-      flushSync(() => {
-        setVault(result.vault);
-        setBooting(false);
-        setBootError(null);
-      });
-    };
-
-    const doc = document as Document & {
-      startViewTransition?: (callback: () => void) => {
-        finished: Promise<unknown>;
-      };
-    };
-    if (supportsViewTransition && !prefersReducedMotion) {
-      document.documentElement.classList.add("auth-transition");
-      try {
-        const transition = doc.startViewTransition?.(applyUnlock);
-        if (!transition) applyUnlock();
-        transition?.finished.finally(() => {
-          document.documentElement.classList.remove("auth-transition");
-        });
-      } catch {
-        document.documentElement.classList.remove("auth-transition");
-        applyUnlock();
-      }
-    } else {
-      applyUnlock();
-    }
-  }
-
-  async function finishOnboarding() {
-    localStorage.setItem(ONBOARDING_KEY, "1");
-    try {
-      const result = await api.connections();
-      setConnections(result.connections);
-      const first = result.connections[0];
-      if (first) await activateConnection(first);
-    } catch {
-      // The main screen will retry on next boot.
-    }
-    setOnboardingActive(false);
-  }
-
   function navigateFromPalette(page: PalettePage) {
     if (page === "overview") {
       openOverview();
@@ -581,50 +374,15 @@ export default function App() {
     setSelected(new Set());
   }
 
-  async function downloadFile(file: FileEntry) {
-    try {
-      const { url } = await api.presignDownload(bucket, file.key, true);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.rel = "noopener";
-      document.body.append(anchor);
-      anchor.click();
-      anchor.remove();
-      if (activeConnectionId) {
-        logActivity({
-          type: "download",
-          connectionId: activeConnectionId,
-          bucket,
-          key: file.key,
-          size: file.size,
-        });
-      }
-    } catch (cause) {
-      notify(messageOf(cause), "error");
-    }
-  }
-
-  function downloadFiles(files: FileEntry[], zipPrefix: string) {
-    if (!bucket || files.length === 0) return;
-    if (files.length === 1) {
-      void downloadFile(files[0]);
-      return;
-    }
-    if (files.length > 100) {
-      notify(t("一次最多打包 100 个文件。"), "warning");
-      return;
-    }
-    void startArchive(bucket, files, zipPrefix);
-  }
-
-  function downloadSelected() {
-    if (!bucket || selected.size === 0) return;
-    downloadFiles(
-      (listing?.files ?? []).filter((file) => selected.has(file.key)),
-      prefix,
-    );
-  }
-
+  const { downloadFile, downloadFiles, downloadSelected } = useDownloads({
+    t,
+    activeConnectionId,
+    bucket,
+    prefix,
+    selected,
+    visibleFiles: listing?.files ?? [],
+    startArchive,
+  });
   const paletteBuckets = useMemo(
     () =>
       Object.entries(bucketsByConnection).flatMap(([connectionId, list]) => {
@@ -638,124 +396,23 @@ export default function App() {
     [bucketsByConnection, connections],
   );
 
-  if (booting) {
-    return (
-      <div className="flex min-h-dvh flex-col items-center justify-center gap-4 bg-background">
-        <Brand />
-        <span className="text-sm text-muted-foreground">{t("加载中…")}</span>
-      </div>
-    );
-  }
-
-  if (bootError) {
-    return (
-      <div className="flex min-h-dvh items-center justify-center bg-muted p-6">
-        <div className="w-full max-w-sm rounded-xl border border-border bg-card p-6">
-          <h1 className="text-base font-medium">{t("连接失败")}</h1>
-          <p className="mt-2 text-sm text-muted-foreground">{bootError}</p>
-          <Button className="mt-4 w-full" onClick={() => void bootstrap()}>
-            {t("重试")}
-          </Button>
-        </div>
-      </div>
-    );
-  }
-
-  if (!vault) {
-    return (
-      <div className="flex min-h-dvh items-center justify-center bg-background text-sm text-muted-foreground">
-        {t("加载中…")}
-      </div>
-    );
-  }
-
-  if (!vault.initialized || !vault.unlocked) {
-    return <VaultGate status={vault} onUnlocked={(result) => enterApp(result)} />;
-  }
-
-  if (onboardingActive) {
-    return (
-      <div>
-        <Onboarding
-          connections={connections}
-          onAddConnection={() => {
-            setEditingConnection(null);
-            setConnectionOpen(true);
-          }}
-          onComplete={() => void finishOnboarding()}
-        />
-        <ConnectionDialog
-          open={connectionOpen}
-          connection={editingConnection}
-          onClose={() => {
-            setConnectionOpen(false);
-            setEditingConnection(null);
-          }}
-          onSaved={(connection) => void handleConnectionSaved(connection)}
-        />
-      </div>
-    );
-  }
-
-  if (connections.length === 0) {
-    return (
-      <div className="flex min-h-dvh items-center justify-center bg-muted p-6">
-        <div className="w-full max-w-sm rounded-xl border border-border bg-card p-6">
-          <h1 className="text-base font-medium">{t("连接 R2")}</h1>
-          <p className="mt-1 text-sm text-muted-foreground">{t("添加第一个连接。")}</p>
-          <Button
-            className="mt-4 w-full"
-            onClick={() => {
-              setEditingConnection(null);
-              setConnectionOpen(true);
-            }}
-          >
-            {t("添加连接")}
-          </Button>
-        </div>
-        <ConnectionDialog
-          open={connectionOpen}
-          connection={editingConnection}
-          onClose={() => {
-            setConnectionOpen(false);
-            setEditingConnection(null);
-          }}
-          onSaved={(connection) => void handleConnectionSaved(connection)}
-        />
-        <ShareDialog
-        open={shareTargets !== null}
-        files={shareTargets ?? []}
-        bucket={bucket}
-        onClose={() => setShareTargets(null)}
-      />
-
-      <ConnectionFixDialog
-        connection={fixTarget}
-        initialMode={fixMode}
-        issue={fixTarget ? connectionIssues[fixTarget.id] ?? null : null}
-        onClose={() => setFixTarget(null)}
-        onApplyBucket={(name) => applyBucketPin(fixTarget!, name)}
-        onRetry={() => retryConnection(fixTarget!)}
-        onEditCredentials={() => {
-          const target = fixTarget;
-          setFixTarget(null);
-          if (!target) return;
-          setEditingConnection(target);
-          setConnectionOpen(true);
-        }}
-      />
-      <Toaster theme={theme} position="bottom-right" />
-      </div>
-    );
-  }
-
   const activeIssue = connectionIssues[activeConnectionId] ?? null;
   const activeConnectionForIssue =
     connections.find((item) => item.id === activeConnectionId) ?? null;
 
   const segments = prefix.split("/").filter(Boolean);
   return (
-    <div
+    <AppGate
+      session={session}
+      connections={connections}
+      connectionOpen={connectionOpen}
+      editingConnection={editingConnection}
+      setConnectionOpen={setConnectionOpen}
+      setEditingConnection={setEditingConnection}
+      onConnectionSaved={handleConnectionSaved}
+      theme={theme}
+    >
+      <div
       className={cn(
         "flex h-dvh overflow-hidden bg-background text-foreground",
         locking && "pointer-events-none",
@@ -945,12 +602,21 @@ export default function App() {
       <UploadDialogs uploads={uploadsApi} />
       <SearchDialogs search={search} bucket={bucket} query={query} />
 
-
-
-
-
-
-
+      <ConnectionFixDialog
+        connection={fixTarget}
+        initialMode={fixMode}
+        issue={fixTarget ? connectionIssues[fixTarget.id] ?? null : null}
+        onClose={() => setFixTarget(null)}
+        onApplyBucket={(name) => applyBucketPin(fixTarget!, name)}
+        onRetry={() => retryConnection(fixTarget!)}
+        onEditCredentials={() => {
+          const target = fixTarget;
+          setFixTarget(null);
+          if (!target) return;
+          setEditingConnection(target);
+          setConnectionOpen(true);
+        }}
+      />
 
       <CommandPalette
         open={commandOpen}
@@ -966,10 +632,6 @@ export default function App() {
         }}
       />
 
-
-
-
-
       <BatchTransferDialog
         open={batchTransfer !== null}
         mode={batchTransfer?.mode ?? "copy"}
@@ -981,8 +643,6 @@ export default function App() {
         onDone={handleBatchTransferDone}
       />
 
-
-
       {archiveJob ? (
         <ArchiveJobNotice
           job={archiveJob}
@@ -991,6 +651,7 @@ export default function App() {
         />
       ) : null}
       <Toaster theme={theme} position="bottom-right" />
-    </div>
+      </div>
+    </AppGate>
   );
 }
