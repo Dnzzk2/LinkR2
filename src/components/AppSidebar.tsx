@@ -59,20 +59,13 @@ function NavItem({ active, label, onClick, children }: NavItemProps) {
       size="sm"
       aria-current={active ? "page" : undefined}
       className={cn(
-        "relative w-full justify-start gap-2",
+        "w-full justify-start gap-2",
         active
           ? "bg-[var(--brand-soft)] font-medium text-[var(--brand)] hover:bg-[var(--brand-soft)]! hover:text-[var(--brand)]!"
           : "text-muted-foreground",
       )}
       onClick={onClick}
     >
-      <span
-        aria-hidden
-        className={cn(
-          "absolute left-0 top-1/2 h-4 w-0.5 -translate-y-1/2 rounded-full bg-[var(--brand)] transition-[transform,opacity] duration-[var(--duration-sm)] ease-[var(--ease-out-strong)]",
-          active ? "scale-y-100 opacity-100" : "scale-y-50 opacity-0",
-        )}
-      />
       {children}
       {label}
     </Button>
