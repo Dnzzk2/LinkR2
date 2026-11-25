@@ -113,7 +113,7 @@ export function AppSidebar({
               className={cn(
                 "w-full justify-start gap-2",
                 view === "objects" && !bucket
-                  ? "bg-secondary font-medium text-foreground"
+                  ? "bg-[var(--brand-soft)] font-medium text-[var(--brand)]"
                   : "text-muted-foreground",
               )}
               onClick={openOverview}
@@ -129,7 +129,7 @@ export function AppSidebar({
               className={cn(
                 "w-full justify-start gap-2",
                 view === "usage"
-                  ? "bg-secondary font-medium text-foreground"
+                  ? "bg-[var(--brand-soft)] font-medium text-[var(--brand)]"
                   : "text-muted-foreground",
               )}
               onClick={() => setView("usage")}
@@ -145,7 +145,7 @@ export function AppSidebar({
               className={cn(
                 "w-full justify-start gap-2",
                 view === "preferences"
-                  ? "bg-secondary font-medium text-foreground"
+                  ? "bg-[var(--brand-soft)] font-medium text-[var(--brand)]"
                   : "text-muted-foreground",
               )}
               onClick={() => setView("preferences")}
@@ -282,7 +282,7 @@ export function AppSidebar({
                                     connection.id === activeConnectionId &&
                                       view === "objects" &&
                                       item.name === bucket
-                                      ? "bg-secondary font-medium text-foreground"
+                                      ? "bg-[var(--brand-soft)] font-medium text-[var(--brand)]"
                                       : "font-normal text-muted-foreground",
                                   )}
                                   onClick={() => void openBucketEntry(connection, item.name)}
