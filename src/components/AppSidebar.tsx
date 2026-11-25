@@ -94,7 +94,7 @@ export function AppSidebar({
 
   return (
       <aside className="hidden h-dvh w-60 shrink-0 flex-col overflow-hidden border-r border-border bg-muted/30 p-3 md:flex">
-        <div className="app-scroll min-h-0 flex-1 space-y-5 overflow-y-auto pr-1">
+        <div className="app-scroll min-h-0 flex-1 space-y-5 overflow-y-auto px-1">
           <Brand className="px-2 pt-1" />
 
           <div className="space-y-1">

@@ -460,7 +460,10 @@ html.theme-changing *::after {
    height keeps the dialog from jumping when the panel changes. */
 .fix-panel {
   height: auto;
-  overflow: hidden;
+  /* Clip the height animation, but let focus rings and input shadows bleed a
+     few pixels past the box so they are not cut off at the edges. */
+  overflow: clip;
+  overflow-clip-margin: 6px;
 }
 
 @supports (interpolate-size: allow-keywords) {
