@@ -510,6 +510,7 @@ export default function App() {
             />
           ) : (
             <OverviewPage
+              issues={connectionIssues}
               notice={
                 activeIssue && activeConnectionForIssue ? (
                   <ConnectionIssueCard

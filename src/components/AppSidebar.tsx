@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 
 import { Brand } from "@/components/Brand";
+import { ConnectionStatusDot } from "@/components/ConnectionStatusDot";
 import { BucketIcon } from "@/components/Icons";
 import { Button } from "@/components/ui/button";
 import {
@@ -190,19 +191,10 @@ export function AppSidebar({
                       title={issue ? issue.message : undefined}
                     >
                       <span className="flex size-4 shrink-0 items-center justify-center">
-                        <span
-                          className={cn(
-                            "size-2 rounded-full",
-                            health === "ok"
-                              ? "bg-emerald-500"
-                              : health === "error"
-                                ? issue?.code === "list_buckets_denied"
-                                  ? "bg-amber-500"
-                                  : "bg-destructive"
-                                : health === "testing"
-                                  ? "status-pulse bg-amber-500"
-                                  : "bg-muted-foreground/30",
-                          )}
+                        <ConnectionStatusDot
+                          health={health}
+                          issue={issue}
+                          className="size-2"
                         />
                       </span>
                       <span className="min-w-0 flex-1 text-left">

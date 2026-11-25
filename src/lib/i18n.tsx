@@ -240,6 +240,7 @@ const ZH: Record<string, string> = {
   "No operation data available.": "暂无可用的操作数据。",
   "Failed": "失败",
   "Connected": "已连接",
+  "Needs attention": "需要处理",
   "Error": "错误",
   "Checking": "检查中",
   "Unknown": "未知",

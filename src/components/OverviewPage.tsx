@@ -40,15 +40,19 @@ import {
 import { api } from "@/lib/api";
 import { formatBytes, formatDate, maskAccount, messageOf } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
-import type { ActivityEvent, ConnectionInfo, Overview } from "@/types";
+import { ConnectionStatusDot } from "@/components/ConnectionStatusDot";
+import type { ConnectionTone } from "@/lib/connectionStatus";
+import { CONNECTION_TONE_LABEL, connectionTone } from "@/lib/connectionStatus";
+import type {
+  ActivityEvent,
+  ConnectionHealth,
+  ConnectionInfo,
+  ConnectionIssue,
+  Overview,
+} from "@/types";
 
-type Health = "unknown" | "testing" | "ok" | "error";
-
-function healthLabel(health: Health | undefined, t: (key: string) => string): string {
-  if (health === "ok") return t("Connected");
-  if (health === "error") return t("Error");
-  if (health === "testing") return t("Checking");
-  return t("Unknown");
+function statusLabel(tone: ConnectionTone, t: (key: string) => string): string {
+  return t(CONNECTION_TONE_LABEL[tone]);
 }
 
 export function OverviewPage({
@@ -58,9 +62,11 @@ export function OverviewPage({
   onOpenConnection,
   onAddConnection,
   notice,
+  issues,
 }: {
   connections: ConnectionInfo[];
-  health: Record<string, Health>;
+  health: Record<string, ConnectionHealth>;
+  issues?: Record<string, ConnectionIssue>;
   onOpenBucket: (connection: ConnectionInfo, bucket: string) => void;
   onOpenConnection: (connection: ConnectionInfo) => void;
   onAddConnection: () => void;
@@ -331,8 +337,8 @@ export function OverviewPage({
               <CardContent className="space-y-1">
                 {connections.map((connection) => {
                   const row = overview.connections.find((item) => item.id === connection.id);
-                  const tone = healthLabel(health[connection.id], t);
-                  const dot = health[connection.id] === "ok" ? "bg-emerald-500" : health[connection.id] === "error" ? "bg-destructive" : "bg-muted-foreground/40";
+                  const tone = connectionTone(health[connection.id], issues?.[connection.id]);
+                  const label = statusLabel(tone, t);
                   return (
                     <button key={connection.id} type="button" className="-mx-2 flex w-[calc(100%+1rem)] items-center gap-3 rounded-lg px-2 py-2 text-left transition-colors hover:bg-muted/50" onClick={() => onOpenConnection(connection)}>
                       <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-[var(--brand-soft)] text-[var(--brand)]"><Cloud className="size-4" /></span>
@@ -348,7 +354,7 @@ export function OverviewPage({
                           { count: row?.bucketCount ?? 0 },
                         )}
                       </span>
-                      <span className="flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground"><span className={`size-1.5 rounded-full ${dot}`} />{tone}</span>
+                      <span className="flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground"><ConnectionStatusDot health={health[connection.id]} issue={issues?.[connection.id]} className="size-1.5" />{label}</span>
                     </button>
                   );
                 })}
