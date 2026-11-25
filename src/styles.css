@@ -473,6 +473,22 @@ html.theme-changing *::after {
   }
 }
 
+/* Screen switch (Overview / Usage / Preferences): a quiet fade-and-rise. */
+@keyframes view-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.view-enter {
+  animation: view-enter var(--duration-md) var(--ease-out) both;
+}
+
 /* Smooth list navigation: fade + tiny rise, no skeleton. */
 @keyframes list-enter {
   from {
@@ -841,5 +857,9 @@ html.auth-transition::view-transition-new(root) {
   .overview-day[data-near="true"] {
     transform: none;
     transition: none;
+  }
+
+  .view-enter {
+    animation: none;
   }
 }

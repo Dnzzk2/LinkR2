@@ -213,7 +213,7 @@ export function CommandPalette({
                     onPointerEnter={() => setActive(index)}
                     onClick={() => commit(index)}
                     className={`flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left text-sm transition-colors ${
-                      index === active ? "bg-muted" : "hover:bg-muted/60"
+                      index === active ? "bg-[var(--brand-soft)] text-[var(--brand)]" : "hover:bg-muted/60"
                     }`}
                   >
                     <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-[var(--brand-soft)] text-[var(--brand)]">

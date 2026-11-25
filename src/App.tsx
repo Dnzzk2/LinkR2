@@ -473,6 +473,7 @@ export default function App() {
 
         <div className="app-scroll relative min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto w-full max-w-6xl px-4 pb-28 pt-4 md:px-6">
+          <div key={view} className="view-enter">
           {view === "preferences" ? (
             <PreferencesPanel
               policy={preferences}
@@ -542,6 +543,7 @@ export default function App() {
               }}
             />
           )}
+          </div>
           </div>
         </div>
 
