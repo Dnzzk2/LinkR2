@@ -21,6 +21,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { BucketIcon } from "./Icons";
 import { PageHeader } from "./PageHeader";
+import { useAnimatedHeight } from "@/hooks/useAnimatedHeight";
 import type { ReactNode } from "react";
 import {
   Card,
@@ -250,6 +251,9 @@ export function OverviewPage({
     : "";
   const number = new Intl.NumberFormat(locale === "zh" ? "zh-CN" : "en");
 
+  const connectionsHeightRef = useAnimatedHeight<HTMLDivElement>();
+  const bucketsHeightRef = useAnimatedHeight<HTMLDivElement>();
+
   return (
     <div className="space-y-4">
       <PageHeader
@@ -322,6 +326,7 @@ export function OverviewPage({
           </div>
 
           <div className="grid gap-4 items-start lg:grid-cols-2">
+            <div ref={connectionsHeightRef} className="grid min-w-0">
             <Card className="overview-enter overview-card" style={{ animationDelay: "70ms" }}>
               <CardHeader className="pb-3">
                 <div className="flex items-center justify-between gap-2">
@@ -361,7 +366,9 @@ export function OverviewPage({
                 {connections.length > 8 ? <p className="px-2 pt-2 text-[11px] text-muted-foreground">+{connections.length - 8} {t("more connections")}</p> : null}
               </CardContent>
             </Card>
+            </div>
 
+            <div ref={bucketsHeightRef} className="grid min-w-0">
             <Card className="overview-enter overview-card" style={{ animationDelay: "130ms" }}>
               <CardHeader className="pb-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -401,6 +408,7 @@ export function OverviewPage({
                 {buckets.length > 8 ? <p className="px-2 pt-2 text-[11px] text-muted-foreground">+{buckets.length - 8} {t("more buckets")}</p> : null}
               </CardContent>
             </Card>
+            </div>
           </div>
 
           <div className="grid gap-4 items-start lg:grid-cols-2">
