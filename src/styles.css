@@ -805,6 +805,16 @@ html.auth-transition::view-transition-new(root) {
   box-shadow: none;
 }
 
+/* Data-driven panels grow and shrink smoothly instead of jumping when their
+   content changes (a row added, a filter typed, a sync lands). `overflow` is
+   deliberately not clipped here so the info tooltips can still pop above. */
+@supports (interpolate-size: allow-keywords) {
+  .overview-card {
+    interpolate-size: allow-keywords;
+    transition: height var(--duration-md) var(--ease-out-strong);
+  }
+}
+
 .activity-tip {
   animation: activity-tip-in 120ms var(--ease-out-strong) both;
 }
@@ -861,5 +871,9 @@ html.auth-transition::view-transition-new(root) {
 
   .view-enter {
     animation: none;
+  }
+
+  .overview-card {
+    transition: none;
   }
 }
