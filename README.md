@@ -168,9 +168,20 @@ Current folders:
 ```text
 server/            Hono API, S3 wrapper, vault, session auth
 src/               React UI
-  App.tsx          composition root: hooks wiring, navigation, shell layout
-  hooks/           feature state (listing, uploads, search, usage, actions)
-  components/      view components (sidebar, header, dialogs, previews)
+  App.tsx          composition root: wires the hooks and lays out the shell
+  hooks/           feature state
+    useListing       bucket/prefix browser, listing cache, pagination
+    useConnections   connections, health, bucket discovery, repair
+    useVaultSession  boot, unlock, lock, onboarding
+    useUploads       upload queue, multipart, conflicts, drag and drop
+    useFileActions   delete, move, copy, folder operations
+    useGlobalSearch  prefix search and cancellable whole-bucket scan
+    useUsage         analytics, quotas, upload routing
+    useDownloads     presigned download, streamed ZIP
+    useArchive       pack progress
+    useTheme, useSelection, useDocumentTitle
+  components/      screens and dialogs (sidebar, header, file browser,
+                   gate, fix dialog, previews)
   components/ui/   shadcn components
   lib/             API client, uploads, formatting, pure helpers
 scripts/           local SeaweedFS, SigV4 checks
