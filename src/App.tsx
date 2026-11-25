@@ -1141,15 +1141,16 @@ export default function App() {
 
             </>
           ) : (
-            <>
-              {activeIssue && activeConnectionForIssue ? (
-                <ConnectionIssueCard
-                  connection={activeConnectionForIssue}
-                  issue={activeIssue}
-                  onFix={(mode) => openFix(activeConnectionForIssue, mode)}
-                />
-              ) : null}
             <OverviewPage
+              notice={
+                activeIssue && activeConnectionForIssue ? (
+                  <ConnectionIssueCard
+                    connection={activeConnectionForIssue}
+                    issue={activeIssue}
+                    onFix={(mode) => openFix(activeConnectionForIssue, mode)}
+                  />
+                ) : null
+              }
               connections={connections}
               health={connectionHealth}
               onOpenBucket={(connection, name) => {
@@ -1169,7 +1170,6 @@ export default function App() {
                 setConnectionOpen(true);
               }}
             />
-            </>
           )}
           </div>
         </div>

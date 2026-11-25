@@ -21,6 +21,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { BucketIcon } from "./Icons";
 import { PageHeader } from "./PageHeader";
+import type { ReactNode } from "react";
 import {
   Card,
   CardContent,
@@ -56,12 +57,15 @@ export function OverviewPage({
   onOpenBucket,
   onOpenConnection,
   onAddConnection,
+  notice,
 }: {
   connections: ConnectionInfo[];
   health: Record<string, Health>;
   onOpenBucket: (connection: ConnectionInfo, bucket: string) => void;
   onOpenConnection: (connection: ConnectionInfo) => void;
   onAddConnection: () => void;
+  /** Workspace-level guidance rendered right under the page header. */
+  notice?: ReactNode;
 }) {
   const { t, locale } = useI18n();
   const [overview, setOverview] = useState<Overview | null>(null);
@@ -268,6 +272,8 @@ export function OverviewPage({
           <Plus /> {t("Add connection")}
         </Button>
       </PageHeader>
+
+      {notice}
 
       {loading && !overview ? (
         <OverviewSkeleton />
