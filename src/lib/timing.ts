@@ -19,3 +19,15 @@ export async function settleSpinner(
   const remaining = delay + minVisible - elapsed;
   if (remaining > 0) await sleep(remaining);
 }
+
+/** Keep a destructive spinner visible for at least a second. */
+export async function holdDeleteIndicator(startedAt: number): Promise<void> {
+  const remaining = 1000 - (performance.now() - startedAt);
+  if (remaining > 0) await sleep(remaining);
+}
+
+/** Keep a successful action's spinner visible for a minimum duration. */
+export async function holdAction(startedAt: number, minimum: number): Promise<void> {
+  const remaining = minimum - (performance.now() - startedAt);
+  if (remaining > 0) await sleep(remaining);
+}

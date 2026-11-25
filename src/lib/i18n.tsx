@@ -189,11 +189,14 @@ export function translateMessage(message: string, locale: Locale): string {
   return message;
 }
 
+/** Translate a Chinese source string into the active locale. */
+export type Translate = (source: string, vars?: Record<string, string | number>) => string;
+
 type I18nValue = {
   locale: Locale;
   setLocale: (locale: Locale) => void;
   toggleLocale: () => void;
-  t: (source: string, vars?: Record<string, string | number>) => string;
+  t: Translate;
 };
 
 const ZH: Record<string, string> = {

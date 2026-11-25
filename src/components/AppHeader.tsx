@@ -1,0 +1,243 @@
+import {
+  ChevronRight,
+  FolderOpen,
+  Gauge,
+  Languages,
+  Lock,
+  Moon,
+  MoreHorizontal,
+  RefreshCw,
+  Search,
+  Settings2,
+  Sun,
+} from "lucide-react";
+
+import { Brand } from "@/components/Brand";
+import { BucketIcon } from "@/components/Icons";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useI18n } from "@/lib/i18n";
+import { COMMAND_KEYS } from "@/lib/platform";
+import { cn } from "@/lib/utils";
+import type { Theme } from "@/hooks/useTheme";
+import type { AppView, BucketInfo, ConnectionInfo } from "@/types";
+
+type AppHeaderProps = {
+  theme: Theme;
+  toggleTheme: () => void;
+  view: AppView;
+  setView: (view: AppView) => void;
+  bucket: string;
+  changeBucket: (bucket: string) => void;
+  /** Path segments of the current prefix. */
+  segments: string[];
+  goToCrumb: (index: number) => void;
+  setCommandOpen: (open: boolean) => void;
+  connections: ConnectionInfo[];
+  activeConnectionId: string;
+  changeConnection: (connection: ConnectionInfo) => Promise<void>;
+  buckets: BucketInfo[];
+  refresh: (manual?: boolean) => void;
+  loading: boolean;
+  logout: () => Promise<void>;
+};
+
+/** Breadcrumbs, command trigger, mobile selectors and utility menus. */
+export function AppHeader({
+  theme,
+  toggleTheme,
+  view,
+  setView,
+  bucket,
+  changeBucket,
+  segments,
+  goToCrumb,
+  setCommandOpen,
+  connections,
+  activeConnectionId,
+  changeConnection,
+  buckets,
+  refresh,
+  loading,
+  logout,
+}: AppHeaderProps) {
+  const { locale, t, toggleLocale } = useI18n();
+
+  return (
+        <header className="relative flex h-14 shrink-0 items-center gap-2 border-b border-border/50 bg-background/70 px-4 backdrop-blur-sm">
+          <div className="flex items-center gap-2 md:hidden">
+            <Brand iconOnly />
+          </div>
+
+          {view === "objects" && bucket ? (
+            <nav
+              aria-label={t("当前路径")}
+              className="hidden min-w-0 flex-1 items-center gap-0.5 overflow-hidden text-sm md:flex"
+            >
+              <button
+                type="button"
+                className="inline-flex min-w-0 items-center gap-1.5 rounded-md px-2 py-1 font-medium hover:bg-muted"
+                onClick={() => goToCrumb(-1)}
+              >
+                <BucketIcon size={15} className="shrink-0 text-muted-foreground" />
+                <span className="truncate">{bucket}</span>
+              </button>
+              {segments.map((segment, index) => (
+                <span key={`${segment}-${index}`} className="flex min-w-0 items-center gap-0.5">
+                  <ChevronRight className="size-3.5 shrink-0 text-muted-foreground/70" />
+                  <button
+                    type="button"
+                    className={cn(
+                      "min-w-0 max-w-48 truncate rounded-md px-2 py-1",
+                      index === segments.length - 1
+                        ? "font-medium text-foreground"
+                        : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                    )}
+                    onClick={() => goToCrumb(index)}
+                  >
+                    {segment}
+                  </button>
+                </span>
+              ))}
+            </nav>
+          ) : (
+            <div className="hidden flex-1 md:block" />
+          )}
+
+          <button
+            type="button"
+            onClick={() => setCommandOpen(true)}
+            className="hidden h-8 w-52 shrink-0 items-center gap-2 rounded-md border border-border/70 bg-background/40 px-2.5 text-xs text-muted-foreground transition-colors hover:border-border hover:bg-muted hover:text-foreground md:inline-flex xl:w-60"
+          >
+            <Search className="size-3.5 shrink-0" />
+            <span className="min-w-0 flex-1 truncate text-left">{t("搜索连接、存储桶或页面")}</span>
+            <span className="flex shrink-0 items-center gap-1">
+              {COMMAND_KEYS.map((key) => (
+                <kbd
+                  key={key}
+                  className="rounded border border-border/60 bg-background px-1.5 py-0.5 font-mono text-[9px] leading-none"
+                >
+                  {key}
+                </kbd>
+              ))}
+            </span>
+          </button>
+
+          <div className="flex-1 md:hidden" />
+
+          <Select
+            value={activeConnectionId}
+            onValueChange={(id) => {
+              const connection = connections.find((item) => item.id === id);
+              if (connection) void changeConnection(connection);
+            }}
+          >
+            <SelectTrigger
+              className="w-24 md:hidden"
+              aria-label={t("选择连接")}
+            >
+              <SelectValue placeholder={t("连接")} />
+            </SelectTrigger>
+            <SelectContent>
+              {connections.map((connection) => (
+                <SelectItem key={connection.id} value={connection.id}>
+                  {connection.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+
+          <Select value={bucket} onValueChange={changeBucket}>
+            <SelectTrigger
+              className="w-24 md:hidden"
+              aria-label={t("选择存储桶")}
+            >
+              <SelectValue placeholder={t("存储桶")} />
+            </SelectTrigger>
+            <SelectContent>
+              {buckets.map((item) => (
+                <SelectItem key={item.name} value={item.name}>
+                  {item.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+
+          {view === "objects" && bucket ? (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => refresh(true)}
+                  aria-label={t("刷新文件")}
+                  aria-busy={loading}
+                  className="gap-1.5"
+                >
+                  <RefreshCw className={loading ? "animate-spin" : undefined} />
+                  <span className="hidden md:inline">{t("刷新")}</span>
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{t("刷新文件")}</TooltipContent>
+            </Tooltip>
+          ) : null}
+
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                className="md:hidden"
+                aria-label={t("菜单")}
+              >
+                <MoreHorizontal />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-44">
+              <DropdownMenuItem onSelect={() => setCommandOpen(true)}>
+                <Search /> {t("搜索")}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => setView("objects")}>
+                <FolderOpen /> {t("浏览文件")}
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setView("preferences")}>
+                <Settings2 /> {t("偏好设置")}
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setView("usage")}>
+                <Gauge /> {t("用量与监控")}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={toggleTheme}>
+                {theme === "dark" ? <Sun /> : <Moon />}
+                {t(theme === "dark" ? "浅色模式" : "深色模式")}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={toggleLocale}>
+                <Languages />
+                {locale === "zh" ? "EN" : "中文"}
+              </DropdownMenuItem>
+              <DropdownMenuItem variant="destructive" onSelect={() => void logout()}>
+                <Lock /> {t("锁定")}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </header>
+  );
+}

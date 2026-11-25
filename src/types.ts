@@ -3,6 +3,19 @@ export type VaultStatus = {
   unlocked: boolean;
 };
 
+/** Top-level screens: the file browser doubles as the overview when no bucket is open. */
+export type AppView = "objects" | "usage" | "preferences";
+
+export type ConnectionHealth = "unknown" | "testing" | "ok" | "error";
+
+/** Progress of the streamed ZIP download shown in the corner notice. */
+export type ArchiveJob = {
+  count: number;
+  bytes: number;
+  status: "running" | "error";
+  error?: string;
+};
+
 export type AuthStatus = {
   required: boolean;
   authenticated: boolean;
@@ -234,6 +247,17 @@ export type ActivityType =
   | "move"
   | "mkdir"
   | "archive";
+
+export type ActivityInput = {
+  type: ActivityType;
+  status?: "success" | "failed";
+  connectionId: string;
+  bucket: string;
+  key?: string;
+  size?: number;
+  count?: number;
+  error?: string;
+};
 
 export type ActivityEvent = {
   id: string;

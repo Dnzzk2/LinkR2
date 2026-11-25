@@ -1,0 +1,236 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { toast } from "sonner";
+
+import { api } from "@/lib/api";
+import { messageOf } from "@/lib/format";
+import type { Translate } from "@/lib/i18n";
+import { notify } from "@/lib/notify";
+import { prefersReducedMotion, supportsViewTransition } from "@/lib/motion";
+import { useDelayedFlag } from "@/lib/useDelayedFlag";
+import type { BucketInfo, FileEntry, Listing } from "@/types";
+
+type ListingInput = {
+  activeConnectionId: string;
+  t: Translate;
+  /** Invalidate derived caches (search results) after a listing mutation. */
+  onMutate: () => void;
+};
+
+/**
+ * The bucket/prefix browser: current listing, pagination, the client-side
+ * 30s directory cache, and in-place patching after mutations so that
+ * deletes/renames/copies cost no extra ListObjects requests.
+ */
+export function useListing({ activeConnectionId, t, onMutate }: ListingInput) {
+  const [buckets, setBuckets] = useState<BucketInfo[]>([]);
+  const [bucket, setBucket] = useState("");
+  const [prefix, setPrefix] = useState("");
+  const [listing, setListing] = useState<Listing | null>(null);
+  const [loadId, setLoadId] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [query, setQuery] = useState("");
+
+  const loadMoreRef = useRef<HTMLDivElement>(null);
+  const listingCache = useRef(
+    new Map<string, { listing: Listing; fetchedAt: number }>(),
+  );
+  const forceListingRefresh = useRef(false);
+  const manualRefresh = useRef(false);
+
+  const showFileSkeleton = useDelayedFlag(
+    (!listing || listing.prefix !== prefix) && loading,
+    300,
+    500,
+  );
+
+  const refresh = useCallback(
+    (manual = false) => {
+      listingCache.current.clear();
+      forceListingRefresh.current = true;
+      if (manual) manualRefresh.current = true;
+      setRefreshKey((value) => value + 1);
+    },
+    [t],
+  );
+  const patchListing = useCallback(
+    (mutate: (listing: Listing) => Listing) => {
+      onMutate();
+      const cacheKey = `${activeConnectionId}:${bucket}:${prefix}`;
+      setListing((current) => {
+        if (!current) return current;
+        const next = mutate(current);
+        if (next === current) return current;
+        listingCache.current.set(cacheKey, { listing: next, fetchedAt: Date.now() });
+        return next;
+      });
+    },
+    [activeConnectionId, bucket, prefix, onMutate],
+  );
+
+  const fileEntryFor = useCallback((key: string, size: number): FileEntry => {
+    return {
+      key,
+      name: key.slice(key.lastIndexOf("/") + 1),
+      size,
+      lastModified: new Date().toISOString(),
+    };
+  }, []);
+
+  const commitListing = useCallback((data: Listing) => {
+    const update = () => {
+      flushSync(() => {
+        setListing(data);
+        setLoadId((value) => value + 1);
+        setLoading(false);
+      });
+    };
+    const doc = document as Document & {
+      startViewTransition?: (callback: () => void) => unknown;
+    };
+    if (supportsViewTransition && !prefersReducedMotion) {
+      try {
+        doc.startViewTransition?.(update);
+        return;
+      } catch {
+        // Fall through to the direct update.
+      }
+    }
+    update();
+  }, []);
+
+  useEffect(() => {
+    if (!bucket) {
+      setListing(null);
+      return;
+    }
+
+    let cancelled = false;
+    const cacheKey = `${activeConnectionId}:${bucket}:${prefix}`;
+    const cached = listingCache.current.get(cacheKey);
+    if (cached && Date.now() - cached.fetchedAt < 30_000) {
+      setListing(cached.listing);
+      setLoadId((value) => value + 1);
+      setLoading(false);
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    setLoading(true);
+    setError(null);
+    const force = forceListingRefresh.current;
+    forceListingRefresh.current = false;
+
+    api
+      .objects(bucket, prefix, undefined, activeConnectionId, force)
+      .then((data) => {
+        if (!cancelled) {
+          listingCache.current.set(cacheKey, {
+            listing: data,
+            fetchedAt: Date.now(),
+          });
+          commitListing(data);
+          if (manualRefresh.current) {
+            manualRefresh.current = false;
+            toast.success(t("已刷新"));
+          }
+        }
+      })
+      .catch((cause: unknown) => {
+        manualRefresh.current = false;
+        if (!cancelled) {
+          setError(messageOf(cause));
+          setListing(null);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [bucket, prefix, refreshKey, activeConnectionId, commitListing]);
+
+  useEffect(() => {
+    const node = loadMoreRef.current;
+    if (!node || !listing?.nextToken || loadingMore) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) void loadMore();
+      },
+      { rootMargin: "240px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [listing?.nextToken, loadingMore, bucket, prefix]);
+
+  async function loadMore() {
+    if (!listing?.nextToken || loadingMore || !bucket) return;
+
+    setLoadingMore(true);
+    try {
+      const next = await api.objects(
+        bucket,
+        prefix,
+        listing.nextToken,
+        activeConnectionId,
+      );
+      setListing((current) =>
+        current
+          ? {
+              ...next,
+              folders: [...current.folders, ...next.folders],
+              files: [...current.files, ...next.files],
+            }
+          : next,
+      );
+    } catch (cause) {
+      notify(messageOf(cause), "error");
+    } finally {
+      setLoadingMore(false);
+    }
+  }
+
+  const clearListingCache = useCallback(() => listingCache.current.clear(), []);
+
+  const resetListingState = useCallback(() => {
+    setBuckets([]);
+    setBucket("");
+    setPrefix("");
+    setQuery("");
+    setListing(null);
+  }, []);
+
+  return {
+    buckets,
+    setBuckets,
+    bucket,
+    setBucket,
+    prefix,
+    setPrefix,
+    listing,
+    setListing,
+    loadId,
+    loading,
+    loadingMore,
+    error,
+    query,
+    setQuery,
+    refresh,
+    patchListing,
+    fileEntryFor,
+    loadMore,
+    loadMoreRef,
+    showFileSkeleton,
+    clearListingCache,
+    forceListingRefresh,
+    manualRefresh,
+    resetListingState,
+  };
+}
