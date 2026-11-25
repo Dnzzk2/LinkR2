@@ -1,0 +1,454 @@
+import { useCallback, useRef, useState, type Dispatch, type SetStateAction } from "react";
+
+import { api, setActiveConnection } from "@/lib/api";
+import { messageOf } from "@/lib/format";
+import type { Translate } from "@/lib/i18n";
+import { notify } from "@/lib/notify";
+import { holdDeleteIndicator } from "@/lib/timing";
+import { useLastValue } from "@/hooks/useLastValue";
+import type {
+  AppView,
+  BucketInfo,
+  ConnectionHealth,
+  ConnectionInfo,
+  FileEntry,
+  QuotaPolicy,
+} from "@/types";
+
+type ConnectionsInput = {
+  t: Translate;
+  activeConnectionId: string;
+  bucket: string;
+  view: AppView;
+  setActiveConnectionId: (id: string) => void;
+  setView: (view: AppView) => void;
+  setSelected: (next: Set<string>) => void;
+  setPreview: (file: FileEntry | null) => void;
+  setDetailsFile: (file: FileEntry | null) => void;
+  setPendingDelete: (file: FileEntry | null) => void;
+  setPendingFolderDelete: (folder: { prefix: string; name: string } | null) => void;
+  setBucket: (bucket: string) => void;
+  setPrefix: (prefix: string) => void;
+  setQuery: (query: string) => void;
+  setListing: (listing: null) => void;
+  setBuckets: Dispatch<SetStateAction<BucketInfo[]>>;
+  setPreferences: (policy: QuotaPolicy) => void;
+  setUsageSettings: (connection: ConnectionInfo | null) => void;
+  resetListingState: () => void;
+};
+
+/**
+ * Connections and their bucket discovery: the connection list, per-connection
+ * health and errors, lazy bucket loading, CRUD dialogs, and the switch that
+ * binds a connection's credentials to the file browser.
+ */
+export function useConnections({
+  t,
+  activeConnectionId,
+  bucket,
+  view,
+  setActiveConnectionId,
+  setView,
+  setSelected,
+  setPreview,
+  setDetailsFile,
+  setPendingDelete,
+  setPendingFolderDelete,
+  setBucket,
+  setPrefix,
+  setQuery,
+  setListing,
+  setBuckets,
+  setPreferences,
+  setUsageSettings,
+  resetListingState,
+}: ConnectionsInput) {
+  const suppressLocationSave = useRef(false);
+  const [connections, setConnections] = useState<ConnectionInfo[]>([]);
+  const [connectionOpen, setConnectionOpen] = useState(false);
+  const [editingConnection, setEditingConnection] = useState<ConnectionInfo | null>(null);
+  const [pendingConnectionDelete, setPendingConnectionDelete] =
+    useState<ConnectionInfo | null>(null);
+  const lastPendingConnectionDelete = useLastValue(pendingConnectionDelete);
+  const [connectionDeleting, setConnectionDeleting] = useState(false);
+  const [expandedConnections, setExpandedConnections] = useState<Set<string>>(new Set());
+  const [bucketsByConnection, setBucketsByConnection] = useState<Record<string, BucketInfo[]>>({});
+  const [connectionHealth, setConnectionHealth] = useState<
+    Record<string, ConnectionHealth>
+  >({});
+  const [connectionErrors, setConnectionErrors] = useState<Record<string, string>>({});
+  const [loadingBuckets, setLoadingBuckets] = useState<Set<string>>(new Set());
+  const [bucketCreateFor, setBucketCreateFor] = useState<ConnectionInfo | null>(null);
+  const [pendingBucketDelete, setPendingBucketDelete] = useState<{
+    connection: ConnectionInfo;
+    name: string;
+  } | null>(null);
+  const [bucketDeleteInput, setBucketDeleteInput] = useState("");
+  const [bucketDeleting, setBucketDeleting] = useState(false);
+
+  const activateConnection = useCallback(async (
+    connection: ConnectionInfo,
+    selectBucket = true,
+    initialBucket?: string,
+    initialPrefix?: string,
+  ) => {
+    suppressLocationSave.current = true;
+    setConnectionHealth((current) => ({ ...current, [connection.id]: "testing" }));
+    setActiveConnectionId(connection.id);
+    setActiveConnection(connection.id);
+    setUsageSettings(null);
+    resetListingState();
+    setSelected(new Set());
+    setPreview(null);
+    setPendingDelete(null);
+    setPendingFolderDelete(null);
+
+    try {
+      // A pinned connection can only reach one bucket, and its token often
+      // lacks ListBuckets permission, so never ask the API for a list.
+      const buckets = connection.bucket
+        ? [{ name: connection.bucket }]
+        : (await api.buckets(connection.id)).buckets;
+      setBuckets(buckets);
+      setBucketsByConnection((current) => ({ ...current, [connection.id]: buckets }));
+      if (selectBucket) {
+        const nextBucket =
+          initialBucket && buckets.some((item) => item.name === initialBucket)
+            ? initialBucket
+            : "";
+        setBucket(nextBucket);
+        setPrefix(nextBucket ? (initialPrefix ?? "") : "");
+        if (nextBucket) {
+          setExpandedConnections((current) => new Set(current).add(connection.id));
+        }
+      }
+      setConnectionHealth((current) => ({ ...current, [connection.id]: "ok" }));
+      setConnectionErrors((current) => {
+        if (!(connection.id in current)) return current;
+        const next = { ...current };
+        delete next[connection.id];
+        return next;
+      });
+    } catch (cause) {
+      setConnectionHealth((current) => ({ ...current, [connection.id]: "error" }));
+      setConnectionErrors((current) => ({
+        ...current,
+        [connection.id]: messageOf(cause),
+      }));
+      throw cause;
+    } finally {
+      suppressLocationSave.current = false;
+    }
+  }, []);
+
+  function openOverview() {
+    setView("objects");
+    setBucket("");
+    setPrefix("");
+    setQuery("");
+    setListing(null);
+    setSelected(new Set());
+    setPreview(null);
+    setDetailsFile(null);
+  }
+
+  function changeBucket(nextBucket: string) {
+    if (activeConnectionId) {
+      setExpandedConnections((current) => new Set(current).add(activeConnectionId));
+    }
+    if (nextBucket === bucket) {
+      // Already inside this bucket: keep the current view untouched.
+      if (view !== "objects") setView("objects");
+      return;
+    }
+
+    setView("objects");
+    setBucket(nextBucket);
+    setPrefix("");
+    setQuery("");
+    setListing(null);
+    setPreview(null);
+    setDetailsFile(null);
+    setPendingDelete(null);
+    setPendingFolderDelete(null);
+    setSelected(new Set());
+  }
+
+  async function changeConnection(connection: ConnectionInfo) {
+    if (connection.id === activeConnectionId) {
+      setView("objects");
+      return;
+    }
+    try {
+      await activateConnection(connection);
+    } catch (cause) {
+      notify(messageOf(cause), "error");
+    }
+  }
+
+  async function loadConnectionBuckets(
+    connection: ConnectionInfo,
+    force = false,
+  ): Promise<BucketInfo[]> {
+    const cached = bucketsByConnection[connection.id];
+    if (cached && !force) return cached;
+    if (connection.bucket) {
+      const list: BucketInfo[] = [{ name: connection.bucket }];
+      setBucketsByConnection((current) => ({ ...current, [connection.id]: list }));
+      return list;
+    }
+    setLoadingBuckets((current) => new Set(current).add(connection.id));
+    try {
+      const result = await api.buckets(connection.id);
+      setBucketsByConnection((current) => ({ ...current, [connection.id]: result.buckets }));
+      setConnectionErrors((current) => {
+        if (!(connection.id in current)) return current;
+        const next = { ...current };
+        delete next[connection.id];
+        return next;
+      });
+      setConnectionHealth((current) => ({ ...current, [connection.id]: "ok" }));
+      return result.buckets;
+    } catch (cause) {
+      setConnectionErrors((current) => ({
+        ...current,
+        [connection.id]: messageOf(cause),
+      }));
+      setConnectionHealth((current) => ({ ...current, [connection.id]: "error" }));
+      throw cause;
+    } finally {
+      setLoadingBuckets((current) => {
+        const next = new Set(current);
+        next.delete(connection.id);
+        return next;
+      });
+    }
+  }
+
+  async function retryConnection(connection: ConnectionInfo) {
+    try {
+      await loadConnectionBuckets(connection, true);
+      setExpandedConnections((current) => new Set(current).add(connection.id));
+    } catch (cause) {
+      notify(messageOf(cause), "error");
+    }
+  }
+
+  async function toggleConnectionGroup(connection: ConnectionInfo) {
+    const open = expandedConnections.has(connection.id);
+    if (open) {
+      setExpandedConnections((current) => {
+        const next = new Set(current);
+        next.delete(connection.id);
+        return next;
+      });
+      return;
+    }
+    setExpandedConnections((current) => new Set(current).add(connection.id));
+    if (!bucketsByConnection[connection.id]) {
+      try {
+        await loadConnectionBuckets(connection);
+      } catch {
+        // The error is shown inline under the connection, not as a toast.
+      }
+    }
+  }
+
+  async function handleBucketCreated(connection: ConnectionInfo, name: string) {
+    setBucketsByConnection((current) => ({
+      ...current,
+      [connection.id]: [...(current[connection.id] ?? []), { name }],
+    }));
+    if (connection.id === activeConnectionId) {
+      setBuckets((current) => [...current, { name }]);
+    }
+    setExpandedConnections((current) => new Set(current).add(connection.id));
+    notify(t("已创建存储桶 {name}", { name }), "success");
+    await openBucketEntry(connection, name);
+  }
+
+  async function confirmBucketDelete() {
+    if (!pendingBucketDelete || bucketDeleting) return;
+    const { connection, name } = pendingBucketDelete;
+    setBucketDeleting(true);
+    try {
+      await api.deleteBucket(name, connection.id);
+      setBucketsByConnection((current) => ({
+        ...current,
+        [connection.id]: (current[connection.id] ?? []).filter((item) => item.name !== name),
+      }));
+      if (connection.id === activeConnectionId) {
+        setBuckets((current) => current.filter((item) => item.name !== name));
+        if (bucket === name) openOverview();
+      }
+      notify(t("已删除存储桶 {name}", { name }), "success");
+      setPendingBucketDelete(null);
+      setBucketDeleteInput("");
+    } catch (cause) {
+      notify(messageOf(cause), "error");
+    } finally {
+      setBucketDeleting(false);
+    }
+  }
+
+  async function openBucketEntry(connection: ConnectionInfo, name: string) {
+    if (connection.id !== activeConnectionId) {
+      try {
+        await activateConnection(connection, true, name);
+      } catch (cause) {
+        notify(messageOf(cause), "error");
+      }
+      return;
+    }
+    changeBucket(name);
+  }
+
+  async function handleConnectionSaved(connection: ConnectionInfo) {
+    setConnectionOpen(false);
+    setEditingConnection(null);
+    try {
+      try {
+        const prefs = await api.preferences();
+        setPreferences(prefs.preferences);
+      } catch {
+        // Preferences are optional for boot; defaults are safe.
+      }
+
+      const result = await api.connections();
+      setConnections(result.connections);
+      // Editing a connection can change its endpoint, so its bucket list is stale.
+      setBucketsByConnection((current) => {
+        const next = { ...current };
+        delete next[connection.id];
+        return next;
+      });
+      if (result.connections.length === 1 || connection.id === activeConnectionId) {
+        await activateConnection(connection);
+      } else {
+        setConnectionHealth((current) => ({ ...current, [connection.id]: "unknown" }));
+        setExpandedConnections((current) => new Set(current).add(connection.id));
+        try {
+          const fresh = await api.buckets(connection.id);
+          setBucketsByConnection((current) => ({
+            ...current,
+            [connection.id]: fresh.buckets,
+          }));
+        } catch {
+          // The health check below already reports an unusable connection.
+        }
+      }
+    } catch (cause) {
+      notify(messageOf(cause), "error");
+    }
+  }
+
+  async function testConnection(connection: ConnectionInfo) {
+    setConnectionHealth((current) => ({ ...current, [connection.id]: "testing" }));
+    try {
+      const result = await api.testConnection(connection.id);
+      setConnectionHealth((current) => ({ ...current, [connection.id]: "ok" }));
+      notify(t("连接正常 · {count} 个桶", { count: result.buckets.length }), "success");
+    } catch (cause) {
+      setConnectionHealth((current) => ({ ...current, [connection.id]: "error" }));
+      notify(messageOf(cause), "error");
+    }
+  }
+
+  async function confirmConnectionDelete() {
+    if (!pendingConnectionDelete) return;
+    const target = pendingConnectionDelete;
+    const startedAt = performance.now();
+    setConnectionDeleting(true);
+    try {
+      await api.deleteConnection(target.id);
+      try {
+        const prefs = await api.preferences();
+        setPreferences(prefs.preferences);
+      } catch {
+        // Preferences are optional for boot; defaults are safe.
+      }
+
+      const result = await api.connections();
+      setConnections(result.connections);
+      setConnectionHealth((current) => {
+        const next = { ...current };
+        delete next[target.id];
+        return next;
+      });
+      await holdDeleteIndicator(startedAt);
+      setPendingConnectionDelete(null);
+      setBucketsByConnection((current) => {
+        const next = { ...current };
+        delete next[target.id];
+        return next;
+      });
+      setExpandedConnections((current) => {
+        const next = new Set(current);
+        next.delete(target.id);
+        return next;
+      });
+
+      if (target.id === activeConnectionId) {
+        const next = result.connections[0];
+        if (next) {
+          await activateConnection(next);
+        } else {
+          setActiveConnection("");
+          setActiveConnectionId("");
+          setBuckets([]);
+          setBucket("");
+          setListing(null);
+          setSelected(new Set());
+        }
+      }
+      notify(t("已删除连接 {name}", { name: target.name }), "success");
+    } catch (cause) {
+      notify(messageOf(cause), "error");
+    } finally {
+      setConnectionDeleting(false);
+    }
+  }
+
+  return {
+    connections,
+    setConnections,
+    connectionOpen,
+    setConnectionOpen,
+    editingConnection,
+    setEditingConnection,
+    pendingConnectionDelete,
+    lastPendingConnectionDelete,
+    setPendingConnectionDelete,
+    connectionDeleting,
+    expandedConnections,
+    setExpandedConnections,
+    bucketsByConnection,
+    setBucketsByConnection,
+    connectionHealth,
+    setConnectionHealth,
+    connectionErrors,
+    setConnectionErrors,
+    loadingBuckets,
+    bucketCreateFor,
+    setBucketCreateFor,
+    pendingBucketDelete,
+    setPendingBucketDelete,
+    bucketDeleteInput,
+    setBucketDeleteInput,
+    bucketDeleting,
+    suppressLocationSave,
+    activateConnection,
+    openOverview,
+    changeBucket,
+    changeConnection,
+    loadConnectionBuckets,
+    retryConnection,
+    toggleConnectionGroup,
+    handleBucketCreated,
+    confirmBucketDelete,
+    openBucketEntry,
+    handleConnectionSaved,
+    testConnection,
+    confirmConnectionDelete,
+  };
+}

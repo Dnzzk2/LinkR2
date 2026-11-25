@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from "react";
 
 import type { RoutingStrategy } from "@/components/UsageCenter";
 import { api } from "@/lib/api";
@@ -19,6 +19,7 @@ type UsageInput = {
   bucket: string;
   connectionHealth: Record<string, ConnectionHealth>;
   setConnections: (connections: ConnectionInfo[]) => void;
+  setUsageSettings: Dispatch<SetStateAction<ConnectionInfo | null>>;
   view: AppView;
   t: Translate;
 };
@@ -34,10 +35,10 @@ export function useUsage({
   bucket,
   connectionHealth,
   setConnections,
+  setUsageSettings,
   view,
   t,
 }: UsageInput) {
-  const [usageSettings, setUsageSettings] = useState<ConnectionInfo | null>(null);
   const [usageByConnection, setUsageByConnection] = useState<Record<string, Usage>>({});
   const [usageErrors, setUsageErrors] = useState<Record<string, string>>({});
   const [usageLoading, setUsageLoading] = useState(false);
@@ -257,7 +258,6 @@ export function useUsage({
   }
 
   const resetUsage = useCallback(() => {
-    setUsageSettings(null);
     setUsageByConnection({});
     setUsageErrors({});
     setUsageLoading(false);
@@ -270,8 +270,6 @@ export function useUsage({
     usageLoading,
     routingStrategy,
     setRoutingStrategy,
-    usageSettings,
-    setUsageSettings,
     syncConnectionUsage,
     syncAllUsage,
     chooseUploadTarget,
