@@ -325,7 +325,7 @@ export function OverviewPage({
             ))}
           </div>
 
-          <div className="grid gap-4 items-start lg:grid-cols-2">
+          <div className="grid gap-4 lg:grid-cols-2">
             <Card className="overview-enter overview-card" style={{ animationDelay: "70ms" }}>
               <CardHeader className="pb-3">
                 <div className="flex items-center justify-between gap-2">
@@ -407,7 +407,7 @@ export function OverviewPage({
             </Card>
           </div>
 
-          <div className="grid gap-4 items-start lg:grid-cols-2">
+          <div className="grid gap-4 lg:grid-cols-2">
             <div className="flex flex-col gap-4">
             <Card className="overview-enter overview-card w-full self-start" style={{ animationDelay: "180ms" }}>
               <CardHeader className="pb-2">
@@ -548,7 +548,7 @@ export function OverviewPage({
             </Card>
           </div>
 
-          <div className="grid gap-4 items-start lg:grid-cols-2">
+          <div className="grid gap-4 lg:grid-cols-2">
             <Card className="overview-enter overview-card" style={{ animationDelay: "360ms" }}>
               <CardHeader className="pb-2">
                 <div className="flex items-center justify-between gap-2">
@@ -838,7 +838,7 @@ function OverviewSkeleton() {
         ))}
       </div>
 
-      <div className="grid gap-4 items-start lg:grid-cols-2">
+      <div className="grid gap-4 lg:grid-cols-2">
         {Array.from({ length: 2 }, (_, index) => (
           <div key={index} className="overview-card rounded-xl p-5">
             <div className="h-3 w-24 animate-pulse rounded-full bg-muted" />
@@ -857,7 +857,7 @@ function OverviewSkeleton() {
         ))}
       </div>
 
-      <div className="grid gap-4 items-start lg:grid-cols-2">
+      <div className="grid gap-4 lg:grid-cols-2">
         <div className="flex flex-col gap-4">
           <div className="overview-card rounded-xl p-5">
             <div className="h-3 w-20 animate-pulse rounded-full bg-muted" />
@@ -895,7 +895,7 @@ function OverviewSkeleton() {
         </div>
       </div>
 
-      <div className="grid gap-4 items-start lg:grid-cols-2">
+      <div className="grid gap-4 lg:grid-cols-2">
         <div className="overview-card rounded-xl p-5">
           <div className="h-3 w-24 animate-pulse rounded-full bg-muted" />
           <div className="mt-5 space-y-3">
