@@ -514,3 +514,5 @@ export function useConnections({
     confirmConnectionDelete,
   };
 }
+
+export type UseConnectionsApi = ReturnType<typeof useConnections>;

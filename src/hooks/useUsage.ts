@@ -276,3 +276,5 @@ export function useUsage({
     handleUsageSaved,
   };
 }
+
+export type UseUsageApi = ReturnType<typeof useUsage>;

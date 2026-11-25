@@ -234,3 +234,5 @@ export function useListing({ activeConnectionId, t, onMutate }: ListingInput) {
     resetListingState,
   };
 }
+
+export type UseListingApi = ReturnType<typeof useListing>;

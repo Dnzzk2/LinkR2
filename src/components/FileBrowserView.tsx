@@ -1,0 +1,341 @@
+import { type RefObject } from "react";
+import {
+  AlertCircle,
+  FolderOpen,
+  FolderPlus,
+  Globe2,
+  Search,
+  Upload,
+} from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
+import { FileListSkeleton } from "@/components/FileListSkeleton";
+import { GlobalSearchResults } from "@/components/GlobalSearchResults";
+import { ObjectsTable } from "@/components/ObjectsTable";
+import { PageHeader } from "@/components/PageHeader";
+import { useI18n } from "@/lib/i18n";
+import { notify } from "@/lib/notify";
+import { prefersReducedMotion, supportsViewTransition } from "@/lib/motion";
+import { cn } from "@/lib/utils";
+import type { UseFileActionsApi } from "@/hooks/useFileActions";
+import type { UseGlobalSearchApi } from "@/hooks/useGlobalSearch";
+import type { UseListingApi } from "@/hooks/useListing";
+import type { UseUploadsApi } from "@/hooks/useUploads";
+import type { FileEntry } from "@/types";
+
+type SelectionApi = {
+  selected: Set<string>;
+  toggleSelected: (key: string, isSelected: boolean) => void;
+  toggleAllSelected: (isSelected: boolean, keys: string[]) => void;
+};
+
+type FileBrowserViewProps = {
+  browser: UseListingApi;
+  search: UseGlobalSearchApi;
+  uploads: UseUploadsApi;
+  actions: UseFileActionsApi;
+  selection: SelectionApi;
+  searchInput: RefObject<HTMLInputElement | null>;
+  onOpenFolder: (prefix: string) => void;
+  onPreview: (file: FileEntry) => void;
+  onDetails: (file: FileEntry) => void;
+  onDownload: (file: FileEntry) => void;
+  onDownloadMany: (files: FileEntry[], zipPrefix: string) => void;
+};
+
+/**
+ * The bucket screen: header actions, drop target, search results and the file
+ * table with its upload queue rows.
+ */
+export function FileBrowserView({
+  browser,
+  search,
+  uploads,
+  actions,
+  selection,
+  searchInput,
+  onOpenFolder,
+  onPreview,
+  onDetails,
+  onDownload,
+  onDownloadMany,
+}: FileBrowserViewProps) {
+  const { t } = useI18n();
+  const {
+    prefix,
+    query,
+    setQuery,
+    listing,
+    loading,
+    loadingMore,
+    error,
+    loadId,
+    loadMore,
+    loadMoreRef,
+    showFileSkeleton,
+    refresh,
+  } = browser;
+  const {
+    state: globalSearch,
+    exit: exitGlobalSearch,
+    stop: stopGlobalSearch,
+    selected: searchSelected,
+    setSelected: setSearchSelected,
+    toggleSelected: toggleSearchSelected,
+    toggleAllSelected: toggleAllSearchSelected,
+    selectedFiles: searchSelectedFiles,
+    setConfirmOpen: setGlobalSearchConfirm,
+    startPrefixSearch,
+  } = search;
+  const {
+    visibleUploads,
+    resumableCount,
+    dragging,
+    fileInput,
+    folderInput,
+    zipInput,
+    handleFileInput,
+    handleFolderInput,
+    handleZipInput,
+    cancelUpload,
+    retryUpload,
+    setUploads,
+  } = uploads;
+  const {
+    openMove,
+    openCopy,
+    openShare,
+    setPendingDelete,
+    setPendingFolderDelete,
+    openFolderDialog,
+    deleteSearchSelected,
+  } = actions;
+  const { selected, toggleSelected, toggleAllSelected } = selection;
+
+  // The markup uses the app-level names for these callbacks.
+  const setPreview = onPreview;
+  const setDetailsFile = onDetails;
+  const downloadFile = onDownload;
+  const downloadFiles = onDownloadMany;
+  const openFolder = onOpenFolder;
+
+  return (
+    <>
+          <PageHeader
+            title={t("文件")}
+            description={
+              listing
+                  ? `${t(
+                      listing.folders.length === 1 ? "{count} folder" : "{count} folders",
+                      { count: listing.folders.length },
+                    )} · ${t(
+                      listing.files.length === 1 ? "{count} file" : "{count} files",
+                      { count: listing.files.length },
+                    )}`
+                  : t("读取中…")
+            }
+          >
+              <div className="relative">
+                <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  ref={searchInput}
+                  value={query}
+                  onChange={(event) => {
+                    setQuery(event.target.value);
+                    if (globalSearch) exitGlobalSearch();
+                  }}
+                  placeholder={t("搜索前缀，回车")}
+                  aria-label={t("搜索文件")}
+                  className="h-8 w-40 pl-8 md:w-56"
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      void startPrefixSearch();
+                    }
+                  }}
+                />
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  if (!query.trim()) {
+                    notify(t("先输入搜索词。"), "warning");
+                    searchInput.current?.focus();
+                    return;
+                  }
+                  setGlobalSearchConfirm(true);
+                }}
+              >
+                <Globe2 /> {t("全局")}
+              </Button>
+              <Button type="button" variant="outline" size="sm" onClick={openFolderDialog}>
+                <FolderPlus />
+                {t("新建文件夹")}
+              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button type="button" size="sm">
+                    <Upload />
+                    {t("上传")}
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-56">
+                  <DropdownMenuItem onSelect={() => fileInput.current?.click()}>
+                    <Upload /> {t("上传文件")}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => folderInput.current?.click()}>
+                    <FolderOpen /> {t("上传文件夹")}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => zipInput.current?.click()}>
+                    <FolderOpen /> {t("从 ZIP 导入文件夹")}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+              <input
+                ref={fileInput}
+                type="file"
+                multiple
+                hidden
+                onChange={handleFileInput}
+              />
+              <input
+                ref={(node) => {
+                  folderInput.current = node;
+                  if (node) {
+                    node.setAttribute("webkitdirectory", "");
+                    node.setAttribute("directory", "");
+                  }
+                }}
+                type="file"
+                multiple
+                hidden
+                onChange={handleFolderInput}
+              />
+              <input
+                ref={zipInput}
+                type="file"
+                accept=".zip,application/zip"
+                hidden
+                onChange={(event) => void handleZipInput(event)}
+              />
+          </PageHeader>
+
+          <div
+            className={cn(
+              "mt-4 flex w-full items-center gap-3 rounded-xl border border-muted-foreground/25 bg-transparent px-4 py-3 text-left shadow-xs transition-colors",
+              dragging && "border-foreground/40 bg-muted/40 dark:border-foreground/40 dark:bg-muted/30",
+            )}
+          >
+            <span className="flex size-8 items-center justify-center rounded-full border border-border bg-background text-muted-foreground">
+              <Upload className="size-4" />
+            </span>
+            <span className="min-w-0 flex-1 text-sm">
+              {t("拖入文件或文件夹到这里")}
+            </span>
+            <span className="hidden shrink-0 text-xs text-muted-foreground sm:block">
+              {t("或使用右上角上传")}
+            </span>
+          </div>
+
+          {resumableCount > 0 ? (
+            <p className="mt-2 text-xs text-muted-foreground">
+              {t("有 {count} 个未完成的上传。重新选择同一个文件继续。", { count: resumableCount })}
+            </p>
+          ) : null}
+
+          {globalSearch ? (
+            <GlobalSearchResults
+              state={globalSearch}
+              onStop={stopGlobalSearch}
+              onExit={exitGlobalSearch}
+              onPreview={setPreview}
+              onDownload={(file) => void downloadFile(file)}
+              onDetails={setDetailsFile}
+              onOpenFolder={(nextPrefix) => {
+                exitGlobalSearch();
+                openFolder(nextPrefix);
+              }}
+              onCopyLink={(file) => openShare([file])}
+              onMove={openMove}
+              onCopy={openCopy}
+              onDelete={setPendingDelete}
+              selected={searchSelected}
+              onToggle={toggleSearchSelected}
+              onToggleAll={toggleAllSearchSelected}
+              onDownloadSelected={() => downloadFiles(searchSelectedFiles(), "")}
+              onDeleteSelected={deleteSearchSelected}
+              onClearSelection={() => setSearchSelected(new Set())}
+            />
+          ) : error ? (
+            <div className="mt-4 flex items-center gap-3 rounded-lg bg-destructive/10 p-3 text-sm text-destructive">
+              <AlertCircle className="size-4 shrink-0" />
+              <span className="min-w-0 flex-1">{error}</span>
+              <Button type="button" variant="ghost" size="sm" onClick={() => refresh()}>
+                {t("重试")}
+              </Button>
+            </div>
+          ) : listing && listing.prefix === prefix ? (
+            <div
+              key={loadId}
+              aria-busy={loading}
+              className={cn(
+                "file-list mt-4 min-h-[320px]",
+                (!supportsViewTransition || prefersReducedMotion) &&
+                  "animate-list-enter",
+              )}
+            >
+              <ObjectsTable
+                folders={listing.folders}
+                files={listing.files}
+                query={query}
+                hasPrefix={prefix.length > 0}
+                selected={selected}
+                onToggle={toggleSelected}
+                onToggleAll={toggleAllSelected}
+                onOpenFolder={openFolder}
+                onDeleteFolder={setPendingFolderDelete}
+                onDetails={setDetailsFile}
+                onPreview={setPreview}
+                onMove={openMove}
+                onCopy={openCopy}
+                onDownload={(file) => void downloadFile(file)}
+                onCopyLink={(file) => openShare([file])}
+                onDelete={setPendingDelete}
+                onClearQuery={() => setQuery("")}
+                uploads={visibleUploads}
+                onCancelUpload={cancelUpload}
+                onRetryUpload={(upload) => void retryUpload(upload)}
+                onDismissUpload={(id) =>
+                  setUploads((current) => current.filter((item) => item.id !== id))
+                }
+              />
+            </div>
+          ) : loading ? (
+            <FileListSkeleton rows={showFileSkeleton ? 6 : 0} />
+          ) : null}
+
+          {listing?.nextToken ? (
+            <div className="mt-3 flex flex-col items-center gap-2">
+              <div ref={loadMoreRef} className="h-px w-full" aria-hidden />
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => void loadMore()}
+                disabled={loadingMore}
+              >
+                {t(loadingMore ? "加载中…" : "加载更多")}
+              </Button>
+            </div>
+          ) : null}    </>
+  );
+}

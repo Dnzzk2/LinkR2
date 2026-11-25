@@ -7,24 +7,9 @@ import {
   useRef,
   useState,
 } from "react";
-import { AlertCircle, FolderOpen, FolderPlus, Globe2, Search, Upload } from "lucide-react";
 import { flushSync } from "react-dom";
 
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { Toaster } from "@/components/ui/sonner";
 import { cn } from "@/lib/utils";
 import { Brand } from "./components/Brand";
@@ -33,17 +18,14 @@ import { Onboarding } from "./components/Onboarding";
 import { OverviewPage } from "./components/OverviewPage";
 import { CommandPalette, type PalettePage } from "./components/CommandPalette";
 import { DetailsDialog } from "./components/DetailsDialog";
-import { GlobalSearchResults } from "./components/GlobalSearchResults";
-import { Dialog } from "./components/Dialog";
-import { KeyDialog } from "./components/KeyDialog";
-import { ObjectsTable } from "./components/ObjectsTable";
 import { SelectionBar } from "./components/SelectionBar";
-import { PageHeader } from "./components/PageHeader";
-import { BucketDialog } from "./components/BucketDialog";
+import { ConnectionDialogs } from "./components/dialogs/ConnectionDialogs";
+import { FileBrowserView } from "./components/FileBrowserView";
+import { FileActionDialogs } from "./components/dialogs/FileActionDialogs";
+import { SearchDialogs } from "./components/dialogs/SearchDialogs";
+import { UploadDialogs } from "./components/dialogs/UploadDialogs";
 import { BatchTransferDialog } from "./components/BatchTransferDialog";
 import { ShareDialog } from "./components/ShareDialog";
-import { AsyncButton } from "./components/AsyncButton";
-import { FileListSkeleton } from "./components/FileListSkeleton";
 const PreviewDialog = lazy(() =>
   import("./components/PreviewDialog").then((module) => ({ default: module.PreviewDialog })),
 );
@@ -55,7 +37,6 @@ const prefersReducedMotion =
   window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 import { UsageCenter } from "./components/UsageCenter";
 import { PreferencesPanel, DEFAULT_QUOTA_POLICY } from "./components/PreferencesPanel";
-import { UsageDialog } from "./components/UsageDialog";
 import { VaultGate } from "./components/VaultGate";
 import { api, setActiveConnection } from "./lib/api";
 import { messageOf } from "./lib/format";
@@ -93,7 +74,7 @@ import type {
  * bucket → prefix, lock/unlock) and lays out the shell.
  */
 export default function App() {
-  const { locale, t } = useI18n();
+  const { t } = useI18n();
   const [vault, setVault] = useState<VaultStatus | null>(null);
   const [activeConnectionId, setActiveConnectionId] = useState("");
   const [commandOpen, setCommandOpen] = useState(false);
@@ -111,6 +92,11 @@ export default function App() {
   // is created after the listing hook. A latest-value ref breaks that cycle.
   const clearSearchCacheRef = useRef<() => void>(() => {});
 
+  const browser = useListing({
+    activeConnectionId,
+    t,
+    onMutate: () => clearSearchCacheRef.current(),
+  });
   const {
     buckets,
     setBuckets,
@@ -120,92 +106,27 @@ export default function App() {
     setPrefix,
     listing,
     setListing,
-    loadId,
     loading,
-    loadingMore,
-    error,
     query,
     setQuery,
     refresh,
     patchListing,
     fileEntryFor,
-    loadMore,
-    loadMoreRef,
-    showFileSkeleton,
     resetListingState,
     clearListingCache,
-  } = useListing({
-    activeConnectionId,
-    t,
-    onMutate: () => clearSearchCacheRef.current(),
-  });
+  } = browser;
 
+  const search = useGlobalSearch({ activeConnectionId, bucket, prefix, query });
   const {
-    state: globalSearch,
-    selected: searchSelected,
     setSelected: setSearchSelected,
-    maxPages: searchMaxPages,
-    confirmOpen: globalSearchConfirm,
-    setConfirmOpen: setGlobalSearchConfirm,
-    startPrefixSearch,
-    startGlobalSearch,
-    stop: stopGlobalSearch,
-    exit: exitGlobalSearch,
-    updateMaxPages: updateSearchMaxPages,
     patchResults: patchSearchResults,
     clearCache: clearSearchCache,
     selectedFiles: searchSelectedFiles,
-    toggleSelected: toggleSearchSelected,
-    toggleAllSelected: toggleAllSearchSelected,
-  } = useGlobalSearch({ activeConnectionId, bucket, prefix, query });
+  } = search;
 
 
 
-  const {
-    shareTargets,
-    setShareTargets,
-    openShare,
-    moveBucket,
-    setMoveBucket,
-    copyBucket,
-    setCopyBucket,
-    batchTransfer,
-    setBatchTransfer,
-    pendingDelete,
-    lastPendingDelete,
-    setPendingDelete,
-    deleting,
-    confirmDelete,
-    folderOpen,
-    setFolderOpen,
-    openFolderDialog,
-    handleCreateFolder,
-    moveTarget,
-    setMoveTarget,
-    openMove,
-    handleMove,
-    copyTarget,
-    setCopyTarget,
-    openCopy,
-    handleCopy,
-    actionBusy,
-    actionError,
-    setActionError,
-    batchDeleteOpen,
-    setBatchDeleteOpen,
-    batchKeys,
-    batchDeleting,
-    openBatchDelete,
-    deleteSearchSelected,
-    confirmBatchDelete,
-    pendingFolderDelete,
-    lastPendingFolderDelete,
-    setPendingFolderDelete,
-    folderDeleting,
-    folderDeleteError,
-    confirmFolderDelete,
-    handleBatchTransferDone,
-  } = useFileActions({
+  const actions = useFileActions({
     activeConnectionId,
     bucket,
     prefix,
@@ -219,50 +140,20 @@ export default function App() {
     clearListingCache,
     searchSelectedFiles,
   });
-
   const {
-    connections,
-    setConnections,
-    connectionOpen,
-    setConnectionOpen,
-    editingConnection,
-    setEditingConnection,
-    pendingConnectionDelete,
-    lastPendingConnectionDelete,
-    setPendingConnectionDelete,
-    connectionDeleting,
-    expandedConnections,
-    bucketsByConnection,
-    connectionHealth,
-    setConnectionHealth,
-    connectionIssues,
-    fixTarget,
-    setFixTarget,
-    fixMode,
-    openFix,
-    applyBucketPin,
-    loadingBuckets,
-    bucketCreateFor,
-    setBucketCreateFor,
-    pendingBucketDelete,
-    setPendingBucketDelete,
-    bucketDeleteInput,
-    setBucketDeleteInput,
-    bucketDeleting,
-    suppressLocationSave,
-    activateConnection,
-    openOverview,
-    changeBucket,
-    changeConnection,
-    retryConnection,
-    toggleConnectionGroup,
-    handleBucketCreated,
-    confirmBucketDelete,
-    openBucketEntry,
-    handleConnectionSaved,
-    testConnection,
-    confirmConnectionDelete,
-  } = useConnections({
+    shareTargets,
+    setShareTargets,
+    openShare,
+    batchTransfer,
+    setBatchTransfer,
+    setPendingDelete,
+    setBatchDeleteOpen,
+    openBatchDelete,
+    setPendingFolderDelete,
+    handleBatchTransferDone,
+  } = actions;
+
+  const connectionsApi = useConnections({
     t,
     activeConnectionId,
     bucket,
@@ -283,18 +174,41 @@ export default function App() {
     setUsageSettings,
     resetListingState,
   });
-
   const {
-    usageByConnection,
-    usageErrors,
-    usageLoading,
-    routingStrategy,
-    setRoutingStrategy,
-    syncAllUsage,
-    chooseUploadTarget,
-    handleUsageSaved,
-    resetUsage,
-  } = useUsage({
+    connections,
+    setConnections,
+    connectionOpen,
+    setConnectionOpen,
+    editingConnection,
+    setEditingConnection,
+    setPendingConnectionDelete,
+    expandedConnections,
+    bucketsByConnection,
+    connectionHealth,
+    setConnectionHealth,
+    connectionIssues,
+    fixTarget,
+    setFixTarget,
+    fixMode,
+    openFix,
+    applyBucketPin,
+    loadingBuckets,
+    setBucketCreateFor,
+    setPendingBucketDelete,
+    setBucketDeleteInput,
+    suppressLocationSave,
+    activateConnection,
+    openOverview,
+    changeBucket,
+    changeConnection,
+    retryConnection,
+    toggleConnectionGroup,
+    openBucketEntry,
+    handleConnectionSaved,
+    testConnection,
+  } = connectionsApi;
+
+  const usage = useUsage({
     connections,
     activeConnectionId,
     bucket,
@@ -304,32 +218,18 @@ export default function App() {
     view,
     t,
   });
-
   const {
-    uploads,
-    setUploads,
-    pendingUpload,
-    setPendingUpload,
-    lastPendingUpload,
-    resumableCount,
-    setResumableCount,
-    dragging,
-    fileInput,
-    folderInput,
-    zipInput,
-    cancelUpload,
-    retryUpload,
-    handleFileInput,
-    handleFolderInput,
-    handleZipInput,
-    handleDragEnter,
-    handleDragOver,
-    handleDragLeave,
-    handleDrop,
-    resolvePendingUpload,
-    visibleUploads,
-    resetUploads,
-  } = useUploads({
+    usageByConnection,
+    usageErrors,
+    usageLoading,
+    routingStrategy,
+    setRoutingStrategy,
+    syncAllUsage,
+    chooseUploadTarget,
+    resetUsage,
+  } = usage;
+
+  const uploadsApi = useUploads({
     activeConnectionId,
     bucket,
     prefix,
@@ -339,6 +239,16 @@ export default function App() {
     refresh,
     t,
   });
+  const {
+    uploads,
+    setUploads,
+    setResumableCount,
+    handleDragEnter,
+    handleDragOver,
+    handleDragLeave,
+    handleDrop,
+    resetUploads,
+  } = uploadsApi;
 
   const { archiveJob, setArchiveJob, startArchive, cancelArchive } = useArchive({
     activeConnectionId,
@@ -928,218 +838,19 @@ export default function App() {
               onUse={(connection) => void changeConnection(connection)}
             />
           ) : bucket ? (
-            <>
-              <PageHeader
-                title={t("文件")}
-                description={
-                  listing
-                      ? `${t(
-                          listing.folders.length === 1 ? "{count} folder" : "{count} folders",
-                          { count: listing.folders.length },
-                        )} · ${t(
-                          listing.files.length === 1 ? "{count} file" : "{count} files",
-                          { count: listing.files.length },
-                        )}`
-                      : t("读取中…")
-                }
-              >
-                  <div className="relative">
-                    <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-                    <Input
-                      ref={searchInput}
-                      value={query}
-                      onChange={(event) => {
-                        setQuery(event.target.value);
-                        if (globalSearch) exitGlobalSearch();
-                      }}
-                      placeholder={t("搜索前缀，回车")}
-                      aria-label={t("搜索文件")}
-                      className="h-8 w-40 pl-8 md:w-56"
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter") {
-                          event.preventDefault();
-                          void startPrefixSearch();
-                        }
-                      }}
-                    />
-                  </div>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      if (!query.trim()) {
-                        notify(t("先输入搜索词。"), "warning");
-                        searchInput.current?.focus();
-                        return;
-                      }
-                      setGlobalSearchConfirm(true);
-                    }}
-                  >
-                    <Globe2 /> {t("全局")}
-                  </Button>
-                  <Button type="button" variant="outline" size="sm" onClick={openFolderDialog}>
-                    <FolderPlus />
-                    {t("新建文件夹")}
-                  </Button>
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button type="button" size="sm">
-                        <Upload />
-                        {t("上传")}
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="w-56">
-                      <DropdownMenuItem onSelect={() => fileInput.current?.click()}>
-                        <Upload /> {t("上传文件")}
-                      </DropdownMenuItem>
-                      <DropdownMenuItem onSelect={() => folderInput.current?.click()}>
-                        <FolderOpen /> {t("上传文件夹")}
-                      </DropdownMenuItem>
-                      <DropdownMenuItem onSelect={() => zipInput.current?.click()}>
-                        <FolderOpen /> {t("从 ZIP 导入文件夹")}
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                  <input
-                    ref={fileInput}
-                    type="file"
-                    multiple
-                    hidden
-                    onChange={handleFileInput}
-                  />
-                  <input
-                    ref={(node) => {
-                      folderInput.current = node;
-                      if (node) {
-                        node.setAttribute("webkitdirectory", "");
-                        node.setAttribute("directory", "");
-                      }
-                    }}
-                    type="file"
-                    multiple
-                    hidden
-                    onChange={handleFolderInput}
-                  />
-                  <input
-                    ref={zipInput}
-                    type="file"
-                    accept=".zip,application/zip"
-                    hidden
-                    onChange={(event) => void handleZipInput(event)}
-                  />
-              </PageHeader>
-
-              <div
-                className={cn(
-                  "mt-4 flex w-full items-center gap-3 rounded-xl border border-muted-foreground/25 bg-transparent px-4 py-3 text-left shadow-xs transition-colors",
-                  dragging && "border-foreground/40 bg-muted/40 dark:border-foreground/40 dark:bg-muted/30",
-                )}
-              >
-                <span className="flex size-8 items-center justify-center rounded-full border border-border bg-background text-muted-foreground">
-                  <Upload className="size-4" />
-                </span>
-                <span className="min-w-0 flex-1 text-sm">
-                  {t("拖入文件或文件夹到这里")}
-                </span>
-                <span className="hidden shrink-0 text-xs text-muted-foreground sm:block">
-                  {t("或使用右上角上传")}
-                </span>
-              </div>
-
-              {resumableCount > 0 ? (
-                <p className="mt-2 text-xs text-muted-foreground">
-                  {t("有 {count} 个未完成的上传。重新选择同一个文件继续。", { count: resumableCount })}
-                </p>
-              ) : null}
-
-              {globalSearch ? (
-                <GlobalSearchResults
-                  state={globalSearch}
-                  onStop={stopGlobalSearch}
-                  onExit={exitGlobalSearch}
-                  onPreview={setPreview}
-                  onDownload={(file) => void downloadFile(file)}
-                  onDetails={setDetailsFile}
-                  onOpenFolder={(nextPrefix) => {
-                    exitGlobalSearch();
-                    openFolder(nextPrefix);
-                  }}
-                  onCopyLink={(file) => openShare([file])}
-                  onMove={openMove}
-                  onCopy={openCopy}
-                  onDelete={setPendingDelete}
-                  selected={searchSelected}
-                  onToggle={toggleSearchSelected}
-                  onToggleAll={toggleAllSearchSelected}
-                  onDownloadSelected={() => downloadFiles(searchSelectedFiles(), "")}
-                  onDeleteSelected={deleteSearchSelected}
-                  onClearSelection={() => setSearchSelected(new Set())}
-                />
-              ) : error ? (
-                <div className="mt-4 flex items-center gap-3 rounded-lg bg-destructive/10 p-3 text-sm text-destructive">
-                  <AlertCircle className="size-4 shrink-0" />
-                  <span className="min-w-0 flex-1">{error}</span>
-                  <Button type="button" variant="ghost" size="sm" onClick={() => refresh()}>
-                    {t("重试")}
-                  </Button>
-                </div>
-              ) : listing && listing.prefix === prefix ? (
-                <div
-                  key={loadId}
-                  aria-busy={loading}
-                  className={cn(
-                    "file-list mt-4 min-h-[320px]",
-                    (!supportsViewTransition || prefersReducedMotion) &&
-                      "animate-list-enter",
-                  )}
-                >
-                  <ObjectsTable
-                    folders={listing.folders}
-                    files={listing.files}
-                    query={query}
-                    hasPrefix={prefix.length > 0}
-                    selected={selected}
-                    onToggle={toggleSelected}
-                    onToggleAll={toggleAllSelected}
-                    onOpenFolder={openFolder}
-                    onDeleteFolder={setPendingFolderDelete}
-                    onDetails={setDetailsFile}
-                    onPreview={setPreview}
-                    onMove={openMove}
-                    onCopy={openCopy}
-                    onDownload={(file) => void downloadFile(file)}
-                    onCopyLink={(file) => openShare([file])}
-                    onDelete={setPendingDelete}
-                    onClearQuery={() => setQuery("")}
-                    uploads={visibleUploads}
-                    onCancelUpload={cancelUpload}
-                    onRetryUpload={(upload) => void retryUpload(upload)}
-                    onDismissUpload={(id) =>
-                      setUploads((current) => current.filter((item) => item.id !== id))
-                    }
-                  />
-                </div>
-              ) : loading ? (
-                <FileListSkeleton rows={showFileSkeleton ? 6 : 0} />
-              ) : null}
-
-              {listing?.nextToken ? (
-                <div className="mt-3 flex flex-col items-center gap-2">
-                  <div ref={loadMoreRef} className="h-px w-full" aria-hidden />
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => void loadMore()}
-                    disabled={loadingMore}
-                  >
-                    {t(loadingMore ? "加载中…" : "加载更多")}
-                  </Button>
-                </div>
-              ) : null}
-
-            </>
+            <FileBrowserView
+              browser={browser}
+              search={search}
+              uploads={uploadsApi}
+              actions={actions}
+              selection={{ selected, toggleSelected, toggleAllSelected }}
+              searchInput={searchInput}
+              onOpenFolder={openFolder}
+              onPreview={setPreview}
+              onDetails={setDetailsFile}
+              onDownload={(file) => void downloadFile(file)}
+              onDownloadMany={downloadFiles}
+            />
           ) : (
             <OverviewPage
               notice={
@@ -1221,208 +932,25 @@ export default function App() {
         onDownload={(file) => void downloadFile(file)}
       />
 
-      <KeyDialog
-        open={folderOpen}
-        title={t("新建文件夹")}
-        label={t("名称")}
-        initialValue=""
-        submitLabel={t("创建")}
-        busy={actionBusy}
-        error={actionError}
-        onSubmit={(value) => void handleCreateFolder(value)}
-        onClose={() => {
-          if (actionBusy) return;
-          setFolderOpen(false);
-          setActionError(null);
-        }}
+      <FileActionDialogs actions={actions} buckets={buckets} bucket={bucket} />
+      <ConnectionDialogs
+        connections={connectionsApi}
+        usage={usage}
+        bucket={bucket}
+        activeConnectionId={activeConnectionId}
+        preferences={preferences}
+        usageSettings={usageSettings}
+        setUsageSettings={setUsageSettings}
       />
+      <UploadDialogs uploads={uploadsApi} />
+      <SearchDialogs search={search} bucket={bucket} query={query} />
 
-      <KeyDialog
-        open={moveTarget !== null}
-        title={t("重命名或移动")}
-        label={t("路径")}
-        initialValue={moveTarget?.key ?? ""}
-        submitLabel={t("移动")}
-        busy={actionBusy}
-        spinnerDelay={0}
-        buckets={buckets}
-        bucket={moveBucket}
-        onBucketChange={setMoveBucket}
-        error={actionError}
-        onSubmit={(value) => void handleMove(value)}
-        onClose={() => {
-          if (actionBusy) return;
-          setMoveTarget(null);
-          setActionError(null);
-        }}
-      />
 
-      <KeyDialog
-        open={copyTarget !== null}
-        title={t("复制到")}
-        label={t("路径")}
-        initialValue={copyTarget ? `${copyTarget.key}.copy` : ""}
-        submitLabel={t("复制")}
-        busy={actionBusy}
-        spinnerDelay={0}
-        buckets={buckets}
-        bucket={copyBucket}
-        onBucketChange={setCopyBucket}
-        error={actionError}
-        onSubmit={(value) => void handleCopy(value)}
-        onClose={() => {
-          if (actionBusy) return;
-          setCopyTarget(null);
-          setActionError(null);
-        }}
-      />
 
-      <Dialog
-        open={pendingFolderDelete !== null}
-        title={t("删除文件夹")}
-        initialFocus={false}
-        onClose={() => {
-          if (!folderDeleting) setPendingFolderDelete(null);
-        }}
-        footer={
-          <div className="flex justify-end gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setPendingFolderDelete(null)}
-              disabled={folderDeleting}
-            >
-              {t("取消")}
-            </Button>
-            <AsyncButton
-              type="button"
-              variant="destructive"
-              onClick={() => void confirmFolderDelete()}
-              busy={folderDeleting}
-              spinnerDelay={0}
-            >
-              {t("删除")}
-            </AsyncButton>
-          </div>
-        }
-      >
-        <p className="text-sm text-muted-foreground">{t("仅空文件夹可以删除。")}</p>
-        {folderDeleteError ? (
-          <p className="mt-2 text-sm text-destructive">{folderDeleteError}</p>
-        ) : null}
-        <p className="mt-3 break-all rounded-md bg-muted p-2 text-xs">
-          {lastPendingFolderDelete?.prefix}
-        </p>
-      </Dialog>
 
-      <Dialog
-        open={batchDeleteOpen}
-        title={t("删除 {count} 个文件", { count: batchKeys.length })}
-        initialFocus={false}
-        onClose={() => {
-          if (!batchDeleting) setBatchDeleteOpen(false);
-        }}
-        footer={
-          <div className="flex justify-end gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setBatchDeleteOpen(false)}
-              disabled={batchDeleting}
-            >
-              {t("取消")}
-            </Button>
-            <AsyncButton
-              type="button"
-              variant="destructive"
-              onClick={() => void confirmBatchDelete()}
-              busy={batchDeleting}
-              spinnerDelay={0}
-            >
-              {t("删除")}
-            </AsyncButton>
-          </div>
-        }
-      >
-        <p className="text-sm text-muted-foreground">{t("删除后不可恢复。")}</p>
-        <pre className="mt-3 max-h-40 overflow-auto rounded-md bg-muted p-2 text-xs whitespace-pre-wrap break-all">
-          {batchKeys.slice(0, 8).join("\n")}
-          {batchKeys.length > 8
-            ? `\n${t("…还有 {count} 个", { count: batchKeys.length - 8 })}`
-            : ""}
-        </pre>
-      </Dialog>
 
-      <Dialog
-        open={pendingDelete !== null}
-        title={t("删除文件")}
-        initialFocus={false}
-        onClose={() => {
-          if (!deleting) setPendingDelete(null);
-        }}
-        footer={
-          <div className="flex justify-end gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setPendingDelete(null)}
-              disabled={deleting}
-            >
-              {t("取消")}
-            </Button>
-            <AsyncButton
-              type="button"
-              variant="destructive"
-              onClick={() => void confirmDelete()}
-              busy={deleting}
-              spinnerDelay={0}
-            >
-              {t("删除")}
-            </AsyncButton>
-          </div>
-        }
-      >
-        <p className="text-sm text-muted-foreground">{t("删除后不可恢复。")}</p>
-        <p className="mt-3 break-all rounded-md bg-muted p-2 text-xs">
-          {lastPendingDelete?.key}
-        </p>
-      </Dialog>
 
-      <Dialog
-        open={pendingConnectionDelete !== null}
-        title={t("删除连接")}
-        initialFocus={false}
-        onClose={() => {
-          if (!connectionDeleting) setPendingConnectionDelete(null);
-        }}
-        footer={
-          <div className="flex justify-end gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setPendingConnectionDelete(null)}
-              disabled={connectionDeleting}
-            >
-              {t("取消")}
-            </Button>
-            <AsyncButton
-              type="button"
-              variant="destructive"
-              onClick={() => void confirmConnectionDelete()}
-              busy={connectionDeleting}
-              spinnerDelay={0}
-            >
-              {t("删除")}
-            </AsyncButton>
-          </div>
-        }
-      >
-        <p className="text-sm text-muted-foreground">{t("删除后不可恢复。")}</p>
-        <p className="mt-3 break-all rounded-md bg-muted p-2 text-xs">
-          {lastPendingConnectionDelete?.name}
-          {lastPendingConnectionDelete ? ` · ${lastPendingConnectionDelete.endpoint}` : ""}
-        </p>
-      </Dialog>
+
 
       <CommandPalette
         open={commandOpen}
@@ -1438,137 +966,9 @@ export default function App() {
         }}
       />
 
-      <UsageDialog
-        open={usageSettings !== null}
-        connection={usageSettings}
-        bucket={
-          usageSettings?.bucket ||
-          (usageSettings?.id === activeConnectionId ? bucket : "")
-        }
-        warningPercent={preferences.warningPercent}
-        hardPercent={preferences.hardPercent}
-        onClose={() => setUsageSettings(null)}
-        onSaved={handleUsageSaved}
-      />
 
-      <Dialog
-        open={pendingUpload !== null}
-        title={t("存在同名文件")}
-        onClose={() => setPendingUpload(null)}
-        footer={
-          <div className="flex w-full flex-wrap justify-end gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setPendingUpload(null)}
-            >
-              {t("取消")}
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => resolvePendingUpload("skip")}
-            >
-              {t("跳过同名")}
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => resolvePendingUpload("rename")}
-            >
-              {t("自动重命名")}
-            </Button>
-            <Button type="button" onClick={() => resolvePendingUpload("overwrite")}>
-              {t("覆盖")}
-            </Button>
-          </div>
-        }
-      >
-        <div className="space-y-3 text-sm">
-          <p className="text-muted-foreground">
-            {t("目标目录已有 {count} 个同名文件。选择处理方式后开始上传。", {
-              count: lastPendingUpload?.conflicts.length ?? 0,
-            })}
-          </p>
-          <div className="max-h-40 overflow-y-auto rounded-md bg-muted p-2 font-mono text-xs">
-            {lastPendingUpload?.conflicts.slice(0, 12).map((path) => (
-              <p key={path} className="truncate py-0.5">
-                {path}
-              </p>
-            ))}
-            {lastPendingUpload && lastPendingUpload.conflicts.length > 12 ? (
-              <p className="py-0.5 text-muted-foreground">
-                {t("…还有 {count} 个", { count: lastPendingUpload.conflicts.length - 12 })}
-              </p>
-            ) : null}
-          </div>
-        </div>
-      </Dialog>
 
-      <Dialog
-        open={globalSearchConfirm}
-        title={t("扫描整个桶")}
-        onClose={() => setGlobalSearchConfirm(false)}
-        footer={
-          <div className="flex w-full flex-wrap justify-end gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setGlobalSearchConfirm(false)}
-            >
-              {t("取消")}
-            </Button>
-            <Button type="button" onClick={() => void startGlobalSearch()}>
-              {t("开始扫描")}
-            </Button>
-          </div>
-        }
-      >
-        <div className="space-y-3 text-sm">
-          <p>
-            {t("将对整个桶")}{" "}
-            <span className="font-medium break-all">{bucket}</span>{" "}
-            {t("递归扫描，查找 key 包含“{query}”的对象。", { query: query.trim() })}
-          </p>
-          <div className="flex items-center justify-between gap-3 rounded-md border border-border/70 px-3 py-2">
-            <span className="text-xs text-muted-foreground">{t("扫描上限")}</span>
-            <Select
-              value={String(searchMaxPages)}
-              onValueChange={(value) => updateSearchMaxPages(Number(value))}
-            >
-              <SelectTrigger size="sm" className="h-8 w-32 py-0 text-xs">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {[10, 30, 100].map((pages) => (
-                  <SelectItem key={pages} value={String(pages)}>
-                    {t("{count} 页", { count: pages })}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <p className="rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">
-            {t(
-              "每页最多 1000 个对象，消耗 1 次 Class A。本次最多扫描 {pages} 页，约 {objects} 个对象，可随时停止，结果缓存 60 秒。",
-              {
-                pages: searchMaxPages,
-                objects: new Intl.NumberFormat(locale === "zh" ? "zh-CN" : "en").format(searchMaxPages * 1000),
-              },
-            )}
-          </p>
-        </div>
-      </Dialog>
 
-      <ConnectionDialog
-        open={connectionOpen}
-        connection={editingConnection}
-        onClose={() => {
-          setConnectionOpen(false);
-          setEditingConnection(null);
-        }}
-        onSaved={(connection) => void handleConnectionSaved(connection)}
-      />
 
       <BatchTransferDialog
         open={batchTransfer !== null}
@@ -1581,68 +981,7 @@ export default function App() {
         onDone={handleBatchTransferDone}
       />
 
-      <BucketDialog
-        open={bucketCreateFor !== null}
-        connection={bucketCreateFor}
-        onClose={() => setBucketCreateFor(null)}
-        onCreated={(name) => {
-          if (bucketCreateFor) void handleBucketCreated(bucketCreateFor, name);
-        }}
-      />
 
-      <Dialog
-        open={pendingBucketDelete !== null}
-        title={t("删除存储桶")}
-        onClose={() => {
-          if (bucketDeleting) return;
-          setPendingBucketDelete(null);
-          setBucketDeleteInput("");
-        }}
-        footer={
-          <div className="flex w-full justify-end gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => {
-                setPendingBucketDelete(null);
-                setBucketDeleteInput("");
-              }}
-              disabled={bucketDeleting}
-            >
-              {t("取消")}
-            </Button>
-            <AsyncButton
-              type="button"
-              variant="destructive"
-              busy={bucketDeleting}
-              spinnerDelay={0}
-              disabled={bucketDeleteInput.trim() !== (pendingBucketDelete?.name ?? "")}
-              onClick={() => void confirmBucketDelete()}
-            >
-              {t("删除")}
-            </AsyncButton>
-          </div>
-        }
-      >
-        <p className="text-sm text-muted-foreground">
-          {t("存储桶必须是空的才能删除，此操作不可恢复。")}
-        </p>
-        <p className="mt-3 break-all rounded-md bg-muted p-2 text-xs">
-          {pendingBucketDelete?.name}
-        </p>
-        <div className="mt-3 space-y-1.5">
-          <p className="text-xs text-muted-foreground">
-            {t("输入桶名以确认：{name}", { name: pendingBucketDelete?.name ?? "" })}
-          </p>
-          <Input
-            value={bucketDeleteInput}
-            onChange={(event) => setBucketDeleteInput(event.target.value)}
-            placeholder={pendingBucketDelete?.name}
-            spellCheck={false}
-            autoComplete="off"
-          />
-        </div>
-      </Dialog>
 
       {archiveJob ? (
         <ArchiveJobNotice
@@ -1651,12 +990,6 @@ export default function App() {
           onDismiss={() => setArchiveJob(null)}
         />
       ) : null}
-      <ShareDialog
-        open={shareTargets !== null}
-        files={shareTargets ?? []}
-        bucket={bucket}
-        onClose={() => setShareTargets(null)}
-      />
       <Toaster theme={theme} position="bottom-right" />
     </div>
   );

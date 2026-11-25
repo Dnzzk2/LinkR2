@@ -600,3 +600,5 @@ export function useUploads({
     visibleUploads,
   };
 }
+
+export type UseUploadsApi = ReturnType<typeof useUploads>;

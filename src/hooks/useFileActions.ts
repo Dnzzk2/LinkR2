@@ -475,3 +475,5 @@ export function useFileActions({
     handleBatchTransferDone,
   };
 }
+
+export type UseFileActionsApi = ReturnType<typeof useFileActions>;

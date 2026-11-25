@@ -289,3 +289,5 @@ export function useGlobalSearch({
     clearSelection,
   };
 }
+
+export type UseGlobalSearchApi = ReturnType<typeof useGlobalSearch>;
