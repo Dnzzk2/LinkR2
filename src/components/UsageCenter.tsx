@@ -176,7 +176,7 @@ function UsageDetail({
       </div>
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <h1 className="truncate font-display text-2xl leading-none tracking-tight">
+          <h1 className="truncate text-2xl leading-none tracking-tight">
             {accountTitle(group, t)}
           </h1>
           <SourceLabel usage={usage} />

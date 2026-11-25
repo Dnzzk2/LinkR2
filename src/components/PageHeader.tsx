@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
 
 /**
- * One header treatment for every top-level page: serif display title,
- * muted description, actions aligned to the right edge of the same row.
+ * One header treatment for every top-level page: the app's normal UI font for
+ * the title (no display serif), muted description, actions on the same row.
  */
 export function PageHeader({
   title,
@@ -19,7 +19,7 @@ export function PageHeader({
     <div className="flex flex-wrap items-end justify-between gap-3">
       <div className="min-w-0">
         <div className="flex items-center gap-1.5">
-          <h1 className="font-display text-3xl leading-none tracking-tight">{title}</h1>
+          <h1 className="text-3xl leading-none tracking-tight">{title}</h1>
           {titleAddon}
         </div>
         {description ? (
