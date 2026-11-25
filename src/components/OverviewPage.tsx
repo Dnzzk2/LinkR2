@@ -41,7 +41,6 @@ import { api } from "@/lib/api";
 import { formatBytes, formatDate, maskAccount, messageOf } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 import { ConnectionStatusDot } from "@/components/ConnectionStatusDot";
-import { ConnectionIssueCardSkeleton } from "@/components/ConnectionIssueCard";
 import type { ConnectionTone } from "@/lib/connectionStatus";
 import { CONNECTION_TONE_LABEL, connectionTone } from "@/lib/connectionStatus";
 import type {
@@ -280,7 +279,7 @@ export function OverviewPage({
         </Button>
       </PageHeader>
 
-      {loading && !overview && notice ? <ConnectionIssueCardSkeleton /> : notice}
+      {notice}
 
       {loading && !overview ? (
         <OverviewSkeleton />

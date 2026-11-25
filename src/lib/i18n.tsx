@@ -963,3 +963,9 @@ Object.assign(EN, {
 Object.assign(EN, {
   "选择桶后可同步存储用量。": "Pick a bucket to sync storage usage.",
 });
+
+Object.assign(EN, {
+  "待同步": "Not synced",
+  "选一个桶，或配置 Analytics Token 后同步用量。":
+    "Pick a bucket, or add an Analytics Token, to sync usage.",
+});

@@ -63,6 +63,8 @@ type AppSidebarProps = {
   toggleConnectionGroup: (connection: ConnectionInfo) => Promise<void>;
   testConnection: (connection: ConnectionInfo) => Promise<void>;
   logout: () => Promise<void>;
+  /** Open the repair flow for a connection whose buckets cannot be listed. */
+  onFix: (connection: ConnectionInfo) => void;
 };
 
 /** Connection/bucket navigation, workspace pages and the utility footer. */
@@ -90,6 +92,7 @@ export function AppSidebar({
   toggleConnectionGroup,
   testConnection,
   logout,
+  onFix,
 }: AppSidebarProps) {
   const { locale, t, toggleLocale } = useI18n();
 
@@ -186,7 +189,10 @@ export function AppSidebar({
                           ? "font-medium text-foreground"
                           : "font-normal text-muted-foreground",
                       )}
-                      onClick={() => void toggleConnectionGroup(connection)}
+                      onClick={() => {
+                        if (issue) onFix(connection);
+                        else void toggleConnectionGroup(connection);
+                      }}
                       aria-expanded={expanded}
                       title={issue ? issue.message : undefined}
                     >

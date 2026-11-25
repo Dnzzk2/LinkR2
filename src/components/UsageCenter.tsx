@@ -137,8 +137,8 @@ function UsageDetail({
   const usageNote = usage
     ? storageKnown
       ? null
-      : t("选择桶后可同步存储用量。")
-    : (group.error ?? t(loading ? "读取中…" : "尚未同步"));
+      : t("选一个桶，或配置 Analytics Token 后同步用量。")
+    : (group.error ?? (loading ? t("读取中…") : t("选一个桶，或配置 Analytics Token 后同步用量。")));
   const storagePercent = usage ? ratio(usage.storageBytes, storageLimit) : 0;
   const classAPercent =
     usage?.classA == null ? 0 : ratio(usage.classA, group.quota.classA);
@@ -408,8 +408,8 @@ function AccountCard({
   const usageNote = usage
     ? storageKnown
       ? null
-      : t("选择桶后可同步存储用量。")
-    : (group.error ?? t(loading ? "读取中…" : "尚未同步"));
+      : t("选一个桶，或配置 Analytics Token 后同步用量。")
+    : (group.error ?? (loading ? t("读取中…") : t("选一个桶，或配置 Analytics Token 后同步用量。")));
   const storagePercent = usage ? ratio(usage.storageBytes, storageLimit) : 0;
   const classAPercent =
     usage?.classA === null || usage?.classA === undefined
@@ -434,7 +434,7 @@ function AccountCard({
           </div>
           <div className="flex shrink-0 flex-wrap justify-end gap-1">
             {recommended ? <Badge>{t("推荐")}</Badge> : null}
-            {usage ? (
+            {usage && storageKnown ? (
               <Badge
                 variant={worst >= hardPercent ? "destructive" : "secondary"}
                 className={cn(
@@ -449,7 +449,9 @@ function AccountCard({
                     ? t("注意")
                     : t("正常")}
               </Badge>
-            ) : null}
+            ) : group.error ? null : (
+              <Badge variant="secondary">{t("待同步")}</Badge>
+            )}
           </div>
         </div>
 

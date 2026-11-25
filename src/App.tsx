@@ -428,6 +428,7 @@ export default function App() {
         connections={connections}
         connectionHealth={connectionHealth}
         connectionIssues={connectionIssues}
+        onFix={openFix}
         expandedConnections={expandedConnections}
         bucketsByConnection={bucketsByConnection}
         loadingBuckets={loadingBuckets}
@@ -532,7 +533,8 @@ export default function App() {
                 })();
               }}
               onOpenConnection={(connection) => {
-                void toggleConnectionGroup(connection);
+                if (connectionIssues[connection.id]) openFix(connection);
+                else void toggleConnectionGroup(connection);
               }}
               onAddConnection={() => {
                 setEditingConnection(null);
