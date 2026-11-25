@@ -22,7 +22,7 @@ import { formatBytes, maskAccount } from "@/lib/format";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useI18n } from "@/lib/i18n";
 import { Dialog } from "./Dialog";
-import { combineAccountUsage } from "@/lib/usage";
+import { combineAccountUsage, storageIsKnown } from "@/lib/usage";
 import { UsageMetricsPanel } from "./UsageMetricsPanel";
 import { PageHeader } from "./PageHeader";
 import type { ConnectionInfo, Usage } from "@/types";
@@ -120,6 +120,30 @@ function UsageDetail({
   const settingsTarget =
     group.connections.find((connection) => connection.hasAnalyticsToken) ??
     group.connections[0];
+  const storageLimit = group.quota.storageGB * 1_000_000_000;
+  const storageKnown = storageIsKnown(usage);
+  const storageValue =
+    usage && storageKnown
+      ? `${formatBytes(usage.storageBytes)} / ${group.quota.storageGB} GB`
+      : `— / ${group.quota.storageGB} GB`;
+  const classAValue =
+    usage?.classA != null
+      ? `${formatCount(usage.classA)} / ${formatCount(group.quota.classA)}`
+      : `— / ${formatCount(group.quota.classA)}`;
+  const classBValue =
+    usage?.classB != null
+      ? `${formatCount(usage.classB)} / ${formatCount(group.quota.classB)}`
+      : `— / ${formatCount(group.quota.classB)}`;
+  const usageNote = usage
+    ? storageKnown
+      ? null
+      : t("选择桶后可同步存储用量。")
+    : (group.error ?? t(loading ? "读取中…" : "尚未同步"));
+  const storagePercent = usage ? ratio(usage.storageBytes, storageLimit) : 0;
+  const classAPercent =
+    usage?.classA == null ? 0 : ratio(usage.classA, group.quota.classA);
+  const classBPercent =
+    usage?.classB == null ? 0 : ratio(usage.classB, group.quota.classB);
   const metricsConnection =
     group.connections.find((connection) => connection.id === activeConnectionId) ??
     settingsTarget;
@@ -164,44 +188,34 @@ function UsageDetail({
 
       <Card>
         <CardContent className="p-4">
-          {usage ? (
-            <div className="grid gap-4 sm:grid-cols-3">
-              <CompactMeter
-                label={usage.source === "cloudflare" ? t("平均存储") : t("存储")}
-                value={`${formatBytes(usage.storageBytes)} / ${group.quota.storageGB} GB`}
-                percent={ratio(usage.storageBytes, group.quota.storageGB * 1_000_000_000)}
-                warningPercent={warningPercent}
-                hardPercent={hardPercent}
-              />
-              <CompactMeter
-                label="Class A"
-                value={`${usage.classA === null ? "—" : formatCount(usage.classA)} / ${formatCount(group.quota.classA)}`}
-                percent={usage.classA === null ? 0 : ratio(usage.classA, group.quota.classA)}
-                warningPercent={warningPercent}
-                hardPercent={hardPercent}
-              />
-              <CompactMeter
-                label="Class B"
-                value={`${usage.classB === null ? "—" : formatCount(usage.classB)} / ${formatCount(group.quota.classB)}`}
-                percent={usage.classB === null ? 0 : ratio(usage.classB, group.quota.classB)}
-                warningPercent={warningPercent}
-                hardPercent={hardPercent}
-              />
-            </div>
-          ) : (
-            <div className="relative">
-              <div className="invisible grid gap-4 sm:grid-cols-3" aria-hidden>
-                <PlaceholderMeter />
-                <PlaceholderMeter />
-                <PlaceholderMeter />
-              </div>
-              <div className="absolute inset-0 flex items-center justify-center">
-                <p className={cn("text-xs text-muted-foreground", loading && "animate-pulse")}>
-                  {group.error ?? t(loading ? "读取中…" : "尚未同步")}
-                </p>
-              </div>
-            </div>
-          )}
+          <div className="grid gap-4 sm:grid-cols-3">
+            <CompactMeter
+              label={usage?.source === "cloudflare" ? t("平均存储") : t("存储")}
+              value={storageValue}
+              percent={storagePercent}
+              warningPercent={warningPercent}
+              hardPercent={hardPercent}
+            />
+            <CompactMeter
+              label="Class A"
+              value={classAValue}
+              percent={classAPercent}
+              warningPercent={warningPercent}
+              hardPercent={hardPercent}
+            />
+            <CompactMeter
+              label="Class B"
+              value={classBValue}
+              percent={classBPercent}
+              warningPercent={warningPercent}
+              hardPercent={hardPercent}
+            />
+          </div>
+          {usageNote ? (
+            <p className={cn("mt-3 text-xs text-muted-foreground", loading && !usage && "animate-pulse")}>
+              {usageNote}
+            </p>
+          ) : null}
         </CardContent>
       </Card>
 
@@ -273,10 +287,6 @@ function SourceLabel({
       {label}
     </span>
   );
-}
-
-function PlaceholderMeter() {
-  return <CompactMeter label="—" value="—" percent={0} warningPercent={80} hardPercent={100} />;
 }
 
 function CompactMeter({
@@ -380,6 +390,26 @@ function AccountCard({
   const activeConnection = group.connections.find(
     (connection) => connection.id === activeConnectionId,
   );
+  // Quota is account-level, so the meters render even before usage is known;
+  // the values fall back to an em dash and the note below explains why.
+  const storageKnown = storageIsKnown(usage);
+  const storageValue =
+    usage && storageKnown
+      ? `${formatBytes(usage.storageBytes)} / ${group.quota.storageGB} GB`
+      : `— / ${group.quota.storageGB} GB`;
+  const classAValue =
+    usage?.classA != null
+      ? `${formatCount(usage.classA)} / ${formatCount(group.quota.classA)}`
+      : `— / ${formatCount(group.quota.classA)}`;
+  const classBValue =
+    usage?.classB != null
+      ? `${formatCount(usage.classB)} / ${formatCount(group.quota.classB)}`
+      : `— / ${formatCount(group.quota.classB)}`;
+  const usageNote = usage
+    ? storageKnown
+      ? null
+      : t("选择桶后可同步存储用量。")
+    : (group.error ?? t(loading ? "读取中…" : "尚未同步"));
   const storagePercent = usage ? ratio(usage.storageBytes, storageLimit) : 0;
   const classAPercent =
     usage?.classA === null || usage?.classA === undefined
@@ -436,58 +466,36 @@ function AccountCard({
         </div>
 
         <div className={wide ? "mt-4" : "mt-4 space-y-3"}>
-          {usage ? (
-            <div className={wide ? "grid gap-4 sm:grid-cols-3" : "space-y-3"}>
+          <div className={wide ? "grid gap-4 sm:grid-cols-3" : "space-y-3"}>
+            <CompactMeter
+              label={usage?.source === "cloudflare" ? t("平均存储") : t("存储")}
+              value={storageValue}
+              percent={storagePercent}
+              warningPercent={warningPercent}
+              hardPercent={hardPercent}
+            />
+            <div className={wide ? "contents" : "grid grid-cols-2 gap-3"}>
               <CompactMeter
-                label={usage.source === "cloudflare" ? t("平均存储") : t("存储")}
-                value={`${formatBytes(usage.storageBytes)} / ${group.quota.storageGB} GB`}
-                percent={storagePercent}
+                label="Class A"
+                value={classAValue}
+                percent={classAPercent}
                 warningPercent={warningPercent}
                 hardPercent={hardPercent}
               />
-              <div className={wide ? "contents" : "grid grid-cols-2 gap-3"}>
-                <CompactMeter
-                  label="Class A"
-                  value={`${usage.classA === null ? "—" : formatCount(usage.classA)} / ${formatCount(group.quota.classA)}`}
-                  percent={classAPercent}
-                  warningPercent={warningPercent}
-                  hardPercent={hardPercent}
-                />
-                <CompactMeter
-                  label="Class B"
-                  value={`${usage.classB === null ? "—" : formatCount(usage.classB)} / ${formatCount(group.quota.classB)}`}
-                  percent={classBPercent}
-                  warningPercent={warningPercent}
-                  hardPercent={hardPercent}
-                />
-              </div>
+              <CompactMeter
+                label="Class B"
+                value={classBValue}
+                percent={classBPercent}
+                warningPercent={warningPercent}
+                hardPercent={hardPercent}
+              />
             </div>
-          ) : (
-            <div className="relative">
-              <div className={wide ? "invisible grid gap-4 sm:grid-cols-3" : "invisible space-y-3"} aria-hidden>
-                {wide ? (
-                  <>
-                    <PlaceholderMeter />
-                    <PlaceholderMeter />
-                    <PlaceholderMeter />
-                  </>
-                ) : (
-                  <>
-                    <PlaceholderMeter />
-                    <div className="grid grid-cols-2 gap-3">
-                      <PlaceholderMeter />
-                      <PlaceholderMeter />
-                    </div>
-                  </>
-                )}
-              </div>
-              <div className="absolute inset-0 flex items-center justify-center">
-                <p className={cn("text-xs text-muted-foreground", loading && "animate-pulse")}>
-                  {group.error ?? t(loading ? "读取中…" : "尚未同步")}
-                </p>
-              </div>
-            </div>
-          )}
+          </div>
+          {usageNote ? (
+            <p className={cn("mt-2 text-xs text-muted-foreground", loading && !usage && "animate-pulse")}>
+              {usageNote}
+            </p>
+          ) : null}
         </div>
 
         <div className="mt-auto flex items-center justify-between gap-2 border-t border-border/60 pt-3">
@@ -568,7 +576,8 @@ export function UsageCenter({
   }, [connections, usages, errors, activeConnectionId]);
 
   const usageGroups = groups.filter((group) => group.usage);
-  const totalStorage = usageGroups.reduce(
+  const storageKnownGroups = groups.filter((group) => storageIsKnown(group.usage));
+  const totalStorage = storageKnownGroups.reduce(
     (sum, group) => sum + (group.usage?.storageBytes ?? 0),
     0,
   );
@@ -623,7 +632,7 @@ export function UsageCenter({
         )}${
           usageGroups.length > 0 && totalStorageGB > 0
             ? ` · ${t("总存储 {used} / {limit}", {
-                used: formatBytes(totalStorage),
+                used: storageKnownGroups.length > 0 ? formatBytes(totalStorage) : "—",
                 limit: `${totalStorageGB} GB`,
               })}`
             : ""

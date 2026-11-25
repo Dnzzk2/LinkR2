@@ -24,7 +24,7 @@ export function ConnectionIssueCard({ connection, issue, onFix }: ConnectionIssu
   return (
     <section
       aria-live="polite"
-      className="animate-list-enter mb-4 overflow-hidden rounded-xl border border-amber-500/25 bg-amber-500/[0.04] p-4 dark:border-amber-400/20 dark:bg-amber-400/[0.06]"
+      className="animate-list-enter overflow-hidden rounded-xl border border-amber-500/25 bg-amber-500/[0.04] p-4 dark:border-amber-400/20 dark:bg-amber-400/[0.06]"
     >
       <div className="flex items-start gap-3">
         <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400">
@@ -68,5 +68,22 @@ export function ConnectionIssueCard({ connection, issue, onFix }: ConnectionIssu
         </div>
       </div>
     </section>
+  );
+}
+
+/** Placeholder shown while the overview is still loading, so the notice does
+ *  not pop in as a finished card among skeletons. */
+export function ConnectionIssueCardSkeleton() {
+  return (
+    <div className="rounded-xl border border-border/60 p-4" aria-hidden>
+      <div className="flex items-start gap-3">
+        <div className="size-8 shrink-0 animate-pulse rounded-full bg-muted" />
+        <div className="min-w-0 flex-1 space-y-2">
+          <div className="h-3.5 w-32 animate-pulse rounded-full bg-muted" />
+          <div className="h-3 w-full max-w-md animate-pulse rounded-full bg-muted/80" />
+          <div className="h-8 w-48 animate-pulse rounded-md bg-muted/60" />
+        </div>
+      </div>
+    </div>
   );
 }

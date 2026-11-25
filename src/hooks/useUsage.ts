@@ -48,9 +48,11 @@ export function useUsage({
 
   const syncConnectionUsage = useCallback(
     async (connection: ConnectionInfo, force = false) => {
+      // Quotas and Analytics are account-level; a bucket is only needed for the
+      // local storage scan. The server reports storage as unknown without one,
+      // so there is nothing to block here.
       const targetBucket =
         connection.bucket || (connection.id === activeConnectionId ? bucket : "");
-      if (!targetBucket) throw new Error(t("先选择一个桶。"));
       const result = await api.usage(connection.id, targetBucket, force);
       return result.usage;
     },

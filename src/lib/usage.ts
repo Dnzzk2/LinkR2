@@ -1,5 +1,15 @@
 import type { ConnectionInfo, Usage } from "@/types";
 
+/**
+ * Storage is only known when it came from Analytics or from a bucket scan.
+ * A local snapshot with no bucket scanned reports 0 bytes, which must not be
+ * presented as a real measurement.
+ */
+export function storageIsKnown(usage: Usage | undefined): boolean {
+  if (!usage) return false;
+  return usage.source === "cloudflare" || usage.bucketCount > 0;
+}
+
 export function combineAccountUsage(
   connections: ConnectionInfo[],
   usages: Record<string, Usage>,
@@ -34,7 +44,9 @@ export function combineAccountUsage(
     seen.add(entry.bucket);
     storageBytes += entry.usage.storageBytes;
     objectCount += entry.usage.objectCount;
-    bucketCount += Math.max(1, entry.usage.bucketCount);
+    // Do not invent a bucket: a usage record with no scan reports 0, which the
+    // UI reads as "storage unknown" instead of a real 0 B.
+    bucketCount += entry.usage.bucketCount;
   }
 
   return {

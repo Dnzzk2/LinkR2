@@ -959,3 +959,7 @@ Object.assign(EN, {
   "Token 只能访问一个桶？把桶名填到下面的 Bucket，LinkR2 就不会去列桶。":
     "Token scoped to one bucket? Fill in the Bucket field below and LinkR2 will stop asking for the bucket list.",
 });
+
+Object.assign(EN, {
+  "选择桶后可同步存储用量。": "Pick a bucket to sync storage usage.",
+});
