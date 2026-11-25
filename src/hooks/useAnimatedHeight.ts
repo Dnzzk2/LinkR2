@@ -10,53 +10,71 @@ function prefersReducedMotion() {
 }
 
 /**
- * Smoothly animates an element's height when its content grows or shrinks
- * (e.g. a list filtered by search, a row added or removed).
+ * Animates an element's height when its content grows or shrinks (a filtered
+ * list, a row added or removed).
  *
- * `interpolate-size: allow-keywords` cannot help here: it interpolates a
- * length to/from `auto`, not `auto` to `auto`, which is exactly what a
- * data-driven list does. So this measures the previous and next natural
- * heights and transitions between the two pixel values.
+ * CSS `interpolate-size` cannot do this: it interpolates a length to/from
+ * `auto`, not `auto` to `auto`, which is exactly what a data-driven list does.
+ * This measures the natural height on every render and plays a WAAPI animation
+ * between the rendered and the natural height; WAAPI also handles interruption
+ * (a second keystroke mid-animation) without stacking animations.
  *
- * The target element must have no padding or border (border-box must equal
- * content-box), so wrap the visual node in a bare `<div ref={ref}>`.
+ * Point the ref at an element with no vertical padding or border (e.g.
+ * `CardContent`) so `scrollHeight` is the content height and `overflow: hidden`
+ * clips rows cleanly. The card's own auto height follows the animation.
  */
 export function useAnimatedHeight<T extends HTMLElement>(duration = 280) {
   const ref = useRef<T>(null);
-  const naturalHeight = useRef<number | null>(null);
+  const previousHeight = useRef<number | null>(null);
+  const running = useRef<Animation | null>(null);
 
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
 
-    // Capture the currently rendered height, then measure what the content
-    // wants now. Running in useLayoutEffect means this never paints.
+    // Natural content height, unaffected by any height animation in flight.
+    const natural = el.scrollHeight;
+    // Where the element currently sits (mid-animation aware).
     const current = el.getBoundingClientRect().height;
-    el.style.transition = "none";
-    el.style.height = "auto";
-    const next = el.getBoundingClientRect().height;
+    const wasRunning = running.current !== null;
+    const previous = previousHeight.current;
+    previousHeight.current = natural;
 
-    const changed = naturalHeight.current !== null && naturalHeight.current !== next;
-    naturalHeight.current = next;
+    running.current?.cancel();
+    running.current = null;
 
-    if (!changed || prefersReducedMotion()) {
-      el.style.transition = "";
-      el.style.height = "";
+    // By the time a layout effect runs the DOM already has the new rows, so
+    // `current` is the *new* height and animating from it would do nothing.
+    // Start from the last measured height instead — unless an animation is in
+    // flight, in which case its current frame is the right starting point.
+    const from = wasRunning ? current : previous;
+
+    if (
+      from === null ||
+      Math.abs(from - natural) < 1 ||
+      prefersReducedMotion()
+    ) {
+      el.style.overflow = "";
       return;
     }
 
-    // Snap back to the previous rendered height, then transition to the new one.
-    el.style.height = `${current}px`;
-    void el.offsetHeight; // force the start value to apply before transitioning
-    el.style.transition = `height ${duration}ms ${EASE}`;
-    el.style.height = `${next}px`;
+    // Clip the rows while the box resizes, so extra rows are revealed or hidden
+    // inside the card instead of spilling past its border.
+    el.style.overflow = "hidden";
+    const animation = el.animate(
+      [{ height: `${from}px` }, { height: `${natural}px` }],
+      { duration, easing: EASE },
+    );
+    running.current = animation;
 
-    const onEnd = () => {
-      el.style.transition = "";
-      el.style.height = "";
-      el.removeEventListener("transitionend", onEnd);
-    };
-    el.addEventListener("transitionend", onEnd, { once: true });
+    animation.finished
+      .then(() => {
+        el.style.overflow = "";
+        if (running.current === animation) running.current = null;
+      })
+      .catch(() => {
+        // Cancelled by a newer render; that animation owns the cleanup.
+      });
   });
 
   return ref;

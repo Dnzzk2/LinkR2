@@ -326,7 +326,6 @@ export function OverviewPage({
           </div>
 
           <div className="grid gap-4 items-start lg:grid-cols-2">
-            <div ref={connectionsHeightRef} className="grid min-w-0">
             <Card className="overview-enter overview-card" style={{ animationDelay: "70ms" }}>
               <CardHeader className="pb-3">
                 <div className="flex items-center justify-between gap-2">
@@ -339,7 +338,7 @@ export function OverviewPage({
                   </Button>
                 </div>
               </CardHeader>
-              <CardContent className="space-y-1">
+              <CardContent ref={connectionsHeightRef} className="space-y-1">
                 {connections.slice(0, 8).map((connection) => {
                   const row = overview.connections.find((item) => item.id === connection.id);
                   const tone = connectionTone(health[connection.id], issues?.[connection.id]);
@@ -366,9 +365,7 @@ export function OverviewPage({
                 {connections.length > 8 ? <p className="px-2 pt-2 text-[11px] text-muted-foreground">+{connections.length - 8} {t("more connections")}</p> : null}
               </CardContent>
             </Card>
-            </div>
 
-            <div ref={bucketsHeightRef} className="grid min-w-0">
             <Card className="overview-enter overview-card" style={{ animationDelay: "130ms" }}>
               <CardHeader className="pb-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -391,7 +388,7 @@ export function OverviewPage({
                   </div>
                 </div>
               </CardHeader>
-              <CardContent className="space-y-1">
+              <CardContent ref={bucketsHeightRef} className="space-y-1">
                 {buckets.length === 0 ? (
                   <p className="px-2 py-8 text-center text-xs text-muted-foreground">{query ? t("No matching buckets.") : t("No buckets yet.")}</p>
                 ) : buckets.slice(0, 8).map((bucket) => {
@@ -408,7 +405,6 @@ export function OverviewPage({
                 {buckets.length > 8 ? <p className="px-2 pt-2 text-[11px] text-muted-foreground">+{buckets.length - 8} {t("more buckets")}</p> : null}
               </CardContent>
             </Card>
-            </div>
           </div>
 
           <div className="grid gap-4 items-start lg:grid-cols-2">
