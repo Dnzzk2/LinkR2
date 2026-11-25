@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 
 import {
   Activity,
@@ -16,7 +16,6 @@ import {
   Trash2,
 } from "lucide-react";
 
-import { ActivePill } from "@/components/ActivePill";
 import { Brand } from "@/components/Brand";
 import { ConnectionStatusDot } from "@/components/ConnectionStatusDot";
 import { BucketIcon } from "@/components/Icons";
@@ -48,9 +47,9 @@ type NavItemProps = {
 };
 
 /**
- * Workspace page entry. The active background is drawn by the shared
- * `ActivePill` behind the buttons, so the active item must stay transparent
- * (including on hover) and only carry the brand text tone.
+ * Workspace page entry: a brand-tinted background marks the current page. The
+ * hover override keeps that tint from flipping grey (the base ghost button
+ * would otherwise paint `bg-accent` on top while the pointer is over it).
  */
 function NavItem({ active, label, onClick, children }: NavItemProps) {
   return (
@@ -59,11 +58,10 @@ function NavItem({ active, label, onClick, children }: NavItemProps) {
       variant="ghost"
       size="sm"
       aria-current={active ? "page" : undefined}
-      data-nav-active={active}
       className={cn(
-        "relative w-full justify-start gap-2",
+        "w-full justify-start gap-2",
         active
-          ? "font-medium text-[var(--brand)] hover:bg-transparent! hover:text-[var(--brand)]!"
+          ? "bg-[var(--brand-soft)] font-medium text-[var(--brand)] hover:bg-[var(--brand-soft)]! hover:text-[var(--brand)]!"
           : "text-muted-foreground",
       )}
       onClick={onClick}
@@ -132,16 +130,6 @@ export function AppSidebar({
   onFix,
 }: AppSidebarProps) {
   const { locale, t, toggleLocale } = useI18n();
-  const navRef = useRef<HTMLDivElement>(null);
-  const [pill, setPill] = useState({ y: 0, height: 0, ready: false });
-
-  useLayoutEffect(() => {
-    const group = navRef.current;
-    if (!group) return;
-    const active = group.querySelector<HTMLElement>('[data-nav-active="true"]');
-    if (!active) return;
-    setPill({ y: active.offsetTop, height: active.offsetHeight, ready: true });
-  }, [view, bucket]);
 
   return (
       <aside className="hidden h-dvh w-60 shrink-0 flex-col overflow-hidden border-r border-border bg-muted/30 p-3 md:flex">
@@ -152,22 +140,19 @@ export function AppSidebar({
             <div className="relative flex h-7 items-center px-2">
               <p className="text-xs text-muted-foreground">{t("工作区")}</p>
             </div>
-            <div ref={navRef} className="relative flex flex-col gap-1">
-              {pill.ready ? <ActivePill y={pill.y} height={pill.height} /> : null}
-              <NavItem
-                active={view === "objects" && !bucket}
-                label={t("Overview")}
-                onClick={openOverview}
-              >
-                <LayoutDashboard />
-              </NavItem>
-              <NavItem active={view === "usage"} label={t("用量与监控")} onClick={() => setView("usage")}>
-                <Gauge />
-              </NavItem>
-              <NavItem active={view === "preferences"} label={t("偏好设置")} onClick={() => setView("preferences")}>
-                <Settings2 />
-              </NavItem>
-            </div>
+            <NavItem
+              active={view === "objects" && !bucket}
+              label={t("Overview")}
+              onClick={openOverview}
+            >
+              <LayoutDashboard />
+            </NavItem>
+            <NavItem active={view === "usage"} label={t("用量与监控")} onClick={() => setView("usage")}>
+              <Gauge />
+            </NavItem>
+            <NavItem active={view === "preferences"} label={t("偏好设置")} onClick={() => setView("preferences")}>
+              <Settings2 />
+            </NavItem>
           </div>
 
           <div className="space-y-1">
