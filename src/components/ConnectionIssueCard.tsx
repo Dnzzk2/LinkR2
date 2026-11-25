@@ -58,8 +58,7 @@ export function ConnectionIssueCard({ connection, issue, onFix }: ConnectionIssu
             <Button
               type="button"
               size="sm"
-              variant="ghost"
-              className="text-muted-foreground"
+              variant="outline"
               onClick={() => onFix("token")}
             >
               {bucketScoped ? t("改用有权限的 Token") : t("连接设置")}

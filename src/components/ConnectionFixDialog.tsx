@@ -105,9 +105,8 @@ export function ConnectionFixDialog({
         <div className="flex w-full items-center justify-between gap-3">
           <Button
             type="button"
-            variant="ghost"
+            variant="outline"
             size="sm"
-            className="text-muted-foreground"
             disabled={busy || retrying}
             onClick={() => void retry()}
           >
