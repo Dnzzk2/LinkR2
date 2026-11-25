@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+
 import {
   Activity,
   FolderPlus,
@@ -36,6 +38,46 @@ import type {
   ConnectionInfo,
   ConnectionIssue,
 } from "@/types";
+
+type NavItemProps = {
+  active: boolean;
+  label: string;
+  onClick: () => void;
+  children: ReactNode;
+};
+
+/**
+ * Workspace page entry. The active item keeps its brand tint while hovered (the
+ * base ghost button would flip it back to grey) and grows a small left accent
+ * bar so the current page reads as "you are here".
+ */
+function NavItem({ active, label, onClick, children }: NavItemProps) {
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      aria-current={active ? "page" : undefined}
+      className={cn(
+        "relative w-full justify-start gap-2",
+        active
+          ? "bg-[var(--brand-soft)] font-medium text-[var(--brand)] hover:bg-[var(--brand-soft)]! hover:text-[var(--brand)]!"
+          : "text-muted-foreground",
+      )}
+      onClick={onClick}
+    >
+      <span
+        aria-hidden
+        className={cn(
+          "absolute left-0 top-1/2 h-4 w-0.5 -translate-y-1/2 rounded-full bg-[var(--brand)] transition-[transform,opacity] duration-[var(--duration-sm)] ease-[var(--ease-out-strong)]",
+          active ? "scale-y-100 opacity-100" : "scale-y-50 opacity-0",
+        )}
+      />
+      {children}
+      {label}
+    </Button>
+  );
+}
 
 type AppSidebarProps = {
   theme: Theme;
@@ -105,54 +147,19 @@ export function AppSidebar({
             <div className="relative flex h-7 items-center px-2">
               <p className="text-xs text-muted-foreground">{t("工作区")}</p>
             </div>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              aria-current={view === "objects" && !bucket ? "page" : undefined}
-              className={cn(
-                "w-full justify-start gap-2",
-                view === "objects" && !bucket
-                  ? "bg-[var(--brand-soft)] font-medium text-[var(--brand)]"
-                  : "text-muted-foreground",
-              )}
+            <NavItem
+              active={view === "objects" && !bucket}
+              label={t("Overview")}
               onClick={openOverview}
             >
               <LayoutDashboard />
-              {t("Overview")}
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              aria-current={view === "usage" ? "page" : undefined}
-              className={cn(
-                "w-full justify-start gap-2",
-                view === "usage"
-                  ? "bg-[var(--brand-soft)] font-medium text-[var(--brand)]"
-                  : "text-muted-foreground",
-              )}
-              onClick={() => setView("usage")}
-            >
+            </NavItem>
+            <NavItem active={view === "usage"} label={t("用量与监控")} onClick={() => setView("usage")}>
               <Gauge />
-              {t("用量与监控")}
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              aria-current={view === "preferences" ? "page" : undefined}
-              className={cn(
-                "w-full justify-start gap-2",
-                view === "preferences"
-                  ? "bg-[var(--brand-soft)] font-medium text-[var(--brand)]"
-                  : "text-muted-foreground",
-              )}
-              onClick={() => setView("preferences")}
-            >
+            </NavItem>
+            <NavItem active={view === "preferences"} label={t("偏好设置")} onClick={() => setView("preferences")}>
               <Settings2 />
-              {t("偏好设置")}
-            </Button>
+            </NavItem>
           </div>
 
           <div className="space-y-1">

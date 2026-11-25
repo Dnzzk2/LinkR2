@@ -101,6 +101,9 @@ export function useVaultSession({
       }
 
       const saved = readSavedLocation();
+      // Restore the page first: a connection that cannot list buckets makes
+      // activateConnection throw, and the page must not fall back to Overview.
+      if (saved?.view) setView(saved.view);
       const initial =
         result.connections.find((item) => item.id === saved?.connectionId) ??
         result.connections[0];
@@ -111,7 +114,6 @@ export function useVaultSession({
           saved?.bucket,
           saved?.prefix ?? "",
         );
-        if (saved?.view) setView(saved.view);
       } catch {
         // activateConnection records the failure inline; startup stays quiet.
       }
@@ -200,6 +202,7 @@ export function useVaultSession({
     }
 
     const saved = readSavedLocation();
+    if (saved?.view) setView(saved.view);
     const initial =
       result.connections.find((item) => item.id === saved?.connectionId) ??
       result.connections[0];
@@ -211,7 +214,6 @@ export function useVaultSession({
           saved?.bucket,
           saved?.prefix ?? "",
         );
-        if (saved?.view) setView(saved.view);
       } catch (cause) {
         notify(messageOf(cause), "error");
       }

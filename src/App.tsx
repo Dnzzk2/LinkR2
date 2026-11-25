@@ -535,7 +535,7 @@ export default function App() {
               }}
               onOpenConnection={(connection) => {
                 if (connectionIssues[connection.id]) openFix(connection);
-                else void toggleConnectionGroup(connection);
+                else void changeConnection(connection);
               }}
               onAddConnection={() => {
                 setEditingConnection(null);
