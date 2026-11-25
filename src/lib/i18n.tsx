@@ -230,6 +230,7 @@ const ZH: Record<string, string> = {
   "No matching buckets.": "没有匹配的桶。",
   "No buckets yet.": "还没有桶。",
   "more buckets": "个更多桶",
+  "more connections": "个更多连接",
   "Activity": "活动",
   "operations": "次操作",
   "Less": "少",
