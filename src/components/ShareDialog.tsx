@@ -1,0 +1,276 @@
+import { useEffect, useState } from "react";
+import { Check, Copy, Link2 } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { api } from "@/lib/api";
+import { messageOf } from "@/lib/format";
+import { useI18n } from "@/lib/i18n";
+import type { FileEntry } from "@/types";
+import { Dialog } from "./Dialog";
+
+const HISTORY_KEY = "linkr2:share-links";
+const MAX_HISTORY = 12;
+const EXPIRY_OPTIONS = ["900", "3600", "86400", "604800"] as const;
+
+export type ShareLink = {
+  id: string;
+  bucket: string;
+  key: string;
+  name: string;
+  url: string;
+  createdAt: number;
+  expiresAt: number;
+};
+
+function readHistory(): ShareLink[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(HISTORY_KEY) ?? "[]");
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is ShareLink =>
+        Boolean(item) && typeof item.url === "string" && typeof item.expiresAt === "number",
+    );
+  } catch {
+    return [];
+  }
+}
+
+function writeHistory(list: ShareLink[]) {
+  try {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(list.slice(0, MAX_HISTORY)));
+  } catch {
+    // History is a convenience; never block the copy action.
+  }
+}
+
+export function ShareDialog({
+  open,
+  files,
+  bucket,
+  onClose,
+}: {
+  open: boolean;
+  files: FileEntry[];
+  bucket: string;
+  onClose: () => void;
+}) {
+  const { t } = useI18n();
+  const [expiry, setExpiry] = useState<string>("3600");
+  const [filename, setFilename] = useState("");
+  const [generated, setGenerated] = useState<ShareLink[]>([]);
+  const [history, setHistory] = useState<ShareLink[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!open) return;
+    setExpiry("3600");
+    setFilename(files.length === 1 ? files[0]?.name ?? "" : "");
+    setGenerated([]);
+    setError(null);
+    setCopied(null);
+    setHistory(readHistory());
+    setNow(Date.now());
+  }, [open, files]);
+
+  useEffect(() => {
+    if (!open) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [open]);
+
+  function remainingText(expiresAt: number): string {
+    const left = expiresAt - now;
+    if (left <= 0) return t("已过期");
+    const minutes = Math.floor(left / 60_000);
+    if (minutes >= 1440) return t("{count} 天", { count: Math.floor(minutes / 1440) });
+    if (minutes >= 60) return t("{count} 小时", { count: Math.floor(minutes / 60) });
+    if (minutes >= 1) return t("{count} 分钟", { count: minutes });
+    return t("{count} 秒", { count: Math.max(1, Math.floor(left / 1000)) });
+  }
+
+  async function copy(text: string, id: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(id);
+      window.setTimeout(() => setCopied((current) => (current === id ? null : current)), 1500);
+    } catch (cause) {
+      setError(messageOf(cause));
+    }
+  }
+
+  async function generate() {
+    if (!bucket || files.length === 0) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const expiresIn = Number(expiry);
+      const created: ShareLink[] = [];
+      for (const file of files.slice(0, 50)) {
+        const { url } = await api.presignDownload(bucket, file.key, true, {
+          expiresIn,
+          filename: files.length === 1 ? filename.trim() || undefined : undefined,
+        });
+        created.push({
+          id: crypto.randomUUID(),
+          bucket,
+          key: file.key,
+          name: file.name,
+          url,
+          createdAt: Date.now(),
+          expiresAt: Date.now() + expiresIn * 1000,
+        });
+      }
+      setGenerated(created);
+      const next = [...created, ...readHistory()].slice(0, MAX_HISTORY);
+      writeHistory(next);
+      setHistory(next);
+    } catch (cause) {
+      setError(messageOf(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog
+      open={open}
+      title={t("分享链接")}
+      onClose={onClose}
+      footer={
+        <div className="flex w-full flex-wrap justify-end gap-2">
+          <Button type="button" variant="outline" onClick={onClose}>
+            {t("关闭")}
+          </Button>
+          <Button type="button" onClick={() => void generate()} disabled={busy || files.length === 0}>
+            <Link2 /> {t(busy ? "生成中…" : "生成链接")}
+          </Button>
+        </div>
+      }
+    >
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-end gap-3">
+          <div className="space-y-1.5">
+            <p className="text-xs text-muted-foreground">{t("有效期")}</p>
+            <Select value={expiry} onValueChange={setExpiry}>
+              <SelectTrigger size="sm" className="h-8 w-32 py-0 text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {EXPIRY_OPTIONS.map((value) => (
+                  <SelectItem key={value} value={value}>
+                    {t(
+                      value === "900"
+                        ? "15 分钟"
+                        : value === "3600"
+                          ? "1 小时"
+                          : value === "86400"
+                            ? "24 小时"
+                            : "7 天",
+                    )}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          {files.length === 1 ? (
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <p className="text-xs text-muted-foreground">{t("下载时的文件名")}</p>
+              <Input
+                value={filename}
+                onChange={(event) => setFilename(event.target.value)}
+                placeholder={files[0]?.name}
+                className="h-8 text-xs"
+              />
+            </div>
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              {t("将为 {count} 个文件各生成一条链接。", { count: files.length })}
+            </p>
+          )}
+        </div>
+
+        {error ? <p className="text-xs text-destructive">{error}</p> : null}
+
+        {generated.length > 0 ? (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-medium">{t("本次生成")}</p>
+              <button
+                type="button"
+                className="text-[11px] text-muted-foreground underline underline-offset-2 hover:text-foreground"
+                onClick={() => void copy(generated.map((item) => item.url).join("\n"), "all")}
+              >
+                {t("全部复制")}
+              </button>
+            </div>
+            {generated.map((item) => (
+              <div key={item.id} className="flex items-center gap-2 rounded-lg border border-border/60 px-2.5 py-2">
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-xs">{item.name}</p>
+                  <p className="truncate font-mono text-[10px] text-muted-foreground">{item.url}</p>
+                </div>
+                <span className="shrink-0 text-[10px] text-muted-foreground">
+                  {remainingText(item.expiresAt)}
+                </span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label={t("复制链接")}
+                  onClick={() => void copy(item.url, item.id)}
+                >
+                  {copied === item.id ? <Check /> : <Copy />}
+                </Button>
+              </div>
+            ))}
+          </div>
+        ) : null}
+
+        {history.length > 0 ? (
+          <div className="space-y-2">
+            <p className="text-xs font-medium">{t("最近生成")}</p>
+            <div className="space-y-1">
+              {history.slice(0, 6).map((item) => {
+                const expired = item.expiresAt <= now;
+                return (
+                  <div
+                    key={item.id}
+                    className={`flex items-center gap-2 rounded-md px-2 py-1.5 text-[11px] ${expired ? "opacity-50" : ""}`}
+                  >
+                    <span className="min-w-0 flex-1 truncate">{item.name}</span>
+                    <span className="shrink-0 text-muted-foreground">{remainingText(item.expiresAt)}</span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      aria-label={t("复制链接")}
+                      disabled={expired}
+                      onClick={() => void copy(item.url, item.id)}
+                    >
+                      {copied === item.id ? <Check /> : <Copy />}
+                    </Button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
+
+        <p className="rounded-md bg-muted px-3 py-2 text-[11px] text-muted-foreground">
+          {t("预签名链接在过期前一直有效，无法撤销；需要立即失效只能轮换 Access Key。")}
+        </p>
+      </div>
+    </Dialog>
+  );
+}

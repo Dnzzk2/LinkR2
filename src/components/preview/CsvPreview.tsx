@@ -1,0 +1,65 @@
+import { useEffect, useState } from "react";
+import Papa from "papaparse";
+
+import { useI18n } from "@/lib/i18n";
+
+const MAX_ROWS = 500;
+const MAX_COLUMNS = 40;
+
+export function CsvPreview({
+  text,
+  delimiter,
+}: {
+  text: string;
+  delimiter: "," | "\t";
+}) {
+  const { t } = useI18n();
+  const [rows, setRows] = useState<string[][]>([]);
+  const [truncated, setTruncated] = useState(false);
+
+  useEffect(() => {
+    const parsed = Papa.parse<string[]>(text, {
+      delimiter,
+      skipEmptyLines: true,
+    });
+    const data = (parsed.data ?? []).map((row) =>
+      row.slice(0, MAX_COLUMNS).map((cell) => String(cell ?? "")),
+    );
+    setTruncated(data.length > MAX_ROWS);
+    setRows(data.slice(0, MAX_ROWS));
+  }, [text, delimiter]);
+
+  if (rows.length === 0) {
+    return <p className="p-6 text-sm text-muted-foreground">{t("没有可展示的数据。")}</p>;
+  }
+
+  const [header, ...body] = rows;
+
+  return (
+    <div className="max-h-[65vh] overflow-auto">
+      <table className="preview-table">
+        <thead>
+          <tr>
+            {header.map((cell, index) => (
+              <th key={index}>{cell || " "}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {body.map((row, rowIndex) => (
+            <tr key={rowIndex}>
+              {header.map((_, cellIndex) => (
+                <td key={cellIndex}>{row[cellIndex] ?? ""}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {truncated ? (
+        <p className="px-3 py-2 text-xs text-muted-foreground">
+          {t("仅显示前 {count} 行。", { count: MAX_ROWS })}
+        </p>
+      ) : null}
+    </div>
+  );
+}

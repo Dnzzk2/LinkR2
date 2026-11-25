@@ -1,0 +1,435 @@
+import type {
+  AuthStatus,
+  BucketInfo,
+  DeleteObjectsResult,
+  Listing,
+  MultipartPart,
+  ConnectionInfo,
+  ConnectionInput,
+  FileEntry,
+  QuotaPolicy,
+  Usage,
+  VaultStatus,
+} from "../types";
+
+function query(params: Record<string, string | undefined>): string {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== "") search.set(key, value);
+  }
+  const serialized = search.toString();
+  return serialized ? `?${serialized}` : "";
+}
+
+let activeConnectionId = "";
+
+export function setActiveConnection(id: string) {
+  activeConnectionId = id;
+}
+
+async function request<T>(
+  path: string,
+  init?: RequestInit,
+  connectionId?: string,
+): Promise<T> {
+  const headers = new Headers(init?.headers);
+  if (init?.body) headers.set("Content-Type", "application/json");
+  const targetConnection = connectionId ?? activeConnectionId;
+  if (targetConnection) headers.set("x-r2-connection", targetConnection);
+
+  const response = await fetch(path, { credentials: "same-origin", ...init, headers });
+  const payload: unknown = await response.json().catch(() => null);
+
+  if (!response.ok) {
+    const message =
+      typeof payload === "object" && payload !== null && "error" in payload
+        ? String((payload as { error: unknown }).error)
+        : `请求失败（HTTP ${response.status}）`;
+    throw new Error(message);
+  }
+
+  return payload as T;
+}
+
+export const api = {
+  authStatus: () => request<AuthStatus>("/api/auth/status"),
+
+  vaultStatus: () => request<VaultStatus>("/api/vault/status"),
+
+  setupVault: (password: string) =>
+    request<{ ok: boolean; vault: VaultStatus; connections: ConnectionInfo[] }>(
+      "/api/vault/setup",
+      { method: "POST", body: JSON.stringify({ password }) },
+    ),
+
+  unlockVault: (password: string) =>
+    request<{ ok: boolean; vault: VaultStatus; connections: ConnectionInfo[] }>(
+      "/api/vault/unlock",
+      { method: "POST", body: JSON.stringify({ password }) },
+    ),
+
+  lockVault: () =>
+    request<{ ok: boolean }>("/api/vault/lock", {
+      method: "POST",
+    }),
+
+  preferences: () => request<{ preferences: QuotaPolicy }>("/api/preferences"),
+
+  updatePreferences: (input: Partial<QuotaPolicy>) =>
+    request<{ preferences: QuotaPolicy }>("/api/preferences", {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    }),
+
+  connections: () => request<{ connections: ConnectionInfo[] }>("/api/connections"),
+
+  createConnection: (input: ConnectionInput) =>
+    request<{ connection: ConnectionInfo }>("/api/connections", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+
+  updateConnection: (id: string, input: Partial<ConnectionInput>) =>
+    request<{ connection: ConnectionInfo }>(`/api/connections/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    }),
+
+  deleteConnection: (id: string) =>
+    request<{ ok: boolean }>(`/api/connections/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+
+  testConnection: (id: string) =>
+    request<{ ok: boolean; buckets: BucketInfo[] }>(
+      `/api/connections/${encodeURIComponent(id)}/test`,
+      { method: "POST" },
+    ),
+
+  activity: {
+    list: (params: {
+      limit?: number;
+      connection?: string;
+      bucket?: string;
+      type?: string;
+    }) =>
+      request<{ events: import("@/types").ActivityEvent[] }>(
+        `/api/activity${query({
+          limit: params.limit ? String(params.limit) : undefined,
+          connection: params.connection,
+          bucket: params.bucket,
+          type: params.type,
+        })}`,
+      ),
+    record: (input: {
+      type: import("@/types").ActivityType;
+      status?: "success" | "failed";
+      connectionId: string;
+      bucket: string;
+      key?: string;
+      size?: number;
+      count?: number;
+      error?: string;
+    }) =>
+      request<{ event: import("@/types").ActivityEvent | null }>("/api/activity", {
+        method: "POST",
+        body: JSON.stringify(input),
+      }),
+  },
+
+  overview: (refresh = false) =>
+    request<import("@/types").Overview>(
+      `/api/overview${query({ refresh: refresh ? "1" : undefined })}`,
+    ),
+
+  metrics: (id: string, range: "24h" | "7d" | "30d", bucket: string) =>
+    request<{ metrics: import("@/types").UsageMetrics }>(
+      `/api/connections/${encodeURIComponent(id)}/metrics${query({ range, bucket: bucket || undefined })}`,
+    ),
+
+  usage: (id: string, bucket: string, refresh = false) =>
+    request<{ usage: Usage; quota: ConnectionInfo["quota"] }>(
+      `/api/connections/${encodeURIComponent(id)}/usage${query({ bucket, refresh: refresh ? "1" : undefined })}`,
+    ),
+
+  createBucket: (name: string, connectionId?: string) =>
+    request<{ ok: boolean; name: string }>(
+      "/api/buckets",
+      { method: "POST", body: JSON.stringify({ name }) },
+      connectionId,
+    ),
+
+  deleteBucket: (bucket: string, connectionId?: string) =>
+    request<{ ok: boolean }>(
+      `/api/buckets/${encodeURIComponent(bucket)}`,
+      { method: "DELETE" },
+      connectionId,
+    ),
+
+  buckets: (connectionId?: string) =>
+    request<{ buckets: BucketInfo[] }>("/api/buckets", undefined, connectionId),
+
+  objects: (
+    bucket: string,
+    prefix: string,
+    token?: string,
+    connectionId?: string,
+    refresh = false,
+  ) =>
+    request<Listing>(
+      `/api/buckets/${encodeURIComponent(bucket)}/objects${query({
+        prefix,
+        token,
+        refresh: refresh ? "1" : undefined,
+      })}`,
+      undefined,
+      connectionId,
+    ),
+
+  presignUpload: (
+    bucket: string,
+    key: string,
+    contentType: string,
+    size: number,
+    connectionId?: string,
+  ) =>
+    request<{ url: string; key: string; contentType: string; expiresIn: number }>(
+      `/api/buckets/${encodeURIComponent(bucket)}/presign-upload`,
+      { method: "POST", body: JSON.stringify({ key, contentType, size }) },
+      connectionId,
+    ),
+
+  createMultipart: (
+    bucket: string,
+    key: string,
+    contentType: string,
+    size: number,
+    connectionId?: string,
+  ) =>
+    request<{ uploadId: string; key: string; contentType: string }>(
+      `/api/buckets/${encodeURIComponent(bucket)}/multipart/create`,
+      { method: "POST", body: JSON.stringify({ key, contentType, size }) },
+      connectionId,
+    ),
+
+  presignPart: (
+    bucket: string,
+    key: string,
+    uploadId: string,
+    partNumber: number,
+    connectionId?: string,
+  ) =>
+    request<{ url: string; partNumber: number; expiresIn: number }>(
+      `/api/buckets/${encodeURIComponent(bucket)}/multipart/part-url`,
+      { method: "POST", body: JSON.stringify({ key, uploadId, partNumber }) },
+      connectionId,
+    ),
+
+  completeMultipart: (
+    bucket: string,
+    key: string,
+    uploadId: string,
+    parts: Array<{ partNumber: number; etag: string }>,
+    connectionId?: string,
+  ) =>
+    request<{ key: string; etag?: string }>(
+      `/api/buckets/${encodeURIComponent(bucket)}/multipart/complete`,
+      { method: "POST", body: JSON.stringify({ key, uploadId, parts }) },
+      connectionId,
+    ),
+
+  abortMultipart: (
+    bucket: string,
+    key: string,
+    uploadId: string,
+    connectionId?: string,
+  ) =>
+    request<{ aborted: boolean }>(
+      `/api/buckets/${encodeURIComponent(bucket)}/multipart/abort`,
+      { method: "POST", body: JSON.stringify({ key, uploadId }) },
+      connectionId,
+    ),
+
+  listParts: (
+    bucket: string,
+    key: string,
+    uploadId: string,
+    connectionId?: string,
+  ) =>
+    request<{ parts: MultipartPart[] }>(
+      `/api/buckets/${encodeURIComponent(bucket)}/multipart/parts${query({ key, uploadId })}`,
+      undefined,
+      connectionId,
+    ),
+
+  presignDownload: (
+    bucket: string,
+    key: string,
+    download: boolean,
+    options?: { expiresIn?: number; filename?: string },
+  ) =>
+    request<{ url: string; expiresIn: number }>(
+      `/api/buckets/${encodeURIComponent(bucket)}/presign-download${query({
+        key,
+        download: download ? "1" : undefined,
+        expires: options?.expiresIn ? String(options.expiresIn) : undefined,
+        filename: options?.filename,
+      })}`,
+    ),
+
+  deleteObject: (bucket: string, key: string) =>
+    request<{ deleted: boolean }>(
+      `/api/buckets/${encodeURIComponent(bucket)}/object${query({ key })}`,
+      { method: "DELETE" },
+    ),
+
+  copyObject: (
+    bucket: string,
+    sourceKey: string,
+    destinationKey: string,
+    move: boolean,
+    targetBucket?: string,
+  ) =>
+    request<{ key: string; bucket: string; moved: boolean }>(
+      `/api/buckets/${encodeURIComponent(bucket)}/object/copy`,
+      {
+        method: "POST",
+        body: JSON.stringify({ sourceKey, destinationKey, move, targetBucket }),
+      },
+    ),
+
+  copyObjects: (
+    bucket: string,
+    keys: string[],
+    targetBucket: string,
+    targetPrefix: string,
+    move: boolean,
+  ) =>
+    request<{
+      copied: Array<{ from: string; to: string }>;
+      failed: Array<{ key: string; error: string }>;
+      deleted: number;
+      deleteFailed: number;
+      move: boolean;
+      targetBucket: string;
+    }>(`/api/buckets/${encodeURIComponent(bucket)}/objects/copy`, {
+      method: "POST",
+      body: JSON.stringify({ keys, targetBucket, targetPrefix, move }),
+    }),
+
+  deleteObjects: (bucket: string, keys: string[]) =>
+    request<DeleteObjectsResult>(
+      `/api/buckets/${encodeURIComponent(bucket)}/objects/delete`,
+      { method: "POST", body: JSON.stringify({ keys }) },
+    ),
+
+  headObject: (bucket: string, key: string, connectionId?: string) =>
+    request<{
+      key: string;
+      size: number;
+      etag?: string;
+      lastModified?: string;
+      contentType?: string;
+      cacheControl?: string;
+      contentDisposition?: string;
+      storageClass?: string;
+      metadata: Record<string, string>;
+    }>(
+      `/api/buckets/${encodeURIComponent(bucket)}/object/head${query({ key })}`,
+      undefined,
+      connectionId,
+    ),
+
+  searchObjects: (
+    bucket: string,
+    q: string,
+    token: string | undefined,
+    connectionId?: string,
+    signal?: AbortSignal,
+    prefix?: string,
+  ) =>
+    request<{ files: FileEntry[]; nextToken?: string; scanned: number }>(
+      `/api/buckets/${encodeURIComponent(bucket)}/search${query({ q, token, prefix })}`,
+      { signal },
+      connectionId,
+    ),
+
+  createFolder: (bucket: string, prefix: string, connectionId?: string) =>
+    request<{ key: string }>(
+      `/api/buckets/${encodeURIComponent(bucket)}/folder`,
+      { method: "POST", body: JSON.stringify({ prefix }) },
+      connectionId,
+    ),
+};
+
+/**
+ * Upload a Blob straight to R2 with a presigned PUT.
+ *
+ * `fetch` cannot report upload progress, so this uses XMLHttpRequest. That is
+ * also a good reminder that the bytes never pass through the lab server: the
+ * request below goes to <account>.r2.cloudflarestorage.com.
+ */
+export function putFile(
+  url: string,
+  blob: Blob,
+  contentType: string,
+  onProgress: (ratio: number) => void,
+  options: { signal?: AbortSignal } = {},
+): Promise<{ etag: string | null }> {
+  return new Promise((resolve, reject) => {
+    if (options.signal?.aborted) {
+      reject(new DOMException("上传已取消", "AbortError"));
+      return;
+    }
+
+    const xhr = new XMLHttpRequest();
+    const onAbort = () => xhr.abort();
+    const cleanup = () => options.signal?.removeEventListener("abort", onAbort);
+
+    xhr.open("PUT", url);
+    xhr.setRequestHeader("Content-Type", contentType);
+    xhr.timeout = 30 * 60 * 1000;
+
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0) {
+        onProgress(event.loaded / event.total);
+      }
+    };
+
+    xhr.onload = () => {
+      cleanup();
+      if (xhr.status >= 200 && xhr.status < 300) {
+        onProgress(1);
+        resolve({ etag: xhr.getResponseHeader("ETag") });
+        return;
+      }
+      reject(
+        new Error(
+          `R2 返回 HTTP ${xhr.status}：${xhr.responseText.slice(0, 200) || "没有响应体"}`,
+        ),
+      );
+    };
+
+    xhr.onerror = () => {
+      cleanup();
+      reject(
+        new Error(
+          "网络错误。最常见的原因是桶没有配置 CORS，或 AllowedOrigins 没包含当前页面地址。",
+        ),
+      );
+    };
+
+    xhr.ontimeout = () => {
+      cleanup();
+      reject(new Error("上传超时。"));
+    };
+
+    xhr.onabort = () => {
+      cleanup();
+      reject(new DOMException("上传已取消", "AbortError"));
+    };
+
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+    xhr.send(blob);
+  });
+}

@@ -1,0 +1,828 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --font-sans: "KingHwaOldSong", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+  --font-mono: "KingHwaOldSong", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", ui-monospace, monospace;
+}
+
+:root {
+  --radius: 0.625rem;
+
+  /* Motion tokens: one curve per role. */
+  --ease-out: cubic-bezier(0, 0, 0.58, 1);
+  --ease-out-strong: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in: cubic-bezier(0.42, 0, 1, 1);
+  --ease-in-out: cubic-bezier(0.42, 0, 0.58, 1);
+  --ease-overshoot: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-spring: var(--ease-out-strong);
+  --duration-xs: 120ms;
+  --duration-sm: 180ms;
+  --duration-md: 280ms;
+  --duration-lg: 420ms;
+  --default-transition-duration: var(--duration-xs);
+  --default-transition-timing-function: var(--ease-out);
+
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.145 0 0);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.145 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.145 0 0);
+  --primary: oklch(0.205 0 0);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.97 0 0);
+  --secondary-foreground: oklch(0.205 0 0);
+  --muted: oklch(0.97 0 0);
+  --muted-foreground: oklch(0.556 0 0);
+  --accent: oklch(0.97 0 0);
+  --accent-foreground: oklch(0.205 0 0);
+  --destructive: oklch(0.577 0.245 27.325);
+  --border: oklch(0.922 0 0);
+  --input: oklch(0.922 0 0);
+  --ring: oklch(0.708 0 0);
+  --chart-1: oklch(0.646 0.222 41.116);
+  --chart-2: oklch(0.6 0.118 184.704);
+  --chart-3: oklch(0.398 0.07 227.392);
+  --chart-4: oklch(0.828 0.189 84.429);
+  --chart-5: oklch(0.769 0.188 70.08);
+}
+
+@supports (animation-timing-function: linear(0, 1)) {
+  :root {
+    --ease-spring: linear(0, 0.32, 0.78, 1.04, 1.09, 1.06, 1.02, 1, 0.99, 0.99, 1);
+  }
+}
+
+.dark {
+  --background: oklch(0.145 0 0);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.205 0 0);
+  --card-foreground: oklch(0.985 0 0);
+  --popover: oklch(0.205 0 0);
+  --popover-foreground: oklch(0.985 0 0);
+  --primary: oklch(0.922 0 0);
+  --primary-foreground: oklch(0.205 0 0);
+  --secondary: oklch(0.269 0 0);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.269 0 0);
+  --muted-foreground: oklch(0.708 0 0);
+  --accent: oklch(0.269 0 0);
+  --accent-foreground: oklch(0.985 0 0);
+  --destructive: oklch(0.704 0.191 22.216);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 15%);
+  --ring: oklch(0.556 0 0);
+}
+
+@font-face {
+  font-family: "Instrument Serif";
+  src: url("/fonts/InstrumentSerif-Regular.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Instrument Serif";
+  src: url("/fonts/InstrumentSerif-Italic.woff2") format("woff2");
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+}
+
+.font-display {
+  font-family: "Instrument Serif", Georgia, "Times New Roman", serif;
+}
+
+@font-face {
+  font-family: "KingHwaOldSong";
+  src: url("/fonts/KingHwaOldSong.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+
+  html {
+    @apply font-sans;
+  }
+
+  body {
+    @apply bg-background text-foreground antialiased;
+    margin: 0;
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+  }
+}
+
+/* Sonner renders in a portal and otherwise falls back to the system font. */
+[data-sonner-toaster],
+[data-sonner-toaster] [data-sonner-toast] {
+  font-family: "KingHwaOldSong", "PingFang SC", "Hiragino Sans GB",
+    "Microsoft YaHei", system-ui, sans-serif !important;
+}
+
+/* The floating selection bar: actions change ink, never a hover fill. */
+.selection-action:hover {
+  background-color: transparent !important;
+}
+
+/* Usage meter: fill with transform, keep thresholds legible. */
+.usage-bar-fill {
+  transform-origin: left;
+  transition: transform 700ms cubic-bezier(0.65, 0, 0.2, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .usage-bar-fill {
+    transition-duration: 1ms;
+  }
+}
+
+/* Rich previews */
+.markdown-preview {
+  color: var(--foreground);
+  font-size: 0.875rem;
+  line-height: 1.75;
+}
+
+.markdown-preview > :first-child {
+  margin-top: 0;
+}
+
+.markdown-preview > :last-child {
+  margin-bottom: 0;
+}
+
+.markdown-preview h1,
+.markdown-preview h2,
+.markdown-preview h3,
+.markdown-preview h4 {
+  margin: 1.4em 0 0.6em;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.markdown-preview h1 {
+  font-size: 1.45rem;
+}
+
+.markdown-preview h2 {
+  font-size: 1.2rem;
+}
+
+.markdown-preview h3 {
+  font-size: 1.05rem;
+}
+
+.markdown-preview p,
+.markdown-preview ul,
+.markdown-preview ol,
+.markdown-preview blockquote,
+.markdown-preview pre,
+.markdown-preview table {
+  margin: 0.75em 0;
+}
+
+.markdown-preview ul {
+  list-style: disc;
+  padding-left: 1.4em;
+}
+
+.markdown-preview ol {
+  list-style: decimal;
+  padding-left: 1.4em;
+}
+
+.markdown-preview li + li {
+  margin-top: 0.25em;
+}
+
+.markdown-preview blockquote {
+  border-left: 2px solid var(--border);
+  color: var(--muted-foreground);
+  padding-left: 1em;
+}
+
+.markdown-preview a {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.markdown-preview img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 0.5rem;
+}
+
+.markdown-preview hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 1.25em 0;
+}
+
+.markdown-preview code {
+  background: var(--muted);
+  border-radius: 0.3rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.85em;
+  padding: 0.15em 0.35em;
+}
+
+.markdown-preview pre code {
+  background: transparent;
+  padding: 0;
+}
+
+.markdown-preview table {
+  border-collapse: collapse;
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  width: max-content;
+}
+
+.markdown-preview th,
+.markdown-preview td {
+  border: 1px solid var(--border);
+  padding: 0.4rem 0.6rem;
+  text-align: left;
+  vertical-align: top;
+}
+
+.markdown-preview th {
+  background: var(--muted);
+  font-weight: 600;
+}
+
+.preview-table {
+  border-collapse: collapse;
+  font-size: 12px;
+  width: 100%;
+}
+
+.preview-table th,
+.preview-table td {
+  border-bottom: 1px solid var(--border);
+  max-width: 28rem;
+  overflow: hidden;
+  padding: 0.45rem 0.7rem;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.preview-table th {
+  background: var(--muted);
+  font-weight: 600;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
+.preview-table tr:hover td {
+  background: color-mix(in oklab, var(--muted) 55%, transparent);
+}
+
+.preview-code,
+.preview-code-fallback {
+  background: var(--muted);
+  color: var(--foreground);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+.preview-code .shiki {
+  background: transparent !important;
+  margin: 0;
+  padding: 1rem;
+}
+
+.preview-code-fallback {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.json-preview {
+  color: var(--foreground);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  line-height: 1.7;
+}
+
+.json-row {
+  align-items: baseline;
+  display: flex;
+  gap: 0.15rem;
+  min-height: 1.4em;
+  padding-bottom: 0.1rem;
+  padding-right: 0.5rem;
+}
+
+.json-node > summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.json-node > summary::-webkit-details-marker {
+  display: none;
+}
+
+.json-key {
+  color: var(--muted-foreground);
+}
+
+.json-string {
+  color: #0a7a4b;
+}
+
+.json-number {
+  color: #a34f00;
+}
+
+.json-boolean {
+  color: #7c3aed;
+}
+
+.json-null {
+  color: var(--muted-foreground);
+  font-style: italic;
+}
+
+.json-bracket {
+  color: var(--muted-foreground);
+}
+
+.json-count {
+  background: var(--muted);
+  border-radius: 999px;
+  color: var(--muted-foreground);
+  font-size: 10px;
+  padding: 0 0.35rem;
+}
+
+.json-more {
+  color: var(--muted-foreground);
+  font-style: italic;
+}
+
+.dark .json-string {
+  color: #7ee2b8;
+}
+
+.dark .json-number {
+  color: #f3b56b;
+}
+
+.dark .json-boolean {
+  color: #c4a7ff;
+}
+
+.preview-docx {
+  background: white;
+  color: black;
+}
+
+.preview-docx .docx-wrapper {
+  background: white;
+  padding: 0;
+}
+
+.preview-docx .docx {
+  margin: 0 auto;
+}
+
+.preview-code .shiki code {
+  counter-reset: line;
+}
+
+.preview-code .shiki .line::before {
+  color: var(--muted-foreground);
+  content: counter(line);
+  counter-increment: line;
+  display: inline-block;
+  margin-right: 1em;
+  opacity: 0.55;
+  text-align: right;
+  user-select: none;
+  width: 2.2em;
+}
+
+/* Theme swaps should be instant; component color transitions are suppressed for
+   the two frames it takes to apply the new tokens. */
+html.theme-changing *,
+html.theme-changing *::before,
+html.theme-changing *::after {
+  transition: none !important;
+}
+
+
+/* Smooth list navigation: fade + tiny rise, no skeleton. */
+@keyframes list-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-list-enter {
+  animation: list-enter var(--duration-sm) var(--ease-out) both;
+}
+
+@keyframes loading-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.loading-enter {
+  animation: loading-fade-in 200ms var(--ease-out) both;
+}
+
+@keyframes spinner-in {
+  from {
+    opacity: 0;
+    scale: 0.86;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+  }
+}
+
+.spinner-enter {
+  animation: spinner-in 160ms var(--ease-out) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loading-enter,
+  .spinner-enter {
+    animation: motion-fade-in 150ms var(--ease-out) both;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-list-enter {
+    animation: motion-fade-in 150ms var(--ease-out) both;
+  }
+}
+
+
+/* Tw-animate entrances/exits follow the role tokens. */
+[data-state="open"] {
+  --tw-ease: var(--ease-out);
+}
+
+[data-state="closed"] {
+  --tw-ease: var(--ease-in);
+}
+
+/* The file list crossfades when it changes; other page regions do not. */
+.file-list {
+  view-transition-name: file-list;
+}
+
+::view-transition-group(root) {
+  animation: none;
+}
+
+/* Locking the vault crossfades the app into the login screen. */
+html.auth-transition::view-transition-old(root) {
+  animation: motion-fade-out var(--duration-sm) var(--ease-in) both;
+}
+
+html.auth-transition::view-transition-new(root) {
+  animation: motion-fade-in var(--duration-md) var(--ease-out) both;
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+}
+
+::view-transition-group(file-list) {
+  animation-duration: var(--duration-sm);
+  animation-timing-function: var(--ease-out);
+}
+
+::view-transition-old(file-list) {
+  animation: motion-fade-out var(--duration-xs) var(--ease-in) both;
+}
+
+::view-transition-new(file-list) {
+  animation: motion-fade-in var(--duration-sm) var(--ease-out) both;
+}
+
+@keyframes motion-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes motion-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-state="open"][class*="animate-in"],
+  [data-state="closed"][class*="animate-out"] {
+    animation-duration: 150ms !important;
+  }
+
+  [data-state="open"][class*="animate-in"] {
+    animation-name: motion-fade-in !important;
+  }
+
+  [data-state="closed"][class*="animate-out"] {
+    animation-name: motion-fade-out !important;
+  }
+}
+
+/* Sonner toasts: short, role-appropriate motion. */
+[data-sonner-toast] {
+  transition-duration: var(--duration-sm) !important;
+  transition-timing-function: var(--ease-out) !important;
+}
+
+[data-sonner-toast][data-removed="true"] {
+  transition-duration: var(--duration-xs) !important;
+  transition-timing-function: var(--ease-in) !important;
+}
+
+
+/* Ambient status indicator: opacity only, never used for entrances. */
+@keyframes status-pulse {
+  50% {
+    opacity: 0.5;
+  }
+}
+
+.status-pulse {
+  animation: status-pulse 2s var(--ease-in-out) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .status-pulse {
+    animation: none;
+  }
+}
+
+/* shadcn-neutral thin scrollbars, applied to every scroll container. */
+:root {
+  --scrollbar-thumb: oklch(0.556 0 0 / 0.35);
+  --scrollbar-thumb-hover: oklch(0.556 0 0 / 0.6);
+}
+
+.dark {
+  --scrollbar-thumb: oklch(0.708 0 0 / 0.3);
+  --scrollbar-thumb-hover: oklch(0.708 0 0 / 0.55);
+}
+
+* {
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+  scrollbar-width: thin;
+}
+
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: var(--scrollbar-thumb);
+  background-clip: content-box;
+  border: 3px solid transparent;
+  border-radius: 9999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: var(--scrollbar-thumb-hover);
+}
+
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.app-scroll {
+  scrollbar-gutter: stable;
+}
+
+/* Metrics charts: short, non-blocking draw-in. */
+@keyframes chart-line-in {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes chart-bar-in {
+  from {
+    transform: scaleY(0);
+    opacity: 0.35;
+  }
+  to {
+    transform: scaleY(1);
+    opacity: 0.9;
+  }
+}
+
+.chart-line {
+  stroke-dasharray: 1;
+  animation: chart-line-in 700ms var(--ease-out) both;
+}
+
+.chart-bar {
+  transform-box: fill-box;
+  transform-origin: bottom;
+  animation: chart-bar-in 420ms var(--ease-out) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chart-line,
+  .chart-bar {
+    animation: none;
+  }
+}
+:root {
+  --brand: #2f5f9e;
+  --brand-soft: #edf3fc;
+  --brand-muted: #7ca6e8;
+  --heat-1: #edf3fc;
+  --heat-2: #cfe0f7;
+  --heat-3: #9dbdeb;
+  --heat-4: #5c8bd4;
+  --heat-5: #2f5f9e;
+}
+
+.dark {
+  --brand: #a9c7f2;
+  --brand-soft: #1b2534;
+  --brand-muted: #7ca6e8;
+  --heat-1: #1b2534;
+  --heat-2: #1f3550;
+  --heat-3: #2c4f7a;
+  --heat-4: #4b78b8;
+  --heat-5: #7ca6e8;
+}
+
+@keyframes overview-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes overview-reveal-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.overview-reveal {
+  animation: overview-reveal-in 260ms var(--ease-out) both;
+}
+
+.overview-enter {
+  animation: overview-rise 460ms var(--ease-out-strong) backwards;
+}
+
+@keyframes overview-day-in {
+  from {
+    opacity: 0;
+    transform: scale(0.55);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.overview-card {
+  border: 1px solid var(--border);
+  background-color: var(--card);
+  box-shadow: none;
+}
+
+.activity-tip {
+  animation: activity-tip-in 120ms var(--ease-out-strong) both;
+}
+
+@keyframes activity-tip-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.overview-day {
+  position: relative;
+  border-radius: 2px;
+  animation: overview-day-in 340ms var(--ease-out-strong) backwards;
+  transition:
+    transform 170ms var(--ease-out-strong),
+    box-shadow 170ms var(--ease-out),
+    filter 170ms linear;
+}
+
+.overview-day[data-near="true"] {
+  transform: scale(1.14);
+}
+
+.overview-day:hover,
+.overview-day:focus-visible {
+  z-index: 2;
+  transform: scale(1.36);
+  filter: saturate(1.15) brightness(1.04);
+  box-shadow:
+    0 0 0 1px color-mix(in oklab, var(--brand) 65%, transparent),
+    0 3px 10px rgb(15 35 70 / 0.22);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .overview-enter,
+  .overview-reveal,
+  .overview-day,
+  .activity-tip {
+    animation: none;
+  }
+
+  .overview-day,
+  .overview-day:hover,
+  .overview-day[data-near="true"] {
+    transform: none;
+    transition: none;
+  }
+}

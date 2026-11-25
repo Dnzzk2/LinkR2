@@ -1,0 +1,249 @@
+export type VaultStatus = {
+  initialized: boolean;
+  unlocked: boolean;
+};
+
+export type AuthStatus = {
+  required: boolean;
+  authenticated: boolean;
+  vault?: VaultStatus;
+};
+
+export type ConnectionQuota = {
+  storageGB: number;
+  classA: number;
+  classB: number;
+};
+
+export type QuotaPolicy = {
+  blockUploads: boolean;
+  blockCopies: boolean;
+  blockDownloads: boolean;
+  blockLists: boolean;
+  blockOnStorage: boolean;
+  blockOnClassA: boolean;
+  blockOnClassB: boolean;
+  warningPercent: number;
+  hardPercent: number;
+  unknownUsage: "allow" | "block";
+};
+
+export type ConnectionInfo = {
+  id: string;
+  name: string;
+  accountId?: string;
+  accountKey: string;
+  accountLabel?: string;
+  endpoint: string;
+  region: string;
+  bucket?: string;
+  quota: ConnectionQuota;
+  hasAnalyticsToken: boolean;
+  createdAt: string;
+};
+
+export type ConnectionInput = {
+  name?: string;
+  accountLabel?: string;
+  accountId?: string;
+  endpoint: string;
+  region?: string;
+  accessKeyId: string;
+  secretAccessKey: string;
+  bucket?: string;
+  quota?: Partial<ConnectionQuota>;
+  analyticsToken?: string;
+};
+
+export type UsagePoint = {
+  t: string;
+  storageBytes: number;
+  objectCount: number;
+  classA: number;
+  classB: number;
+};
+
+export type Usage = {
+  source: "cloudflare" | "local";
+  series?: UsagePoint[];
+  storageBytes: number;
+  objectCount: number;
+  classA: number | null;
+  classB: number | null;
+  totalOps: number;
+  bucketCount: number;
+  periodStart: string | null;
+  periodEnd: string | null;
+};
+
+export type BucketInfo = {
+  name: string;
+  creationDate?: string;
+};
+
+export type FolderEntry = {
+  prefix: string;
+  name: string;
+};
+
+export type FileEntry = {
+  key: string;
+  name: string;
+  size: number;
+  lastModified: string;
+  etag?: string;
+};
+
+export type Listing = {
+  prefix: string;
+  folders: FolderEntry[];
+  files: FileEntry[];
+  nextToken?: string;
+};
+
+export type MultipartPart = {
+  partNumber: number;
+  etag: string;
+  size: number;
+  lastModified: string;
+};
+
+export type UploadItem = {
+  id: string;
+  name: string;
+  key: string;
+  progress: number;
+  startedAt?: number;
+  size?: number;
+  bucket?: string;
+  connectionId?: string;
+  prefix?: string;
+  file?: File;
+  status: "uploading" | "done" | "error" | "canceled";
+  mode: "single" | "multipart";
+  detail?: string;
+  error?: string;
+};
+
+export type DeleteObjectsResult = {
+  deleted: string[];
+  errors: Array<{ key?: string; code?: string; message?: string }>;
+};
+
+export type FileKind =
+  | "image"
+  | "video"
+  | "audio"
+  | "pdf"
+  | "markdown"
+  | "csv"
+  | "json"
+  | "code"
+  | "text"
+  | "xlsx"
+  | "docx"
+  | "html"
+  | "zip"
+  | "archive"
+  | "other";
+
+export type UsageRange = "24h" | "7d" | "30d";
+
+export type UsageMetricsPoint = {
+  t: string;
+  storageBytes: number;
+  objectCount: number;
+  classA: number;
+  classB: number;
+  bytesUpload: number;
+  bytesDownload: number;
+};
+
+export type UsageMetrics = {
+  source: "cloudflare";
+  range: UsageRange;
+  periodStart: string;
+  periodEnd: string;
+  points: UsageMetricsPoint[];
+  storageAverage: number;
+  storageCurrent: number;
+  objectCount: number;
+  classA: number;
+  classB: number;
+  bytesUpload: number;
+  bytesDownload: number;
+};
+
+export type OverviewConnection = {
+  id: string;
+  name: string;
+  accountKey: string;
+  accountId?: string;
+  accountLabel?: string;
+  bucketCount: number;
+  hasAnalytics: boolean;
+  error?: string;
+};
+
+export type OverviewBucket = {
+  name: string;
+  connectionId: string;
+  connectionName: string;
+  creationDate?: string;
+  storageBytes: number | null;
+  objectCount: number | null;
+};
+
+export type OverviewActivity = {
+  date: string;
+  classA: number;
+  classB: number;
+};
+
+export type OverviewAction = {
+  action: string;
+  requests: number;
+};
+
+export type Overview = {
+  asOf: string;
+  range: "30d";
+  connections: OverviewConnection[];
+  buckets: OverviewBucket[];
+  totals: {
+    connections: number;
+    buckets: number;
+    objects: number | null;
+    storageBytes: number | null;
+    accountsWithAnalytics: number;
+    accountsTotal: number;
+  };
+  activity: OverviewActivity[];
+  actions: OverviewAction[];
+  storage?: Array<{ date: string; bytes: number }>;
+  objects?: Array<{ date: string; objects: number }>;
+  partial?: boolean;
+};
+
+export type ActivityType =
+  | "upload"
+  | "download"
+  | "delete"
+  | "rename"
+  | "copy"
+  | "move"
+  | "mkdir"
+  | "archive";
+
+export type ActivityEvent = {
+  id: string;
+  at: string;
+  type: ActivityType;
+  status: "success" | "failed";
+  connectionId: string;
+  bucket: string;
+  key?: string;
+  size?: number;
+  count?: number;
+  error?: string;
+};

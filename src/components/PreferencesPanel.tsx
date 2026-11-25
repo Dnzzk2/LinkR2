@@ -1,0 +1,403 @@
+import { useEffect, useState } from "react";
+import { Check, RotateCcw, Save } from "lucide-react";
+import { toast } from "sonner";
+
+import { Button } from "@/components/ui/button";
+import { AsyncButton } from "./AsyncButton";
+import { PageHeader } from "./PageHeader";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Field,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+} from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { api } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
+import { messageOf } from "@/lib/format";
+import { settleSpinner } from "@/lib/timing";
+import type { QuotaPolicy } from "@/types";
+
+const DEFAULT_POLICY: QuotaPolicy = {
+  blockUploads: true,
+  blockCopies: true,
+  blockDownloads: false,
+  blockLists: false,
+  blockOnStorage: true,
+  blockOnClassA: true,
+  blockOnClassB: true,
+  warningPercent: 80,
+  hardPercent: 100,
+  unknownUsage: "allow",
+};
+
+export const DEFAULT_QUOTA_POLICY: QuotaPolicy = DEFAULT_POLICY;
+
+const PRESETS: Record<"observe" | "balanced" | "strict", QuotaPolicy> = {
+  observe: {
+    ...DEFAULT_POLICY,
+    blockUploads: false,
+    blockCopies: false,
+    blockDownloads: false,
+    blockLists: false,
+    unknownUsage: "allow",
+  },
+  balanced: DEFAULT_POLICY,
+  strict: {
+    ...DEFAULT_POLICY,
+    blockDownloads: true,
+    blockLists: true,
+    unknownUsage: "block",
+  },
+};
+
+type PresetName = keyof typeof PRESETS;
+
+function samePolicy(left: QuotaPolicy, right: QuotaPolicy): boolean {
+  return (
+    left.blockUploads === right.blockUploads &&
+    left.blockCopies === right.blockCopies &&
+    left.blockDownloads === right.blockDownloads &&
+    left.blockLists === right.blockLists &&
+    left.blockOnStorage === right.blockOnStorage &&
+    left.blockOnClassA === right.blockOnClassA &&
+    left.blockOnClassB === right.blockOnClassB &&
+    left.warningPercent === right.warningPercent &&
+    left.hardPercent === right.hardPercent &&
+    left.unknownUsage === right.unknownUsage
+  );
+}
+
+function CheckField({
+  id,
+  label,
+  description,
+  checked,
+  onCheckedChange,
+}: {
+  id: string;
+  label: string;
+  description: string;
+  checked: boolean;
+  onCheckedChange: (checked: boolean) => void;
+}) {
+  return (
+    <label
+      htmlFor={id}
+      className="flex cursor-pointer items-start gap-3 rounded-lg border border-border p-3 transition-colors hover:bg-muted/40"
+    >
+      <Checkbox
+        id={id}
+        checked={checked}
+        onCheckedChange={(value) => onCheckedChange(value === true)}
+        className="mt-0.5"
+      />
+      <span className="min-w-0">
+        <span className="block text-sm font-medium">{label}</span>
+        <span className="mt-0.5 block text-xs text-muted-foreground">{description}</span>
+      </span>
+    </label>
+  );
+}
+
+export function PreferencesPanel({
+  policy,
+  onSaved,
+  onManageQuotas,
+}: {
+  policy: QuotaPolicy;
+  onSaved: (policy: QuotaPolicy) => void;
+  onManageQuotas: () => void;
+}) {
+  const { t } = useI18n();
+  const [form, setForm] = useState<QuotaPolicy>(policy);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setForm(policy);
+  }, [policy]);
+
+  function update(patch: Partial<QuotaPolicy>) {
+    setForm((current) => ({ ...current, ...patch }));
+  }
+
+  function applyPreset(name: PresetName) {
+    setForm({ ...PRESETS[name] });
+  }
+
+  const activePreset = (Object.keys(PRESETS) as PresetName[]).find((name) =>
+    samePolicy(form, PRESETS[name]),
+  );
+
+  async function save() {
+    if (saving) return;
+    const startedAt = performance.now();
+    setSaving(true);
+    setError(null);
+    const next = {
+      ...form,
+      warningPercent: Math.min(100, Math.max(1, Math.round(form.warningPercent) || 80)),
+      hardPercent: Math.min(100, Math.max(1, Math.round(form.hardPercent) || 100)),
+    };
+    next.hardPercent = Math.max(next.warningPercent, next.hardPercent);
+
+    try {
+      const result = await api.updatePreferences(next);
+      setForm(result.preferences);
+      onSaved(result.preferences);
+      toast.success(t("偏好已保存"));
+    } catch (cause) {
+      const message = messageOf(cause);
+      await settleSpinner(startedAt, 1000);
+      setError(message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title={t("偏好设置")}
+        description={t("控制额度达到阈值时，哪些操作应该被阻止。")}
+      >
+        <Button type="button" variant="outline" size="sm" onClick={onManageQuotas}>
+          {t("管理账号额度")}
+        </Button>
+        <AsyncButton
+          type="button"
+          size="sm"
+          onClick={() => void save()}
+          busy={saving}
+          icon={<Save />}
+        >
+          {t("保存偏好")}
+        </AsyncButton>
+      </PageHeader>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>{t("额度策略")}</CardTitle>
+          <CardDescription>
+            {t("先选一个预设，再按需微调。预设只影响“达到阈值时”的行为，不会改变账号额度。")}
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-6">
+          <div className="grid gap-2 sm:grid-cols-3">
+            {(
+              [
+                ["observe", "只观察", "不阻止任何操作，只显示警告。"],
+                ["balanced", "均衡", "阻止上传和复制；浏览、下载、删除保持可用。"],
+                ["strict", "严格", "达到上限后阻止上传、复制、下载和浏览；删除仍可用。"],
+              ] as const
+            ).map(([name, title, description]) => (
+              <button
+                key={name}
+                type="button"
+                onClick={() => applyPreset(name)}
+                className={
+                  "relative rounded-lg border p-3 text-left transition-colors " +
+                  (activePreset === name
+                    ? "border-foreground/30 bg-secondary"
+                    : "border-border hover:bg-muted/40")
+                }
+              >
+                <span className="flex items-center gap-2 text-sm font-medium">
+                  {activePreset === name ? <Check className="size-3.5" /> : null}
+                  {t(title)}
+                </span>
+                <span className="mt-1 block text-xs text-muted-foreground">
+                  {t(description)}
+                </span>
+              </button>
+            ))}
+          </div>
+
+          <div className="space-y-2">
+            <h3 className="text-sm font-medium">{t("达到硬上限时阻止")}</h3>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <CheckField
+                id="block-uploads"
+                label={t("上传与新建文件")}
+                description={t("单文件上传、multipart、新建文件夹。")}
+                checked={form.blockUploads}
+                onCheckedChange={(checked) => update({ blockUploads: checked })}
+              />
+              <CheckField
+                id="block-copies"
+                label={t("复制与移动")}
+                description={t("复制对象和移动/重命名。")}
+                checked={form.blockCopies}
+                onCheckedChange={(checked) => update({ blockCopies: checked })}
+              />
+              <CheckField
+                id="block-downloads"
+                label={t("下载")}
+                description={t("阻止签发新的下载 URL；已签发的 URL 在到期前仍可用。")}
+                checked={form.blockDownloads}
+                onCheckedChange={(checked) => update({ blockDownloads: checked })}
+              />
+              <CheckField
+                id="block-lists"
+                label={t("浏览与列表")}
+                description={t("阻止列桶、列目录等 Class A 浏览操作。")}
+                checked={form.blockLists}
+                onCheckedChange={(checked) => update({ blockLists: checked })}
+              />
+            </div>
+            <p className="text-xs text-muted-foreground">
+              {t("删除对象和文件夹始终允许，避免额度锁死数据。")}
+            </p>
+          </div>
+
+          <div className="space-y-2">
+            <h3 className="text-sm font-medium">{t("按哪些指标判断")}</h3>
+            <div className="grid gap-2 sm:grid-cols-3">
+              <CheckField
+                id="metric-storage"
+                label={t("存储")}
+                description={t("当前账号总存储量。")}
+                checked={form.blockOnStorage}
+                onCheckedChange={(checked) => update({ blockOnStorage: checked })}
+              />
+              <CheckField
+                id="metric-a"
+                label="Class A"
+                description={t("写入、列表等操作。")}
+                checked={form.blockOnClassA}
+                onCheckedChange={(checked) => update({ blockOnClassA: checked })}
+              />
+              <CheckField
+                id="metric-b"
+                label="Class B"
+                description={t("读取、下载等操作。")}
+                checked={form.blockOnClassB}
+                onCheckedChange={(checked) => update({ blockOnClassB: checked })}
+              />
+            </div>
+          </div>
+
+          <FieldGroup className="grid gap-4 sm:grid-cols-2">
+            <Field>
+              <FieldLabel htmlFor="warning-percent">{t("警告阈值（%）")}</FieldLabel>
+              <Input
+                id="warning-percent"
+                type="number"
+                min={1}
+                max={100}
+                value={form.warningPercent}
+                onChange={(event) =>
+                  update({ warningPercent: Number(event.target.value) || 1 })
+                }
+              />
+              <FieldDescription>
+                {t("达到这个比例后在用量中心显示注意；基于账号额度，例如 10 GB 的 80% 是 8 GB。")}
+              </FieldDescription>
+            </Field>
+            <Field>
+              <div className="flex items-center justify-between gap-3">
+                <FieldLabel htmlFor="early-block">{t("提前阻止")}</FieldLabel>
+                <Checkbox
+                  id="early-block"
+                  checked={form.hardPercent < 100}
+                  onCheckedChange={(checked) =>
+                    update({ hardPercent: checked ? 90 : 100 })
+                  }
+                />
+              </div>
+              <FieldDescription>
+                {t("默认关闭：达到额度 100% 才阻止。开启后可提前止损。")}
+              </FieldDescription>
+              {form.hardPercent < 100 ? (
+                <div className="mt-2 flex items-center gap-2">
+                  <span className="text-xs text-muted-foreground">{t("阻止于")}</span>
+                  <Input
+                    type="number"
+                    min={form.warningPercent}
+                    max={100}
+                    value={form.hardPercent}
+                    onChange={(event) =>
+                      update({
+                        hardPercent: Math.max(
+                          form.warningPercent,
+                          Math.min(100, Number(event.target.value) || 100),
+                        ),
+                      })
+                    }
+                    className="h-8 w-24"
+                  />
+                  <span className="text-xs text-muted-foreground">%</span>
+                </div>
+              ) : null}
+            </Field>
+          </FieldGroup>
+
+          <Field>
+            <FieldLabel>{t("无法确认用量时")}</FieldLabel>
+            <Select
+              value={form.unknownUsage}
+              onValueChange={(value) =>
+                update({ unknownUsage: value as QuotaPolicy["unknownUsage"] })
+              }
+            >
+              <SelectTrigger className="w-full sm:w-64">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="allow">{t("允许操作，只提示")}</SelectItem>
+                <SelectItem value="block">{t("阻止可能产生费用的操作")}</SelectItem>
+              </SelectContent>
+            </Select>
+            <FieldDescription>
+              {t("Analytics 不可用、本地扫描失败时使用。均衡预设默认允许，严格预设默认阻止。")}
+            </FieldDescription>
+          </Field>
+
+          {error ? <p className="text-sm text-destructive">{error}</p> : null}
+
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-4">
+            <p className="text-xs text-muted-foreground">
+              {t("Cloudflare 不提供 R2 硬性 spend cap；这些规则只约束本应用发起的请求。")}
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setForm({ ...DEFAULT_POLICY })}
+              disabled={saving}
+            >
+              <RotateCcw /> {t("恢复均衡默认")}
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>{t("Cloudflare 侧边界")}</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-2 text-xs text-muted-foreground">
+          <p>{t("R2 免费额度按 Cloudflare 账号统计：10 GB 存储、100 万 Class A、1000 万 Class B / 月。")}</p>
+          <p>{t("下载会产生 Class B；删除和恢复数据优先，不参与阻止规则。")}</p>
+          <p>{t("其他 S3 客户端、Cloudflare 控制台和已签发的 presigned URL 不受这些偏好约束。")}</p>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}

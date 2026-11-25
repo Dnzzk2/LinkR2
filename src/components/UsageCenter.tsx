@@ -1,0 +1,737 @@
+import { useMemo, useState } from "react";
+import { ArrowLeft, CircleHelp, Info, RefreshCw, Settings2 } from "lucide-react";
+
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { cn } from "@/lib/utils";
+import { formatBytes, maskAccount } from "@/lib/format";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useI18n } from "@/lib/i18n";
+import { Dialog } from "./Dialog";
+import { combineAccountUsage } from "@/lib/usage";
+import { UsageMetricsPanel } from "./UsageMetricsPanel";
+import { PageHeader } from "./PageHeader";
+import type { ConnectionInfo, Usage } from "@/types";
+
+export type RoutingStrategy = "manual" | "headroom";
+
+type AccountGroup = {
+  key: string;
+  connections: ConnectionInfo[];
+  usage?: Usage;
+  error?: string;
+  quota: ConnectionInfo["quota"];
+  active: boolean;
+};
+
+type UsageCenterProps = {
+  connections: ConnectionInfo[];
+  activeConnectionId: string;
+  activeBucket: string;
+  usages: Record<string, Usage>;
+  errors: Record<string, string>;
+  loading: boolean;
+  warningPercent: number;
+  hardPercent: number;
+  strategy: RoutingStrategy;
+  onStrategyChange: (strategy: RoutingStrategy) => void;
+  onSync: () => void;
+  onSettings: (connection: ConnectionInfo) => void;
+  onUse: (connection: ConnectionInfo) => void;
+};
+
+function formatCount(value: number): string {
+  return new Intl.NumberFormat("zh-CN").format(value);
+}
+
+function ratio(used: number, limit: number): number {
+  if (!Number.isFinite(limit) || limit <= 0) return 0;
+  return Math.min(100, Math.max(0, (used / limit) * 100));
+}
+
+function groupRatio(group: AccountGroup): number {
+  const { usage, quota } = group;
+  if (!usage) return 0;
+  return Math.max(
+    ratio(usage.storageBytes, quota.storageGB * 1_000_000_000),
+    usage.classA === null ? 0 : ratio(usage.classA, quota.classA),
+    usage.classB === null ? 0 : ratio(usage.classB, quota.classB),
+  );
+}
+
+function accountTitle(group: AccountGroup, t: (source: string, vars?: Record<string, string | number>) => string): string {
+  const first = group.connections[0];
+  const label = first.accountLabel?.trim();
+  if (label) return label;
+  return group.connections.length === 1
+    ? first.name
+    : t("{count} 个连接", { count: group.connections.length });
+}
+
+function accountDescription(group: AccountGroup, t: (source: string, vars?: Record<string, string | number>) => string): string {
+  const first = group.connections[0];
+  const label = first.accountLabel?.trim();
+  const account = `${t("Cloudflare 账号")} · ${maskAccount(group.key)}`;
+  if (!label) return account;
+  return group.connections.length === 1
+    ? `${first.name} · ${maskAccount(group.key)}`
+    : `${t("{count} 个连接", { count: group.connections.length })} · ${maskAccount(group.key)}`;
+}
+
+type UsageDetailProps = {
+  group: AccountGroup;
+  activeConnectionId: string;
+  loading: boolean;
+  warningPercent: number;
+  hardPercent: number;
+  onBack: () => void;
+  onSync: () => void;
+  onSettings: (connection: ConnectionInfo) => void;
+  onUse: (connection: ConnectionInfo) => void;
+};
+
+function UsageDetail({
+  group,
+  activeConnectionId,
+  loading,
+  warningPercent,
+  hardPercent,
+  onBack,
+  onSync,
+  onSettings,
+  onUse,
+}: UsageDetailProps) {
+  const { t } = useI18n();
+  const usage = group.usage;
+  const settingsTarget =
+    group.connections.find((connection) => connection.hasAnalyticsToken) ??
+    group.connections[0];
+  const metricsConnection =
+    group.connections.find((connection) => connection.id === activeConnectionId) ??
+    settingsTarget;
+  const buckets = group.connections
+    .map((connection) => connection.bucket)
+    .filter((bucket): bucket is string => Boolean(bucket));
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="-ml-2 gap-1 px-2 text-muted-foreground"
+          onClick={onBack}
+        >
+          <ArrowLeft />
+          {t("返回用量")}
+        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" variant="outline" size="sm" onClick={() => onSettings(settingsTarget)}>
+            <Settings2 /> {t("设置")}
+          </Button>
+          <Button type="button" size="sm" onClick={onSync} disabled={loading}>
+            <RefreshCw className={loading ? "animate-spin" : undefined} />
+            {t(loading ? "同步中…" : "全部同步")}
+          </Button>
+        </div>
+      </div>
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <h1 className="truncate font-display text-2xl leading-none tracking-tight">
+            {accountTitle(group, t)}
+          </h1>
+          <SourceLabel usage={usage} />
+        </div>
+        <p className="mt-1 truncate text-xs text-muted-foreground">
+          {accountDescription(group, t)}
+        </p>
+      </div>
+
+      <Card>
+        <CardContent className="p-4">
+          {usage ? (
+            <div className="grid gap-4 sm:grid-cols-3">
+              <CompactMeter
+                label={usage.source === "cloudflare" ? t("平均存储") : t("存储")}
+                value={`${formatBytes(usage.storageBytes)} / ${group.quota.storageGB} GB`}
+                percent={ratio(usage.storageBytes, group.quota.storageGB * 1_000_000_000)}
+                warningPercent={warningPercent}
+                hardPercent={hardPercent}
+              />
+              <CompactMeter
+                label="Class A"
+                value={`${usage.classA === null ? "—" : formatCount(usage.classA)} / ${formatCount(group.quota.classA)}`}
+                percent={usage.classA === null ? 0 : ratio(usage.classA, group.quota.classA)}
+                warningPercent={warningPercent}
+                hardPercent={hardPercent}
+              />
+              <CompactMeter
+                label="Class B"
+                value={`${usage.classB === null ? "—" : formatCount(usage.classB)} / ${formatCount(group.quota.classB)}`}
+                percent={usage.classB === null ? 0 : ratio(usage.classB, group.quota.classB)}
+                warningPercent={warningPercent}
+                hardPercent={hardPercent}
+              />
+            </div>
+          ) : (
+            <div className="relative">
+              <div className="invisible grid gap-4 sm:grid-cols-3" aria-hidden>
+                <PlaceholderMeter />
+                <PlaceholderMeter />
+                <PlaceholderMeter />
+              </div>
+              <div className="absolute inset-0 flex items-center justify-center">
+                <p className={cn("text-xs text-muted-foreground", loading && "animate-pulse")}>
+                  {group.error ?? t(loading ? "读取中…" : "尚未同步")}
+                </p>
+              </div>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <UsageMetricsPanel
+        connectionId={metricsConnection.id}
+        buckets={buckets}
+        quotaStorage={group.quota.storageGB * 1_000_000_000}
+        onConfigure={() => onSettings(settingsTarget)}
+      />
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">{t("连接")}</CardTitle>
+          <CardDescription>{t("这个账号下的连接共享额度与指标。")}</CardDescription>
+        </CardHeader>
+        <CardContent className="divide-y divide-border/60">
+          {group.connections.map((connection) => (
+            <div
+              key={connection.id}
+              className="flex flex-wrap items-center gap-2 py-3 first:pt-0 last:pb-0"
+            >
+              <div className="min-w-0 flex-1">
+                <span className="block truncate text-sm">{connection.name}</span>
+                <p className="truncate text-xs text-muted-foreground">
+                  {connection.bucket || t("未设置 Bucket")}
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => onSettings(connection)}
+              >
+                <Settings2 /> {t("设置")}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={connection.id === activeConnectionId ? "secondary" : "default"}
+                disabled={connection.id === activeConnectionId}
+                onClick={() => onUse(connection)}
+              >
+                {t(connection.id === activeConnectionId ? "当前使用" : "切换")}
+              </Button>
+            </div>
+          ))}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+function SourceLabel({
+  usage,
+  className,
+}: {
+  usage?: Usage;
+  className?: string;
+}) {
+  const { t } = useI18n();
+  const label =
+    usage?.source === "cloudflare"
+      ? t("Cloudflare Analytics · 本月")
+      : t(usage?.source === "local" ? "本地扫描 + 账本 · 本应用" : "未同步");
+  return (
+    <span
+      className={cn("text-[11px] text-muted-foreground", className)}
+    >
+      {label}
+    </span>
+  );
+}
+
+function PlaceholderMeter() {
+  return <CompactMeter label="—" value="—" percent={0} warningPercent={80} hardPercent={100} />;
+}
+
+function CompactMeter({
+  label,
+  value,
+  percent,
+  warningPercent,
+  hardPercent,
+}: {
+  label: string;
+  value: string;
+  percent: number;
+  warningPercent: number;
+  hardPercent: number;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className="min-w-0">
+      <div className="flex items-baseline justify-between gap-2 text-[11px]">
+        <span className="text-muted-foreground">{label}</span>
+        <span className="truncate tabular-nums text-foreground/80">{value}</span>
+      </div>
+      <div className="relative mt-1 h-1.5 rounded-full bg-muted">
+        <span
+          className={cn(
+            "absolute inset-y-0 left-0 block origin-left rounded-full transition-transform duration-700 ease-[cubic-bezier(0.65,0,0.2,1)]",
+            percent >= hardPercent
+              ? "bg-destructive"
+              : percent >= warningPercent
+                ? "bg-amber-500"
+                : "bg-foreground/75",
+          )}
+          style={{ transform: `scaleX(${Math.min(100, percent) / 100})` }}
+        />
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span
+              className="absolute inset-y-[-2px] z-10 w-2 -translate-x-1/2"
+              style={{ left: `${Math.min(100, Math.max(0, warningPercent))}%` }}
+              aria-label={t("预警线 {percent}%", { percent: warningPercent })}
+            >
+              <span className="mx-auto block h-full w-px bg-amber-500/80" />
+            </span>
+          </TooltipTrigger>
+          <TooltipContent>
+            {t("预警线 {percent}%", { percent: warningPercent })}
+          </TooltipContent>
+        </Tooltip>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span
+              className="absolute inset-y-[-2px] z-10 w-2 -translate-x-1/2"
+              style={{ left: `${Math.min(100, Math.max(0, hardPercent))}%` }}
+              aria-label={t("额度上限 {percent}%", { percent: hardPercent })}
+            >
+              <span className="mx-auto block h-full w-px bg-destructive/80" />
+            </span>
+          </TooltipTrigger>
+          <TooltipContent>
+            {t("额度上限 {percent}%", { percent: hardPercent })}
+          </TooltipContent>
+        </Tooltip>
+      </div>
+    </div>
+  );
+}
+
+function AccountCard({
+  group,
+  activeConnectionId,
+  loading,
+  warningPercent,
+  hardPercent,
+  recommended,
+  wide = false,
+  onView,
+  onSettings,
+  onUse,
+}: {
+  group: AccountGroup;
+  activeConnectionId: string;
+  loading: boolean;
+  warningPercent: number;
+  hardPercent: number;
+  recommended: boolean;
+  wide?: boolean;
+  onView: () => void;
+  onSettings: (connection: ConnectionInfo) => void;
+  onUse: (connection: ConnectionInfo) => void;
+}) {
+  const { t } = useI18n();
+  const usage = group.usage;
+  const worst = groupRatio(group);
+  const target =
+    group.connections.find((connection) => connection.bucket) ??
+    group.connections[0];
+  const settingsTarget =
+    group.connections.find((connection) => connection.hasAnalyticsToken) ??
+    target;
+  const storageLimit = group.quota.storageGB * 1_000_000_000;
+  const activeConnection = group.connections.find(
+    (connection) => connection.id === activeConnectionId,
+  );
+  const storagePercent = usage ? ratio(usage.storageBytes, storageLimit) : 0;
+  const classAPercent =
+    usage?.classA === null || usage?.classA === undefined
+      ? 0
+      : ratio(usage.classA, group.quota.classA);
+  const classBPercent =
+    usage?.classB === null || usage?.classB === undefined
+      ? 0
+      : ratio(usage.classB, group.quota.classB);
+
+  return (
+    <Card className="flex flex-col overflow-hidden">
+      <CardContent className="flex flex-1 flex-col p-4">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <CardTitle className="truncate text-base">
+              {accountTitle(group, t)}
+            </CardTitle>
+            <CardDescription className="truncate">
+              {accountDescription(group, t)}
+            </CardDescription>
+          </div>
+          <div className="flex shrink-0 flex-wrap justify-end gap-1">
+            {recommended ? <Badge>{t("推荐")}</Badge> : null}
+            {usage ? (
+              <Badge
+                variant={worst >= hardPercent ? "destructive" : "secondary"}
+                className={cn(
+                  worst >= warningPercent &&
+                    worst < hardPercent &&
+                    "text-amber-700",
+                )}
+              >
+                {worst >= hardPercent
+                  ? t("达到上限")
+                  : worst >= warningPercent
+                    ? t("注意")
+                    : t("正常")}
+              </Badge>
+            ) : null}
+          </div>
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
+          <span>
+            {t(
+              group.connections.length === 1 ? "{count} connection" : "{count} connections",
+              { count: group.connections.length },
+            )}
+          </span>
+          <span className="ml-auto">
+            <SourceLabel usage={usage} />
+          </span>
+        </div>
+
+        <div className={wide ? "mt-4" : "mt-4 space-y-3"}>
+          {usage ? (
+            <div className={wide ? "grid gap-4 sm:grid-cols-3" : "space-y-3"}>
+              <CompactMeter
+                label={usage.source === "cloudflare" ? t("平均存储") : t("存储")}
+                value={`${formatBytes(usage.storageBytes)} / ${group.quota.storageGB} GB`}
+                percent={storagePercent}
+                warningPercent={warningPercent}
+                hardPercent={hardPercent}
+              />
+              <div className={wide ? "contents" : "grid grid-cols-2 gap-3"}>
+                <CompactMeter
+                  label="Class A"
+                  value={`${usage.classA === null ? "—" : formatCount(usage.classA)} / ${formatCount(group.quota.classA)}`}
+                  percent={classAPercent}
+                  warningPercent={warningPercent}
+                  hardPercent={hardPercent}
+                />
+                <CompactMeter
+                  label="Class B"
+                  value={`${usage.classB === null ? "—" : formatCount(usage.classB)} / ${formatCount(group.quota.classB)}`}
+                  percent={classBPercent}
+                  warningPercent={warningPercent}
+                  hardPercent={hardPercent}
+                />
+              </div>
+            </div>
+          ) : (
+            <div className="relative">
+              <div className={wide ? "invisible grid gap-4 sm:grid-cols-3" : "invisible space-y-3"} aria-hidden>
+                {wide ? (
+                  <>
+                    <PlaceholderMeter />
+                    <PlaceholderMeter />
+                    <PlaceholderMeter />
+                  </>
+                ) : (
+                  <>
+                    <PlaceholderMeter />
+                    <div className="grid grid-cols-2 gap-3">
+                      <PlaceholderMeter />
+                      <PlaceholderMeter />
+                    </div>
+                  </>
+                )}
+              </div>
+              <div className="absolute inset-0 flex items-center justify-center">
+                <p className={cn("text-xs text-muted-foreground", loading && "animate-pulse")}>
+                  {group.error ?? t(loading ? "读取中…" : "尚未同步")}
+                </p>
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="mt-auto flex items-center justify-between gap-2 border-t border-border/60 pt-3">
+          <Button type="button" variant="outline" size="sm" onClick={onView}>
+            {t("查看指标")}
+          </Button>
+          <div className="flex items-center gap-1">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label={t("设置")}
+              title={t("设置")}
+              onClick={() => onSettings(settingsTarget)}
+            >
+              <Settings2 />
+            </Button>
+            {activeConnection ? (
+              <Badge variant="secondary">{t("当前使用")}</Badge>
+            ) : (
+              <Button type="button" variant="ghost" size="sm" onClick={() => onUse(target)}>
+                {t("切换")}
+              </Button>
+            )}
+          </div>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+export function UsageCenter({
+  connections,
+  activeConnectionId,
+  activeBucket,
+  usages,
+  errors,
+  loading,
+  warningPercent,
+  hardPercent,
+  strategy,
+  onStrategyChange,
+  onSync,
+  onSettings,
+  onUse,
+}: UsageCenterProps) {
+  const { t } = useI18n();
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [selectedAccountKey, setSelectedAccountKey] = useState<string | null>(null);
+  const [showQuotaHint, setShowQuotaHint] = useState(
+    () =>
+      !localStorage.getItem("linkr2:onboarding-v1") &&
+      !localStorage.getItem("linkr2:quota-hint-v1"),
+  );
+  const groups = useMemo<AccountGroup[]>(() => {
+    const map = new Map<string, ConnectionInfo[]>();
+    for (const connection of connections) {
+      const group = map.get(connection.accountKey) ?? [];
+      group.push(connection);
+      map.set(connection.accountKey, group);
+    }
+
+    return [...map.entries()].map(([key, items]) => {
+      return {
+        key,
+        connections: items,
+        usage: combineAccountUsage(
+          items,
+          usages,
+          activeConnectionId,
+          activeBucket,
+        ),
+        error: items.map((connection) => errors[connection.id]).find(Boolean),
+        quota: items[0].quota,
+        active: items.some((connection) => connection.id === activeConnectionId),
+      };
+    });
+  }, [connections, usages, errors, activeConnectionId]);
+
+  const usageGroups = groups.filter((group) => group.usage);
+  const totalStorage = usageGroups.reduce(
+    (sum, group) => sum + (group.usage?.storageBytes ?? 0),
+    0,
+  );
+  const totalStorageGB = groups.reduce((sum, group) => sum + group.quota.storageGB, 0);
+  const selectedGroup = selectedAccountKey
+    ? groups.find((group) => group.key === selectedAccountKey)
+    : undefined;
+  const recommended = groups
+    .filter((group) => group.usage)
+    .filter((group) => group.connections.some((connection) => connection.bucket))
+    .filter((group) => groupRatio(group) < 100)
+    .sort((left, right) => groupRatio(left) - groupRatio(right))[0];
+
+  if (selectedGroup) {
+    return (
+      <UsageDetail
+        group={selectedGroup}
+        activeConnectionId={activeConnectionId}
+        loading={loading}
+        warningPercent={warningPercent}
+        hardPercent={hardPercent}
+        onBack={() => setSelectedAccountKey(null)}
+        onSync={onSync}
+        onSettings={onSettings}
+        onUse={onUse}
+      />
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title={t("用量与监控")}
+        titleAddon={
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className="hover:bg-transparent hover:text-foreground/70"
+            aria-label={t("用量说明")}
+            onClick={() => setHelpOpen(true)}
+          >
+            <CircleHelp />
+          </Button>
+        }
+        description={`${t(
+          groups.length === 1 ? "{count} account" : "{count} accounts",
+          { count: groups.length },
+        )} · ${t(
+          connections.length === 1 ? "{count} connection" : "{count} connections",
+          { count: connections.length },
+        )}${
+          usageGroups.length > 0 && totalStorageGB > 0
+            ? ` · ${t("总存储 {used} / {limit}", {
+                used: formatBytes(totalStorage),
+                limit: `${totalStorageGB} GB`,
+              })}`
+            : ""
+        }`}
+      >
+        <Select
+          value={strategy}
+          onValueChange={(value) => onStrategyChange(value as RoutingStrategy)}
+        >
+          <SelectTrigger size="sm" className="h-8 w-36 py-0 text-xs" aria-label={t("上传策略")}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="manual">{t("手动选择")}</SelectItem>
+            <SelectItem value="headroom">{t("余量优先")}</SelectItem>
+          </SelectContent>
+        </Select>
+        <Button type="button" size="sm" onClick={onSync} disabled={loading}>
+          <RefreshCw className={loading ? "animate-spin" : undefined} />
+          {t(loading ? "同步中…" : "全部同步")}
+        </Button>
+      </PageHeader>
+
+      {showQuotaHint ? (
+        <div className="flex flex-col items-start gap-3 rounded-lg border border-border/70 bg-muted/20 px-3 py-2.5 text-xs sm:flex-row sm:items-center">
+          <Info className="hidden size-4 shrink-0 text-muted-foreground sm:block" />
+          <p className="min-w-0 flex-1 text-muted-foreground">
+            {t("额度规则已更新：默认使用 Cloudflare 免费额度，并支持提前阻止。")}
+          </p>
+          <div className="flex w-full shrink-0 items-center justify-end gap-2 sm:w-auto">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              if (groups[0]) setSelectedAccountKey(groups[0].key);
+              localStorage.setItem("linkr2:quota-hint-v1", "1");
+              setShowQuotaHint(false);
+            }}
+          >
+            {t("查看设置")}
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              localStorage.setItem("linkr2:quota-hint-v1", "1");
+              setShowQuotaHint(false);
+            }}
+          >
+            {t("关闭")}
+          </Button>
+          </div>
+        </div>
+      ) : null}
+
+      <div className={groups.length > 1 ? "grid gap-4 md:grid-cols-2" : "grid gap-4"}>
+        {groups.map((group) => (
+          <AccountCard
+            key={group.key}
+            wide={groups.length === 1}
+            group={group}
+            activeConnectionId={activeConnectionId}
+            loading={loading}
+            warningPercent={warningPercent}
+            hardPercent={hardPercent}
+            recommended={strategy === "headroom" && recommended?.key === group.key}
+            onView={() => setSelectedAccountKey(group.key)}
+            onSettings={onSettings}
+            onUse={onUse}
+          />
+        ))}
+      </div>
+
+      <Dialog
+        open={helpOpen}
+        title={t("用量说明")}
+        onClose={() => setHelpOpen(false)}
+        footer={
+          <div className="flex justify-end">
+            <Button type="button" variant="outline" onClick={() => setHelpOpen(false)}>
+              {t("关闭")}
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-4 text-sm">
+          <div className="space-y-1">
+            <h3 className="font-medium">{t("账号")}</h3>
+            <p className="text-muted-foreground">
+              {t("账号是 Cloudflare 的计费/额度容器，不是登录邮箱。可以在账号设置里设置本地名称。")}
+            </p>
+          </div>
+          <div className="space-y-1">
+            <h3 className="font-medium">{t("额度")}</h3>
+            <p className="text-muted-foreground">
+              {t("账号额度在“设置”里配置；警告线和硬上限在“偏好设置”里按额度百分比配置。")}
+            </p>
+          </div>
+          <div className="space-y-1">
+            <h3 className="font-medium">{t("上传策略")}</h3>
+            <p className="text-muted-foreground">
+              {t("手动选择使用当前连接；余量优先按账号余量选择连接，连接需要先设置 Bucket。同账号的额度共享。")}
+            </p>
+          </div>
+        </div>
+      </Dialog>
+    </div>
+  );
+}

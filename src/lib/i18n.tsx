@@ -1,0 +1,913 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
+
+import { setDateLocale, setErrorTranslator } from "./format";
+
+export type Locale = "zh" | "en";
+
+const STORAGE_KEY = "linkr2:locale";
+
+const EN: Record<string, string> = {
+  "欢迎回来": "Welcome back",
+  "创建保险库": "Create vault",
+  "设置一个主密码，密钥只保存在本地。": "Set a master password. Your key stays on this device.",
+  "输入主密码解锁加密保险库。": "Enter your master password to unlock the encrypted vault.",
+  "主密码": "Master password",
+  "确认主密码": "Confirm password",
+  "至少 8 位。": "At least 8 characters.",
+  "两次输入不一致。": "Passwords do not match.",
+  "请输入主密码。": "Enter your master password.",
+  "解锁": "Unlock",
+  "主密码只保存在本机": "Your master password never leaves this device",
+  "显示主密码": "Show master password",
+  "隐藏主密码": "Hide master password",
+  "连接": "Connections",
+  "偏好设置": "Preferences",
+  "用量与监控": "Usage",
+  "浅色模式": "Light mode",
+  "深色模式": "Dark mode",
+  "锁定": "Lock",
+  "文件": "Files",
+  "刷新": "Refresh",
+  "刷新文件": "Refresh files",
+  "菜单": "Menu",
+  "浏览文件": "Browse files",
+  "搜索": "Search",
+  "搜索文件": "Search files",
+  "先输入搜索词。": "Enter a search term first.",
+  "新建文件夹": "New folder",
+  "上传": "Upload",
+  "上传文件": "Upload files",
+  "上传文件夹": "Upload folder",
+  "全局": "Global",
+  "名称": "Name",
+  "创建": "Create",
+  "取消": "Cancel",
+  "关闭": "Close",
+  "保存": "Save",
+  "保存中…": "Saving…",
+  "删除": "Delete",
+  "重命名或移动": "Rename or move",
+  "路径": "Path",
+  "移动": "Move",
+  "复制到": "Copy to",
+  "复制": "Copy",
+  "删除文件夹": "Delete folder",
+  "删除文件": "Delete file",
+  "删除连接": "Delete connection",
+  "存在同名文件": "Files already exist",
+  "扫描整个桶": "Scan entire bucket",
+  "对象详情": "Object details",
+  "大小": "Size",
+  "最后修改": "Last modified",
+  "详情": "Details",
+  "预览": "Preview",
+  "下载": "Download",
+  "复制链接": "Copy link",
+  "扫描失败": "Scan failed",
+  "扫描中…": "Scanning…",
+  "扫描完成": "Scan complete",
+  "已停止": "Stopped",
+  "开始扫描": "Start scan",
+  "全部同步": "Sync all",
+  "同步中…": "Syncing…",
+  "手动选择": "Manual",
+  "余量优先": "Headroom first",
+  "上传策略": "Upload strategy",
+  "设置": "Settings",
+  "切换": "Switch",
+  "当前使用": "In use",
+  "当前": "Current",
+  "推荐": "Recommended",
+  "正常": "Normal",
+  "注意": "Warning",
+  "达到上限": "Limit reached",
+  "存储": "Storage",
+  "账号": "Account",
+  "账号名称（本地）": "Account name (local)",
+  "额度按账号共享；阻止规则在偏好设置中调整。": "Quota is shared by account; blocking rules live in Preferences.",
+  "同步用量": "Sync usage",
+  "清除 Token": "Clear token",
+  "保存后清除 Token": "Clear token on save",
+  "用量与额度": "Usage & quota",
+  "账号是 Cloudflare 的计费/额度容器，不是登录邮箱。可以在账号设置里设置本地名称。": "An account is Cloudflare's billing and quota boundary, not a login email. You can give it a local name.",
+  "自动重命名": "Auto rename",
+  "跳过同名": "Skip duplicates",
+  "覆盖": "Overwrite",
+};
+
+function initialLocale(): Locale {
+  const saved = localStorage.getItem(STORAGE_KEY);
+  if (saved === "zh" || saved === "en") return saved;
+  return navigator.language.toLowerCase().startsWith("zh") ? "zh" : "en";
+}
+
+function fill(template: string, vars?: Record<string, string | number>) {
+  if (!vars) return template;
+  return template.replace(/\{(\w+)\}/g, (_, key: string) =>
+    key in vars ? String(vars[key]) : `{${key}}`,
+  );
+}
+
+type DynamicMessage = {
+  re: RegExp;
+  build: (
+    match: RegExpMatchArray,
+    translate: (key: string) => string,
+  ) => [string, Record<string, string | number>];
+};
+
+const DYNAMIC_MESSAGES: DynamicMessage[] = [
+  {
+    re: /^这个连接只允许访问桶：(.*)$/,
+    build: (match) => ["这个连接只允许访问桶：{bucket}", { bucket: match[1] }],
+  },
+  {
+    re: /^这个连接限定在桶 (.*?)，不能创建新桶。先去掉连接里的 Bucket 限制。$/,
+    build: (match) => [
+      "这个连接限定在桶 {bucket}，不能创建新桶。先去掉连接里的 Bucket 限制。",
+      { bucket: match[1] },
+    ],
+  },
+  {
+    re: /^对象 (.*) 没有可读取的内容。$/,
+    build: (match) => ["对象 {key} 没有可读取的内容。", { key: match[1] }],
+  },
+  {
+    re: /^分片 (\d+) 的 ETag 不合法。$/,
+    build: (match) => ["分片 {partNumber} 的 ETag 不合法。", { partNumber: match[1] }],
+  },
+  {
+    re: /^分片 (\d+) 重复。$/,
+    build: (match) => ["分片 {partNumber} 重复。", { partNumber: match[1] }],
+  },
+  {
+    re: /^无法确认当前用量，已按偏好阻止(.+)。$/,
+    build: (match, tr) => [
+      "无法确认当前用量，已按偏好阻止{action}。",
+      { action: tr(match[1]) },
+    ],
+  },
+  {
+    re: /^(.+?)已被额度偏好阻止：(.+?) ([\d.]+)% 已达到 (\d+)% 上限。$/,
+    build: (match, tr) => [
+      "{action}已被额度偏好阻止：{label} {percent}% 已达到 {hard}% 上限。",
+      { action: tr(match[1]), label: tr(match[2]), percent: match[3], hard: match[4] },
+    ],
+  },
+  {
+    re: /^文件太大：需要 (\d+) 个分片，超过 S3 的 (\d+) 上限。$/,
+    build: (match) => [
+      "文件太大：需要 {parts} 个分片，超过 S3 的 {max} 上限。",
+      { parts: match[1], max: match[2] },
+    ],
+  },
+  {
+    re: /^分片不完整：(\d+)\/(\d+)。$/,
+    build: (match) => ["分片不完整：{done}/{total}。", { done: match[1], total: match[2] }],
+  },
+];
+
+export function translateMessage(message: string, locale: Locale): string {
+  const table = locale === "zh" ? ZH : EN;
+  const direct = table[message];
+  if (direct) return fill(direct);
+  const translate = (key: string) => table[key] ?? key;
+  for (const entry of DYNAMIC_MESSAGES) {
+    const match = message.match(entry.re);
+    if (!match) continue;
+    const [key, vars] = entry.build(match, translate);
+    return fill(table[key] ?? key, vars);
+  }
+  return message;
+}
+
+type I18nValue = {
+  locale: Locale;
+  setLocale: (locale: Locale) => void;
+  toggleLocale: () => void;
+  t: (source: string, vars?: Record<string, string | number>) => string;
+};
+
+const ZH: Record<string, string> = {
+  "Overview": "概览",
+  "Your Cloudflare R2 storage at a glance.": "你的 Cloudflare R2 存储概览。",
+  "Last 30 days": "最近 30 天",
+  "{count} folder": "{count} 个文件夹",
+  "{count} folders": "{count} 个文件夹",
+  "{count} file": "{count} 个文件",
+  "{count} files": "{count} 个文件",
+  "{count} account": "{count} 个账号",
+  "{count} accounts": "{count} 个账号",
+  "{count} connection": "{count} 个连接",
+  "{count} connections": "{count} 个连接",
+  "{count} bucket": "{count} 个存储桶",
+  "{count} buckets": "{count} 个存储桶",
+
+  "Refresh": "刷新",
+  "Add connection": "添加连接",
+  "Retry": "重试",
+  "Connections": "连接",
+  "Buckets": "存储桶",
+  "Objects": "对象",
+  "Configured R2 connections": "已配置的 R2 账号",
+  "Across all connections": "所有连接合计",
+  "Not available": "暂不可用",
+  "Cloudflare R2 accounts": "Cloudflare R2 账号",
+  "Search buckets": "搜索桶",
+  "Filter by connection": "按连接筛选",
+  "All connections": "全部连接",
+  "No matching buckets.": "没有匹配的桶。",
+  "No buckets yet.": "还没有桶。",
+  "more buckets": "个更多桶",
+  "Activity": "活动",
+  "operations": "次操作",
+  "Less": "少",
+  "More": "多",
+  "No activity data for this period.": "这个时间范围内没有活动数据。",
+  "Storage by bucket": "存储分布",
+  "No storage data available.": "暂无可用的存储数据。",
+  "No operation data available.": "暂无可用的操作数据。",
+  "Failed": "失败",
+  "Connected": "已连接",
+  "Error": "错误",
+  "Checking": "检查中",
+  "Unknown": "未知",
+  "Current storage": "当前存储",
+  "Latest snapshot": "最近一次统计",
+  "Open a bucket to manage files": "打开一个存储桶来管理文件",
+  "Storage distribution across buckets": "各桶的存储分布",
+  "Tracked objects": "已统计的对象总数",
+  "{percent}% of tracked storage": "占已统计存储空间的 {percent}%",
+  "Total storage": "总存储",
+  "API Requests": "API 请求",
+  "Requests by operation · Last 30 days": "按操作统计的请求 · 最近 30 天",
+  "Top 5": "前 5 项",
+  "Total requests": "总请求数",
+  "Updated at": "统计于",
+  "Average per day": "日均",
+  "Recent Operations": "最近操作",
+  "Search": "搜索",
+  "24h": "24 小时",
+  "7d": "7 天",
+  "30d": "30 天",
+  "Bucket": "存储桶",
+  "Recorded by LinkR2": "由 LinkR2 记录",
+  "recent": "条",
+  "Success": "成功",
+};
+
+const I18nContext = createContext<I18nValue | null>(null);
+
+export function I18nProvider({ children }: { children: ReactNode }) {
+  const [locale, setLocaleState] = useState<Locale>(initialLocale);
+  // Set before children render so date formatting matches the active locale
+  // in the same pass instead of lagging one render behind.
+  setDateLocale(locale);
+  setErrorTranslator((message) => translateMessage(message, locale));
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEY, locale);
+    document.documentElement.lang = locale === "zh" ? "zh-CN" : "en";
+  }, [locale]);
+
+  const setLocale = useCallback((next: Locale) => {
+    setLocaleState(next);
+  }, []);
+
+  const toggleLocale = useCallback(() => {
+    setLocaleState((current) => (current === "zh" ? "en" : "zh"));
+  }, []);
+
+  const t = useCallback(
+    (source: string, vars?: Record<string, string | number>) =>
+      fill(locale === "zh" ? (ZH[source] ?? source) : (EN[source] ?? source), vars),
+    [locale],
+  );
+
+  const value = useMemo(
+    () => ({ locale, setLocale, toggleLocale, t }),
+    [locale, setLocale, toggleLocale, t],
+  );
+
+  return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
+}
+
+export function useI18n(): I18nValue {
+  const value = useContext(I18nContext);
+  if (!value) throw new Error("useI18n must be used inside I18nProvider");
+  return value;
+}
+
+export function registerEnglish(messages: Record<string, string>) {
+  Object.assign(EN, messages);
+}
+
+Object.assign(EN, {
+  "前缀搜索": "Prefix search",
+  "扫描上限": "Scan limit",
+  "{count} 页": "{count} pages",
+  "全选": "Select all",
+  "已选 {count} 项": "{count} selected",
+  "清空选择": "Clear selection",
+
+  "更多操作": "More actions",
+  "每页最多 1000 个对象，消耗 1 次 Class A。本次最多扫描 {pages} 页，约 {objects} 个对象，可随时停止，结果缓存 60 秒。": "Each page holds up to 1,000 objects and costs one Class A operation. This scan stops at {pages} pages (about {objects} objects), can be cancelled, and is cached for 60 seconds.",
+  "已达上限": "Limit reached",
+  "搜索前缀，回车": "Search prefix, press Enter",
+  "账号名称": "Account name",
+  "例如 name@example.com": "For example name@example.com",
+  "页面": "Pages",
+  "搜索连接、存储桶或页面": "Search connections, buckets, pages",
+  "没有匹配结果": "No matches",
+  "↑↓ 选择 · ↵ 打开 · Esc 关闭": "↑↓ to navigate · ↵ to open · Esc to close",
+  "添加连接": "Add connection",
+  "编辑": "Edit",
+  "测试": "Test",
+  "没有桶": "No buckets",
+  "设置连接 {name}": "Settings for {name}",
+  "有 {count} 个未完成的上传。重新选择同一个文件继续。":
+    "{count} unfinished uploads. Pick the same files again to resume.",
+  "读取中…": "Loading…",
+  "全选当前列出的文件": "Select all listed files",
+  "这里没有文件": "No files here",
+  "这个桶是空的": "This bucket is empty",
+  "拖入文件，或从上面的按钮上传。": "Drop files here, or upload from the buttons above.",
+  "没有匹配项": "No matches",
+  "换一个关键词试试。": "Try a different keyword.",
+  "清除筛选": "Clear filter",
+  "名称": "Name",
+  "大小": "Size",
+  "修改时间": "Modified",
+  "操作 {name}": "Actions for {name}",
+  "选择 {name}": "Select {name}",
+  "详情": "Details",
+  "预览": "Preview",
+  "重命名 / 移动": "Rename / move",
+  "复制到": "Copy to",
+  "复制链接": "Copy link",
+  "下载": "Download",
+  "删除": "Delete",
+  "打开": "Open",
+  "已选 {count}": "Selected {count}",
+  "取消": "Cancel",
+  "存储趋势": "Storage trend",
+  "目标存储桶": "Target bucket",
+  "移动 {count} 个文件": "Move {count} files",
+  "复制 {count} 个文件": "Copy {count} files",
+  "目标目录": "Target folder",
+  "留空表示根目录": "Leave empty for the bucket root",
+  "文件会保留原名，放进这个目录；同名文件会被覆盖。": "Files keep their names and go into this folder; existing files with the same name are overwritten.",
+  "将消耗 {total} 次 Class A：复制 {copies} 次 + 删除源文件 {deletes} 次。": "Uses {total} Class A operations: {copies} copies plus {deletes} deletes.",
+  "将消耗 {total} 次 Class A。": "Uses {total} Class A operations.",
+  "目标和源目录相同，移动没有意义。": "The target folder matches the source, so moving does nothing.",
+  "已移动 {done} 个，{failed} 个失败。": "Moved {done}, {failed} failed.",
+  "已复制 {done} 个，{failed} 个失败。": "Copied {done}, {failed} failed.",
+  "已移动 {count} 个文件。": "Moved {count} files.",
+  "已复制 {count} 个文件。": "Copied {count} files.",
+
+  "总存储 {used} / {limit}": "Total storage {used} / {limit}",
+  "新建存储桶": "New bucket",
+  "创建": "Create",
+  "桶名": "Bucket name",
+  "小写字母、数字和连字符，3-63 位。创建后不能改名。": "Lowercase letters, numbers, and hyphens, 3-63 characters. The name cannot be changed later.",
+  "将创建在连接 {name} 所属的 Cloudflare 账号下。": "Creates the bucket in the Cloudflare account of {name}.",
+  "这个连接限定了桶 {bucket}，创建新桶需要先在连接设置里清除 Bucket。": "This connection is pinned to bucket {bucket}. Clear the bucket restriction in the connection settings before creating a bucket.",
+  "Access Key ID 不能为空。": "Access Key ID is required.",
+  "Cloudflare Analytics 没有返回这个账户的数据。": "Cloudflare Analytics returned no data for this account.",
+  "Content-Type 过长。": "Content-Type is too long.",
+  "Endpoint 不能为空。": "Endpoint is required.",
+  "R2 没有返回 UploadId。": "R2 did not return an upload ID.",
+  "Secret Access Key 不能为空。": "Secret Access Key is required.",
+  "Vault 已经初始化。": "The vault is already initialized.",
+  "Vault 已锁定。": "The vault is locked.",
+  "Vault 文件损坏，无法读取。": "The vault file is corrupted and cannot be read.",
+  "Vault 无法解密。": "The vault cannot be decrypted.",
+  "key 不能为空。": "Key is required.",
+  "key 不能以 / 开头。": "Key cannot start with /.",
+  "key 不能以 / 结尾。": "Key cannot end with /.",
+  "key 不能超过 1024 字节。": "Key cannot exceed 1024 bytes.",
+  "keys 里每个元素都必须是字符串。": "Every item in keys must be a string.",
+  "partNumber 必须是 1 到 10000 之间的整数。": "partNumber must be an integer between 1 and 10000.",
+  "parts 不能为空。": "Parts cannot be empty.",
+  "parts 不能超过 10000 个。": "At most 10000 parts are allowed.",
+  "parts 里每个元素都必须是对象。": "Every item in parts must be an object.",
+  "prefix 不能超过 1024 字节。": "Prefix cannot exceed 1024 bytes.",
+  "uploadId 过长。": "uploadId is too long.",
+  "一次最多删除 1000 个对象。": "Delete at most 1000 objects at a time.",
+  "一次最多移动或复制 100 个文件。": "Move or copy at most 100 files at a time.",
+  "主密码不正确。": "Incorrect master password.",
+  "主密码至少 8 位。": "The master password needs at least 8 characters.",
+  "主密码过长。": "The master password is too long.",
+  "先创建主密码。": "Create a master password first.",
+  "存储桶不是空的，先删除里面的对象。": "The bucket is not empty. Delete its objects first.",
+  "文件夹路径不能以 / 开头。": "Folder path cannot start with /.",
+  "文件夹路径不能包含 ..。": "Folder path cannot contain ..",
+  "文件夹路径不能超过 1024 字节。": "Folder path cannot exceed 1024 bytes.",
+  "桶名不合法。": "Invalid bucket name.",
+  "源 key 和目标 key 不能相同。": "Source and destination keys must differ.",
+  "缺少 key。": "Missing key.",
+  "缺少 uploadId。": "Missing uploadId.",
+  "请求体需要包含 key。": "The request body needs a key.",
+  "请求体需要包含 prefix。": "The request body needs a prefix.",
+  "请求体需要包含 sourceKey 和 destinationKey。": "The request body needs sourceKey and destinationKey.",
+  "请求体需要包含非空的 keys 数组。": "The request body needs a non-empty keys array.",
+  "请求体需要是对象。": "The request body must be an object.",
+  "账号缺少 Cloudflare Account ID，无法查询 Analytics。": "The account has no Cloudflare Account ID, so Analytics cannot be queried.",
+  "这个账号还没有配置 Analytics Token。": "This account has no Analytics token yet.",
+  "这个连接不能列出桶。给连接填 Bucket，或换一个有 ListBuckets 权限的 Token。": "This connection cannot list buckets. Set a bucket on the connection or use a token with ListBuckets permission.",
+  "如何获取 Access Key？": "How do I get an Access Key?",
+  "创建和删除存储桶需要 Admin Read & Write 权限的 Token。": "Creating and deleting buckets needs a token with Admin Read & Write permission.",
+  "无法列出存储桶": "Cannot list buckets",
+  "修复": "Fix",
+
+  "打开 Cloudflare Dashboard → R2 → Manage R2 API Tokens → Create API Token。": "Open the Cloudflare dashboard → R2 → Manage R2 API Tokens → Create API Token.",
+  "只管理文件选 Object Read & Write；要列出、创建或删除存储桶，选 Admin Read & Write。": "Choose Object Read & Write for files only; choose Admin Read & Write to list, create, or delete buckets.",
+  "复制 Access Key ID 和 Secret Access Key；Secret 只显示一次。": "Copy the Access Key ID and Secret Access Key; the secret is shown only once.",
+  "如果 Token 只能访问一个桶，把桶名填到上面的 Bucket，LinkR2 就不会去列桶。": "If the token can only reach one bucket, put its name in Bucket above and LinkR2 will not list buckets.",
+
+  "Access Key 和 Secret 不能为空。": "Access Key and Secret are required.",
+  "Cloudflare Analytics 返回错误。": "Cloudflare Analytics returned an error.",
+  "Endpoint 不是合法 URL。": "Endpoint is not a valid URL.",
+  "Origin 不被允许。": "Origin is not allowed.",
+  "R2 拒绝了请求：检查 Token 权限和连接绑定的 Bucket。": "R2 rejected the request. Check the token permissions and the bucket bound to this connection.",
+  "R2 请求失败，详情见服务端日志。": "The R2 request failed. See the server logs for details.",
+  "先添加一个 R2 连接。": "Add an R2 connection first.",
+  "分片上传不存在或已过期。": "The multipart upload does not exist or has expired.",
+  "分片太小：除最后一片外，每片至少 5 MiB。": "Part is too small: every part except the last needs at least 5 MiB.",
+  "分片校验失败：某个分片的 ETag 或顺序不对，可能没有传成功。": "Part validation failed: an ETag or the order is wrong, possibly an incomplete upload.",
+  "复制/移动": "Copy / move",
+  "浏览/列表": "Browse / list",
+  "对象不存在。": "Object not found.",
+  "尝试太多，请 5 分钟后再试。": "Too many attempts. Try again in 5 minutes.",
+  "接口不存在。": "Endpoint not found.",
+  "桶不存在，或 Token 没有访问这个桶的权限。": "The bucket does not exist, or the token cannot access it.",
+  "没有选择文件。": "No files selected.",
+  "活动数据不合法。": "Invalid activity payload.",
+  "目标路径与源文件相同。": "The target path matches the source file.",
+  "认证失败：检查这个连接的 Access Key / Secret。": "Authentication failed. Check this connection's Access Key and Secret.",
+  "连接缺少 Endpoint、Access Key 或 Secret。": "The connection is missing an endpoint, Access Key, or Secret.",
+  "额度不能超过 Cloudflare 免费额度：10 GB / 100 万 Class A / 1000 万 Class B。": "Quota cannot exceed the Cloudflare free tier: 10 GB / 1M Class A / 10M Class B.",
+  "这个连接没有创建存储桶的权限。": "This connection cannot create buckets.",
+  "这个连接没有删除存储桶的权限。": "This connection cannot delete buckets.",
+  "连接不存在。": "Connection not found.",
+  "连接缺少有效的 Cloudflare Account ID。": "The connection has no valid Cloudflare Account ID.",
+  "没有拿到 uploadId。": "No uploadId returned.",
+  "没有拿到 ETag。检查桶 CORS 的 ExposeHeaders 是否包含 ETag。": "No ETag returned. Check that the bucket CORS exposes the ETag header.",
+  "这个连接只允许访问桶：{bucket}": "This connection only allows bucket {bucket}.",
+  "这个连接限定在桶 {bucket}，不能创建新桶。先去掉连接里的 Bucket 限制。": "This connection is pinned to bucket {bucket}. Remove the bucket restriction before creating a bucket.",
+  "对象 {key} 没有可读取的内容。": "Object {key} has no readable content.",
+  "分片 {partNumber} 的 ETag 不合法。": "Invalid ETag for part {partNumber}.",
+  "分片 {partNumber} 重复。": "Duplicate part {partNumber}.",
+  "无法确认当前用量，已按偏好阻止{action}。": "Usage cannot be verified, so {action} is blocked by your quota preferences.",
+  "{action}已被额度偏好阻止：{label} {percent}% 已达到 {hard}% 上限。": "{action} is blocked by quota preferences: {label} at {percent}% reached the {hard}% limit.",
+  "文件太大：需要 {parts} 个分片，超过 S3 的 {max} 上限。": "File is too large: it needs {parts} parts, above the S3 limit of {max}.",
+  "分片不完整：{done}/{total}。": "Incomplete parts: {done}/{total}.",
+
+  "已创建存储桶 {name}": "Created bucket {name}",
+  "删除存储桶": "Delete bucket",
+  "存储桶操作 {name}": "Bucket actions for {name}",
+  "存储桶必须是空的才能删除，此操作不可恢复。": "The bucket must be empty to delete it. This cannot be undone.",
+  "输入桶名以确认：{name}": "Type the bucket name to confirm: {name}",
+  "已删除存储桶 {name}": "Deleted bucket {name}",
+  "桶名需为 3-63 位小写字母、数字或连字符，且不能以连字符开头或结尾。": "Bucket names need 3-63 lowercase letters, numbers, or hyphens, and cannot start or end with a hyphen.",
+
+  "没有余量足够的连接，先在用量与监控同步或调整额度。": "No connection has enough headroom. Sync usage or raise the quota first.",
+  "目标目录已有 {count} 个同名文件。选择处理方式后开始上传。": "{count} files with the same names already exist. Choose how to handle them before uploading.",
+  "本地账本只统计本应用发起的操作；配置 Analytics Token 可获得账号级准确数据。": "The local ledger only counts operations from this app. Add an Analytics token for account-level accuracy.",
+  "不超过 Cloudflare 免费额度：10 GB / 100 万 Class A / 1000 万 Class B。": "Stay within the Cloudflare free tier: 10 GB / 1M Class A / 10M Class B.",
+  "先选一个预设，再按需微调。预设只影响“达到阈值时”的行为，不会改变账号额度。": "Start from a preset, then fine-tune. Presets only change what happens at a threshold; they do not change the account quota.",
+  "达到这个比例后在用量中心显示注意；基于账号额度，例如 10 GB 的 80% 是 8 GB。": "Warnings appear in Usage once this share is reached, based on the account quota (80% of 10 GB is 8 GB).",
+  "默认关闭：达到额度 100% 才阻止。开启后可提前止损。": "Off by default: block only at 100%. Turn on to stop earlier.",
+  "Analytics 不可用、本地扫描失败时使用。均衡预设默认允许，严格预设默认阻止。": "Used when Analytics is unavailable or a local scan fails. Balanced allows it by default; strict blocks it.",
+  "Cloudflare 不提供 R2 硬性 spend cap；这些规则只约束本应用发起的请求。": "Cloudflare does not offer a hard R2 spend cap; these rules only constrain requests from this app.",
+  "R2 免费额度按 Cloudflare 账号统计：10 GB 存储、100 万 Class A、1000 万 Class B / 月。": "The R2 free tier is per Cloudflare account: 10 GB storage, 1M Class A, 10M Class B per month.",
+  "下载会产生 Class B；删除和恢复数据优先，不参与阻止规则。": "Downloads cost Class B; deletes and recovery take priority and are never blocked.",
+  "其他 S3 客户端、Cloudflare 控制台和已签发的 presigned URL 不受这些偏好约束。": "Other S3 clients, the Cloudflare dashboard, and already-issued presigned URLs ignore these preferences.",
+  "额度规则已更新：默认使用 Cloudflare 免费额度，并支持提前阻止。": "Quota rules updated: the Cloudflare free tier is the default and early blocking is supported.",
+  "账号额度在“设置”里配置；警告线和硬上限在“偏好设置”里按额度百分比配置。": "Account quotas live in Settings; warning and hard limits are configured as percentages in Preferences.",
+  "手动选择使用当前连接；余量优先按账号余量选择连接，连接需要先设置 Bucket。同账号的额度共享。": "Manual uses the current connection; headroom-first picks the account with the most room. A connection needs a bucket first. Connections on the same account share its quota.",
+  "添加第一个连接": "Add your first connection",
+  "本地优先的 Cloudflare R2 控制台。你的密钥和主密码只保存在这台设备。": "A local-first Cloudflare R2 console. Your keys and master password stay on this device.",
+  "连接你的 R2 账号，之后可以继续添加更多连接。": "Connect your R2 account; you can add more connections later.",
+  "默认使用 Cloudflare 免费额度。额度规则只保护本应用发起的请求。": "The Cloudflare free tier is the default. Quota rules only protect requests from this app.",
+  "多个连接可以共享同一个 Cloudflare 账号额度。": "Several connections can share one Cloudflare account quota.",
+  "预警线、额度上限和提前阻止都在本地设置。": "Warnings, quota limits, and early blocking are configured locally.",
+  "需要 Account ID、Access Key 和 Secret。Bucket 可以稍后设置。": "You need the Account ID, Access Key, and Secret. The bucket can be set later.",
+  "默认使用 Cloudflare 免费额度：10 GB、100 万 Class A、1000 万 Class B。": "Cloudflare free tier by default: 10 GB, 1M Class A, 10M Class B.",
+  "额度用完前停止可能产生费用的操作。默认关闭，100% 才阻止。": "Stop costly operations before the quota runs out. Off by default; only 100% blocks.",
+  "这些规则只作用于 LinkR2 发起的请求，不会阻止 Cloudflare 计费或其他客户端。": "These rules only apply to requests from LinkR2; they do not stop Cloudflare billing or other clients.",
+  "仅列出部分条目，单文件超过 5 MB 的不展开。": "Only part of the archive is listed; entries over 5 MB are not expanded.",
+
+
+  "暂无操作记录": "No operations recorded yet",
+  "上传、下载、删除、移动等操作会记录在这里。": "Uploads, downloads, deletes, and moves will appear here.",
+  "最近 30 天": "Last 30 days",
+  "存储桶": "Buckets",
+  "概览": "Overview",
+  "分享链接": "Share link",
+  "分享": "Share",
+  "有效期": "Expires in",
+  "下载时的文件名": "Download file name",
+  "将为 {count} 个文件各生成一条链接。": "Generates one link per file for {count} files.",
+  "本次生成": "Generated now",
+  "全部复制": "Copy all",
+  "最近生成": "Recently generated",
+  "已过期": "Expired",
+  "{count} 分钟": "{count} min",
+  "{count} 小时": "{count} h",
+  "{count} 天": "{count} d",
+  "{count} 秒": "{count} s",
+  "生成链接": "Generate link",
+  "生成中…": "Generating…",
+  "15 分钟": "15 minutes",
+  "1 小时": "1 hour",
+  "24 小时": "24 hours",
+  "7 天": "7 days",
+  "预签名链接在过期前一直有效，无法撤销；需要立即失效只能轮换 Access Key。": "Presigned links stay valid until they expire and cannot be revoked; rotate the Access Key to invalidate them immediately.",
+
+  "对象数趋势": "Object count trend",
+  "30 天前": "30 days ago",
+  "现在": "Now",
+  "暂无趋势数据。": "No trend data yet.",
+
+  "打包 {count} 个文件": "Packed {count} files",
+  "完成": "Done",
+  "失败": "Failed",
+  "已取消": "Canceled",
+  "对象详情": "Object details",
+  "最后修改": "Last modified",
+  "Content-Type": "Content-Type",
+  "自定义元数据": "Custom metadata",
+  "读取元数据…": "Reading metadata…",
+  "重试": "Retry",
+  "已复制对象 key": "Object key copied",
+  "复制失败，请手动选择。": "Copy failed. Select the text manually.",
+  "详情 {name}": "Details for {name}",
+  "下载 {name}": "Download {name}",
+  "扫描整个桶": "Scan entire bucket",
+  "扫描失败": "Scan failed",
+  "扫描中…": "Scanning…",
+  "扫描完成": "Scan complete",
+  "已停止": "Stopped",
+  "开始扫描": "Start scan",
+  "全局搜索": "Global search",
+  "已扫描 {count} 个对象": "Scanned {count} objects",
+  "{count} 次 List": "{count} List calls",
+  "{count} 个匹配": "{count} matches",
+  "扫描中，匹配的文件会出现在这里…": "Scanning. Matching files will appear here.",
+  "没有匹配的文件。": "No matching files.",
+  "可以关闭后重试。": "Close and try again.",
+  "关闭": "Close",
+  "停止": "Stop",
+  "一次最多打包 100 个文件。": "You can pack up to 100 files at a time.",
+});
+
+Object.assign(EN, {
+  "{count} 个连接": "{count} connections",
+  "用量说明": "Usage guide",
+  "Cloudflare 账号": "Cloudflare account",
+  "未同步": "Not synced",
+  "尚未同步": "Not synced yet",
+  "额度": "Quota",
+  "账号额度在“设置”里配置；警告线和硬上限在“偏好设置”里按额度百分比配置。":
+    "Account quota is configured in Settings. Warning and hard limits are percentages configured in Preferences.",
+  "手动选择使用当前连接；余量优先按账号余量选择连接，连接需要先设置 Bucket。同账号的额度共享。":
+    "Manual uses the current connection. Headroom-first picks a connection by remaining account quota (each connection needs a bucket). Quota is shared within an account.",
+});
+
+Object.assign(EN, {
+  "用量与额度": "Usage & quota",
+  "额度按账号共享；阻止规则在偏好设置中调整。": "Quota is shared within the account; blocking rules are configured in Preferences.",
+  "账号名称（本地）": "Account name (local)",
+  "邮箱或易记名称": "Email or a memorable name",
+  "存储额度（GB）": "Storage quota (GB)",
+  "Class A（万次）": "Class A (×10k)",
+  "Class B（万次）": "Class B (×10k)",
+  "本地账本只统计本应用发起的操作；配置 Analytics Token 可获得账号级准确数据。":
+    "The local ledger only counts operations from this app. Add an Analytics token for exact account-wide data.",
+  "读取用量…": "Reading usage…",
+  "已保存，留空保持": "Saved — leave blank to keep",
+  "可选，Account Analytics Read": "Optional, Account Analytics Read",
+});
+
+Object.assign(EN, {
+  "偏好已保存": "Preferences saved",
+  "控制额度达到阈值时，哪些操作应该被阻止。": "Choose which operations are blocked when quota thresholds are reached.",
+  "管理账号额度": "Manage account quotas",
+  "保存偏好": "Save preferences",
+  "额度策略": "Quota policy",
+  "先选一个预设，再按需微调。预设只影响“达到阈值时”的行为，不会改变账号额度。":
+    "Start with a preset, then fine-tune. Presets only change behavior at thresholds; they do not change account quotas.",
+  "只观察": "Observe",
+  "不阻止任何操作，只显示警告。": "Block nothing; only show warnings.",
+  "均衡": "Balanced",
+  "阻止上传和复制；浏览、下载、删除保持可用。": "Block uploads and copies; browsing, downloads, and deletes stay available.",
+  "严格": "Strict",
+  "达到上限后阻止上传、复制、下载和浏览；删除仍可用。": "At the limit, block uploads, copies, downloads, and browsing; deletes remain available.",
+  "达到硬上限时阻止": "Block at hard limit",
+  "上传与新建文件": "Uploads and new files",
+  "单文件上传、multipart、新建文件夹。": "Single uploads, multipart uploads, and new folders.",
+  "复制与移动": "Copy and move",
+  "复制对象和移动/重命名。": "Copy objects and move/rename.",
+  "阻止签发新的下载 URL；已签发的 URL 在到期前仍可用。": "Block new download URLs; already-issued URLs work until they expire.",
+  "浏览与列表": "Browsing and listing",
+  "阻止列桶、列目录等 Class A 浏览操作。": "Block Class A browsing operations such as listing buckets and folders.",
+  "删除对象和文件夹始终允许，避免额度锁死数据。": "Deleting objects and folders is always allowed so quota can never lock your data.",
+  "按哪些指标判断": "Which metrics to check",
+  "当前账号总存储量。": "Total storage for the account.",
+  "写入、列表等操作。": "Writes, listings, and similar operations.",
+  "读取、下载等操作。": "Reads, downloads, and similar operations.",
+  "警告阈值（%）": "Warning threshold (%)",
+  "达到这个比例后在用量中心显示注意；基于账号额度，例如 8 GB 的 80% 是 6.4 GB。":
+    "Show a warning in Usage at this percentage of account quota; e.g. 80% of 8 GB is 6.4 GB.",
+  "达到这个比例后执行上面的阻止规则；可以设成 90% 来提前止损。":
+    "Apply the blocking rules at this percentage; set 90% for an earlier stop.",
+  "无法确认用量时": "When usage is unknown",
+  "允许操作，只提示": "Allow with a warning",
+  "阻止可能产生费用的操作": "Block operations that may cost money",
+  "Analytics 不可用、本地扫描失败时使用。均衡预设默认允许，严格预设默认阻止。":
+    "Used when Analytics is unavailable or the local scan fails. Balanced allows; Strict blocks.",
+  "Cloudflare 不提供 R2 硬性 spend cap；这些规则只约束本应用发起的请求。":
+    "Cloudflare has no hard R2 spend cap; these rules only constrain requests from this app.",
+  "恢复均衡默认": "Restore balanced defaults",
+  "Cloudflare 侧边界": "Cloudflare boundary",
+  "R2 免费额度按 Cloudflare 账号统计：10 GB 存储、100 万 Class A、1000 万 Class B / 月。":
+    "R2 free tier is per Cloudflare account: 10 GB storage, 1M Class A, 10M Class B per month.",
+  "下载会产生 Class B；删除和恢复数据优先，不参与阻止规则。":
+    "Downloads generate Class B; deletes and data recovery take priority and are never blocked.",
+  "其他 S3 客户端、Cloudflare 控制台和已签发的 presigned URL 不受这些偏好约束。":
+    "Other S3 clients, the Cloudflare dashboard, and already-issued presigned URLs are not affected.",
+});
+
+Object.assign(EN, {
+  "Account ID 或 Endpoint 要填。": "Account ID or Endpoint is required.",
+  "Access Key 和 Secret 都要填。": "Access Key and Secret are required.",
+  "还要填 Secret。": "Secret is required.",
+  "编辑连接": "Edit connection",
+  "32 位 Account ID 或 https://…": "32-character Account ID or https://…",
+  "留空保持不变": "Leave blank to keep",
+  "Bucket（可选）": "Bucket (optional)",
+  "可选，例如 my-bucket": "Optional, e.g. my-bucket",
+  "添加连接": "Add connection",
+});
+
+Object.assign(EN, {
+  "读取元数据…": "Reading metadata…",
+  "自定义元数据": "Custom metadata",
+  "文件超过 {size}，暂不解析内容。": "File is larger than {size}; content preview is skipped.",
+  "读取失败（HTTP {status}）": "Read failed (HTTP {status})",
+  "不支持预览这个类型。": "Preview is not supported for this type.",
+  "加载中…": "Loading…",
+  "全局搜索": "Global search",
+  "已扫描 {count} 个对象": "Scanned {count} objects",
+  "{count} 次 List": "{count} List calls",
+  "{count} 个匹配": "{count} matches",
+  "扫描中，匹配的文件会出现在这里…": "Scanning. Matching files will appear here.",
+  "可以关闭后重试。": "Close and try again.",
+  "没有匹配的文件。": "No matching files.",
+  "详情 {name}": "Details for {name}",
+  "下载 {name}": "Download {name}",
+});
+
+Object.assign(EN, {
+  "删除 {count} 个文件": "Delete {count} files",
+  "仅空文件夹可以删除。": "Only empty folders can be deleted.",
+  "删除后不可恢复。": "This cannot be undone.",
+  "…还有 {count} 个": "…and {count} more",
+  "目标目录已有 {count} 个同名文件。选择处理方式后开始上传。":
+    "The destination already has {count} files with these names. Choose how to continue.",
+  "将对整个桶": "This will recursively scan the entire bucket",
+  "递归扫描，查找 key 包含“{query}”的对象。": "for keys containing “{query}”.",
+  "每页最多 1000 个对象，消耗 1 次 Class A。大桶可能产生较多请求；扫描中可以停止，结果不会自动缓存。":
+    "Each page holds up to 1,000 objects and costs one Class A request. Large buckets can take many requests; you can stop at any time. Results are not cached.",
+});
+
+Object.assign(EN, {
+  "连接失败": "Connection failed",
+  "加载文件列表": "Loading files",
+});
+
+Object.assign(EN, {
+});
+
+Object.assign(EN, {
+  "已刷新": "Refreshed",
+});
+
+Object.assign(EN, {
+  "已跳过 {count} 个同名文件。": "Skipped {count} duplicate files.",
+  "已重命名 {count} 个同名文件。": "Renamed {count} duplicate files.",
+  "{name} 正在上传，已跳过重复选择。": "{name} is already uploading; duplicate selection skipped.",
+  "准备分片…": "Preparing parts…",
+  "完成 · {parts} 片": "Done · {parts} parts",
+  "完成 · {parts} 片（恢复 {resumed} 片）": "Done · {parts} parts ({resumed} resumed)",
+  "已取消": "Canceled",
+  "创建空文件夹失败：{message}": "Couldn't create empty folders: {message}",
+  "没有余量足够的连接，先在用量与监控同步或调整额度。":
+    "No connection has enough headroom. Sync usage or adjust quotas first.",
+  "没有可用的桶。": "No bucket available.",
+  "余量优先：上传到 {name}": "Headroom: uploading to {name}",
+  "无法检查同名文件：{message}": "Couldn't check duplicate files: {message}",
+  "一次最多打包 100 个文件。": "You can pack up to 100 files at once.",
+  "已删除 {name}": "Deleted {name}",
+  "文件夹名不能为空。": "Folder name can't be empty.",
+  "文件夹名不能包含 ..。": "Folder name can't contain \"..\".",
+  "已创建文件夹 {name}/": "Created folder {name}/",
+  "目标 key 不能为空。": "Destination key can't be empty.",
+  "目标 key 和原 key 相同。": "Destination key is the same as the source.",
+  "目标 key 不能以 / 开头或结尾。": "Destination key can't start or end with /.",
+  "已移动 {name}": "Moved {name}",
+  "已复制到 {target}": "Copied to {target}",
+  "已删除 {count} 个，{failed} 个失败。": "Deleted {count}; {failed} failed.",
+  "已删除 {count} 个文件。": "Deleted {count} files.",
+  "文件夹不是空的，先删除里面的文件。": "Folder isn't empty. Delete its contents first.",
+  "删除文件夹失败，详情见服务端日志。": "Couldn't delete folder. Check server logs.",
+  "已删除文件夹 {name}/": "Deleted folder {name}/",
+  "连接正常 · {count} 个桶": "Connection OK · {count} buckets",
+  "已删除连接 {name}": "Deleted connection {name}",
+  "读取拖入的文件夹失败：{message}": "Couldn't read dropped folders: {message}",
+  "连接 R2": "Connect R2",
+  "添加第一个连接。": "Add your first connection.",
+  "先选择一个桶。": "Select a bucket first.",
+  "加载更多": "Load more",
+  "…还有 {count} 个": "…and {count} more",
+  "取消上传": "Cancel upload",
+  "移除": "Remove",
+  "失败": "Failed",
+  "完成": "Done",
+  "当前路径": "Current path",
+  "选择连接": "Select connection",
+  "选择存储桶": "Select bucket",
+});
+
+Object.assign(EN, {
+  "没有可展示的数据。": "No data to display.",
+  "仅显示前 {count} 行。": "Showing the first {count} rows.",
+  "Word 解析失败。": "Couldn't parse the Word document.",
+  "解析文档…": "Parsing document…",
+  "Excel 解析失败。": "Couldn't parse the Excel workbook.",
+  "解析表格…": "Parsing spreadsheet…",
+  "没有工作表。": "No worksheets.",
+  "ZIP 解析失败。": "Couldn't parse the ZIP archive.",
+  "解析压缩包…": "Parsing archive…",
+  "压缩包是空的。": "The archive is empty.",
+  "仅列出部分条目，单文件超过 5 MB 的不展开。":
+    "Only some entries are listed; files over 5 MB aren't expanded.",
+  "… 还有 {count} 项": "…and {count} more",
+  "JSON 解析失败": "Couldn't parse JSON",
+  "HTML 预览": "HTML preview",
+});
+
+Object.assign(EN, {
+  "复制内容": "Copy content",
+  "已复制内容": "Content copied",
+  "复制内容失败": "Couldn't copy content",
+  "富预览": "Rich preview",
+  "原格式": "Source",
+});
+
+Object.assign(EN, {
+});
+
+Object.assign(EN, {
+  "拖入文件或文件夹到这里": "Drop files or folders here",
+  "或使用右上角上传": "or use Upload in the top right",
+});
+
+Object.assign(EN, {
+  "从 ZIP 导入文件夹": "Import folder from ZIP",
+  "ZIP 超过 200 MB，暂不导入。": "ZIP is over 200 MB and can't be imported.",
+  "ZIP 解压后超过 512 MB，暂不导入。": "The unzipped ZIP exceeds 512 MB and can't be imported.",
+  "这个 ZIP 里没有文件。": "This ZIP has no files.",
+  "正在导入 {name}…": "Importing {name}…",
+  "ZIP 导入失败：{message}": "ZIP import failed: {message}",
+});
+
+Object.assign(EN, {
+  "本地扫描 + 账本 · 本应用": "Local scan + ledger · this app",
+});
+
+Object.assign(EN, {
+  "Cloudflare Analytics · 本月": "Cloudflare Analytics · this month",
+});
+
+Object.assign(EN, {
+  "指标": "Metrics",
+  "平均存储": "Average storage",
+  "对象数": "Objects",
+});
+
+Object.assign(EN, {
+  "返回用量": "Back to usage",
+  "这个账号下的连接共享额度与指标。": "Connections in this account share quota and metrics.",
+  "未设置 Bucket": "No bucket set",
+  "查看指标": "View metrics",
+});
+
+Object.assign(EN, {
+  "24h": "24h",
+  "7d": "7d",
+  "30d": "30d",
+  "Bucket": "Bucket",
+  "全部桶": "All buckets",
+  "计数": "Count",
+  "速率": "Rate",
+  "全屏": "Fullscreen",
+  "带宽": "Bandwidth",
+  "对象": "Objects",
+  "操作": "Operations",
+  "配置 Analytics Token": "Configure Analytics Token",
+  "这个时间范围内没有数据。": "No data in this time range.",
+  "上传": "Upload",
+  "下载": "Download",
+});
+
+Object.assign(EN, {
+  "欢迎使用 LinkR2": "Welcome to LinkR2",
+  "本地优先的 Cloudflare R2 控制台。你的密钥和主密码只保存在这台设备。":
+    "A local-first Cloudflare R2 console. Your keys and master password stay on this device.",
+  "连接你的 R2 账号，之后可以继续添加更多连接。":
+    "Connect your R2 account. You can add more connections later.",
+  "默认使用 Cloudflare 免费额度。额度规则只保护本应用发起的请求。":
+    "Uses Cloudflare's free tier by default. Quota rules only protect requests made by this app.",
+  "本地加密": "Local encryption",
+  "主密码和密钥不离开本机。": "Your master password and keys never leave this machine.",
+  "按账号管理": "Account based",
+  "多个连接可以共享同一个 Cloudflare 账号额度。":
+    "Multiple connections can share one Cloudflare account's quota.",
+  "用量保护": "Usage guardrails",
+  "预警线、额度上限和提前阻止都在本地设置。":
+    "Warning lines, limits, and early blocking are configured locally.",
+  "开始设置": "Get started",
+  "设置额度保护": "Set up quota protection",
+  "还没有连接": "No connection yet",
+  "需要 Account ID、Access Key 和 Secret。Bucket 可以稍后设置。":
+    "Account ID, Access Key, and Secret are required. You can set a bucket later.",
+  "连接已添加，继续设置额度。": "Connection added. Continue to quota setup.",
+  "默认使用 Cloudflare 免费额度：10 GB、100 万 Class A、1000 万 Class B。":
+    "Defaults match Cloudflare's free tier: 10 GB storage, 1M Class A, 10M Class B.",
+  "保护规则": "Guardrails",
+  "80% 时显示预警": "Warning at 80%",
+  "100% 时阻止新请求": "Block new requests at 100%",
+  "提前阻止": "Early blocking",
+  "额度用完前停止可能产生费用的操作。默认关闭，100% 才阻止。":
+    "Stop potentially billable operations before the quota is exhausted. Off by default; blocking starts at 100%.",
+  "阻止于": "Block at",
+  "这些规则只作用于 LinkR2 发起的请求，不会阻止 Cloudflare 计费或其他客户端。":
+    "These rules only apply to requests made by LinkR2. They do not stop Cloudflare billing or other clients.",
+  "以后再说": "Later",
+  "完成设置": "Finish setup",
+});
+
+Object.assign(EN, {
+  "默认关闭：达到额度 100% 才阻止。开启后可提前止损。":
+    "Off by default: block only at 100% of quota. Turn on for an earlier stop.",
+  "达到这个比例后在用量中心显示注意；基于账号额度，例如 10 GB 的 80% 是 8 GB。":
+    "Show a warning in Usage at this percentage; based on account quota, e.g. 80% of 10 GB is 8 GB.",
+});
+
+Object.assign(EN, {
+  "额度规则已更新：默认使用 Cloudflare 免费额度，并支持提前阻止。":
+    "Quota rules updated: Cloudflare free-tier defaults are now used, with optional early blocking.",
+  "查看设置": "Review settings",
+});
+
+Object.assign(EN, {
+  "存储额度不能超过 10 GB。": "Storage quota cannot exceed 10 GB.",
+  "Class A 不能超过 100 万次。": "Class A cannot exceed 1 million.",
+  "Class B 不能超过 1000 万次。": "Class B cannot exceed 10 million.",
+  "预警线 {percent}%": "Warning line at {percent}%",
+  "额度上限 {percent}%": "Quota limit at {percent}%",
+});
+
+Object.assign(EN, {
+  "不超过 Cloudflare 免费额度：10 GB / 100 万 Class A / 1000 万 Class B。":
+    "Capped at Cloudflare's free tier: 10 GB / 1M Class A / 10M Class B.",
+});
+
+Object.assign(EN, {
+  "正在打包 {count} 个文件": "Packing {count} files",
+  "打包失败": "Packing failed",
+  "已接收 {size}": "Received {size}",
+  "取消打包": "Cancel packing",
+  "正在打包，请等待完成。": "Packing is already running. Wait for it to finish.",
+  "已打包 {count} 个文件": "Packed {count} files",
+  "已取消打包。": "Packing canceled.",
+});
+
+Object.assign(EN, {
+  "选择一个桶开始浏览，或先看看这个账号最近的活动。":
+    "Select a bucket to start, or take a look at this account's recent activity.",
+});
+
+Object.assign(EN, {
+  "工作区": "Workspace",
+});

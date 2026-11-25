@@ -1,0 +1,474 @@
+import { useEffect, useMemo, useState } from "react";
+import { Maximize2, RefreshCw } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Dialog } from "./Dialog";
+import { api } from "@/lib/api";
+import { formatBytes, messageOf } from "@/lib/format";
+import { useI18n } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
+import type { UsageMetrics, UsageMetricsPoint, UsageRange } from "@/types";
+
+const STACK_GAP = 1.5;
+
+type Tab = "storage" | "operations" | "objects" | "bandwidth";
+type Series = {
+  label: string;
+  color: string;
+  value: (point: UsageMetricsPoint) => number;
+};
+
+const TABS: Tab[] = ["storage", "operations", "objects", "bandwidth"];
+
+function chartValue(value: number, rate: boolean): number {
+  return rate ? value / 3600 : value;
+}
+
+function formatNumber(value: number): string {
+  return new Intl.NumberFormat("en", { maximumFractionDigits: 0 }).format(value);
+}
+
+function MetricChart({
+  points,
+  series,
+  kind,
+  quota,
+  rate,
+  formatValue,
+  expanded = false,
+}: {
+  points: UsageMetricsPoint[];
+  series: Series[];
+  kind: "line" | "bar";
+  quota?: number;
+  rate?: boolean;
+  formatValue: (value: number) => string;
+  expanded?: boolean;
+}) {
+  const { locale, t } = useI18n();
+  const [hover, setHover] = useState<number | null>(null);
+  const [cursor, setCursor] = useState<{ left: number; top: number } | null>(null);
+  const width = 800;
+  const height = expanded ? 420 : 280;
+  const left = 56;
+  const right = 16;
+  const top = 18;
+  const bottom = 30;
+  const plotWidth = width - left - right;
+  const plotHeight = height - top - bottom;
+  const count = Math.max(1, points.length);
+  const totals = points.map((point) =>
+    series.reduce((sum, item) => sum + chartValue(item.value(point), Boolean(rate)), 0),
+  );
+  const max = Math.max(1, ...totals, quota ? 1 : 0);
+  const x = (index: number) => left + (count === 1 ? plotWidth / 2 : (index / (count - 1)) * plotWidth);
+  const y = (value: number) => top + plotHeight - (value / max) * plotHeight;
+  const time = new Intl.DateTimeFormat(locale === "zh" ? "zh-CN" : "en", {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+  });
+  const barWidth = Math.max(1.5, plotWidth / count - 2);
+
+  return (
+    <div className="relative">
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        className="h-auto w-full"
+        role="img"
+        aria-label={t("指标")}
+        onMouseLeave={() => {
+          setHover(null);
+          setCursor(null);
+        }}
+        onMouseMove={(event) => {
+          if (points.length === 0) return;
+          const svg = event.currentTarget;
+          const bounds = svg.getBoundingClientRect();
+          const svgX = ((event.clientX - bounds.left) / bounds.width) * width;
+          const ratio = Math.max(0, Math.min(1, (svgX - left) / plotWidth));
+          setHover(Math.min(points.length - 1, Math.max(0, Math.round(ratio * (points.length - 1)))));
+          setCursor({
+            left: ((event.clientX - bounds.left) / bounds.width) * 100,
+            top: ((event.clientY - bounds.top) / bounds.height) * 100,
+          });
+        }}
+      >
+        {[0.25, 0.5, 0.75, 1].map((ratio) => (
+          <g key={ratio}>
+            <line
+              x1={left}
+              x2={width - right}
+              y1={top + plotHeight * (1 - ratio)}
+              y2={top + plotHeight * (1 - ratio)}
+              stroke="var(--border)"
+              strokeDasharray="3 4"
+              strokeOpacity="0.55"
+            />
+            <text
+              x={left - 8}
+              y={top + plotHeight * (1 - ratio) + 3}
+              textAnchor="end"
+              className="fill-muted-foreground text-[9px]"
+            >
+              {formatValue(max * ratio)}
+            </text>
+          </g>
+        ))}
+        <line x1={left} x2={width - right} y1={top + plotHeight} y2={top + plotHeight} stroke="var(--border)" />
+        {quota ? (
+          <g>
+            <line
+              x1={left}
+              x2={width - right}
+              y1={y(quota)}
+              y2={y(quota)}
+              stroke="var(--chart-4)"
+              strokeDasharray="6 5"
+              strokeOpacity="0.75"
+            />
+            <text x={width - right} y={y(quota) - 5} textAnchor="end" className="fill-[var(--chart-4)] text-[9px]">
+              {t("额度")}
+            </text>
+          </g>
+        ) : null}
+        {kind === "line"
+          ? series.map((item) => {
+              const path = points
+                .map((point, index) => {
+                  const value = chartValue(item.value(point), Boolean(rate));
+                  return `${index === 0 ? "M" : "L"} ${x(index)} ${y(value)}`;
+                })
+                .join(" ");
+              return (
+                <path
+                  key={item.label}
+                  d={path}
+                  pathLength={1}
+                  className="chart-line"
+                  fill="none"
+                  stroke={item.color}
+                  strokeWidth="2"
+                  strokeLinejoin="round"
+                  strokeLinecap="round"
+                />
+              );
+            })
+          : points.map((point, index) => {
+              let offset = 0;
+              return (
+                <g key={`${point.t}-${index}`}>
+                  {series.map((item, seriesIndex) => {
+                    const value = chartValue(item.value(point), Boolean(rate));
+                    const heightValue = (value / max) * plotHeight;
+                    const yValue = top + plotHeight - offset - heightValue;
+                    offset += heightValue;
+                    const gap = seriesIndex > 0 && heightValue > STACK_GAP * 2 ? STACK_GAP : 0;
+                    return (
+                      <rect
+                        key={item.label}
+                        className="chart-bar"
+                        style={{ animationDelay: `${Math.min(index * 3, 180)}ms` }}
+                        x={x(index) - barWidth / 2}
+                        y={yValue}
+                        width={barWidth}
+                        height={Math.max(0, heightValue - gap)}
+                        rx={Math.min(barWidth / 2, 4)}
+                        fill={item.color}
+                        opacity="0.9"
+                      />
+                    );
+                  })}
+                </g>
+              );
+            })}
+        {points.length > 1 ? (
+          <>
+            <text x={left} y={height - 8} className="fill-muted-foreground text-[9px]">
+              {time.format(new Date(points[0].t))}
+            </text>
+            <text x={width - right} y={height - 8} textAnchor="end" className="fill-muted-foreground text-[9px]">
+              {time.format(new Date(points[points.length - 1].t))}
+            </text>
+          </>
+        ) : null}
+        {hover !== null ? (
+          <line
+            x1={x(hover)}
+            x2={x(hover)}
+            y1={top}
+            y2={top + plotHeight}
+            stroke="var(--foreground)"
+            strokeOpacity="0.25"
+          />
+        ) : null}
+      </svg>
+      {hover !== null && cursor && points[hover] ? (
+        <div
+          className="pointer-events-none absolute z-10 min-w-36 rounded-md border bg-popover p-2 text-[11px] shadow-md"
+          style={{
+            left: `${cursor.left}%`,
+            top: `${cursor.top}%`,
+            transform: `translate(${
+              cursor.left > 68 ? "calc(-100% - 12px)" : "12px"
+            }, ${cursor.top > 68 ? "calc(-100% - 12px)" : "12px"})`,
+          }}
+        >
+          <div className="mb-1 text-muted-foreground">{time.format(new Date(points[hover].t))}</div>
+          {series.map((item) => (
+            <div key={item.label} className="flex items-center justify-between gap-4">
+              <span className="flex items-center gap-1.5">
+                <span className="size-1.5 rounded-full" style={{ backgroundColor: item.color }} />
+                {item.label}
+              </span>
+              <span className="tabular-nums">{formatValue(chartValue(item.value(points[hover]), Boolean(rate)))}</span>
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export function UsageMetricsPanel({
+  connectionId,
+  buckets,
+  quotaStorage,
+  onConfigure,
+}: {
+  connectionId: string;
+  buckets: string[];
+  quotaStorage: number;
+  onConfigure?: () => void;
+}) {
+  const { t } = useI18n();
+  const [range, setRange] = useState<UsageRange>("30d");
+  const [bucket, setBucket] = useState("all");
+  const [tab, setTab] = useState<Tab>("storage");
+  const [rate, setRate] = useState(false);
+  const [metrics, setMetrics] = useState<UsageMetrics | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [fullscreen, setFullscreen] = useState(false);
+
+  const options = useMemo(() => [...new Set(buckets.filter(Boolean))], [buckets]);
+
+  useEffect(() => {
+    if (!connectionId) return;
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    api
+      .metrics(connectionId, range, bucket === "all" ? "" : bucket)
+      .then((result) => {
+        if (!cancelled) setMetrics(result.metrics);
+      })
+      .catch((cause: unknown) => {
+        if (!cancelled) setError(messageOf(cause));
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [connectionId, range, bucket, attempt]);
+
+  const points = metrics?.points ?? [];
+  const series: Series[] =
+    tab === "storage"
+      ? [{ label: t("存储"), color: "var(--chart-2)", value: (point) => point.storageBytes }]
+      : tab === "objects"
+        ? [{ label: t("对象数"), color: "var(--chart-3)", value: (point) => point.objectCount }]
+        : tab === "operations"
+          ? [
+              { label: "Class A", color: "var(--chart-2)", value: (point) => point.classA },
+              { label: "Class B", color: "var(--chart-4)", value: (point) => point.classB },
+            ]
+          : [
+              { label: t("上传"), color: "var(--chart-2)", value: (point) => point.bytesUpload },
+              { label: t("下载"), color: "var(--chart-4)", value: (point) => point.bytesDownload },
+            ];
+
+  const formatter = tab === "storage" || tab === "bandwidth" ? formatBytes : formatNumber;
+
+  return (
+    <div className="space-y-4">
+      <Card>
+        <CardHeader className="border-b border-border/60 pb-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap gap-1">
+              {TABS.map((value) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={tab === value}
+                  className={cn(
+                    "h-8 rounded-md px-2.5 text-xs transition-colors",
+                    tab === value ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground",
+                  )}
+                  onClick={() => setTab(value)}
+                >
+                  {t(
+                    value === "storage"
+                      ? "存储"
+                      : value === "operations"
+                        ? "操作"
+                        : value === "objects"
+                          ? "对象"
+                          : "带宽",
+                  )}
+                </button>
+              ))}
+            </div>
+
+            <div className="ml-auto flex flex-wrap items-center gap-2">
+              {tab === "operations" ? (
+                <div className="flex h-8 items-center rounded-md border border-border/70 bg-muted/30 p-0.5">
+                  <button
+                    type="button"
+                    aria-pressed={!rate}
+                    className={cn(
+                      "h-7 rounded px-2.5 text-xs transition-colors",
+                      !rate ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+                    )}
+                    onClick={() => setRate(false)}
+                  >
+                    {t("计数")}
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={rate}
+                    className={cn(
+                      "h-7 rounded px-2.5 text-xs transition-colors",
+                      rate ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+                    )}
+                    onClick={() => setRate(true)}
+                  >
+                    {t("速率")}
+                  </button>
+                </div>
+              ) : null}
+              <div className="flex h-8 items-center rounded-md border border-border/70 bg-muted/30 p-0.5">
+                {(["24h", "7d", "30d"] as const).map((value) => (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={range === value}
+                    className={cn(
+                      "h-7 rounded px-2.5 text-xs transition-colors",
+                      range === value
+                        ? "bg-background text-foreground shadow-sm"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                    onClick={() => setRange(value)}
+                  >
+                    {t(value)}
+                  </button>
+                ))}
+              </div>
+
+              {options.length > 0 ? (
+                <Select value={bucket} onValueChange={setBucket}>
+                  <SelectTrigger size="sm" className="h-8 w-32 py-0 text-xs" aria-label={t("Bucket")}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">{t("全部桶")}</SelectItem>
+                    {options.map((name) => (
+                      <SelectItem key={name} value={name}>
+                        {name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              ) : null}
+
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label={t("刷新")}
+                title={t("刷新")}
+                onClick={() => setAttempt((value) => value + 1)}
+                disabled={loading}
+              >
+                <RefreshCw className={loading ? "animate-spin" : undefined} />
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label={t("全屏")}
+                title={t("全屏")}
+                onClick={() => setFullscreen(true)}
+                disabled={!metrics}
+              >
+                <Maximize2 />
+              </Button>
+            </div>
+          </div>
+        </CardHeader>
+
+        <CardContent className="pt-4">
+          {loading ? (
+            <div className="flex h-56 items-center justify-center text-sm text-muted-foreground">{t("读取中…")}</div>
+          ) : error ? (
+            <div className="flex h-56 flex-col items-center justify-center gap-3 text-center">
+              <p className="text-sm text-destructive">{error}</p>
+              {onConfigure ? (
+                <Button type="button" variant="outline" size="sm" onClick={onConfigure}>
+                  {t("配置 Analytics Token")}
+                </Button>
+              ) : null}
+            </div>
+          ) : points.length === 0 ? (
+            <div className="flex h-56 items-center justify-center text-sm text-muted-foreground">
+              {t("这个时间范围内没有数据。")}
+            </div>
+          ) : (
+            <MetricChart
+              key={`${tab}-${range}-${bucket}-${rate ? "rate" : "count"}`}
+              points={points}
+              series={series}
+              kind={tab === "operations" || tab === "bandwidth" ? "bar" : "line"}
+              quota={tab === "storage" && quotaStorage > 0 ? quotaStorage : undefined}
+              rate={rate}
+              formatValue={formatter}
+            />
+          )}
+        </CardContent>
+      </Card>
+
+      <Dialog
+        open={fullscreen}
+        title={t(tab === "storage" ? "存储" : tab === "operations" ? "操作" : tab === "objects" ? "对象" : "带宽")}
+        onClose={() => setFullscreen(false)}
+        className="sm:max-w-6xl"
+        footer={
+          <div className="flex justify-end">
+            <Button type="button" variant="outline" onClick={() => setFullscreen(false)}>
+              {t("关闭")}
+            </Button>
+          </div>
+        }
+      >
+        {metrics && points.length > 0 ? (
+          <MetricChart
+            key={`${tab}-${range}-${bucket}-full`}
+            points={points}
+            series={series}
+            kind={tab === "operations" || tab === "bandwidth" ? "bar" : "line"}
+            quota={tab === "storage" && quotaStorage > 0 ? quotaStorage : undefined}
+            rate={rate}
+            formatValue={formatter}
+            expanded
+          />
+        ) : null}
+      </Dialog>
+    </div>
+  );
+}
