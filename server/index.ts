@@ -343,11 +343,13 @@ app.post("/api/connections/:id/test", async (c) => {
 
 class ApiError extends Error {
   readonly status: ContentfulStatusCode;
+  readonly code?: string;
 
-  constructor(status: ContentfulStatusCode, message: string) {
+  constructor(status: ContentfulStatusCode, message: string, code?: string) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -1047,6 +1049,7 @@ app.get("/api/buckets", async (c) => {
       throw new ApiError(
         403,
         "这个连接不能列出桶。给连接填 Bucket，或换一个有 ListBuckets 权限的 Token。",
+        "list_buckets_denied",
       );
     }
     throw error;
@@ -1537,7 +1540,7 @@ app.get("*", serveStatic({ path: "./dist/index.html" }));
 
 app.onError((error, c) => {
   if (error instanceof ApiError) {
-    return c.json({ error: error.message }, error.status);
+    return c.json({ error: error.message, code: error.code }, error.status);
   }
 
   if (error instanceof VaultError) {
@@ -1558,13 +1561,13 @@ app.onError((error, c) => {
 
   if (name === "InvalidAccessKeyId" || name === "SignatureDoesNotMatch") {
     return c.json(
-      { error: "认证失败：检查这个连接的 Access Key / Secret。", detail },
+      { error: "认证失败：检查这个连接的 Access Key / Secret。", detail, code: "credentials" },
       401,
     );
   }
   if (isAccessDenied(error)) {
     return c.json(
-      { error: "R2 拒绝了请求：检查 Token 权限和连接绑定的 Bucket。", detail },
+      { error: "R2 拒绝了请求：检查 Token 权限和连接绑定的 Bucket。", detail, code: "access_denied" },
       403,
     );
   }

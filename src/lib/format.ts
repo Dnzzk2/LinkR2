@@ -118,3 +118,12 @@ export function maskAccount(value?: string | null): string {
   if (!value) return "—";
   return value.length > 12 ? `${value.slice(0, 6)}…${value.slice(-4)}` : value;
 }
+
+/** Server-provided machine code for a failed request, when present. */
+export function errorCodeOf(error: unknown): string | undefined {
+  if (error && typeof error === "object" && "code" in error) {
+    const code = (error as { code?: unknown }).code;
+    if (typeof code === "string") return code;
+  }
+  return undefined;
+}

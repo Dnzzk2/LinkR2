@@ -456,6 +456,20 @@ html.theme-changing *::after {
 }
 
 
+/* The repair dialog swaps between two short guides. Animating the resulting
+   height keeps the dialog from jumping when the panel changes. */
+.fix-panel {
+  height: auto;
+  overflow: hidden;
+}
+
+@supports (interpolate-size: allow-keywords) {
+  .fix-panel {
+    interpolate-size: allow-keywords;
+    transition: height var(--duration-md) var(--ease-out-strong);
+  }
+}
+
 /* Smooth list navigation: fade + tiny rise, no skeleton. */
 @keyframes list-enter {
   from {

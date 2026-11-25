@@ -230,7 +230,7 @@ export function ConnectionDialog({
                 {t("复制 Access Key ID 和 Secret Access Key；Secret 只显示一次。")}
               </li>
               <li>
-                {t("如果 Token 只能访问一个桶，把桶名填到上面的 Bucket，LinkR2 就不会去列桶。")}
+                {t("Token 只能访问一个桶？把桶名填到下面的 Bucket，LinkR2 就不会去列桶。")}
               </li>
             </ol>
           </details>
@@ -245,6 +245,11 @@ export function ConnectionDialog({
               spellCheck={false}
               disabled={busy}
             />
+            <p className="text-[11px] leading-relaxed text-muted-foreground text-pretty">
+              {t(
+                "填了它，连接就只访问这个桶，也不需要 ListBuckets 权限。Token 只授权了一个桶时，这是最省事的选择。",
+              )}
+            </p>
           </Field>
 
 

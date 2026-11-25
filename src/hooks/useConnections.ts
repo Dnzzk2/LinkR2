@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState, type Dispatch, type SetStateAction } from "react";
 
 import { api, setActiveConnection } from "@/lib/api";
-import { messageOf } from "@/lib/format";
+import { errorCodeOf, messageOf } from "@/lib/format";
 import type { Translate } from "@/lib/i18n";
 import { notify } from "@/lib/notify";
 import { holdDeleteIndicator } from "@/lib/timing";
@@ -9,8 +9,11 @@ import { useLastValue } from "@/hooks/useLastValue";
 import type {
   AppView,
   BucketInfo,
+  ConnectionFixMode,
   ConnectionHealth,
   ConnectionInfo,
+  ConnectionIssue,
+  ConnectionIssueCode,
   FileEntry,
   QuotaPolicy,
 } from "@/types";
@@ -64,6 +67,67 @@ export function useConnections({
   resetListingState,
 }: ConnectionsInput) {
   const suppressLocationSave = useRef(false);
+
+  function clearIssue(connectionId: string) {
+    setConnectionIssues((current) => {
+      if (!(connectionId in current)) return current;
+      const next = { ...current };
+      delete next[connectionId];
+      return next;
+    });
+  }
+
+  /** Narrow a thrown request into a code the UI can act on. */
+  function issueFrom(cause: unknown): ConnectionIssue {
+    const known: ConnectionIssueCode[] = [
+      "list_buckets_denied",
+      "access_denied",
+      "credentials",
+      "network",
+      "unknown",
+    ];
+    const code = errorCodeOf(cause);
+    return {
+      code: known.includes(code as ConnectionIssueCode)
+        ? (code as ConnectionIssueCode)
+        : "unknown",
+      message: messageOf(cause),
+    };
+  }
+
+  function openFix(connection: ConnectionInfo, mode: ConnectionFixMode = "bucket") {
+    setFixMode(mode);
+    setFixTarget(connection);
+  }
+
+  /**
+   * Quick repair for a bucket-scoped token: pin the connection to one bucket so
+   * LinkR2 never needs ListBuckets, then reopen it. The write doubles as the
+   * check — a bad bucket name surfaces as an inline error and is rolled back.
+   */
+  async function applyBucketPin(connection: ConnectionInfo, bucketName: string) {
+    const name = bucketName.trim().replace(/^\/+|\/+$/g, "");
+    if (!name) throw new Error(t("请填写桶名。"));
+
+    const previous = connection.bucket ?? "";
+    setBucketsByConnection((current) => {
+      const next = { ...current };
+      delete next[connection.id];
+      return next;
+    });
+    await api.updateConnection(connection.id, { bucket: name });
+    try {
+      await activateConnection({ ...connection, bucket: name }, true, name);
+    } catch (cause) {
+      await api.updateConnection(connection.id, { bucket: previous }).catch(() => {});
+      throw cause;
+    }
+
+    const refreshed = await api.connections();
+    setConnections(refreshed.connections);
+    clearIssue(connection.id);
+    setFixTarget(null);
+  }
   const [connections, setConnections] = useState<ConnectionInfo[]>([]);
   const [connectionOpen, setConnectionOpen] = useState(false);
   const [editingConnection, setEditingConnection] = useState<ConnectionInfo | null>(null);
@@ -76,7 +140,10 @@ export function useConnections({
   const [connectionHealth, setConnectionHealth] = useState<
     Record<string, ConnectionHealth>
   >({});
-  const [connectionErrors, setConnectionErrors] = useState<Record<string, string>>({});
+  const [connectionIssues, setConnectionIssues] = useState<Record<string, ConnectionIssue>>({});
+  /** Connection whose fix flow is open, if any. */
+  const [fixTarget, setFixTarget] = useState<ConnectionInfo | null>(null);
+  const [fixMode, setFixMode] = useState<ConnectionFixMode>("bucket");
   const [loadingBuckets, setLoadingBuckets] = useState<Set<string>>(new Set());
   const [bucketCreateFor, setBucketCreateFor] = useState<ConnectionInfo | null>(null);
   const [pendingBucketDelete, setPendingBucketDelete] = useState<{
@@ -123,17 +190,12 @@ export function useConnections({
         }
       }
       setConnectionHealth((current) => ({ ...current, [connection.id]: "ok" }));
-      setConnectionErrors((current) => {
-        if (!(connection.id in current)) return current;
-        const next = { ...current };
-        delete next[connection.id];
-        return next;
-      });
+      clearIssue(connection.id);
     } catch (cause) {
       setConnectionHealth((current) => ({ ...current, [connection.id]: "error" }));
-      setConnectionErrors((current) => ({
+      setConnectionIssues((current) => ({
         ...current,
-        [connection.id]: messageOf(cause),
+        [connection.id]: issueFrom(cause),
       }));
       throw cause;
     } finally {
@@ -201,18 +263,13 @@ export function useConnections({
     try {
       const result = await api.buckets(connection.id);
       setBucketsByConnection((current) => ({ ...current, [connection.id]: result.buckets }));
-      setConnectionErrors((current) => {
-        if (!(connection.id in current)) return current;
-        const next = { ...current };
-        delete next[connection.id];
-        return next;
-      });
+      clearIssue(connection.id);
       setConnectionHealth((current) => ({ ...current, [connection.id]: "ok" }));
       return result.buckets;
     } catch (cause) {
-      setConnectionErrors((current) => ({
+      setConnectionIssues((current) => ({
         ...current,
-        [connection.id]: messageOf(cause),
+        [connection.id]: issueFrom(cause),
       }));
       setConnectionHealth((current) => ({ ...current, [connection.id]: "error" }));
       throw cause;
@@ -426,8 +483,13 @@ export function useConnections({
     setBucketsByConnection,
     connectionHealth,
     setConnectionHealth,
-    connectionErrors,
-    setConnectionErrors,
+    connectionIssues,
+    setConnectionIssues,
+    fixTarget,
+    setFixTarget,
+    fixMode,
+    openFix,
+    applyBucketPin,
     loadingBuckets,
     bucketCreateFor,
     setBucketCreateFor,

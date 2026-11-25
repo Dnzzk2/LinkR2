@@ -241,9 +241,18 @@ Large files: size caps, lazy-loaded renderers, download fallback.
   too: the API keeps returning Chinese text, and the client maps it through the
   same dictionary (with patterns for messages that embed values), so toasts and
   inline errors follow the active locale.
-- A connection that cannot list buckets no longer blocks startup: the app opens
-  normally and shows an inline notice under that connection with the reason plus
-  "settings" and "retry" actions, instead of a startup toast.
+- A connection that cannot list buckets never blocks startup and is not
+  reported inside the navigation. The sidebar only carries a status dot; the
+  explanation lives on the landing screen as a single guidance card, because
+  the usual cause (a token scoped to one bucket, so R2 denies ListBuckets) is a
+  missing setting rather than a fault. Server responses carry a machine code
+  (`list_buckets_denied`, `access_denied`, `credentials`) so the client can
+  choose the wording and the shortest repair:
+  pin the connection to the bucket the token can reach (one field, no new
+  secret, the write doubles as the check and rolls back on failure), or create
+  a token with ListBuckets. The same dialog is reachable from the card's two
+  actions, which open the matching path, and the connection form explains the
+  bucket field inline.
 - The connection form documents how to create an R2 API token: which permission
   to pick, that the secret is shown once, and that scoping a bucket avoids the
   ListBuckets permission entirely. The locale is stored locally, defaults

@@ -8,6 +8,25 @@ export type AppView = "objects" | "usage" | "preferences";
 
 export type ConnectionHealth = "unknown" | "testing" | "ok" | "error";
 
+/**
+ * `list_buckets_denied` is the common, benign case: the token is scoped to one
+ * bucket, so R2 refuses ListBuckets. It is a missing setting, not a fault.
+ */
+export type ConnectionIssueCode =
+  | "list_buckets_denied"
+  | "access_denied"
+  | "credentials"
+  | "network"
+  | "unknown";
+
+/** Which repair path the fix dialog opens on. */
+export type ConnectionFixMode = "bucket" | "token";
+
+export type ConnectionIssue = {
+  code: ConnectionIssueCode;
+  message: string;
+};
+
 /** Progress of the streamed ZIP download shown in the corner notice. */
 export type ArchiveJob = {
   count: number;

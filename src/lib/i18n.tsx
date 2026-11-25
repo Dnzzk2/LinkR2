@@ -914,3 +914,47 @@ Object.assign(EN, {
 Object.assign(EN, {
   "工作区": "Workspace",
 });
+
+Object.assign(EN, {
+  "这个连接还差一步": "One more step for this connection",
+  "这个连接需要处理": "This connection needs attention",
+  "{name} 的 Token 只被授权访问某个桶，所以 R2 拒绝了列桶请求。填上桶名就能继续，不需要重建 Token。":
+    "{name} uses a token that only reaches one bucket, so R2 refused the bucket list. Enter that bucket to continue — no new token needed.",
+  "填写桶名": "Enter bucket name",
+  "查看怎么修复": "See how to fix it",
+  "改用有权限的 Token": "Use a token with more access",
+  "连接设置": "Connection settings",
+  "修复连接": "Fix connection",
+  "正在检测…": "Checking…",
+  "重新检测": "Check again",
+  "保存并打开": "Save and open",
+  "这个 Token 只被授权访问一个桶，所以没有列桶权限。选一种方式，连接就可以正常使用。":
+    "This token only reaches a single bucket, so it has no bucket-list permission. Pick one of the options below to get the connection working.",
+  "这个连接暂时不可用。可以重新检测，或换一个有效的 Token。":
+    "This connection is not usable right now. Check again, or use a valid token.",
+  "限定到一个桶": "Pin to one bucket",
+  "不用换 Token": "No new token",
+  "换一个有权限的 Token": "Use a broader token",
+  "需要新的 Secret": "Needs a new secret",
+  "桶名": "Bucket",
+  "填 Token 能访问的那个桶。保存后 LinkR2 直接打开它，不再请求桶列表。":
+    "Enter the bucket this token can reach. LinkR2 opens it directly and stops asking for the bucket list.",
+  "打开 R2 的 Manage API Tokens，新建一个 Token。":
+    "Open R2 → Manage API Tokens and create a token.",
+  "权限选 Object Read & Write；要列桶就选 Admin Read & Write。":
+    "Choose Object Read & Write, or Admin Read & Write if LinkR2 should list buckets.",
+  "Secret 只显示一次，复制后填到连接设置里。":
+    "The secret is shown once; copy it into the connection settings.",
+  "打开 Dashboard": "Open Dashboard",
+  "重新填写凭证": "Re-enter credentials",
+  "只想用一个桶？创建 Token 时选 Specify bucket，再回到左边填桶名，效果一样。":
+    "Only need one bucket? Choose Specify bucket when creating the token, then fill in the bucket name on the left — same result.",
+  "请填写桶名。": "Enter a bucket name.",
+});
+
+Object.assign(EN, {
+  "填了它，连接就只访问这个桶，也不需要 ListBuckets 权限。Token 只授权了一个桶时，这是最省事的选择。":
+    "With a bucket here the connection only touches that bucket and never needs ListBuckets — the simplest choice when the token is scoped to one bucket.",
+  "Token 只能访问一个桶？把桶名填到下面的 Bucket，LinkR2 就不会去列桶。":
+    "Token scoped to one bucket? Fill in the Bucket field below and LinkR2 will stop asking for the bucket list.",
+});

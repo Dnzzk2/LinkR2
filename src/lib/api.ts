@@ -41,11 +41,16 @@ async function request<T>(
   const payload: unknown = await response.json().catch(() => null);
 
   if (!response.ok) {
+    const body = typeof payload === "object" && payload !== null ? payload : null;
     const message =
-      typeof payload === "object" && payload !== null && "error" in payload
-        ? String((payload as { error: unknown }).error)
+      body && "error" in body
+        ? String((body as { error: unknown }).error)
         : `请求失败（HTTP ${response.status}）`;
-    throw new Error(message);
+    const failure = new Error(message) as Error & { code?: string; status?: number };
+    const code = body && "code" in body ? (body as { code?: unknown }).code : undefined;
+    if (typeof code === "string") failure.code = code;
+    failure.status = response.status;
+    throw failure;
   }
 
   return payload as T;

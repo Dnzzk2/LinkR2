@@ -63,6 +63,8 @@ import { clearPreviewCache } from "./lib/previewCache";
 import { countResumable } from "./lib/upload";
 import { useI18n } from "./lib/i18n";
 import { ArchiveJobNotice } from "./components/ArchiveJobNotice";
+import { ConnectionFixDialog } from "./components/ConnectionFixDialog";
+import { ConnectionIssueCard } from "./components/ConnectionIssueCard";
 import { AppHeader } from "./components/AppHeader";
 import { AppSidebar } from "./components/AppSidebar";
 import { useArchive } from "./hooks/useArchive";
@@ -233,7 +235,12 @@ export default function App() {
     bucketsByConnection,
     connectionHealth,
     setConnectionHealth,
-    connectionErrors,
+    connectionIssues,
+    fixTarget,
+    setFixTarget,
+    fixMode,
+    openFix,
+    applyBucketPin,
     loadingBuckets,
     bucketCreateFor,
     setBucketCreateFor,
@@ -634,7 +641,7 @@ export default function App() {
   }
 
   function goToCrumb(index: number) {
-    const segments = prefix.split("/").filter(Boolean);
+  const segments = prefix.split("/").filter(Boolean);
     const next =
       index < 0
         ? ""
@@ -811,10 +818,30 @@ export default function App() {
         bucket={bucket}
         onClose={() => setShareTargets(null)}
       />
+
+      <ConnectionFixDialog
+        connection={fixTarget}
+        initialMode={fixMode}
+        issue={fixTarget ? connectionIssues[fixTarget.id] ?? null : null}
+        onClose={() => setFixTarget(null)}
+        onApplyBucket={(name) => applyBucketPin(fixTarget!, name)}
+        onRetry={() => retryConnection(fixTarget!)}
+        onEditCredentials={() => {
+          const target = fixTarget;
+          setFixTarget(null);
+          if (!target) return;
+          setEditingConnection(target);
+          setConnectionOpen(true);
+        }}
+      />
       <Toaster theme={theme} position="bottom-right" />
       </div>
     );
   }
+
+  const activeIssue = connectionIssues[activeConnectionId] ?? null;
+  const activeConnectionForIssue =
+    connections.find((item) => item.id === activeConnectionId) ?? null;
 
   const segments = prefix.split("/").filter(Boolean);
   return (
@@ -833,7 +860,7 @@ export default function App() {
         activeConnectionId={activeConnectionId}
         connections={connections}
         connectionHealth={connectionHealth}
-        connectionErrors={connectionErrors}
+        connectionIssues={connectionIssues}
         expandedConnections={expandedConnections}
         bucketsByConnection={bucketsByConnection}
         loadingBuckets={loadingBuckets}
@@ -846,7 +873,6 @@ export default function App() {
         openOverview={openOverview}
         openBucketEntry={openBucketEntry}
         toggleConnectionGroup={toggleConnectionGroup}
-        retryConnection={retryConnection}
         testConnection={testConnection}
         logout={logout}
       />
@@ -1115,6 +1141,14 @@ export default function App() {
 
             </>
           ) : (
+            <>
+              {activeIssue && activeConnectionForIssue ? (
+                <ConnectionIssueCard
+                  connection={activeConnectionForIssue}
+                  issue={activeIssue}
+                  onFix={(mode) => openFix(activeConnectionForIssue, mode)}
+                />
+              ) : null}
             <OverviewPage
               connections={connections}
               health={connectionHealth}
@@ -1135,6 +1169,7 @@ export default function App() {
                 setConnectionOpen(true);
               }}
             />
+            </>
           )}
           </div>
         </div>

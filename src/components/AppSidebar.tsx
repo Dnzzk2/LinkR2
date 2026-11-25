@@ -1,6 +1,5 @@
 import {
   Activity,
-  AlertCircle,
   FolderPlus,
   Gauge,
   Languages,
@@ -10,7 +9,6 @@ import {
   MoreHorizontal,
   Pencil,
   Plus,
-  RefreshCw,
   Settings2,
   Sun,
   Trash2,
@@ -35,6 +33,7 @@ import type {
   BucketInfo,
   ConnectionHealth,
   ConnectionInfo,
+  ConnectionIssue,
 } from "@/types";
 
 type AppSidebarProps = {
@@ -46,7 +45,7 @@ type AppSidebarProps = {
   activeConnectionId: string;
   connections: ConnectionInfo[];
   connectionHealth: Record<string, ConnectionHealth>;
-  connectionErrors: Record<string, string>;
+  connectionIssues: Record<string, ConnectionIssue>;
   expandedConnections: Set<string>;
   bucketsByConnection: Record<string, BucketInfo[]>;
   loadingBuckets: Set<string>;
@@ -61,7 +60,6 @@ type AppSidebarProps = {
   openOverview: () => void;
   openBucketEntry: (connection: ConnectionInfo, name: string) => Promise<void>;
   toggleConnectionGroup: (connection: ConnectionInfo) => Promise<void>;
-  retryConnection: (connection: ConnectionInfo) => Promise<void>;
   testConnection: (connection: ConnectionInfo) => Promise<void>;
   logout: () => Promise<void>;
 };
@@ -76,7 +74,7 @@ export function AppSidebar({
   activeConnectionId,
   connections,
   connectionHealth,
-  connectionErrors,
+  connectionIssues,
   expandedConnections,
   bucketsByConnection,
   loadingBuckets,
@@ -89,7 +87,6 @@ export function AppSidebar({
   openOverview,
   openBucketEntry,
   toggleConnectionGroup,
-  retryConnection,
   testConnection,
   logout,
 }: AppSidebarProps) {
@@ -173,6 +170,7 @@ export function AppSidebar({
             </div>
             {connections.map((connection) => {
               const health = connectionHealth[connection.id] ?? "unknown";
+              const issue = connectionIssues[connection.id];
               const expanded = expandedConnections.has(connection.id);
               const connectionBuckets = bucketsByConnection[connection.id];
               return (
@@ -189,6 +187,7 @@ export function AppSidebar({
                       )}
                       onClick={() => void toggleConnectionGroup(connection)}
                       aria-expanded={expanded}
+                      title={issue ? issue.message : undefined}
                     >
                       <span className="flex size-4 shrink-0 items-center justify-center">
                         <span
@@ -197,7 +196,9 @@ export function AppSidebar({
                             health === "ok"
                               ? "bg-emerald-500"
                               : health === "error"
-                                ? "bg-destructive"
+                                ? issue?.code === "list_buckets_denied"
+                                  ? "bg-amber-500"
+                                  : "bg-destructive"
                                 : health === "testing"
                                   ? "status-pulse bg-amber-500"
                                   : "bg-muted-foreground/30",
@@ -250,35 +251,6 @@ export function AppSidebar({
                       </DropdownMenuContent>
                     </DropdownMenu>
                   </div>
-
-                  {connectionErrors[connection.id] ? (
-                    <div className="mx-2 mb-0.5 flex items-center gap-1">
-                      <button
-                        type="button"
-                        title={connectionErrors[connection.id]}
-                        onClick={() => {
-                          setEditingConnection(connection);
-                          setConnectionOpen(true);
-                        }}
-                        className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-[10px] text-destructive transition-colors hover:bg-destructive/5"
-                      >
-                        <AlertCircle className="size-3 shrink-0" />
-                        <span className="min-w-0 flex-1 truncate">
-                          {t("无法列出存储桶")}
-                        </span>
-                        <span className="shrink-0 text-muted-foreground">{t("修复")}</span>
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={t("重试")}
-                        title={t("重试")}
-                        onClick={() => void retryConnection(connection)}
-                        className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                      >
-                        <RefreshCw className="size-3" />
-                      </button>
-                    </div>
-                  ) : null}
 
                   <div
                     data-state={expanded ? "open" : "closed"}
@@ -375,7 +347,7 @@ export function AppSidebar({
                                 </div>
                               ))}
                             </div>
-                          ) : connectionErrors[connection.id] ? null : (
+                          ) : connectionIssues[connection.id] ? null : (
                             <p className="px-2 py-1.5 text-xs text-muted-foreground">
                               {t("读取中…")}
                             </p>
