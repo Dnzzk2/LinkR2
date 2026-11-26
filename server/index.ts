@@ -287,6 +287,7 @@ app.post("/api/connections", async (c) => {
     accountId: connectionField(body?.accountId) || undefined,
     region: connectionField(body?.region) || undefined,
     bucket: connectionField(body?.bucket) || undefined,
+    publicBaseUrl: connectionField(body?.publicBaseUrl) || undefined,
     quota:
       body?.quota && typeof body.quota === "object"
         ? (body.quota as { storageGB?: number; classA?: number; classB?: number })
@@ -310,6 +311,8 @@ app.patch("/api/connections/:id", async (c) => {
     region: body?.region === undefined ? undefined : connectionField(body.region),
     accountId: body?.accountId === undefined ? undefined : connectionField(body.accountId),
     bucket: body?.bucket === undefined ? undefined : connectionField(body.bucket),
+    publicBaseUrl:
+      body?.publicBaseUrl === undefined ? undefined : connectionField(body.publicBaseUrl),
     accessKeyId: body?.accessKeyId === undefined ? undefined : connectionField(body.accessKeyId),
     secretAccessKey:
       body?.secretAccessKey === undefined ? undefined : connectionField(body.secretAccessKey),

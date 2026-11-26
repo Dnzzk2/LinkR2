@@ -57,6 +57,16 @@ pub fn router() -> Router {
         .route("/api/vault/setup", post(vault_setup))
         .route("/api/vault/unlock", post(vault_unlock))
         .route("/api/vault/lock", post(vault_lock))
+        .route("/api/preferences", get(preferences).patch(update_preferences))
+        .route(
+            "/api/connections",
+            get(list_connections).post(create_connection),
+        )
+        .route(
+            "/api/connections/{id}",
+            axum::routing::patch(update_connection).delete(delete_connection),
+        )
+        .route("/api/connections/{id}/test", post(test_connection))
         .route("/api/buckets", get(buckets))
         .route("/api/buckets/{bucket}/objects", get(objects))
         .route("/api/buckets/{bucket}/multipart/create", post(multipart_create))
@@ -248,6 +258,95 @@ async fn presign_download(
         query,
     });
     presign_response(url, expires_in)
+}
+
+
+fn bucket_values(list: &[s3::BucketInfo]) -> Vec<Value> {
+    list.iter()
+        .map(|bucket| {
+            let mut map = serde_json::Map::new();
+            map.insert("name".into(), json!(bucket.name));
+            if let Some(date) = &bucket.creation_date {
+                map.insert("creationDate".into(), json!(date));
+            }
+            Value::Object(map)
+        })
+        .collect()
+}
+
+async fn preferences(headers: HeaderMap) -> Response {
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
+    }
+    Json(json!({ "preferences": vault::quota_policy() })).into_response()
+}
+
+async fn update_preferences(headers: HeaderMap, Json(body): Json<Value>) -> Response {
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
+    }
+    match vault::update_quota_policy(&body) {
+        Ok(policy) => Json(json!({ "preferences": policy })).into_response(),
+        Err(cause) => vault_error(cause),
+    }
+}
+
+async fn list_connections(headers: HeaderMap) -> Response {
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
+    }
+    Json(json!({ "connections": vault::list_connections() })).into_response()
+}
+
+async fn create_connection(headers: HeaderMap, Json(body): Json<Value>) -> Response {
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
+    }
+    match vault::add_connection(&body) {
+        Ok(connection) => (
+            StatusCode::CREATED,
+            Json(json!({ "connection": connection })),
+        )
+            .into_response(),
+        Err(cause) => vault_error(cause),
+    }
+}
+
+async fn update_connection(
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
+    }
+    match vault::update_connection(&id, &body) {
+        Ok(connection) => Json(json!({ "connection": connection })).into_response(),
+        Err(cause) => vault_error(cause),
+    }
+}
+
+async fn delete_connection(Path(id): Path<String>, headers: HeaderMap) -> Response {
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
+    }
+    match vault::delete_connection(&id) {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(cause) => vault_error(cause),
+    }
+}
+
+async fn test_connection(Path(id): Path<String>, headers: HeaderMap) -> Response {
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
+    }
+    let Some(target) = vault::target(Some(&id)) else {
+        return error(StatusCode::UNAUTHORIZED, "Vault 未解锁。");
+    };
+    match s3::list_buckets(&target).await {
+        Ok(list) => Json(json!({ "ok": true, "buckets": bucket_values(&list) })).into_response(),
+        Err(cause) => error(StatusCode::BAD_GATEWAY, &cause),
+    }
 }
 
 async fn buckets(headers: HeaderMap) -> Response {
@@ -560,7 +659,7 @@ fn session_response(body: Value) -> Response {
 fn vault_error(cause: vault::VaultError) -> Response {
     error(
         StatusCode::from_u16(cause.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
-        cause.message(),
+        &cause.message(),
     )
 }
 

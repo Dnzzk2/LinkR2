@@ -3001,6 +3001,7 @@ dependencies = [
  "tauri-build",
  "tokio",
  "tower-http",
+ "uuid",
 ]
 
 [[package]]
