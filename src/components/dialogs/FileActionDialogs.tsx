@@ -77,7 +77,6 @@ export function FileActionDialogs({ actions, buckets, bucket }: FileActionDialog
     initialValue={moveTarget?.key ?? ""}
     submitLabel={t("移动")}
     busy={actionBusy}
-    spinnerDelay={0}
     buckets={buckets}
     bucket={moveBucket}
     onBucketChange={setMoveBucket}
@@ -96,7 +95,6 @@ export function FileActionDialogs({ actions, buckets, bucket }: FileActionDialog
     initialValue={copyTarget ? `${copyTarget.key}.copy` : ""}
     submitLabel={t("复制")}
     busy={actionBusy}
-    spinnerDelay={0}
     buckets={buckets}
     bucket={copyBucket}
     onBucketChange={setCopyBucket}
@@ -130,7 +128,6 @@ export function FileActionDialogs({ actions, buckets, bucket }: FileActionDialog
           variant="destructive"
           onClick={() => void confirmFolderDelete()}
           busy={folderDeleting}
-          spinnerDelay={0}
         >
           {t("删除")}
         </AsyncButton>
@@ -167,7 +164,6 @@ export function FileActionDialogs({ actions, buckets, bucket }: FileActionDialog
           variant="destructive"
           onClick={() => void confirmBatchDelete()}
           busy={batchDeleting}
-          spinnerDelay={0}
         >
           {t("删除")}
         </AsyncButton>
@@ -204,7 +200,6 @@ export function FileActionDialogs({ actions, buckets, bucket }: FileActionDialog
           variant="destructive"
           onClick={() => void confirmDelete()}
           busy={deleting}
-          spinnerDelay={0}
         >
           {t("删除")}
         </AsyncButton>

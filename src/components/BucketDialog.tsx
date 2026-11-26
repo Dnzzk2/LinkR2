@@ -71,7 +71,6 @@ export function BucketDialog({
             type="submit"
             form="bucket-create-form"
             busy={busy}
-            spinnerDelay={0}
             disabled={Boolean(pinned)}
           >
             {t("创建")}

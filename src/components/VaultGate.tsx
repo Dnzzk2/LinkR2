@@ -187,7 +187,7 @@ export function VaultGate({ status, onUnlocked }: VaultGateProps) {
                 </Field>
               ) : null}
 
-              <AsyncButton type="submit" className="h-11 w-full" busy={busy} spinnerDelay={0}>
+              <AsyncButton type="submit" className="h-11 w-full" busy={busy}>
                 {t(setup ? "创建保险库" : "解锁")}
               </AsyncButton>
             </FieldGroup>

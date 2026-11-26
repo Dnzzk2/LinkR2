@@ -14,14 +14,17 @@ type AsyncButtonProps = ComponentProps<typeof Button> & {
 export function AsyncButton({
   busy = false,
   icon,
-  spinnerDelay = 1000,
+  spinnerDelay = 200,
   disabled,
   children,
   className,
   onClick,
   ...props
 }: AsyncButtonProps) {
-  const showSpinner = useDelayedFlag(busy, spinnerDelay, 500);
+  // Some call sites used `spinnerDelay={0}` to "show it straight away", which
+  // flashes the spinner on fast saves. A floor keeps quick operations silent:
+  // the label only moves once the work actually takes a moment.
+  const showSpinner = useDelayedFlag(busy, Math.max(spinnerDelay, 150), 500);
   const hasIcon = Boolean(icon);
 
   return (

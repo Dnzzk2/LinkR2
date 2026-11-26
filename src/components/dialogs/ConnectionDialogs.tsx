@@ -79,7 +79,6 @@ export function ConnectionDialogs({
           variant="destructive"
           onClick={() => void confirmConnectionDelete()}
           busy={connectionDeleting}
-          spinnerDelay={0}
         >
           {t("删除")}
         </AsyncButton>
@@ -146,7 +145,6 @@ export function ConnectionDialogs({
           type="button"
           variant="destructive"
           busy={bucketDeleting}
-          spinnerDelay={0}
           disabled={bucketDeleteInput.trim() !== (pendingBucketDelete?.name ?? "")}
           onClick={() => void confirmBucketDelete()}
         >

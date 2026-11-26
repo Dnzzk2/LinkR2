@@ -96,7 +96,6 @@ export function BatchTransferDialog({
             type="submit"
             form="batch-transfer-form"
             busy={busy}
-            spinnerDelay={0}
             disabled={samePlace && mode === "move"}
           >
             {t(mode === "move" ? "移动" : "复制")}

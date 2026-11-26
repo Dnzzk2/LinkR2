@@ -125,7 +125,6 @@ export function ConnectionFixDialog({
               <AsyncButton
                 type="button"
                 busy={busy}
-                spinnerDelay={0}
                 onClick={() => void applyBucket()}
               >
                 {t("保存并打开")}
