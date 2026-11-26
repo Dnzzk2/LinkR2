@@ -483,7 +483,7 @@ function AccountCard({
   }
 
   return (
-    <Card className="flex flex-col overflow-hidden">
+    <Card className="flex flex-col overflow-hidden py-0">
       <CardContent className="flex flex-1 flex-col p-4">
         <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
           <div className="min-w-0">
