@@ -979,3 +979,7 @@ Object.assign(EN, {
   "显示方式": "Display mode",
   "时间范围": "Time range",
 });
+
+Object.assign(EN, {
+  "主题：{mode}（点击切换）": "Theme: {mode} (click to cycle)",
+});

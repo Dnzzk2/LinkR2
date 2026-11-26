@@ -64,7 +64,7 @@ export default function App() {
   const [commandOpen, setCommandOpen] = useState(false);
   const [view, setView] = useState<"objects" | "usage" | "preferences">("objects");
   const [preferences, setPreferences] = useState<QuotaPolicy>(DEFAULT_QUOTA_POLICY);
-  const { theme, mode, setMode } = useTheme();
+  const { theme, mode, setMode, cycleMode } = useTheme();
   const { selected, setSelected, toggleSelected, toggleAllSelected } = useSelection();
   const [usageSettings, setUsageSettings] = useState<ConnectionInfo | null>(null);
   const [preview, setPreview] = useState<FileEntry | null>(null);
@@ -420,7 +420,7 @@ export default function App() {
     >
       <AppSidebar
         themeMode={mode}
-        setThemeMode={setMode}
+        onCycleTheme={cycleMode}
         view={view}
         setView={setView}
         bucket={bucket}

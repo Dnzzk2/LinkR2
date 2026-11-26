@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 
 import { Brand } from "@/components/Brand";
-import { THEME_MODE_LABEL, ThemeModeIcon, ThemeModeItems } from "@/components/ThemeModeMenu";
+import { THEME_MODE_LABEL, ThemeModeIcon } from "@/components/ThemeModeMenu";
 import { ConnectionStatusDot } from "@/components/ConnectionStatusDot";
 import { BucketIcon } from "@/components/Icons";
 import { Button } from "@/components/ui/button";
@@ -27,7 +27,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { maskAccount } from "@/lib/format";
-import { useLastInputWasPointer } from "@/hooks/useLastInputWasPointer";
 import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import type { ThemeMode } from "@/hooks/useTheme";
@@ -74,7 +73,7 @@ function NavItem({ active, label, onClick, children }: NavItemProps) {
 
 type AppSidebarProps = {
   themeMode: ThemeMode;
-  setThemeMode: (mode: ThemeMode) => void;
+  onCycleTheme: () => void;
   view: AppView;
   setView: (view: AppView) => void;
   bucket: string;
@@ -105,7 +104,7 @@ type AppSidebarProps = {
 /** Connection/bucket navigation, workspace pages and the utility footer. */
 export function AppSidebar({
   themeMode,
-  setThemeMode,
+  onCycleTheme,
   view,
   setView,
   bucket,
@@ -130,7 +129,6 @@ export function AppSidebar({
   onFix,
 }: AppSidebarProps) {
   const { locale, t, toggleLocale } = useI18n();
-  const lastInputWasPointer = useLastInputWasPointer();
 
   return (
       <aside className="hidden h-dvh w-60 shrink-0 flex-col overflow-hidden border-r border-border bg-muted/30 p-3 md:flex">
@@ -362,32 +360,18 @@ export function AppSidebar({
         </div>
 
         <div className="shrink-0 space-y-1 pt-3">
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="w-full justify-start gap-2 text-muted-foreground"
-                aria-label={t("主题")}
-              >
-                <ThemeModeIcon mode={themeMode} />
-                {t(THEME_MODE_LABEL[themeMode])}
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent
-              side="right"
-              align="end"
-              className="w-40"
-              onCloseAutoFocus={(event) => {
-                // Skip the focus restore for pointer users so the trigger does
-                // not keep a focus ring after picking a mode.
-                if (lastInputWasPointer.current) event.preventDefault();
-              }}
-            >
-              <ThemeModeItems mode={themeMode} onSelect={setThemeMode} />
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="w-full justify-start gap-2 text-muted-foreground"
+            onClick={onCycleTheme}
+            aria-label={t("主题")}
+            title={t("主题：{mode}（点击切换）", { mode: t(THEME_MODE_LABEL[themeMode]) })}
+          >
+            <ThemeModeIcon mode={themeMode} />
+            {t(THEME_MODE_LABEL[themeMode])}
+          </Button>
           <Button
             type="button"
             variant="ghost"

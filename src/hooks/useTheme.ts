@@ -47,16 +47,31 @@ export function useTheme() {
     };
   }, []);
 
-  const setMode = useCallback((next: ThemeMode) => {
+  const beginTransition = useCallback(() => {
     const root = document.documentElement;
     root.classList.add("theme-changing");
     if (transitionTimer.current !== null) window.clearTimeout(transitionTimer.current);
-    setModeState(next);
     transitionTimer.current = window.setTimeout(() => {
       root.classList.remove("theme-changing");
       transitionTimer.current = null;
     }, TRANSITION_MS);
   }, []);
 
-  return { mode, theme, setMode };
+  const setMode = useCallback(
+    (next: ThemeMode) => {
+      beginTransition();
+      setModeState(next);
+    },
+    [beginTransition],
+  );
+
+  /** light → dark → system → light */
+  const cycleMode = useCallback(() => {
+    beginTransition();
+    setModeState((current) =>
+      current === "light" ? "dark" : current === "dark" ? "system" : "light",
+    );
+  }, [beginTransition]);
+
+  return { mode, theme, setMode, cycleMode };
 }
