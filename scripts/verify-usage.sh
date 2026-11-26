@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# Compare the Node sidecar's usage/metrics numbers with the Rust API's, using
+# the real vault. The master password is only read locally; nothing is sent
+# anywhere except your own two local servers.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+NODE=http://127.0.0.1:8787
+RUST=http://127.0.0.1:8788
+OUT=/tmp/r2-verify
+mkdir -p "$OUT"
+
+read -r -s -p "master password: " PW; echo
+if [ -z "$PW" ]; then echo "empty password" >&2; exit 1; fi
+
+echo "== node =="
+curl -sf -c "$OUT/node.cookie" -X POST "$NODE/api/vault/unlock" \
+  -H 'Content-Type: application/json' -d "{\"password\":\"$PW\"}" >/dev/null
+CID=$(curl -sf -b "$OUT/node.cookie" "$NODE/api/connections" | python3 -c \
+  "import json,sys; d=json.load(sys.stdin); print(next(c['id'] for c in d['connections'] if c.get('hasAnalyticsToken')))")
+echo "connection: $CID"
+curl -sf -b "$OUT/node.cookie" "$NODE/api/connections/$CID/usage" > "$OUT/node-usage.json"
+curl -sf -b "$OUT/node.cookie" "$NODE/api/connections/$CID/metrics?range=30d" > "$OUT/node-metrics.json"
+
+echo "== rust =="
+if ! curl -sf -o /dev/null "$RUST/api/health"; then
+  ( cd src-tauri && cargo build --bin r2lab-api >"$OUT/rust-build.log" 2>&1 )
+  ( cd src-tauri && VAULT_PATH="../.data/vault.json" SESSION_SECRET=verify \
+      nohup ./target/debug/r2lab-api >"$OUT/rust.log" 2>&1 & echo $! > "$OUT/rust.pid" )
+  for _ in $(seq 1 30); do curl -sf -o /dev/null "$RUST/api/health" && break; sleep 0.5; done
+fi
+curl -sf -c "$OUT/rust.cookie" -X POST "$RUST/api/vault/unlock" \
+  -H 'Content-Type: application/json' -d "{\"password\":\"$PW\"}" >/dev/null
+curl -sf -b "$OUT/rust.cookie" "$RUST/api/connections/$CID/usage" > "$OUT/rust-usage.json"
+curl -sf -b "$OUT/rust.cookie" "$RUST/api/connections/$CID/metrics?range=30d" > "$OUT/rust-metrics.json"
+[ -f "$OUT/rust.pid" ] && kill "$(cat "$OUT/rust.pid")" 2>/dev/null || true
+
+python3 - "$OUT" <<'PY'
+import json, sys
+out = sys.argv[1]
+
+def load(name):
+    try:
+        return json.load(open(f"{out}/{name}"))
+    except Exception as error:
+        return {"__error": str(error)}
+
+usage = {"node": load("node-usage.json"), "rust": load("rust-usage.json")}
+metrics = {"node": load("node-metrics.json"), "rust": load("rust-metrics.json")}
+
+def row(label, a, b):
+    same = "OK " if a == b else "DIFF"
+    print(f"{same} {label:<18} node={a!s:<14} rust={b!s}")
+
+def num(value):
+    return round(value, 2) if isinstance(value, (int, float)) else value
+
+print("\n== usage ==")
+for key in ("storageBytes", "objectCount", "classA", "classB", "totalOps", "bucketCount"):
+    try:
+        row(key, num(usage["node"]["usage"].get(key)), num(usage["rust"]["usage"].get(key)))
+    except Exception:
+        print("usage payloads unavailable:", usage)
+        break
+
+print("\n== metrics ==")
+try:
+    n, r = metrics["node"]["metrics"], metrics["rust"]["metrics"]
+    for key in ("storageCurrent", "storageAverage", "objectCount", "classA", "classB",
+                "bytesUpload", "bytesDownload"):
+        row(key, num(n.get(key)), num(r.get(key)))
+    row("points", len(n.get("points") or []), len(r.get("points") or []))
+    row("actions", len(n.get("actions") or []), len(r.get("actions") or []))
+    row("buckets", len(n.get("buckets") or []), len(r.get("buckets") or []))
+    np = n.get("points") or []
+    rp = r.get("points") or []
+    if np and rp:
+        row("first.t", np[0].get("t"), rp[0].get("t"))
+        row("last.t", np[-1].get("t"), rp[-1].get("t"))
+        row("last.storage", num(np[-1].get("storageBytes")), num(rp[-1].get("storageBytes")))
+except Exception:
+    print("metrics payloads unavailable:", metrics)
+PY
+echo
+echo "raw fixtures: $OUT"
