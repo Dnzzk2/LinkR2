@@ -312,7 +312,7 @@ function CompactMeter({
         <span className="text-muted-foreground">{label}</span>
         <span className="truncate tabular-nums text-foreground/80">{value}</span>
       </div>
-      <div className="relative mt-1 h-2 rounded-full bg-muted">
+      <div className="relative mt-1 h-2 overflow-hidden rounded-full bg-muted">
         <span
           className={cn(
             "absolute inset-y-0 left-0 block rounded-full transition-[width] duration-700 ease-[cubic-bezier(0.65,0,0.2,1)]",
@@ -331,7 +331,7 @@ function CompactMeter({
               style={{ left: `clamp(5px, ${Math.min(100, Math.max(0, warningPercent))}%, calc(100% - 5px))` }}
               aria-label={t("预警线 {percent}%", { percent: warningPercent })}
             >
-              <span className="mx-auto block h-full w-0.5 rounded-full bg-amber-500" />
+              <span className="mx-auto block h-full w-0.5 rounded-r-full bg-amber-500" />
             </span>
           </TooltipTrigger>
           <TooltipContent>
@@ -340,13 +340,22 @@ function CompactMeter({
         </Tooltip>
         <Tooltip>
           <TooltipTrigger asChild>
-            <span
-              className="absolute inset-y-0 z-10 w-1.5 -translate-x-1/2"
-              style={{ left: `clamp(5px, ${Math.min(100, Math.max(0, hardPercent))}%, calc(100% - 5px))` }}
-              aria-label={t("额度上限 {percent}%", { percent: hardPercent })}
-            >
-              <span className="mx-auto block h-full w-0.5 rounded-full bg-destructive" />
-            </span>
+            {hardPercent >= 99.5 ? (
+              <span
+                className="absolute inset-y-0 right-0 z-10 w-1.5"
+                aria-label={t("额度上限 {percent}%", { percent: hardPercent })}
+              >
+                <span className="ml-auto block h-full w-1.5 rounded-r-full bg-destructive" />
+              </span>
+            ) : (
+              <span
+                className="absolute inset-y-0 z-10 w-1.5 -translate-x-1/2"
+                style={{ left: `clamp(5px, ${Math.min(100, Math.max(0, hardPercent))}%, calc(100% - 5px))` }}
+                aria-label={t("额度上限 {percent}%", { percent: hardPercent })}
+              >
+                <span className="mx-auto block h-full w-0.5 rounded-r-full bg-destructive" />
+              </span>
+            )}
           </TooltipTrigger>
           <TooltipContent>
             {t("额度上限 {percent}%", { percent: hardPercent })}
