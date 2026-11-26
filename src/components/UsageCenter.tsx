@@ -189,6 +189,7 @@ function UsageDetail({
               percent={storagePercent}
               warningPercent={warningPercent}
               hardPercent={hardPercent}
+              loading={Boolean(loading && !usage)}
             />
             <CompactMeter
               label="Class A"
@@ -198,6 +199,7 @@ function UsageDetail({
               percent={classAPercent}
               warningPercent={warningPercent}
               hardPercent={hardPercent}
+              loading={Boolean(loading && !usage)}
             />
             <CompactMeter
               label="Class B"
@@ -207,15 +209,15 @@ function UsageDetail({
               percent={classBPercent}
               warningPercent={warningPercent}
               hardPercent={hardPercent}
+              loading={Boolean(loading && !usage)}
             />
           </div>
-          <p
-            className={cn(
-              "mt-3 min-h-4 text-xs text-muted-foreground",
-              loading && !usage && "animate-pulse",
+          <p className="mt-3 min-h-4 text-xs text-muted-foreground">
+            {loading && !usage ? (
+              <span className="inline-block h-3 w-48 animate-pulse rounded bg-muted align-middle" />
+            ) : (
+              usageNote
             )}
-          >
-            {usageNote}
           </p>
         </CardContent>
       </Card>
@@ -305,6 +307,7 @@ function CompactMeter({
   percent,
   warningPercent,
   hardPercent,
+  loading = false,
 }: {
   label: string;
   detail?: string;
@@ -313,6 +316,7 @@ function CompactMeter({
   percent: number;
   warningPercent: number;
   hardPercent: number;
+  loading?: boolean;
 }) {
   const { t } = useI18n();
   // At 0.01% the fill is sub-pixel, which makes an empty track read as a
@@ -323,12 +327,22 @@ function CompactMeter({
       <div className="flex items-baseline justify-between gap-3 text-[13px]">
         <span className="min-w-0 truncate text-muted-foreground">
           {label}
-          <span className="ml-1.5 tabular-nums opacity-70">({formatPercent(percent)}%)</span>
+          {loading ? (
+            <span className="ml-1.5 inline-block h-2.5 w-9 animate-pulse rounded bg-muted align-middle" />
+          ) : (
+            <span className="ml-1.5 tabular-nums opacity-70">({formatPercent(percent)}%)</span>
+          )}
           {detail ? <span className="ml-1.5 opacity-70">({detail})</span> : null}
         </span>
         <span className="shrink-0 whitespace-nowrap tabular-nums">
-          <span className="font-medium text-foreground">{used}</span>
-          <span className="text-muted-foreground"> / {limit}</span>
+          {loading ? (
+            <span className="inline-block h-3 w-20 animate-pulse rounded bg-muted align-middle" />
+          ) : (
+            <>
+              <span className="font-medium text-foreground">{used}</span>
+              <span className="text-muted-foreground"> / {limit}</span>
+            </>
+          )}
         </span>
       </div>
       <div className="relative mt-2 h-2.5 overflow-hidden rounded-full bg-muted">
@@ -527,15 +541,19 @@ function AccountCard({
           </div>
 
           <div className="flex flex-col items-end gap-1.5">
-            <span
-              className={cn(
-                "inline-flex items-center gap-1.5 text-[13px]",
-                statusClass,
-              )}
-            >
-              <span className={cn("size-1.5 rounded-full", dotClass)} />
-              {statusLabel}
-            </span>
+            {loading && !usage ? (
+              <span className="inline-block h-3 w-14 animate-pulse rounded bg-muted" />
+            ) : (
+              <span
+                className={cn(
+                  "inline-flex items-center gap-1.5 text-[13px]",
+                  statusClass,
+                )}
+              >
+                <span className={cn("size-1.5 rounded-full", dotClass)} />
+                {statusLabel}
+              </span>
+            )}
             <SourceLabel usage={usage} />
           </div>
         </div>
@@ -548,6 +566,7 @@ function AccountCard({
             percent={storagePercent}
             warningPercent={warningPercent}
             hardPercent={hardPercent}
+            loading={Boolean(loading && !usage)}
           />
           <CompactMeter
             label="Class A"
@@ -557,6 +576,7 @@ function AccountCard({
             percent={classAPercent}
             warningPercent={warningPercent}
             hardPercent={hardPercent}
+            loading={Boolean(loading && !usage)}
           />
           <CompactMeter
             label="Class B"
@@ -566,18 +586,18 @@ function AccountCard({
             percent={classBPercent}
             warningPercent={warningPercent}
             hardPercent={hardPercent}
+            loading={Boolean(loading && !usage)}
           />
         </div>
 
         {/* Always reserve the note line: without it the card shrinks the
             moment usage arrives and the page jumps. */}
-        <p
-          className={cn(
-            "mt-3 min-h-4 text-xs text-muted-foreground",
-            loading && !usage && "animate-pulse",
+        <p className="mt-3 min-h-4 text-xs text-muted-foreground">
+          {loading && !usage ? (
+            <span className="inline-block h-3 w-48 animate-pulse rounded bg-muted align-middle" />
+          ) : (
+            usageNote
           )}
-        >
-          {usageNote}
         </p>
 
         <div className="mt-auto flex items-center justify-between gap-2 pt-4">
