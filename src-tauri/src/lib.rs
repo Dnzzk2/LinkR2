@@ -1,4 +1,6 @@
 pub mod api;
+pub mod session;
+pub mod vault;
 
 /// Start the local API first, then open the desktop window on it. The window
 /// loads the loopback URL rather than a `tauri://` asset URL so the session

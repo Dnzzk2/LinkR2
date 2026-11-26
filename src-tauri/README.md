@@ -20,9 +20,15 @@ npm run desktop:api    # API only, no window (useful for curl)
 | Tauri shell (window, icon, bundle config) | scaffolded, launches |
 | Rust API skeleton (`GET /api/health`) | done |
 | Static frontend serving | done |
-| Vault (scrypt + AES-GCM, cookie session) | **not ported** — next |
-| Connections / presign / object listing | not ported |
+| Vault crypto + `status` / `setup` / `unlock` / `lock` | done, byte-compatible |
+| Session cookie (HMAC-SHA256, SameSite=Strict) | done |
+| Connections CRUD / presign / object listing | not ported |
 | Usage analytics | not ported |
 
-Until the vault is ported the desktop window boots and fails its first
-`/api/vault/status` call; the browser build keeps using the Node sidecar.
+The Rust vault reads the same file as the Node sidecar: same scrypt parameters
+(N=32768, r=8, p=1), same AES-256-GCM sealing and the same AAD labels
+(`verifier`, `conn:<id>:access`, `conn:<id>:secret`, `conn:<id>:analytics`).
+
+Until the connection/presign endpoints are ported the desktop window unlocks
+and then fails on the bucket calls; the browser build keeps using the Node
+sidecar.
