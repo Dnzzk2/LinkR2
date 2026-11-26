@@ -1,0 +1,503 @@
+//! Cloudflare GraphQL usage metrics: hourly points, per-action totals and
+//! per-bucket storage for one account. The aggregation mirrors the Node
+//! sidecar so the charts see identical numbers.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use crate::usage;
+use crate::vault;
+
+const ENDPOINT: &str = "https://api.cloudflare.com/client/v4/graphql";
+const TTL: Duration = Duration::from_secs(300);
+
+static CACHE: Mutex<Option<HashMap<String, (Instant, Value)>>> = Mutex::new(None);
+
+#[derive(Deserialize)]
+struct GraphQlResponse {
+    data: Option<Data>,
+    errors: Option<Vec<GqlError>>,
+}
+
+#[derive(Deserialize)]
+struct GqlError {
+    message: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Data {
+    viewer: Option<Viewer>,
+}
+
+#[derive(Deserialize)]
+struct Viewer {
+    accounts: Option<Vec<Account>>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct Account {
+    #[serde(rename = "r2OperationsAdaptiveGroups", default)]
+    operations: Vec<OperationGroup>,
+    #[serde(rename = "r2StorageAdaptiveGroups", default)]
+    storage: Vec<StorageGroup>,
+    #[serde(rename = "r2BandwidthUsageAdaptiveGroups", default)]
+    bandwidth: Vec<BandwidthGroup>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct OperationGroup {
+    sum: Option<Requests>,
+    dimensions: Option<OperationDimensions>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct Requests {
+    requests: Option<f64>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct OperationDimensions {
+    #[serde(rename = "actionType")]
+    action_type: Option<String>,
+    datetime: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct StorageGroup {
+    max: Option<StorageMax>,
+    dimensions: Option<StorageDimensions>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct StorageMax {
+    #[serde(rename = "payloadSize")]
+    payload_size: Option<f64>,
+    #[serde(rename = "metadataSize")]
+    metadata_size: Option<f64>,
+    #[serde(rename = "objectCount")]
+    object_count: Option<f64>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct StorageDimensions {
+    #[serde(rename = "bucketName")]
+    bucket_name: Option<String>,
+    datetime: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct BandwidthGroup {
+    sum: Option<BandwidthSum>,
+    dimensions: Option<BandwidthDimensions>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct BandwidthSum {
+    #[serde(rename = "bytesUpload")]
+    bytes_upload: Option<f64>,
+    #[serde(rename = "bytesDownload")]
+    bytes_download: Option<f64>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct BandwidthDimensions {
+    #[serde(rename = "datetimeHour")]
+    datetime_hour: Option<String>,
+}
+
+fn range_ms(range: &str) -> u64 {
+    match range {
+        "24h" => 24 * 60 * 60 * 1000,
+        "7d" => 7 * 24 * 60 * 60 * 1000,
+        _ => 30 * 24 * 60 * 60 * 1000,
+    }
+}
+
+pub fn parse_range(raw: Option<&str>) -> &'static str {
+    match raw {
+        Some("24h") => "24h",
+        Some("7d") => "7d",
+        _ => "30d",
+    }
+}
+
+/// "2026-11-26T16:37:12Z" -> "2026-11-26T16:00:00.000Z"
+fn hour_key(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    let bytes = trimmed.as_bytes();
+    if bytes.len() >= 13 && bytes[10] == b'T' {
+        return Some(format!("{}:00:00.000Z", &trimmed[..13]));
+    }
+    None
+}
+
+fn now_hour() -> String {
+    let iso = usage::format_iso(usage::now_secs());
+    format!("{}:00:00.000Z", &iso[..13])
+}
+
+#[derive(Default)]
+struct StorageAgg {
+    sum: f64,
+    count: f64,
+    objects: f64,
+}
+
+#[derive(Default)]
+struct BucketAgg {
+    sum: f64,
+    count: f64,
+    objects: f64,
+    latest: String,
+    current_bytes: f64,
+}
+
+#[derive(Default)]
+struct OpAgg {
+    class_a: f64,
+    class_b: f64,
+}
+
+#[derive(Default)]
+struct BwAgg {
+    upload: f64,
+    download: f64,
+}
+
+pub fn aggregate(account: &Account, range: &str, period_start: &str, period_end: &str) -> Value {
+    let current_hour = now_hour();
+    let mut storage: BTreeMap<String, StorageAgg> = BTreeMap::new();
+    let mut bucket_storage: BTreeMap<String, BucketAgg> = BTreeMap::new();
+    let mut operations: BTreeMap<String, OpAgg> = BTreeMap::new();
+    let mut action_totals: BTreeMap<String, f64> = BTreeMap::new();
+    let mut bandwidth: BTreeMap<String, BwAgg> = BTreeMap::new();
+
+    for group in &account.storage {
+        let Some(datetime) = group.dimensions.as_ref().and_then(|d| d.datetime.clone()) else {
+            continue;
+        };
+        let Some(key) = hour_key(&datetime) else {
+            continue;
+        };
+        let max = group.max.as_ref();
+        let bytes = max.and_then(|m| m.payload_size).unwrap_or(0.0)
+            + max.and_then(|m| m.metadata_size).unwrap_or(0.0);
+        let objects = max.and_then(|m| m.object_count).unwrap_or(0.0);
+
+        let point = storage.entry(key).or_default();
+        point.sum += bytes;
+        point.count += 1.0;
+        point.objects = objects;
+
+        let bucket = group
+            .dimensions
+            .as_ref()
+            .and_then(|d| d.bucket_name.clone())
+            .unwrap_or_else(|| "__account".to_string());
+        let entry = bucket_storage.entry(bucket).or_default();
+        entry.sum += bytes;
+        entry.count += 1.0;
+        if datetime < current_hour && datetime > entry.latest {
+            entry.latest = datetime;
+            entry.objects = objects;
+            entry.current_bytes = bytes;
+        }
+    }
+
+    for group in &account.operations {
+        let Some(datetime) = group.dimensions.as_ref().and_then(|d| d.datetime.clone()) else {
+            continue;
+        };
+        let Some(key) = hour_key(&datetime) else {
+            continue;
+        };
+        let requests = group.sum.as_ref().and_then(|s| s.requests).unwrap_or(0.0);
+        let action = group
+            .dimensions
+            .as_ref()
+            .and_then(|d| d.action_type.clone())
+            .unwrap_or_default();
+        let point = operations.entry(key).or_default();
+        match usage::classify(&action) {
+            Some('A') => point.class_a += requests,
+            Some('B') => point.class_b += requests,
+            _ => {}
+        }
+        *action_totals.entry(action).or_insert(0.0) += requests;
+    }
+
+    for group in &account.bandwidth {
+        let Some(datetime) = group.dimensions.as_ref().and_then(|d| d.datetime_hour.clone()) else {
+            continue;
+        };
+        let Some(key) = hour_key(&datetime) else {
+            continue;
+        };
+        let point = bandwidth.entry(key).or_default();
+        point.upload += group.sum.as_ref().and_then(|s| s.bytes_upload).unwrap_or(0.0);
+        point.download += group.sum.as_ref().and_then(|s| s.bytes_download).unwrap_or(0.0);
+    }
+
+    let mut times: BTreeSet<String> = BTreeSet::new();
+    times.extend(storage.keys().cloned());
+    times.extend(operations.keys().cloned());
+    times.extend(bandwidth.keys().cloned());
+
+    let mut last_storage = 0.0;
+    let mut last_objects = 0.0;
+    let mut complete_storage = 0.0;
+    let mut complete_objects = 0.0;
+    let mut class_a = 0.0;
+    let mut class_b = 0.0;
+    let mut bytes_upload = 0.0;
+    let mut bytes_download = 0.0;
+    let mut points: Vec<Value> = Vec::new();
+
+    for time in times {
+        if let Some(point) = storage.get(&time) {
+            last_storage = point.sum / point.count.max(1.0);
+            last_objects = point.objects;
+            if time < current_hour {
+                complete_storage = last_storage;
+                complete_objects = last_objects;
+            }
+        }
+        let op_a = operations.get(&time).map(|op| op.class_a).unwrap_or(0.0);
+        let op_b = operations.get(&time).map(|op| op.class_b).unwrap_or(0.0);
+        let upload = bandwidth.get(&time).map(|bw| bw.upload).unwrap_or(0.0);
+        let download = bandwidth.get(&time).map(|bw| bw.download).unwrap_or(0.0);
+        class_a += op_a;
+        class_b += op_b;
+        bytes_upload += upload;
+        bytes_download += download;
+        points.push(json!({
+            "t": time,
+            "storageBytes": last_storage,
+            "objectCount": last_objects,
+            "classA": op_a,
+            "classB": op_b,
+            "bytesUpload": upload,
+            "bytesDownload": download,
+        }));
+    }
+
+    let mut storage_average = 0.0;
+    for bucket in bucket_storage.values() {
+        storage_average += bucket.sum / bucket.count.max(1.0);
+    }
+
+    let mut actions: Vec<(String, f64)> = action_totals.into_iter().collect();
+    actions.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+
+    let buckets: Vec<Value> = bucket_storage
+        .iter()
+        .map(|(name, bucket)| {
+            json!({
+                "name": name,
+                "storageBytes": bucket.current_bytes,
+                "objectCount": bucket.objects,
+            })
+        })
+        .collect();
+
+    json!({
+        "source": "cloudflare",
+        "range": range,
+        "periodStart": period_start,
+        "periodEnd": period_end,
+        "points": points,
+        "actions": actions
+            .into_iter()
+            .map(|(action, requests)| json!({ "action": action, "requests": requests }))
+            .collect::<Vec<_>>(),
+        "buckets": buckets,
+        "storageAverage": storage_average,
+        "storageCurrent": if complete_storage != 0.0 { complete_storage } else { last_storage },
+        "objectCount": if complete_storage != 0.0 { complete_objects } else { last_objects },
+        "classA": class_a,
+        "classB": class_b,
+        "bytesUpload": bytes_upload,
+        "bytesDownload": bytes_download,
+    })
+}
+
+fn query(bucket_scoped: bool) -> String {
+    let filter = if bucket_scoped { ", bucketName: $bucket" } else { "" };
+    let variable = if bucket_scoped { "$bucket: string" } else { "" };
+    format!(
+        r#"
+query R2Metrics($accountTag: string!, $start: Time!, $end: Time!{variable}) {{
+  viewer {{
+    accounts(filter: {{ accountTag: $accountTag }}) {{
+      r2OperationsAdaptiveGroups(limit: 10000, filter: {{ datetime_geq: $start, datetime_leq: $end{filter} }}) {{
+        sum {{ requests }}
+        dimensions {{ actionType datetime }}
+      }}
+      r2StorageAdaptiveGroups(limit: 10000, filter: {{ datetime_geq: $start, datetime_leq: $end{filter} }}, orderBy: [datetime_ASC]) {{
+        max {{ payloadSize metadataSize objectCount }}
+        dimensions {{ datetime bucketName }}
+      }}
+      r2BandwidthUsageAdaptiveGroups(limit: 1000, filter: {{ datetime_geq: $start, datetime_lt: $end{filter} }}, orderBy: [datetimeHour_ASC]) {{
+        sum {{ bytesUpload bytesDownload }}
+        dimensions {{ datetimeHour }}
+      }}
+    }}
+  }}
+}}
+"#
+    )
+}
+
+pub async fn for_connection(
+    connection_id: &str,
+    range: &str,
+    bucket: &str,
+    refresh: bool,
+) -> Result<Value, String> {
+    let cache_key = format!("{connection_id}:{range}:{bucket}");
+    if !refresh {
+        if let Some(cached) = read_cache(&cache_key) {
+            return Ok(cached);
+        }
+    }
+
+    let (account_id, token) = vault::analytics_target(connection_id)
+        .ok_or_else(|| "这个连接没有配置 Analytics Token。".to_string())?;
+    if account_id.len() != 32 || !account_id.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("连接缺少有效的 Cloudflare Account ID。".to_string());
+    }
+
+    let now = usage::now_secs();
+    let start = now.saturating_sub(range_ms(range) / 1000);
+    let period_start = usage::format_iso(start);
+    let period_end = usage::format_iso(now);
+
+    let mut variables = json!({
+        "accountTag": account_id,
+        "start": period_start,
+        "end": period_end,
+    });
+    if !bucket.is_empty() {
+        variables["bucket"] = json!(bucket);
+    }
+
+    let client = reqwest::Client::new();
+    let response = client
+        .post(ENDPOINT)
+        .bearer_auth(&token)
+        .json(&json!({ "query": query(!bucket.is_empty()), "variables": variables }))
+        .timeout(Duration::from_secs(20))
+        .send()
+        .await
+        .map_err(|cause| cause.to_string())?;
+
+    let status = response.status();
+    let payload: GraphQlResponse = response.json().await.map_err(|cause| cause.to_string())?;
+    if let Some(errors) = payload.errors.as_ref().filter(|list| !list.is_empty()) {
+        let message = errors
+            .first()
+            .and_then(|error| error.message.clone())
+            .unwrap_or_else(|| "Cloudflare Analytics 返回错误。".to_string());
+        return Err(message);
+    }
+    if !status.is_success() {
+        return Err(format!("Cloudflare Analytics HTTP {}", status.as_u16()));
+    }
+    let account = payload
+        .data
+        .and_then(|data| data.viewer)
+        .and_then(|viewer| viewer.accounts)
+        .and_then(|accounts| accounts.into_iter().next())
+        .ok_or_else(|| "Cloudflare Analytics 没有返回这个账户的数据。".to_string())?;
+
+    let metrics = aggregate(&account, range, &period_start, &period_end);
+    let payload = json!({ "metrics": metrics });
+    write_cache(&cache_key, payload.clone());
+    Ok(payload)
+}
+
+fn read_cache(key: &str) -> Option<Value> {
+    let guard = CACHE.lock().ok()?;
+    let map = guard.as_ref()?;
+    let (stamp, value) = map.get(key)?;
+    (stamp.elapsed() < TTL).then(|| value.clone())
+}
+
+fn write_cache(key: &str, value: Value) {
+    if let Ok(mut guard) = CACHE.lock() {
+        let map = guard.get_or_insert_with(HashMap::new);
+        map.insert(key.to_string(), (Instant::now(), value));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn account(json: Value) -> Account {
+        serde_json::from_value(json).expect("account")
+    }
+
+    #[test]
+    fn aggregates_storage_operations_and_bandwidth() {
+        let data = account(json!({
+            "r2StorageAdaptiveGroups": [
+                {"max": {"payloadSize": 100, "metadataSize": 50, "objectCount": 3},
+                 "dimensions": {"datetime": "2026-01-01T00:05:00Z", "bucketName": "a"}},
+                {"max": {"payloadSize": 200, "metadataSize": 100, "objectCount": 4},
+                 "dimensions": {"datetime": "2026-01-01T00:10:00Z", "bucketName": "b"}}
+            ],
+            "r2OperationsAdaptiveGroups": [
+                {"sum": {"requests": 10}, "dimensions": {"actionType": "PutObject", "datetime": "2026-01-01T00:05:00Z"}},
+                {"sum": {"requests": 4}, "dimensions": {"actionType": "GetObject", "datetime": "2026-01-01T00:05:00Z"}}
+            ],
+            "r2BandwidthUsageAdaptiveGroups": [
+                {"sum": {"bytesUpload": 1000, "bytesDownload": 2000}, "dimensions": {"datetimeHour": "2026-01-01T00:00:00Z"}}
+            ]
+        }));
+
+        let value = aggregate(&data, "30d", "start", "end");
+        let points = value["points"].as_array().expect("points");
+        assert_eq!(points.len(), 1);
+        assert_eq!(points[0]["t"], "2026-01-01T00:00:00.000Z");
+        // The hourly storage point is sum/count across the hour's bucket rows,
+        // which is the North Star of the Node sidecar's chart: (150 + 300) / 2.
+        assert_eq!(points[0]["storageBytes"], 225.0);
+        assert_eq!(points[0]["objectCount"], 4.0);
+        assert_eq!(points[0]["classA"], 10.0);
+        assert_eq!(points[0]["classB"], 4.0);
+        assert_eq!(points[0]["bytesUpload"], 1000.0);
+        assert_eq!(points[0]["bytesDownload"], 2000.0);
+        assert_eq!(value["classA"], 10.0);
+        assert_eq!(value["classB"], 4.0);
+        // storageAverage sums each bucket's own mean: 150 + 300.
+        assert_eq!(value["storageAverage"], 450.0);
+        assert_eq!(value["buckets"].as_array().map(|b| b.len()), Some(2));
+    }
+
+    #[test]
+    fn carries_storage_forward_and_uses_completed_hour() {
+        let data = account(json!({
+            "r2StorageAdaptiveGroups": [
+                {"max": {"payloadSize": 100, "metadataSize": 0, "objectCount": 1},
+                 "dimensions": {"datetime": "2020-01-01T00:05:00Z", "bucketName": "a"}}
+            ],
+            "r2OperationsAdaptiveGroups": [
+                {"sum": {"requests": 2}, "dimensions": {"actionType": "GetObject", "datetime": "2020-01-01T01:05:00Z"}}
+            ]
+        }));
+        let value = aggregate(&data, "24h", "start", "end");
+        let points = value["points"].as_array().expect("points");
+        assert_eq!(points.len(), 2);
+        // Storage carries into the later operations-only hour.
+        assert_eq!(points[1]["storageBytes"], 100.0);
+        assert_eq!(points[1]["objectCount"], 1.0);
+        // Both hours are in the past, so "current" is the completed value.
+        assert_eq!(value["storageCurrent"], 100.0);
+        assert_eq!(value["objectCount"], 1.0);
+    }
+}

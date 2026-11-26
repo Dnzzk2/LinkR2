@@ -9,7 +9,7 @@ use axum::{Json, Router};
 use serde_json::{json, Value};
 use tower_http::services::{ServeDir, ServeFile};
 
-use crate::{activity, s3, session, sigv4, usage, vault};
+use crate::{activity, metrics, s3, session, sigv4, usage, vault};
 
 /// Loopback port for the desktop API. The dev sidecar uses 8787, so these do
 /// not collide.
@@ -68,6 +68,7 @@ pub fn router() -> Router {
         )
         .route("/api/connections/{id}/test", post(test_connection))
         .route("/api/connections/{id}/usage", get(connection_usage))
+        .route("/api/connections/{id}/metrics", get(connection_metrics))
         .route("/api/activity", get(activity_list).post(activity_record))
         .route("/api/buckets", get(buckets))
         .route("/api/buckets/{bucket}/objects", get(objects))
@@ -540,6 +541,30 @@ async fn connection_usage(
         )
             .into_response(),
         Err(usage::UsageError::Upstream(cause)) => error(StatusCode::BAD_GATEWAY, &cause),
+    }
+}
+
+
+async fn connection_metrics(
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Query(params): Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
+    }
+    let range = metrics::parse_range(params.get("range").map(String::as_str));
+    let bucket = params.get("bucket").map(String::as_str).unwrap_or("");
+    let refresh = params.get("refresh").map(|value| value == "1").unwrap_or(false);
+
+    match metrics::for_connection(&id, range, bucket, refresh).await {
+        Ok(payload) => Json(payload).into_response(),
+        Err(cause) if cause.contains("Analytics Token") => (
+            StatusCode::NOT_IMPLEMENTED,
+            Json(json!({ "error": cause, "code": "NOT_PORTED" })),
+        )
+            .into_response(),
+        Err(cause) => error(StatusCode::BAD_GATEWAY, &cause),
     }
 }
 

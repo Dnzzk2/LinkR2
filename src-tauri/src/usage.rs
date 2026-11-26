@@ -16,7 +16,7 @@ const TTL: Duration = Duration::from_secs(300);
 
 static CACHE: Mutex<Option<HashMap<String, (Instant, Value)>>> = Mutex::new(None);
 
-const CLASS_A: [&str; 17] = [
+pub(crate) const CLASS_A: [&str; 17] = [
     "ListBuckets",
     "ListObjects",
     "ListObjectsV2",
@@ -36,7 +36,7 @@ const CLASS_A: [&str; 17] = [
     "ListObjects",
 ];
 
-fn classify(action: &str) -> Option<char> {
+pub(crate) fn classify(action: &str) -> Option<char> {
     if CLASS_A.contains(&action) {
         return Some('A');
     }
@@ -135,6 +135,13 @@ query R2Usage($accountTag: string!, $start: Time!, $end: Time!) {
 }
 "#;
 
+pub(crate) fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0)
+}
+
 fn month_window() -> (String, String) {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -171,7 +178,7 @@ fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-fn format_iso(secs: u64) -> String {
+pub(crate) fn format_iso(secs: u64) -> String {
     let days = (secs / 86_400) as i64;
     let rest = secs % 86_400;
     let (year, month, day) = civil_from_days(days);
