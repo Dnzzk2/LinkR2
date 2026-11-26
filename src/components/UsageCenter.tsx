@@ -315,23 +315,23 @@ function CompactMeter({
       <div className="relative mt-1 h-2 rounded-full bg-muted">
         <span
           className={cn(
-            "absolute inset-y-0 left-0 block w-full origin-left rounded-full transition-transform duration-700 ease-[cubic-bezier(0.65,0,0.2,1)]",
+            "absolute inset-y-0 left-0 block rounded-full transition-[width] duration-700 ease-[cubic-bezier(0.65,0,0.2,1)]",
             percent >= hardPercent
               ? "bg-destructive"
               : percent >= warningPercent
                 ? "bg-amber-500"
                 : "bg-foreground/75",
           )}
-          style={{ transform: `scaleX(${Math.min(100, filled) / 100})` }}
+          style={{ width: `${Math.min(100, filled)}%` }}
         />
         <Tooltip>
           <TooltipTrigger asChild>
             <span
-              className="absolute inset-y-[-2px] z-10 w-2 -translate-x-1/2"
-              style={{ left: `${Math.min(100, Math.max(0, warningPercent))}%` }}
+              className="absolute inset-y-0 z-10 w-1.5 -translate-x-1/2"
+              style={{ left: `clamp(5px, ${Math.min(100, Math.max(0, warningPercent))}%, calc(100% - 5px))` }}
               aria-label={t("预警线 {percent}%", { percent: warningPercent })}
             >
-              <span className="mx-auto block h-full w-px bg-amber-500/80" />
+              <span className="mx-auto block h-full w-0.5 rounded-full bg-amber-500" />
             </span>
           </TooltipTrigger>
           <TooltipContent>
@@ -341,11 +341,11 @@ function CompactMeter({
         <Tooltip>
           <TooltipTrigger asChild>
             <span
-              className="absolute inset-y-[-2px] z-10 w-2 -translate-x-1/2"
-              style={{ left: `${Math.min(100, Math.max(0, hardPercent))}%` }}
+              className="absolute inset-y-0 z-10 w-1.5 -translate-x-1/2"
+              style={{ left: `clamp(5px, ${Math.min(100, Math.max(0, hardPercent))}%, calc(100% - 5px))` }}
               aria-label={t("额度上限 {percent}%", { percent: hardPercent })}
             >
-              <span className="mx-auto block h-full w-px bg-destructive/80" />
+              <span className="mx-auto block h-full w-0.5 rounded-full bg-destructive" />
             </span>
           </TooltipTrigger>
           <TooltipContent>
@@ -503,7 +503,7 @@ function AccountCard({
           ) : null}
         </div>
 
-        <div className="mt-auto flex items-center justify-between gap-2 border-t border-border/60 pt-3">
+        <div className="mt-auto flex items-center justify-between gap-2 pt-3">
           <Button type="button" variant="outline" size="sm" onClick={onView}>
             {t("查看指标")}
           </Button>

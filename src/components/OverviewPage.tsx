@@ -488,7 +488,7 @@ export function OverviewPage({
                             <span>{t("{percent}% of tracked storage", { percent: percent.toFixed(1) })}</span>
                           </div>
                           <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted">
-                            <span className="block h-full origin-left rounded-full bg-[var(--brand)] transition-transform duration-500" style={{ transform: `scaleX(${percent / 100})` }} />
+                            <span className="block h-full rounded-full bg-[var(--brand)] transition-[width] duration-500" style={{ width: `${percent}%` }} />
                           </div>
                         </div>
                       );
@@ -533,7 +533,7 @@ export function OverviewPage({
                           <span className="w-9 text-right tabular-nums text-muted-foreground">{percent.toFixed(0)}%</span>
                         </div>
                         <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted">
-                          <span className="block h-full origin-left rounded-full bg-[var(--brand-muted)]" style={{ transform: `scaleX(${action.requests / maxAction})` }} />
+                          <span className="block h-full rounded-full bg-[var(--brand-muted)]" style={{ width: `${(action.requests / maxAction) * 100}%` }} />
                         </div>
                       </div>
                     );

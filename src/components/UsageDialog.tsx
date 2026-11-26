@@ -64,9 +64,9 @@ function Metric({
         <span className="text-xs text-muted-foreground tabular-nums">{value}</span>
       </div>
       <Progress
-        value={unavailable ? 0 : ratio}
+        value={unavailable || ratio <= 0 ? 0 : Math.max(ratio, 2)}
         className={cn(
-          "h-1.5",
+          "h-2",
           !unavailable && ratio >= hardPercent && "[&>[data-slot=progress-indicator]]:bg-destructive",
           !unavailable && ratio >= warningPercent && ratio < hardPercent &&
             "[&>[data-slot=progress-indicator]]:bg-amber-500",
