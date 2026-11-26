@@ -16,7 +16,9 @@
     "build": "tsc --noEmit && vite build",
     "start": "tsx server/index.ts",
     "typecheck": "tsc --noEmit",
-    "check:signature": "node scripts/check-signature.mjs"
+    "check:signature": "node scripts/check-signature.mjs",
+    "desktop": "npm run build && cd src-tauri && cargo run --bin r2-lab-desktop",
+    "desktop:api": "cd src-tauri && cargo run --bin r2lab-api"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1173.0",
