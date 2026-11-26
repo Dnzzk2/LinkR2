@@ -37,7 +37,8 @@ npm run desktop:api    # API only, no window (useful for curl)
 | Object metadata (HEAD) | done |
 | Usage metrics (3 GraphQL datasets, hourly points) | done |
 | Overview aggregation (buckets + 30d metrics) | done |
-| Local ledger fallback (no Analytics Token) | not ported |
+| Batch delete | done |
+| Local ledger fallback / bucket create+delete / archive | not ported |
 | Usage analytics | not ported |
 
 The Rust vault reads the same file as the Node sidecar: same scrypt parameters

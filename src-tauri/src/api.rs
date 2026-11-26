@@ -82,6 +82,7 @@ pub fn router() -> Router {
         .route("/api/buckets/{bucket}/object/head", get(object_head))
         .route("/api/buckets/{bucket}/search", get(search))
         .route("/api/buckets/{bucket}/objects/copy", post(batch_copy))
+        .route("/api/buckets/{bucket}/objects/delete", post(batch_delete))
         .route("/api/buckets/{bucket}/object/copy", post(copy_object))
         .route("/api/buckets/{bucket}/folder", post(create_folder))
         .route("/api/buckets/{bucket}/presign-upload", post(presign_upload))
@@ -444,6 +445,48 @@ async fn batch_copy(
         "targetBucket": target_bucket,
     }))
     .into_response()
+}
+
+
+async fn batch_delete(
+    Path(bucket): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let target = match target_for(&headers) {
+        Ok(target) => target,
+        Err(response) => return response,
+    };
+    let Some(items) = body.get("keys").and_then(Value::as_array) else {
+        return error(StatusCode::BAD_REQUEST, "请求体需要包含非空的 keys 数组。");
+    };
+    if items.is_empty() {
+        return error(StatusCode::BAD_REQUEST, "请求体需要包含非空的 keys 数组。");
+    }
+    if items.len() > 1000 {
+        return error(StatusCode::BAD_REQUEST, "一次最多删除 1000 个对象。");
+    }
+
+    let mut keys: Vec<String> = Vec::new();
+    for item in items {
+        let Some(key) = item.as_str().filter(|value| !value.is_empty()) else {
+            return error(StatusCode::BAD_REQUEST, "keys 里每个元素都必须是字符串。");
+        };
+        if !keys.iter().any(|existing| existing == key) {
+            keys.push(key.to_string());
+        }
+    }
+
+    let mut deleted: Vec<Value> = Vec::new();
+    let mut errors: Vec<Value> = Vec::new();
+    for key in keys {
+        match s3::delete_object(&target, &bucket, &key).await {
+            Ok(()) => deleted.push(json!(key)),
+            Err(cause) => errors.push(json!({ "key": key, "message": cause })),
+        }
+    }
+
+    Json(json!({ "deleted": deleted, "errors": errors })).into_response()
 }
 
 async fn copy_object(
