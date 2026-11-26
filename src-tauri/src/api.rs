@@ -39,10 +39,33 @@ fn random_hex(bytes: usize) -> String {
     buffer.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+/// Where the built frontend lives. `R2LAB_DIST` wins; otherwise look next to
+/// the executable (a packaged .app keeps it in Contents/Resources) and then in
+/// the dev layout (the server runs from src-tauri, so `../dist`).
 fn dist_dir() -> PathBuf {
-    std::env::var("R2LAB_DIST")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("../dist"))
+    if let Ok(value) = std::env::var("R2LAB_DIST") {
+        let path = PathBuf::from(value);
+        if path.join("index.html").exists() {
+            return path;
+        }
+    }
+
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("dist"));
+            candidates.push(dir.join("../Resources/dist"));
+            candidates.push(dir.join("../dist"));
+            candidates.push(dir.join("../../../dist"));
+        }
+    }
+    candidates.push(PathBuf::from("../dist"));
+    candidates.push(PathBuf::from("dist"));
+
+    candidates
+        .into_iter()
+        .find(|path| path.join("index.html").exists())
+        .unwrap_or_else(|| PathBuf::from("../dist"))
 }
 
 /// API routes plus the built frontend, so the webview runs same-origin with

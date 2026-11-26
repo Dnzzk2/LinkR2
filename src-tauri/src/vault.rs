@@ -161,9 +161,28 @@ impl Default for QuotaPolicy {
 }
 
 pub fn vault_path() -> PathBuf {
-    std::env::var("VAULT_PATH")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from(".data/vault.json"))
+    if let Ok(value) = std::env::var("VAULT_PATH") {
+        if !value.trim().is_empty() {
+            return PathBuf::from(value);
+        }
+    }
+
+    // Development: reuse the repo's .data folder (the web sidecar uses the same
+    // file), whether the binary runs from the repo root or from src-tauri.
+    for candidate in [PathBuf::from(".data/vault.json"), PathBuf::from("../.data/vault.json")] {
+        if candidate.exists() {
+            return candidate;
+        }
+    }
+
+    // Packaged app: keep the vault in the OS app-data folder.
+    if let Some(home) = std::env::var_os("HOME") {
+        return PathBuf::from(home)
+            .join("Library/Application Support/r2-lab-desktop")
+            .join("vault.json");
+    }
+
+    PathBuf::from(".data/vault.json")
 }
 
 fn read_vault() -> Result<VaultFile, VaultError> {

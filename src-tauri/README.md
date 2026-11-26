@@ -52,3 +52,20 @@ copy/move (single and batch) and create folders.
 Connections without an Analytics Token (and the metrics time series) still
 answer `501 NOT_PORTED` so the client fails cleanly instead of parsing HTML.
 The browser build still uses the Node sidecar.
+
+## Running the desktop app
+
+```bash
+npm run desktop   # builds dist, then cargo run --bin r2-lab-desktop
+```
+
+The window loads `http://127.0.0.1:8788/`, which the Rust process serves from
+`dist`, so the UI and the API share an origin and the session cookie works.
+
+Vault resolution, in order: `VAULT_PATH`, the repo's `.data/vault.json`
+(both `.data` and `../.data` are checked, so the web sidecar and the desktop
+app share one vault during development), then
+`~/Library/Application Support/r2-lab-desktop/vault.json` for a packaged app.
+
+`dist` resolution: `R2LAB_DIST`, then next to the executable
+(`Contents/Resources/dist` in a macOS bundle), then `../dist`.
