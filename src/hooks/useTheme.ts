@@ -1,28 +1,45 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
+/** What the document actually renders. */
 export type Theme = "light" | "dark";
+/** What the user picked; `system` follows the OS preference. */
+export type ThemeMode = "light" | "dark" | "system";
 
 const THEME_KEY = "linkr2:theme";
 const TRANSITION_MS = 220;
 
+function readMode(): ThemeMode {
+  const saved = localStorage.getItem(THEME_KEY);
+  return saved === "light" || saved === "dark" || saved === "system" ? saved : "system";
+}
+
 /**
- * Light/dark theme: persisted locally, defaults to the system preference on the
- * first run. Toggling adds a short-lived class so CSS can soften the repaint.
+ * Theme with three modes: light, dark, and system. The mode is persisted; the
+ * resolved theme is what the document and the Toaster use. In system mode the
+ * OS preference is watched live, so the app follows it without a reload.
  */
 export function useTheme() {
-  const [theme, setTheme] = useState<Theme>(() => {
-    const saved = localStorage.getItem(THEME_KEY);
-    if (saved === "light" || saved === "dark") return saved;
-    return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-  });
+  const [mode, setModeState] = useState<ThemeMode>(readMode);
+  const [systemDark, setSystemDark] = useState(
+    () => window.matchMedia("(prefers-color-scheme: dark)").matches,
+  );
   const transitionTimer = useRef<number | null>(null);
+
+  const theme: Theme = mode === "system" ? (systemDark ? "dark" : "light") : mode;
+
+  useEffect(() => {
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = (event: MediaQueryListEvent) => setSystemDark(event.matches);
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
+  }, []);
 
   useEffect(() => {
     const root = document.documentElement;
     root.classList.toggle("dark", theme === "dark");
     root.style.colorScheme = theme;
-    localStorage.setItem(THEME_KEY, theme);
-  }, [theme]);
+    localStorage.setItem(THEME_KEY, mode);
+  }, [theme, mode]);
 
   useEffect(() => {
     return () => {
@@ -30,16 +47,16 @@ export function useTheme() {
     };
   }, []);
 
-  const toggleTheme = useCallback(() => {
+  const setMode = useCallback((next: ThemeMode) => {
     const root = document.documentElement;
     root.classList.add("theme-changing");
     if (transitionTimer.current !== null) window.clearTimeout(transitionTimer.current);
-    setTheme((value) => (value === "dark" ? "light" : "dark"));
+    setModeState(next);
     transitionTimer.current = window.setTimeout(() => {
       root.classList.remove("theme-changing");
       transitionTimer.current = null;
     }, TRANSITION_MS);
   }, []);
 
-  return { theme, toggleTheme };
+  return { mode, theme, setMode };
 }

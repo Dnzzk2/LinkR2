@@ -4,15 +4,14 @@ import {
   Gauge,
   Languages,
   Lock,
-  Moon,
   MoreHorizontal,
   RefreshCw,
   Search,
   Settings2,
-  Sun,
 } from "lucide-react";
 
 import { Brand } from "@/components/Brand";
+import { ThemeModeItems } from "@/components/ThemeModeMenu";
 import { BucketIcon } from "@/components/Icons";
 import { Button } from "@/components/ui/button";
 import {
@@ -33,12 +32,12 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useI18n } from "@/lib/i18n";
 import { COMMAND_KEYS } from "@/lib/platform";
 import { cn } from "@/lib/utils";
-import type { Theme } from "@/hooks/useTheme";
+import type { ThemeMode } from "@/hooks/useTheme";
 import type { AppView, BucketInfo, ConnectionInfo } from "@/types";
 
 type AppHeaderProps = {
-  theme: Theme;
-  toggleTheme: () => void;
+  themeMode: ThemeMode;
+  setThemeMode: (mode: ThemeMode) => void;
   view: AppView;
   setView: (view: AppView) => void;
   bucket: string;
@@ -58,8 +57,8 @@ type AppHeaderProps = {
 
 /** Breadcrumbs, command trigger, mobile selectors and utility menus. */
 export function AppHeader({
-  theme,
-  toggleTheme,
+  themeMode,
+  setThemeMode,
   view,
   setView,
   bucket,
@@ -224,10 +223,7 @@ export function AppHeader({
                 <Gauge /> {t("用量与监控")}
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={toggleTheme}>
-                {theme === "dark" ? <Sun /> : <Moon />}
-                {t(theme === "dark" ? "浅色模式" : "深色模式")}
-              </DropdownMenuItem>
+              <ThemeModeItems mode={themeMode} onSelect={setThemeMode} />
               <DropdownMenuSeparator />
               <DropdownMenuItem onSelect={toggleLocale}>
                 <Languages />

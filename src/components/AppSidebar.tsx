@@ -7,16 +7,15 @@ import {
   Languages,
   LayoutDashboard,
   Lock,
-  Moon,
   MoreHorizontal,
   Pencil,
   Plus,
   Settings2,
-  Sun,
   Trash2,
 } from "lucide-react";
 
 import { Brand } from "@/components/Brand";
+import { THEME_MODE_LABEL, ThemeModeIcon, ThemeModeItems } from "@/components/ThemeModeMenu";
 import { ConnectionStatusDot } from "@/components/ConnectionStatusDot";
 import { BucketIcon } from "@/components/Icons";
 import { Button } from "@/components/ui/button";
@@ -30,7 +29,7 @@ import {
 import { maskAccount } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-import type { Theme } from "@/hooks/useTheme";
+import type { ThemeMode } from "@/hooks/useTheme";
 import type {
   AppView,
   BucketInfo,
@@ -73,8 +72,8 @@ function NavItem({ active, label, onClick, children }: NavItemProps) {
 }
 
 type AppSidebarProps = {
-  theme: Theme;
-  toggleTheme: () => void;
+  themeMode: ThemeMode;
+  setThemeMode: (mode: ThemeMode) => void;
   view: AppView;
   setView: (view: AppView) => void;
   bucket: string;
@@ -104,8 +103,8 @@ type AppSidebarProps = {
 
 /** Connection/bucket navigation, workspace pages and the utility footer. */
 export function AppSidebar({
-  theme,
-  toggleTheme,
+  themeMode,
+  setThemeMode,
   view,
   setView,
   bucket,
@@ -361,16 +360,23 @@ export function AppSidebar({
         </div>
 
         <div className="shrink-0 space-y-1 pt-3">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="w-full justify-start gap-2 text-muted-foreground"
-            onClick={toggleTheme}
-          >
-            {theme === "dark" ? <Sun /> : <Moon />}
-            {t(theme === "dark" ? "浅色模式" : "深色模式")}
-          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="w-full justify-start gap-2 text-muted-foreground"
+                aria-label={t("主题")}
+              >
+                <ThemeModeIcon mode={themeMode} />
+                {t(THEME_MODE_LABEL[themeMode])}
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent side="right" align="end" className="w-40">
+              <ThemeModeItems mode={themeMode} onSelect={setThemeMode} />
+            </DropdownMenuContent>
+          </DropdownMenu>
           <Button
             type="button"
             variant="ghost"

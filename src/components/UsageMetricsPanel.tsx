@@ -7,6 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog } from "./Dialog";
 import { api } from "@/lib/api";
 import { formatBytes, messageOf } from "@/lib/format";
+import { SegmentedControl } from "@/components/SegmentedControl";
 import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import type { UsageMetrics, UsageMetricsPoint, UsageRange } from "@/types";
@@ -327,49 +328,25 @@ export function UsageMetricsPanel({
 
             <div className="ml-auto flex flex-wrap items-center gap-2">
               {tab === "operations" ? (
-                <div className="flex h-8 items-center rounded-md border border-border/70 bg-muted/30 p-0.5">
-                  <button
-                    type="button"
-                    aria-pressed={!rate}
-                    className={cn(
-                      "h-7 rounded px-2.5 text-xs transition-colors",
-                      !rate ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
-                    )}
-                    onClick={() => setRate(false)}
-                  >
-                    {t("计数")}
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={rate}
-                    className={cn(
-                      "h-7 rounded px-2.5 text-xs transition-colors",
-                      rate ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
-                    )}
-                    onClick={() => setRate(true)}
-                  >
-                    {t("速率")}
-                  </button>
-                </div>
+                <SegmentedControl
+                  value={rate ? "rate" : "count"}
+                  onChange={(next) => setRate(next === "rate")}
+                  options={[
+                    { value: "count", label: t("计数") },
+                    { value: "rate", label: t("速率") },
+                  ]}
+                  ariaLabel={t("显示方式")}
+                />
               ) : null}
-              <div className="flex h-8 items-center rounded-md border border-border/70 bg-muted/30 p-0.5">
-                {(["24h", "7d", "30d"] as const).map((value) => (
-                  <button
-                    key={value}
-                    type="button"
-                    aria-pressed={range === value}
-                    className={cn(
-                      "h-7 rounded px-2.5 text-xs transition-colors",
-                      range === value
-                        ? "bg-background text-foreground shadow-sm"
-                        : "text-muted-foreground hover:text-foreground",
-                    )}
-                    onClick={() => setRange(value)}
-                  >
-                    {t(value)}
-                  </button>
-                ))}
-              </div>
+              <SegmentedControl
+                value={range}
+                onChange={setRange}
+                options={(["24h", "7d", "30d"] as const).map((value) => ({
+                  value,
+                  label: t(value),
+                }))}
+                ariaLabel={t("时间范围")}
+              />
 
               {options.length > 0 ? (
                 <Select value={bucket} onValueChange={setBucket}>

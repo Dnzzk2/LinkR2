@@ -970,3 +970,12 @@ Object.assign(EN, {
   "选一个桶，或配置 Analytics Token 后同步用量。":
     "Pick a bucket, or add an Analytics Token, to sync usage.",
 });
+
+Object.assign(EN, {
+  "浅色": "Light",
+  "深色": "Dark",
+  "跟随系统": "System",
+  "主题": "Theme",
+  "显示方式": "Display mode",
+  "时间范围": "Time range",
+});
