@@ -592,7 +592,7 @@ function AccountCard({
           <p className="mt-3 text-xs text-muted-foreground">{usageNote}</p>
         ) : null}
 
-        <div className="mt-auto flex items-center justify-between gap-2 pt-3">
+        <div className="mt-auto flex items-center justify-between gap-2 pt-5">
           <Button
             type="button"
             variant="outline"
