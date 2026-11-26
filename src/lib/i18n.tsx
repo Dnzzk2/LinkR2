@@ -983,3 +983,10 @@ Object.assign(EN, {
 Object.assign(EN, {
   "主题：{mode}（点击切换）": "Theme: {mode} (click to cycle)",
 });
+
+Object.assign(EN, {
+  "写入": "Writes",
+  "读取": "Reads",
+  "复制账号 ID": "Copy account ID",
+  "已复制账号 ID": "Account ID copied",
+});

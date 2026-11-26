@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ArrowLeft, CircleHelp, Info, RefreshCw, Settings2 } from "lucide-react";
+import { ArrowLeft, ArrowRight, CircleHelp, Copy, Info, RefreshCw, Settings2, SlidersHorizontal } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -20,6 +20,8 @@ import {
 import { cn } from "@/lib/utils";
 import { formatBytes, maskAccount } from "@/lib/format";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { toast } from "sonner";
+
 import { useI18n } from "@/lib/i18n";
 import { Dialog } from "./Dialog";
 import { combineAccountUsage, storageIsKnown } from "@/lib/usage";
@@ -122,18 +124,9 @@ function UsageDetail({
     group.connections[0];
   const storageLimit = group.quota.storageGB * 1_000_000_000;
   const storageKnown = storageIsKnown(usage);
-  const storageValue =
-    usage && storageKnown
-      ? `${formatBytes(usage.storageBytes)} / ${group.quota.storageGB} GB`
-      : `— / ${group.quota.storageGB} GB`;
-  const classAValue =
-    usage?.classA != null
-      ? `${formatCount(usage.classA)} / ${formatCount(group.quota.classA)}`
-      : `— / ${formatCount(group.quota.classA)}`;
-  const classBValue =
-    usage?.classB != null
-      ? `${formatCount(usage.classB)} / ${formatCount(group.quota.classB)}`
-      : `— / ${formatCount(group.quota.classB)}`;
+  const storageUsed = usage && storageKnown ? formatBytes(usage.storageBytes) : "—";
+  const classAUsed = usage?.classA != null ? formatCount(usage.classA) : "—";
+  const classBUsed = usage?.classB != null ? formatCount(usage.classB) : "—";
   const usageNote = usage
     ? storageKnown
       ? null
@@ -191,21 +184,26 @@ function UsageDetail({
           <div className="grid gap-4 sm:grid-cols-3">
             <CompactMeter
               label={usage?.source === "cloudflare" ? t("平均存储") : t("存储")}
-              value={storageValue}
+              used={storageUsed}
+              limit={`${group.quota.storageGB} GB`}
               percent={storagePercent}
               warningPercent={warningPercent}
               hardPercent={hardPercent}
             />
             <CompactMeter
               label="Class A"
-              value={classAValue}
+              detail={t("写入")}
+              used={classAUsed}
+              limit={formatCount(group.quota.classA)}
               percent={classAPercent}
               warningPercent={warningPercent}
               hardPercent={hardPercent}
             />
             <CompactMeter
               label="Class B"
-              value={classBValue}
+              detail={t("读取")}
+              used={classBUsed}
+              limit={formatCount(group.quota.classB)}
               percent={classBPercent}
               warningPercent={warningPercent}
               hardPercent={hardPercent}
@@ -289,15 +287,26 @@ function SourceLabel({
   );
 }
 
+function formatPercent(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return "0";
+  if (value < 1) return value.toFixed(2);
+  if (value < 10) return value.toFixed(1);
+  return Math.round(value).toString();
+}
+
 function CompactMeter({
   label,
-  value,
+  detail,
+  used,
+  limit,
   percent,
   warningPercent,
   hardPercent,
 }: {
   label: string;
-  value: string;
+  detail?: string;
+  used: string;
+  limit: string;
   percent: number;
   warningPercent: number;
   hardPercent: number;
@@ -308,11 +317,18 @@ function CompactMeter({
   const filled = percent <= 0 ? 0 : Math.max(percent, 2);
   return (
     <div className="min-w-0">
-      <div className="flex items-baseline justify-between gap-2 text-[11px]">
-        <span className="text-muted-foreground">{label}</span>
-        <span className="truncate tabular-nums text-foreground/80">{value}</span>
+      <div className="flex items-baseline justify-between gap-3 text-[13px]">
+        <span className="min-w-0 truncate text-muted-foreground">
+          {label}
+          <span className="ml-1.5 tabular-nums opacity-70">({formatPercent(percent)}%)</span>
+          {detail ? <span className="ml-1.5 opacity-70">({detail})</span> : null}
+        </span>
+        <span className="shrink-0 whitespace-nowrap tabular-nums">
+          <span className="font-medium text-foreground">{used}</span>
+          <span className="text-muted-foreground"> / {limit}</span>
+        </span>
       </div>
-      <div className="relative mt-1 h-2 overflow-hidden rounded-full bg-muted">
+      <div className="relative mt-2 h-2.5 overflow-hidden rounded-full bg-muted">
         <span
           className={cn(
             "absolute inset-y-0 left-0 block rounded-full transition-[width] duration-700 ease-[cubic-bezier(0.65,0,0.2,1)]",
@@ -373,7 +389,6 @@ function AccountCard({
   warningPercent,
   hardPercent,
   recommended,
-  wide = false,
   onView,
   onSettings,
   onUse,
@@ -384,7 +399,6 @@ function AccountCard({
   warningPercent: number;
   hardPercent: number;
   recommended: boolean;
-  wide?: boolean;
   onView: () => void;
   onSettings: (connection: ConnectionInfo) => void;
   onUse: (connection: ConnectionInfo) => void;
@@ -405,18 +419,12 @@ function AccountCard({
   // Quota is account-level, so the meters render even before usage is known;
   // the values fall back to an em dash and the note below explains why.
   const storageKnown = storageIsKnown(usage);
-  const storageValue =
-    usage && storageKnown
-      ? `${formatBytes(usage.storageBytes)} / ${group.quota.storageGB} GB`
-      : `— / ${group.quota.storageGB} GB`;
-  const classAValue =
-    usage?.classA != null
-      ? `${formatCount(usage.classA)} / ${formatCount(group.quota.classA)}`
-      : `— / ${formatCount(group.quota.classA)}`;
-  const classBValue =
-    usage?.classB != null
-      ? `${formatCount(usage.classB)} / ${formatCount(group.quota.classB)}`
-      : `— / ${formatCount(group.quota.classB)}`;
+  const storageUsed =
+    usage && storageKnown ? formatBytes(usage.storageBytes) : "—";
+  const classAUsed =
+    usage?.classA != null ? formatCount(usage.classA) : "—";
+  const classBUsed =
+    usage?.classB != null ? formatCount(usage.classB) : "—";
   const usageNote = usage
     ? storageKnown
       ? null
@@ -432,109 +440,176 @@ function AccountCard({
       ? 0
       : ratio(usage.classB, group.quota.classB);
 
+  const tone =
+    !usage || !storageKnown
+      ? "pending"
+      : worst >= hardPercent
+        ? "hard"
+        : worst >= warningPercent
+          ? "warning"
+          : "ok";
+  const statusLabel =
+    tone === "pending"
+      ? t("待同步")
+      : tone === "hard"
+        ? t("达到上限")
+        : tone === "warning"
+          ? t("注意")
+          : t("正常");
+  const statusClass =
+    tone === "hard"
+      ? "text-destructive"
+      : tone === "warning"
+        ? "text-amber-600 dark:text-amber-500"
+        : tone === "ok"
+          ? "text-emerald-600 dark:text-emerald-500"
+          : "text-muted-foreground";
+  const dotClass =
+    tone === "hard"
+      ? "bg-destructive"
+      : tone === "warning"
+        ? "bg-amber-500"
+        : tone === "ok"
+          ? "bg-emerald-500"
+          : "bg-muted-foreground/50";
+
+  async function copyAccount() {
+    try {
+      await navigator.clipboard.writeText(group.key);
+      toast.success(t("已复制账号 ID"));
+    } catch {
+      toast.error(t("复制失败，请手动选择。"));
+    }
+  }
+
   return (
     <Card className="flex flex-col overflow-hidden">
       <CardContent className="flex flex-1 flex-col p-4">
-        <div className="flex items-start justify-between gap-2">
+        <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
           <div className="min-w-0">
-            <CardTitle className="truncate text-base">
-              {accountTitle(group, t)}
-            </CardTitle>
-            <CardDescription className="truncate">
-              {accountDescription(group, t)}
-            </CardDescription>
+            <div className="flex flex-wrap items-center gap-2">
+              <CardTitle className="truncate text-xl">
+                {accountTitle(group, t)}
+              </CardTitle>
+              {recommended ? (
+                <Badge variant="secondary" className="shrink-0">
+                  {t("推荐")}
+                </Badge>
+              ) : null}
+            </div>
+            <div className="mt-1.5 flex items-center gap-0.5 text-sm text-muted-foreground">
+              <span className="truncate">
+                {t("Cloudflare 账号")} · {maskAccount(group.key)}
+              </span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                className="text-muted-foreground"
+                aria-label={t("复制账号 ID")}
+                title={t("复制账号 ID")}
+                onClick={() => void copyAccount()}
+              >
+                <Copy />
+              </Button>
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {t(
+                group.connections.length === 1
+                  ? "{count} connection"
+                  : "{count} connections",
+                { count: group.connections.length },
+              )}
+            </p>
           </div>
-          <div className="flex shrink-0 flex-wrap justify-end gap-1">
-            {recommended ? <Badge>{t("推荐")}</Badge> : null}
-            {usage && storageKnown ? (
-              <Badge
-                variant={worst >= hardPercent ? "destructive" : "secondary"}
+
+          <div className="flex flex-col items-end gap-1.5">
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <span
                 className={cn(
-                  worst >= warningPercent &&
-                    worst < hardPercent &&
-                    "text-amber-700",
+                  "inline-flex items-center gap-1.5 text-[13px]",
+                  statusClass,
                 )}
               >
-                {worst >= hardPercent
-                  ? t("达到上限")
-                  : worst >= warningPercent
-                    ? t("注意")
-                    : t("正常")}
-              </Badge>
-            ) : group.error ? null : (
-              <Badge variant="secondary">{t("待同步")}</Badge>
-            )}
-          </div>
-        </div>
-
-        <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
-          <span>
-            {t(
-              group.connections.length === 1 ? "{count} connection" : "{count} connections",
-              { count: group.connections.length },
-            )}
-          </span>
-          <span className="ml-auto">
-            <SourceLabel usage={usage} />
-          </span>
-        </div>
-
-        <div className={wide ? "mt-4" : "mt-4 space-y-3"}>
-          <div className={wide ? "grid gap-4 sm:grid-cols-3" : "space-y-3"}>
-            <CompactMeter
-              label={usage?.source === "cloudflare" ? t("平均存储") : t("存储")}
-              value={storageValue}
-              percent={storagePercent}
-              warningPercent={warningPercent}
-              hardPercent={hardPercent}
-            />
-            <div className={wide ? "contents" : "grid grid-cols-2 gap-3"}>
-              <CompactMeter
-                label="Class A"
-                value={classAValue}
-                percent={classAPercent}
-                warningPercent={warningPercent}
-                hardPercent={hardPercent}
-              />
-              <CompactMeter
-                label="Class B"
-                value={classBValue}
-                percent={classBPercent}
-                warningPercent={warningPercent}
-                hardPercent={hardPercent}
-              />
-            </div>
-          </div>
-          {usageNote ? (
-            <p className={cn("mt-2 text-xs text-muted-foreground", loading && !usage && "animate-pulse")}>
-              {usageNote}
-            </p>
-          ) : null}
-        </div>
-
-        <div className="mt-auto flex items-center justify-between gap-2 pt-3">
-          <Button type="button" variant="outline" size="sm" onClick={onView}>
-            {t("查看指标")}
-          </Button>
-          <div className="flex items-center gap-1">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label={t("设置")}
-              title={t("设置")}
-              onClick={() => onSettings(settingsTarget)}
-            >
-              <Settings2 />
-            </Button>
-            {activeConnection ? (
-              <Badge variant="secondary">{t("当前使用")}</Badge>
-            ) : (
-              <Button type="button" variant="ghost" size="sm" onClick={() => onUse(target)}>
-                {t("切换")}
+                <span className={cn("size-1.5 rounded-full", dotClass)} />
+                {statusLabel}
+              </span>
+              {activeConnection ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-border/70 px-2.5 py-1 text-xs text-muted-foreground">
+                  <span className="size-1.5 rounded-full bg-emerald-500" />
+                  {t("当前使用")}
+                </span>
+              ) : (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => onUse(target)}
+                >
+                  {t("切换")}
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label={t("设置")}
+                title={t("设置")}
+                onClick={() => onSettings(settingsTarget)}
+              >
+                <SlidersHorizontal />
               </Button>
-            )}
+            </div>
+            <SourceLabel usage={usage} />
           </div>
+        </div>
+
+        <div className="mt-5 grid gap-x-6 gap-y-4 sm:grid-cols-3">
+          <CompactMeter
+            label={usage?.source === "cloudflare" ? t("平均存储") : t("存储")}
+            used={storageUsed}
+            limit={`${group.quota.storageGB} GB`}
+            percent={storagePercent}
+            warningPercent={warningPercent}
+            hardPercent={hardPercent}
+          />
+          <CompactMeter
+            label="Class A"
+            detail={t("写入")}
+            used={classAUsed}
+            limit={formatCount(group.quota.classA)}
+            percent={classAPercent}
+            warningPercent={warningPercent}
+            hardPercent={hardPercent}
+          />
+          <CompactMeter
+            label="Class B"
+            detail={t("读取")}
+            used={classBUsed}
+            limit={formatCount(group.quota.classB)}
+            percent={classBPercent}
+            warningPercent={warningPercent}
+            hardPercent={hardPercent}
+          />
+        </div>
+
+        {usageNote ? (
+          <p className={cn("mt-3 text-xs text-muted-foreground", loading && !usage && "animate-pulse")}>
+            {usageNote}
+          </p>
+        ) : null}
+
+        <div className="mt-auto flex items-center justify-between gap-2 pt-4">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="gap-1.5"
+            onClick={onView}
+          >
+            {t("查看指标")}
+            <ArrowRight />
+          </Button>
         </div>
       </CardContent>
     </Card>
@@ -704,11 +779,10 @@ export function UsageCenter({
         </div>
       ) : null}
 
-      <div className={groups.length > 1 ? "grid gap-4 md:grid-cols-2" : "grid gap-4"}>
+      <div className="grid gap-4">
         {groups.map((group) => (
           <AccountCard
             key={group.key}
-            wide={groups.length === 1}
             group={group}
             activeConnectionId={activeConnectionId}
             loading={loading}
