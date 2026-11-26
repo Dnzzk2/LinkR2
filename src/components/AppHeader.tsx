@@ -31,6 +31,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useI18n } from "@/lib/i18n";
 import { COMMAND_KEYS } from "@/lib/platform";
+import { useLastInputWasPointer } from "@/hooks/useLastInputWasPointer";
 import { cn } from "@/lib/utils";
 import type { ThemeMode } from "@/hooks/useTheme";
 import type { AppView, BucketInfo, ConnectionInfo } from "@/types";
@@ -75,6 +76,7 @@ export function AppHeader({
   logout,
 }: AppHeaderProps) {
   const { locale, t, toggleLocale } = useI18n();
+  const lastInputWasPointer = useLastInputWasPointer();
 
   return (
         <header className="relative flex h-14 shrink-0 items-center gap-2 border-b border-border/50 bg-background/70 px-4 backdrop-blur-sm">
@@ -208,7 +210,14 @@ export function AppHeader({
                 <MoreHorizontal />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-44">
+            <DropdownMenuContent
+              align="end"
+              className="w-44"
+              onCloseAutoFocus={(event) => {
+                // Keep a mouse-picked theme from leaving a focus ring behind.
+                if (lastInputWasPointer.current) event.preventDefault();
+              }}
+            >
               <DropdownMenuItem onSelect={() => setCommandOpen(true)}>
                 <Search /> {t("搜索")}
               </DropdownMenuItem>

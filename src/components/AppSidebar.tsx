@@ -27,6 +27,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { maskAccount } from "@/lib/format";
+import { useLastInputWasPointer } from "@/hooks/useLastInputWasPointer";
 import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import type { ThemeMode } from "@/hooks/useTheme";
@@ -129,6 +130,7 @@ export function AppSidebar({
   onFix,
 }: AppSidebarProps) {
   const { locale, t, toggleLocale } = useI18n();
+  const lastInputWasPointer = useLastInputWasPointer();
 
   return (
       <aside className="hidden h-dvh w-60 shrink-0 flex-col overflow-hidden border-r border-border bg-muted/30 p-3 md:flex">
@@ -373,7 +375,16 @@ export function AppSidebar({
                 {t(THEME_MODE_LABEL[themeMode])}
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent side="right" align="end" className="w-40">
+            <DropdownMenuContent
+              side="right"
+              align="end"
+              className="w-40"
+              onCloseAutoFocus={(event) => {
+                // Skip the focus restore for pointer users so the trigger does
+                // not keep a focus ring after picking a mode.
+                if (lastInputWasPointer.current) event.preventDefault();
+              }}
+            >
               <ThemeModeItems mode={themeMode} onSelect={setThemeMode} />
             </DropdownMenuContent>
           </DropdownMenu>
