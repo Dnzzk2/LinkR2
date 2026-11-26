@@ -56,13 +56,26 @@ def row(label, a, b):
     same = "OK " if a == b else "DIFF"
     print(f"{same} {label:<18} node={a!s:<14} rust={b!s}")
 
+def row_count(label, a, b, tolerance=5):
+    # Live requests (the browser polls) keep arriving between the two calls,
+    # so a small delta is expected; anything larger is a real difference.
+    if a == b:
+        print(f"OK  {label:<18} node={a!s:<14} rust={b!s}")
+    elif isinstance(a, (int, float)) and isinstance(b, (int, float)) and abs(a - b) <= tolerance:
+        print(f"OK~ {label:<18} node={a!s:<14} rust={b!s} (live delta {b - a:+})")
+    else:
+        print(f"DIFF {label:<18} node={a!s:<14} rust={b!s}")
+
 def num(value):
     return round(value, 2) if isinstance(value, (int, float)) else value
 
 print("\n== usage ==")
 for key in ("storageBytes", "objectCount", "classA", "classB", "totalOps", "bucketCount"):
     try:
-        row(key, num(usage["node"]["usage"].get(key)), num(usage["rust"]["usage"].get(key)))
+        if key in ("classA", "classB", "totalOps"):
+            row_count(key, num(usage["node"]["usage"].get(key)), num(usage["rust"]["usage"].get(key)))
+        else:
+            row(key, num(usage["node"]["usage"].get(key)), num(usage["rust"]["usage"].get(key)))
     except Exception:
         print("usage payloads unavailable:", usage)
         break
@@ -72,7 +85,10 @@ try:
     n, r = metrics["node"]["metrics"], metrics["rust"]["metrics"]
     for key in ("storageCurrent", "storageAverage", "objectCount", "classA", "classB",
                 "bytesUpload", "bytesDownload"):
-        row(key, num(n.get(key)), num(r.get(key)))
+        if key in ("classA", "classB"):
+            row_count(key, num(n.get(key)), num(r.get(key)))
+        else:
+            row(key, num(n.get(key)), num(r.get(key)))
     row("points", len(n.get("points") or []), len(r.get("points") or []))
     row("actions", len(n.get("actions") or []), len(r.get("actions") or []))
     row("buckets", len(n.get("buckets") or []), len(r.get("buckets") or []))
