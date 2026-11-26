@@ -32,7 +32,9 @@ export function readSavedLocation(): SavedLocation | null {
         bucket: parsed.bucket,
         prefix: parsed.prefix,
         view:
-          parsed.view === "usage" || parsed.view === "preferences"
+          parsed.view === "usage" ||
+          parsed.view === "preferences" ||
+          parsed.view === "gallery"
             ? parsed.view
             : "objects",
       };

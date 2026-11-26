@@ -24,6 +24,7 @@ const PreviewDialog = lazy(() =>
   import("./components/PreviewDialog").then((module) => ({ default: module.PreviewDialog })),
 );
 
+import { GalleryView } from "./components/GalleryView";
 import { UsageCenter } from "./components/UsageCenter";
 import { PreferencesPanel, DEFAULT_QUOTA_POLICY } from "./components/PreferencesPanel";
 import { countResumable } from "./lib/upload";
@@ -47,10 +48,10 @@ import { useSelection } from "./hooks/useSelection";
 import { useTheme } from "./hooks/useTheme";
 import { useUsage } from "./hooks/useUsage";
 import type {
+  AppView,
   ConnectionInfo,
   FileEntry,
   QuotaPolicy,
-
 } from "./types";
 
 /**
@@ -62,7 +63,7 @@ export default function App() {
   const { t } = useI18n();
   const [activeConnectionId, setActiveConnectionId] = useState("");
   const [commandOpen, setCommandOpen] = useState(false);
-  const [view, setView] = useState<"objects" | "usage" | "preferences">("objects");
+  const [view, setView] = useState<AppView>("objects");
   const [preferences, setPreferences] = useState<QuotaPolicy>(DEFAULT_QUOTA_POLICY);
   const { theme, mode, setMode, cycleMode } = useTheme();
   const { selected, setSelected, toggleSelected, toggleAllSelected } = useSelection();
@@ -495,6 +496,15 @@ export default function App() {
               onSync={() => void syncAllUsage(true)}
               onSettings={setUsageSettings}
               onUse={(connection) => void changeConnection(connection)}
+            />
+          ) : view === "gallery" ? (
+            <GalleryView
+              connection={
+                connections.find((connection) => connection.id === activeConnectionId) ??
+                null
+              }
+              bucket={bucket}
+              onPickBucket={() => setView("objects")}
             />
           ) : bucket ? (
             <FileBrowserView

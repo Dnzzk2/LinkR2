@@ -4,6 +4,7 @@ import {
   Activity,
   FolderPlus,
   Gauge,
+  Images,
   Languages,
   LayoutDashboard,
   Lock,
@@ -145,6 +146,9 @@ export function AppSidebar({
               onClick={openOverview}
             >
               <LayoutDashboard />
+            </NavItem>
+            <NavItem active={view === "gallery"} label={t("图库")} onClick={() => setView("gallery")}>
+              <Images />
             </NavItem>
             <NavItem active={view === "usage"} label={t("用量与监控")} onClick={() => setView("usage")}>
               <Gauge />

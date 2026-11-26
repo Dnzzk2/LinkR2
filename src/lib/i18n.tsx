@@ -990,3 +990,24 @@ Object.assign(EN, {
   "复制账号 ID": "Copy account ID",
   "已复制账号 ID": "Account ID copied",
 });
+
+Object.assign(EN, {
+  "图库": "Gallery",
+  "拖拽或粘贴图片到这里": "Drop or paste images here",
+  "自动缩放、转 WebP、生成缩略图，按哈希命名": "Resize, re-encode to WebP, build a thumbnail, name by hash",
+  "图片在本机处理好再上传": "Images are processed on this machine before upload",
+  "公开域名": "Public domain",
+  "上传图片": "Upload images",
+  "只支持图片文件": "Images only",
+  "处理中…": "Processing…",
+  "已复制 Markdown 链接": "Markdown copied",
+  "已复制临时链接（未绑定域名，会过期）": "Temporary link copied (no domain bound; it will expire)",
+  "删除这张图片？已经引用它的链接会失效。": "Delete this image? Links that already reference it will break.",
+  "删除图片": "Delete image",
+  "还没有图片，拖一张进来。": "No images yet — drop one in.",
+  "点击复制 Markdown 链接": "Click to copy the Markdown link",
+  "已删除": "Deleted",
+  "先添加一个连接。": "Add a connection first.",
+  "图库需要一个桶。选一个桶后再回来。": "The gallery needs a bucket. Pick one and come back.",
+  "选择桶": "Pick a bucket",
+});

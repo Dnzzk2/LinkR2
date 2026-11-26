@@ -4,7 +4,7 @@ export type VaultStatus = {
 };
 
 /** Top-level screens: the file browser doubles as the overview when no bucket is open. */
-export type AppView = "objects" | "usage" | "preferences";
+export type AppView = "objects" | "gallery" | "usage" | "preferences";
 
 export type ConnectionHealth = "unknown" | "testing" | "ok" | "error";
 
