@@ -526,14 +526,6 @@ function AccountCard({
                 <Copy />
               </Button>
             </div>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {t(
-                group.connections.length === 1
-                  ? "{count} connection"
-                  : "{count} connections",
-                { count: group.connections.length },
-              )}
-            </p>
           </div>
 
           <div className="flex flex-col items-end gap-1.5">
