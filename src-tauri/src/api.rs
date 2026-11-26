@@ -76,6 +76,7 @@ pub fn router() -> Router {
         .route("/api/buckets/{bucket}/multipart/abort", post(multipart_abort))
         .route("/api/buckets/{bucket}/multipart/parts", get(multipart_parts))
         .route("/api/buckets/{bucket}/object", axum::routing::delete(delete_object))
+        .route("/api/buckets/{bucket}/objects/copy", post(batch_copy))
         .route("/api/buckets/{bucket}/object/copy", post(copy_object))
         .route("/api/buckets/{bucket}/folder", post(create_folder))
         .route("/api/buckets/{bucket}/presign-upload", post(presign_upload))
@@ -277,6 +278,97 @@ fn bucket_values(list: &[s3::BucketInfo]) -> Vec<Value> {
         .collect()
 }
 
+
+
+async fn batch_copy(
+    Path(bucket): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let target = match target_for(&headers) {
+        Ok(target) => target,
+        Err(response) => return response,
+    };
+    let Some(items) = body.get("keys").and_then(Value::as_array) else {
+        return error(StatusCode::BAD_REQUEST, "请求体需要包含非空的 keys 数组。");
+    };
+    if items.is_empty() {
+        return error(StatusCode::BAD_REQUEST, "请求体需要包含非空的 keys 数组。");
+    }
+    if items.len() > 100 {
+        return error(StatusCode::BAD_REQUEST, "一次最多移动或复制 100 个文件。");
+    }
+
+    let mut keys: Vec<String> = Vec::new();
+    for item in items {
+        let Some(key) = item.as_str().filter(|value| !value.is_empty()) else {
+            return error(StatusCode::BAD_REQUEST, "keys 里每个元素都必须是字符串。");
+        };
+        if !keys.iter().any(|existing| existing == key) {
+            keys.push(key.to_string());
+        }
+    }
+
+    let target_bucket = body
+        .get("targetBucket")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(&bucket)
+        .to_string();
+    let raw_prefix = body
+        .get("targetPrefix")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .trim_matches('/')
+        .to_string();
+    let target_prefix = if raw_prefix.is_empty() {
+        String::new()
+    } else {
+        format!("{raw_prefix}/")
+    };
+    let moved = body.get("move").and_then(Value::as_bool).unwrap_or(false);
+
+    let mut copied: Vec<Value> = Vec::new();
+    let mut failed: Vec<Value> = Vec::new();
+    for key in keys {
+        let name = key.rsplit('/').next().unwrap_or(&key);
+        let destination = format!("{target_prefix}{name}");
+        if target_bucket == bucket && destination == key {
+            failed.push(json!({ "key": key, "error": "目标路径与源文件相同。" }));
+            continue;
+        }
+        match s3::copy_object(&target, &bucket, &key, &target_bucket, &destination).await {
+            Ok(()) => copied.push(json!({ "from": key, "to": destination })),
+            Err(cause) => failed.push(json!({ "key": key, "error": cause })),
+        }
+    }
+
+    let mut deleted = 0usize;
+    let mut delete_failed = 0usize;
+    if moved {
+        for item in &copied {
+            let Some(from) = item.get("from").and_then(Value::as_str) else {
+                continue;
+            };
+            match s3::delete_object(&target, &bucket, from).await {
+                Ok(()) => deleted += 1,
+                Err(_) => delete_failed += 1,
+            }
+        }
+    }
+
+    Json(json!({
+        "copied": copied,
+        "failed": failed,
+        "deleted": deleted,
+        "deleteFailed": delete_failed,
+        "move": moved,
+        "targetBucket": target_bucket,
+    }))
+    .into_response()
+}
 
 async fn copy_object(
     Path(bucket): Path<String>,
