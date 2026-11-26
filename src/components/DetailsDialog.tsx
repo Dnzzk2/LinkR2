@@ -16,7 +16,7 @@ function Row({ label, value }: { label: string; value: string }) {
   return (
     <div className="min-w-0 rounded-md border border-border px-3 py-2">
       <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="mt-0.5 break-all text-sm">{value || "—"}</dd>
+      <dd className="mt-0.5 break-all text-sm tabular-nums">{value || "—"}</dd>
     </div>
   );
 }

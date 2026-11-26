@@ -397,7 +397,7 @@ export function OverviewPage({
                     <button key={`${bucket.connectionId}:${bucket.name}`} type="button" className="group -mx-2 flex w-[calc(100%+1rem)] items-center gap-3 rounded-lg px-2 py-2 text-left transition-colors hover:bg-muted/50" onClick={() => connection && onOpenBucket(connection, bucket.name)}>
                       <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground"><BucketIcon className="size-4" /></span>
                       <span className="min-w-0 flex-1"><span className="block truncate text-sm">{bucket.name}</span><span className="block truncate text-[10px] text-muted-foreground">{bucket.connectionName}</span></span>
-                      <span className="hidden text-right text-[10px] text-muted-foreground sm:block">{bucket.storageBytes === null ? "—" : formatBytes(bucket.storageBytes)}<br />{bucket.creationDate ? formatDate(bucket.creationDate) : ""}</span>
+                      <span className="hidden text-right text-[10px] text-muted-foreground tabular-nums sm:block">{bucket.storageBytes === null ? "—" : formatBytes(bucket.storageBytes)}<br />{bucket.creationDate ? formatDate(bucket.creationDate) : ""}</span>
                       <FolderOpen className="size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
                     </button>
                   );
@@ -416,7 +416,7 @@ export function OverviewPage({
                     <CardTitle className="text-sm font-medium">{t("Activity")}</CardTitle>
                     <CardDescription>{t("Last 30 days")}</CardDescription>
                   </div>
-                  <span className="text-[10px] text-muted-foreground">{number.format(activityTotal)} {t("operations")}</span>
+                  <span className="text-[10px] text-muted-foreground tabular-nums">{number.format(activityTotal)} {t("operations")}</span>
                 </div>
               </CardHeader>
               <CardContent>
@@ -483,7 +483,7 @@ export function OverviewPage({
                             <span className="truncate font-medium">{bucket.name}</span>
                             <span className="shrink-0 tabular-nums text-muted-foreground">{formatBytes(storage)}</span>
                           </div>
-                          <div className="mt-0.5 flex items-baseline justify-between gap-2 text-[10px] text-muted-foreground">
+                          <div className="mt-0.5 flex items-baseline justify-between gap-2 text-[10px] text-muted-foreground tabular-nums">
                             <span>{t("Objects")}: {bucket.objectCount === null ? "—" : number.format(bucket.objectCount)}</span>
                             <span>{t("{percent}% of tracked storage", { percent: percent.toFixed(1) })}</span>
                           </div>
@@ -591,7 +591,7 @@ export function OverviewPage({
                               ? t("打包 {count} 个文件", { count: event.count ?? 0 })
                               : event.key || event.bucket}
                           </span>
-                          <span className="block text-[10px] text-muted-foreground">
+                          <span className="block text-[10px] text-muted-foreground tabular-nums">
                             {event.type === "archive" && event.size
                               ? `${formatBytes(event.size)} · `
                               : ""}
@@ -716,7 +716,7 @@ export function OverviewPage({
                           style={{ left: `${storageHover.x}%`, top: `${storageHover.y}%` }}
                         />
                         <div
-                          className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full rounded-md bg-foreground px-1.5 py-1 text-[10px] leading-none whitespace-nowrap text-background shadow-sm"
+                          className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full rounded-md bg-foreground px-1.5 py-1 text-[10px] leading-none whitespace-nowrap text-background tabular-nums shadow-sm"
                           style={{
                             left: Math.min(
                               Math.max(storageHover.px, 44),
@@ -796,7 +796,7 @@ export function OverviewPage({
                     </div>
                     {objectsHover && objectsSeries[objectsHover.index] ? (
                       <div
-                        className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full rounded-md bg-foreground px-1.5 py-1 text-[10px] leading-none whitespace-nowrap text-background shadow-sm"
+                        className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full rounded-md bg-foreground px-1.5 py-1 text-[10px] leading-none whitespace-nowrap text-background tabular-nums shadow-sm"
                         style={{
                           left: Math.min(
                             Math.max(objectsHover.px, 44),

@@ -191,10 +191,10 @@ function UploadRow({
           <span className="truncate text-sm">{upload.name}</span>
         </div>
       </TableCell>
-      <TableCell className="text-right text-xs text-muted-foreground">
+      <TableCell className="text-right text-xs text-muted-foreground tabular-nums">
         {typeof upload.size === "number" ? formatBytes(upload.size) : "—"}
       </TableCell>
-      <TableCell className="hidden text-xs text-muted-foreground sm:table-cell">
+      <TableCell className="hidden text-xs text-muted-foreground tabular-nums sm:table-cell">
         {upload.status === "uploading"
           ? `${Math.round(upload.progress * 100)}%`
           : upload.status === "done"
@@ -366,10 +366,10 @@ export function ObjectsTable({
                   <span className="truncate text-sm">{file.name}</span>
                 </button>
               </TableCell>
-              <TableCell className="text-right text-xs text-muted-foreground">
+              <TableCell className="text-right text-xs text-muted-foreground tabular-nums">
                 {formatBytes(file.size)}
               </TableCell>
-              <TableCell className="hidden text-xs text-muted-foreground sm:table-cell">
+              <TableCell className="hidden text-xs text-muted-foreground tabular-nums sm:table-cell">
                 {formatDate(file.lastModified)}
               </TableCell>
               <TableCell>

@@ -264,7 +264,7 @@ export function PreviewDialog({
       footer={
         displayFile ? (
           <div className="flex w-full items-center gap-3">
-            <span className="shrink-0 text-xs text-muted-foreground">
+            <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
               {formatBytes(displayFile.size)}
             </span>
             <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">

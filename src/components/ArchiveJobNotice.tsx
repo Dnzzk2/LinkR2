@@ -33,7 +33,7 @@ export function ArchiveJobNotice({
               ? t("正在打包 {count} 个文件", { count: job.count })
               : t("打包失败")}
           </p>
-          <p className="mt-0.5 truncate text-xs text-muted-foreground">
+          <p className="mt-0.5 truncate text-xs text-muted-foreground tabular-nums">
             {job.status === "running"
               ? t("已接收 {size}", { size: formatBytes(job.bytes) })
               : job.error}

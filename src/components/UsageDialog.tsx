@@ -61,7 +61,7 @@ function Metric({
     <div className="space-y-1.5">
       <div className="flex items-center justify-between gap-3 text-sm">
         <span>{label}</span>
-        <span className="text-xs text-muted-foreground">{value}</span>
+        <span className="text-xs text-muted-foreground tabular-nums">{value}</span>
       </div>
       <Progress
         value={unavailable ? 0 : ratio}

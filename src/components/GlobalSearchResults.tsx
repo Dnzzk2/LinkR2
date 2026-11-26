@@ -94,7 +94,7 @@ export function GlobalSearchResults({
           <p className="truncate text-sm font-medium">
             {t(state.mode === "prefix" ? "前缀搜索" : "全局搜索")} · {state.query}
           </p>
-          <p className="text-xs text-muted-foreground" aria-live="polite">
+          <p className="text-xs text-muted-foreground tabular-nums" aria-live="polite">
             {status} · {t("已扫描 {count} 个对象", { count: number(state.scanned) })} ·{" "}
             {t("{count} 次 List", { count: number(state.pages) })} ·{" "}
             {t("{count} 个匹配", { count: number(state.results.length) })}
@@ -189,7 +189,7 @@ export function GlobalSearchResults({
                 <span className="hidden shrink-0 text-right text-xs text-muted-foreground tabular-nums sm:block">
                   {formatBytes(file.size)}
                 </span>
-                <span className="hidden shrink-0 text-right text-xs text-muted-foreground sm:block">
+                <span className="hidden shrink-0 text-right text-xs text-muted-foreground tabular-nums sm:block">
                   {formatDate(file.lastModified)}
                 </span>
                 <div className="flex shrink-0 gap-1">
