@@ -131,7 +131,7 @@ function UsageDetail({
     ? storageKnown
       ? null
       : t("选一个桶，或配置 Analytics Token 后同步用量。")
-    : (group.error ?? (loading ? t("读取中…") : t("选一个桶，或配置 Analytics Token 后同步用量。")));
+    : (group.error ?? null);
   const storagePercent = usage ? ratio(usage.storageBytes, storageLimit) : 0;
   const classAPercent =
     usage?.classA == null ? 0 : ratio(usage.classA, group.quota.classA);
@@ -212,13 +212,9 @@ function UsageDetail({
               loading={Boolean(loading && !usage)}
             />
           </div>
-          <p className="mt-3 min-h-4 text-xs text-muted-foreground">
-            {loading && !usage ? (
-              <span className="inline-block h-3 w-48 animate-pulse rounded bg-muted align-middle" />
-            ) : (
-              usageNote
-            )}
-          </p>
+          {usageNote ? (
+            <p className="mt-3 text-xs text-muted-foreground">{usageNote}</p>
+          ) : null}
         </CardContent>
       </Card>
 
@@ -446,7 +442,7 @@ function AccountCard({
     ? storageKnown
       ? null
       : t("选一个桶，或配置 Analytics Token 后同步用量。")
-    : (group.error ?? (loading ? t("读取中…") : t("选一个桶，或配置 Analytics Token 后同步用量。")));
+    : (group.error ?? null);
   const storagePercent = usage ? ratio(usage.storageBytes, storageLimit) : 0;
   const classAPercent =
     usage?.classA === null || usage?.classA === undefined
@@ -592,15 +588,11 @@ function AccountCard({
 
         {/* Always reserve the note line: without it the card shrinks the
             moment usage arrives and the page jumps. */}
-        <p className="mt-3 min-h-4 text-xs text-muted-foreground">
-          {loading && !usage ? (
-            <span className="inline-block h-3 w-48 animate-pulse rounded bg-muted align-middle" />
-          ) : (
-            usageNote
-          )}
-        </p>
+        {usageNote ? (
+          <p className="mt-3 text-xs text-muted-foreground">{usageNote}</p>
+        ) : null}
 
-        <div className="mt-auto flex items-center justify-between gap-2 pt-4">
+        <div className="mt-auto flex items-center justify-between gap-2 pt-3">
           <Button
             type="button"
             variant="outline"
