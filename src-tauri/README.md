@@ -22,7 +22,8 @@ npm run desktop:api    # API only, no window (useful for curl)
 | Static frontend serving | done |
 | Vault crypto + `status` / `setup` / `unlock` / `lock` | done, byte-compatible |
 | Session cookie (HMAC-SHA256, SameSite=Strict) | done |
-| Connections CRUD / presign / object listing | not ported |
+| SigV4 presigner + presign-upload / presign-download | done, signatures verified |
+| Connections CRUD / ListBuckets / object listing | not ported |
 | Usage analytics | not ported |
 
 The Rust vault reads the same file as the Node sidecar: same scrypt parameters

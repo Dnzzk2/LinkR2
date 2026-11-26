@@ -228,6 +228,41 @@ pub fn status() -> Value {
     json!({ "initialized": initialized, "unlocked": initialized && is_unlocked() })
 }
 
+pub struct Target {
+    pub endpoint: String,
+    pub region: String,
+    pub access_key_id: String,
+    pub secret_access_key: String,
+    pub bucket: Option<String>,
+}
+
+/// The endpoint and S3 keys for a connection, decrypted with the unlocked key.
+pub fn target(connection_id: Option<&str>) -> Option<Target> {
+    let key = (*UNLOCKED.lock().ok()?)?;
+    let file = read_vault().ok()?;
+    let connection = match connection_id {
+        Some(id) => file.connections.iter().find(|item| item.id == id)?,
+        None => file.connections.first()?,
+    };
+    let access = open(
+        &key,
+        &connection.access_key_id,
+        format!("conn:{}:access", connection.id).as_bytes(),
+    )?;
+    let secret = open(
+        &key,
+        &connection.secret_access_key,
+        format!("conn:{}:secret", connection.id).as_bytes(),
+    )?;
+    Some(Target {
+        endpoint: connection.endpoint.clone(),
+        region: connection.region.clone(),
+        access_key_id: String::from_utf8(access).ok()?,
+        secret_access_key: String::from_utf8(secret).ok()?,
+        bucket: connection.bucket.clone(),
+    })
+}
+
 pub fn list_connections() -> Vec<Value> {
     read_vault()
         .map(|file| file.connections.iter().map(public_connection).collect())

@@ -1,5 +1,6 @@
 pub mod api;
 pub mod session;
+pub mod sigv4;
 pub mod vault;
 
 /// Start the local API first, then open the desktop window on it. The window

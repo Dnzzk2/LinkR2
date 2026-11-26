@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
+use axum::extract::{Path, Query};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -8,7 +9,7 @@ use axum::{Json, Router};
 use serde_json::{json, Value};
 use tower_http::services::{ServeDir, ServeFile};
 
-use crate::{session, vault};
+use crate::{session, sigv4, vault};
 
 /// Loopback port for the desktop API. The dev sidecar uses 8787, so these do
 /// not collide.
@@ -56,6 +57,8 @@ pub fn router() -> Router {
         .route("/api/vault/setup", post(vault_setup))
         .route("/api/vault/unlock", post(vault_unlock))
         .route("/api/vault/lock", post(vault_lock))
+        .route("/api/buckets/{bucket}/presign-upload", post(presign_upload))
+        .route("/api/buckets/{bucket}/presign-download", get(presign_download))
         .fallback_service(ServeDir::new(dist).not_found_service(ServeFile::new(index)))
 }
 
@@ -107,6 +110,108 @@ async fn vault_unlock(Json(body): Json<Value>) -> Response {
         })),
         Err(cause) => vault_error(cause),
     }
+}
+
+fn connection_id(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get("x-r2-connection")
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+}
+
+fn host_of(endpoint: &str) -> Option<String> {
+    let rest = endpoint.trim().split("://").last()?;
+    let host = rest.split('/').next()?;
+    (!host.is_empty()).then(|| host.to_string())
+}
+
+fn presign_response(url: String, expires_in: u64) -> Response {
+    Json(json!({ "url": url, "expiresIn": expires_in })).into_response()
+}
+
+async fn presign_upload(
+    Path(bucket): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let Some(key) = body.get("key").and_then(Value::as_str) else {
+        return error(StatusCode::BAD_REQUEST, "请求体需要包含 key。");
+    };
+    let Some(target) = vault::target(connection_id(&headers).as_deref()) else {
+        return error(StatusCode::UNAUTHORIZED, "Vault 未解锁。");
+    };
+    let Some(host) = host_of(&target.endpoint) else {
+        return error(StatusCode::BAD_REQUEST, "Endpoint 无效。");
+    };
+
+    let expires_in = 900;
+    let url = sigv4::presign(sigv4::PresignRequest {
+        method: "PUT",
+        host: &host,
+        path: &format!("/{bucket}/{key}"),
+        region: &target.region,
+        access_key_id: &target.access_key_id,
+        secret_access_key: &target.secret_access_key,
+        expires_in,
+        query: Vec::new(),
+    });
+    presign_response(url, expires_in)
+}
+
+async fn presign_download(
+    Path(bucket): Path<String>,
+    headers: HeaderMap,
+    Query(params): Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    let Some(key) = params.get("key").filter(|value| !value.is_empty()) else {
+        return error(StatusCode::BAD_REQUEST, "缺少 key。");
+    };
+    let Some(target) = vault::target(connection_id(&headers).as_deref()) else {
+        return error(StatusCode::UNAUTHORIZED, "Vault 未解锁。");
+    };
+    let Some(host) = host_of(&target.endpoint) else {
+        return error(StatusCode::BAD_REQUEST, "Endpoint 无效。");
+    };
+
+    let download = params.get("download").map(|value| value == "1").unwrap_or(false);
+    let requested = params
+        .get("expires")
+        .and_then(|value| value.parse::<i64>().ok())
+        .filter(|value| *value > 0);
+    let expires_in = requested
+        .map(|value| value.clamp(60, 604_800) as u64)
+        .unwrap_or(if download { 300 } else { 3600 });
+
+    let filename = params.get("filename").filter(|value| !value.is_empty());
+    let disposition = match (filename, download) {
+        (Some(name), _) => Some(format!(
+            "attachment; filename*=UTF-8''{}",
+            sigv4::uri_encode(name, true)
+        )),
+        (None, true) => Some(format!(
+            "attachment; filename=\"{}\"",
+            key.rsplit('/').next().unwrap_or(key)
+        )),
+        (None, false) => None,
+    };
+
+    let query = disposition
+        .map(|value| vec![("response-content-disposition".to_string(), value)])
+        .unwrap_or_default();
+
+    let url = sigv4::presign(sigv4::PresignRequest {
+        method: "GET",
+        host: &host,
+        path: &format!("/{bucket}/{key}"),
+        region: &target.region,
+        access_key_id: &target.access_key_id,
+        secret_access_key: &target.secret_access_key,
+        expires_in,
+        query,
+    });
+    presign_response(url, expires_in)
 }
 
 async fn vault_lock() -> Response {
