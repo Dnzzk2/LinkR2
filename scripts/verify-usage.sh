@@ -19,21 +19,22 @@ curl -sf -c "$OUT/node.cookie" -X POST "$NODE/api/vault/unlock" \
 CID=$(curl -sf -b "$OUT/node.cookie" "$NODE/api/connections" | python3 -c \
   "import json,sys; d=json.load(sys.stdin); print(next(c['id'] for c in d['connections'] if c.get('hasAnalyticsToken')))")
 echo "connection: $CID"
-curl -sf -b "$OUT/node.cookie" "$NODE/api/connections/$CID/usage" > "$OUT/node-usage.json"
-curl -sf -b "$OUT/node.cookie" "$NODE/api/connections/$CID/metrics?range=30d" > "$OUT/node-metrics.json"
+curl -sf -b "$OUT/node.cookie" "$NODE/api/connections/$CID/usage?refresh=1" > "$OUT/node-usage.json"
+curl -sf -b "$OUT/node.cookie" "$NODE/api/connections/$CID/metrics?range=30d&refresh=1" > "$OUT/node-metrics.json"
 
 echo "== rust =="
-if ! curl -sf -o /dev/null "$RUST/api/health"; then
-  ( cd src-tauri && cargo build --bin r2lab-api >"$OUT/rust-build.log" 2>&1 )
-  ( cd src-tauri && VAULT_PATH="../.data/vault.json" SESSION_SECRET=verify \
-      nohup ./target/debug/r2lab-api >"$OUT/rust.log" 2>&1 & echo $! > "$OUT/rust.pid" )
-  for _ in $(seq 1 30); do curl -sf -o /dev/null "$RUST/api/health" && break; sleep 0.5; done
-fi
+# Always start from a clean Rust server so no stale cache can mask a diff.
+pkill -f "target/debug/r2lab-api" 2>/dev/null || true
+sleep 0.5
+( cd src-tauri && cargo build --bin r2lab-api >"$OUT/rust-build.log" 2>&1 )
+( cd src-tauri && VAULT_PATH="../.data/vault.json" SESSION_SECRET=verify \
+    nohup ./target/debug/r2lab-api >"$OUT/rust.log" 2>&1 & )
+for _ in $(seq 1 60); do curl -sf -o /dev/null "$RUST/api/health" && break; sleep 0.5; done
 curl -sf -c "$OUT/rust.cookie" -X POST "$RUST/api/vault/unlock" \
   -H 'Content-Type: application/json' -d "{\"password\":\"$PW\"}" >/dev/null
-curl -sf -b "$OUT/rust.cookie" "$RUST/api/connections/$CID/usage" > "$OUT/rust-usage.json"
-curl -sf -b "$OUT/rust.cookie" "$RUST/api/connections/$CID/metrics?range=30d" > "$OUT/rust-metrics.json"
-[ -f "$OUT/rust.pid" ] && kill "$(cat "$OUT/rust.pid")" 2>/dev/null || true
+curl -sf -b "$OUT/rust.cookie" "$RUST/api/connections/$CID/usage?refresh=1" > "$OUT/rust-usage.json"
+curl -sf -b "$OUT/rust.cookie" "$RUST/api/connections/$CID/metrics?range=30d&refresh=1" > "$OUT/rust-metrics.json"
+pkill -f "target/debug/r2lab-api" 2>/dev/null || true
 
 python3 - "$OUT" <<'PY'
 import json, sys
