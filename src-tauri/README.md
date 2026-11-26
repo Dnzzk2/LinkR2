@@ -34,6 +34,7 @@ npm run desktop:api    # API only, no window (useful for curl)
 | Batch copy/move | done |
 | Global search (recursive ListObjectsV2 + filters) | done |
 | Usage totals (Cloudflare GraphQL, 5 min cache) | done |
+| Object metadata (HEAD) | done |
 | Local ledger fallback + metrics series | not ported |
 | Usage analytics | not ported |
 

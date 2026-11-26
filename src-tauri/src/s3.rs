@@ -3,6 +3,7 @@
 //! JSON the Node sidecar returns.
 
 use quick_xml::events::Event;
+use serde_json::{json, Value};
 use quick_xml::Reader;
 
 use crate::sigv4;
@@ -446,6 +447,91 @@ pub async fn list_parts(
     let params = vec![("uploadId".to_string(), upload_id.to_string())];
     let xml = send(target, "GET", &format!("/{bucket}/{key}"), &params, None, &[]).await?;
     Ok(parse_parts(&xml))
+}
+
+/// HEAD object; returns the response headers we map into metadata.
+async fn head_headers(
+    target: &Target,
+    path: &str,
+    params: &[(String, String)],
+) -> Result<Vec<(String, String)>, String> {
+    let host = host_of(&target.endpoint).ok_or_else(|| "Endpoint 无效。".to_string())?;
+    let query = query_string(params);
+    let payload_hash = sigv4::sha256_hex(b"");
+    let headers = sigv4::signed_headers(
+        "HEAD",
+        &host,
+        path,
+        &query,
+        &target.region,
+        &target.access_key_id,
+        &target.secret_access_key,
+        &payload_hash,
+        &[],
+    );
+    let url = if query.is_empty() {
+        format!("https://{host}{path}")
+    } else {
+        format!("https://{host}{path}?{query}")
+    };
+    let client = reqwest::Client::new();
+    let mut request = client.head(&url);
+    for (name, value) in headers {
+        request = request.header(name, value);
+    }
+    let response = request.send().await.map_err(|cause| cause.to_string())?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(format!("S3 {}", status.as_u16()));
+    }
+    Ok(response
+        .headers()
+        .iter()
+        .map(|(name, value)| {
+            (
+                name.as_str().to_lowercase(),
+                value.to_str().unwrap_or("").to_string(),
+            )
+        })
+        .collect())
+}
+
+pub async fn head_object(target: &Target, bucket: &str, key: &str) -> Result<Value, String> {
+    let headers = head_headers(target, &format!("/{bucket}/{key}"), &[]).await?;
+    let header = |name: &str| {
+        headers
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.clone())
+    };
+    let mut map = serde_json::Map::new();
+    map.insert("key".into(), json!(key));
+    map.insert(
+        "size".into(),
+        json!(header("content-length").and_then(|value| value.parse::<u64>().ok()).unwrap_or(0)),
+    );
+    if let Some(etag) = header("etag") {
+        map.insert("etag".into(), json!(etag.trim_matches('"').to_string()));
+    }
+    for (field, name) in [
+        ("lastModified", "last-modified"),
+        ("contentType", "content-type"),
+        ("cacheControl", "cache-control"),
+        ("contentDisposition", "content-disposition"),
+        ("storageClass", "x-amz-storage-class"),
+    ] {
+        if let Some(value) = header(name) {
+            map.insert(field.into(), json!(value));
+        }
+    }
+    let mut metadata = serde_json::Map::new();
+    for (name, value) in &headers {
+        if let Some(suffix) = name.strip_prefix("x-amz-meta-") {
+            metadata.insert(suffix.to_string(), json!(value));
+        }
+    }
+    map.insert("metadata".into(), Value::Object(metadata));
+    Ok(Value::Object(map))
 }
 
 /// CopyObject uses a signed `x-amz-copy-source` header and an empty body.

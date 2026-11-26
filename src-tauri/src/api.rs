@@ -77,6 +77,7 @@ pub fn router() -> Router {
         .route("/api/buckets/{bucket}/multipart/abort", post(multipart_abort))
         .route("/api/buckets/{bucket}/multipart/parts", get(multipart_parts))
         .route("/api/buckets/{bucket}/object", axum::routing::delete(delete_object))
+        .route("/api/buckets/{bucket}/object/head", get(object_head))
         .route("/api/buckets/{bucket}/search", get(search))
         .route("/api/buckets/{bucket}/objects/copy", post(batch_copy))
         .route("/api/buckets/{bucket}/object/copy", post(copy_object))
@@ -282,6 +283,25 @@ fn bucket_values(list: &[s3::BucketInfo]) -> Vec<Value> {
 
 
 
+
+
+async fn object_head(
+    Path(bucket): Path<String>,
+    headers: HeaderMap,
+    Query(params): Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    let target = match target_for(&headers) {
+        Ok(target) => target,
+        Err(response) => return response,
+    };
+    let Some(key) = params.get("key").filter(|value| !value.is_empty()) else {
+        return error(StatusCode::BAD_REQUEST, "缺少 key。");
+    };
+    match s3::head_object(&target, &bucket, key).await {
+        Ok(metadata) => Json(metadata).into_response(),
+        Err(cause) => error(StatusCode::BAD_GATEWAY, &cause),
+    }
+}
 
 async fn search(
     Path(bucket): Path<String>,
