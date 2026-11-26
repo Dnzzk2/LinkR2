@@ -693,9 +693,6 @@ async fn buckets(headers: HeaderMap) -> Response {
     let Some(target) = vault::target(connection_id(&headers).as_deref()) else {
         return error(StatusCode::UNAUTHORIZED, "Vault 未解锁。");
     };
-    if let Some(bucket) = target.bucket.clone() {
-        return Json(json!({ "buckets": [{ "name": bucket }] })).into_response();
-    }
     match s3::list_buckets(&target).await {
         Ok(list) => {
             let items: Vec<Value> = list

@@ -295,6 +295,17 @@ pub fn parse_complete_etag(xml: &str) -> Option<String> {
 }
 
 pub async fn list_buckets(target: &Target) -> Result<Vec<BucketInfo>, String> {
+    // A bucket-scoped token cannot call ListBuckets. With a pinned bucket the
+    // sidecar HEADs it instead, so health checks and the "test" action still
+    // mean something.
+    if let Some(bucket) = target.bucket.clone() {
+        let headers = head_headers(target, &format!("/{bucket}"), &[]).await?;
+        let _ = headers;
+        return Ok(vec![BucketInfo {
+            name: bucket,
+            creation_date: None,
+        }]);
+    }
     let xml = send(target, "GET", "/", &[], None, &[]).await?;
     Ok(parse_list_buckets(&xml))
 }
