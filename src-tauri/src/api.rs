@@ -9,7 +9,7 @@ use axum::{Json, Router};
 use serde_json::{json, Value};
 use tower_http::services::{ServeDir, ServeFile};
 
-use crate::{activity, metrics, s3, session, sigv4, usage, vault};
+use crate::{activity, metrics, overview, s3, session, sigv4, usage, vault};
 
 /// Loopback port for the desktop API. The dev sidecar uses 8787, so these do
 /// not collide.
@@ -57,6 +57,7 @@ pub fn router() -> Router {
         .route("/api/vault/setup", post(vault_setup))
         .route("/api/vault/unlock", post(vault_unlock))
         .route("/api/vault/lock", post(vault_lock))
+        .route("/api/overview", get(overview_page))
         .route("/api/preferences", get(preferences).patch(update_preferences))
         .route(
             "/api/connections",
@@ -596,6 +597,18 @@ async fn activity_record(headers: HeaderMap, Json(body): Json<Value>) -> Respons
         Some(event) => Json(json!({ "event": event })).into_response(),
         None => error(StatusCode::BAD_REQUEST, "活动数据不合法。"),
     }
+}
+
+
+async fn overview_page(
+    headers: HeaderMap,
+    Query(params): Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
+    }
+    let refresh = params.get("refresh").map(|value| value == "1").unwrap_or(false);
+    Json(overview::fetch(refresh).await).into_response()
 }
 
 async fn preferences(headers: HeaderMap) -> Response {

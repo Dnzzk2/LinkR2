@@ -21,6 +21,7 @@ CID=$(curl -sf -b "$OUT/node.cookie" "$NODE/api/connections" | python3 -c \
 echo "connection: $CID"
 curl -sf -b "$OUT/node.cookie" "$NODE/api/connections/$CID/usage?refresh=1" > "$OUT/node-usage.json"
 curl -sf -b "$OUT/node.cookie" "$NODE/api/connections/$CID/metrics?range=30d&refresh=1" > "$OUT/node-metrics.json"
+curl -sf -b "$OUT/node.cookie" "$NODE/api/overview?refresh=1" > "$OUT/node-overview.json"
 
 echo "== rust =="
 # Always start from a clean Rust server so no stale cache can mask a diff.
@@ -34,6 +35,7 @@ curl -sf -c "$OUT/rust.cookie" -X POST "$RUST/api/vault/unlock" \
   -H 'Content-Type: application/json' -d "{\"password\":\"$PW\"}" >/dev/null
 curl -sf -b "$OUT/rust.cookie" "$RUST/api/connections/$CID/usage?refresh=1" > "$OUT/rust-usage.json"
 curl -sf -b "$OUT/rust.cookie" "$RUST/api/connections/$CID/metrics?range=30d&refresh=1" > "$OUT/rust-metrics.json"
+curl -sf -b "$OUT/rust.cookie" "$RUST/api/overview?refresh=1" > "$OUT/rust-overview.json"
 pkill -f "target/debug/r2lab-api" 2>/dev/null || true
 
 python3 - "$OUT" <<'PY'
@@ -48,6 +50,7 @@ def load(name):
 
 usage = {"node": load("node-usage.json"), "rust": load("rust-usage.json")}
 metrics = {"node": load("node-metrics.json"), "rust": load("rust-metrics.json")}
+overview = {"node": load("node-overview.json"), "rust": load("rust-overview.json")}
 
 def row(label, a, b):
     same = "OK " if a == b else "DIFF"
@@ -81,6 +84,23 @@ try:
         row("last.storage", num(np[-1].get("storageBytes")), num(rp[-1].get("storageBytes")))
 except Exception:
     print("metrics payloads unavailable:", metrics)
+
+print("\n== overview ==")
+n, r = overview["node"], overview["rust"]
+if "__error" in n or "__error" in r:
+    print("overview payloads unavailable:", n.get("__error"), r.get("__error"))
+else:
+    row("connections", len(n.get("connections") or []), len(r.get("connections") or []))
+    row("buckets", len(n.get("buckets") or []), len(r.get("buckets") or []))
+    for key in ("connections", "buckets", "objects", "storageBytes",
+                "accountsWithAnalytics", "accountsTotal"):
+        row("totals." + key, num((n.get("totals") or {}).get(key)),
+            num((r.get("totals") or {}).get(key)))
+    row("activity", len(n.get("activity") or []), len(r.get("activity") or []))
+    row("actions", len(n.get("actions") or []), len(r.get("actions") or []))
+    row("storage series", len(n.get("storage") or []), len(r.get("storage") or []))
+    row("objects series", len(n.get("objects") or []), len(r.get("objects") or []))
+    row("partial", n.get("partial"), r.get("partial"))
 PY
 echo
 echo "raw fixtures: $OUT"

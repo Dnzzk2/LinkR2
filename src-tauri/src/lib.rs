@@ -4,6 +4,7 @@ pub mod s3;
 pub mod session;
 pub mod sigv4;
 pub mod metrics;
+pub mod overview;
 pub mod usage;
 pub mod vault;
 
