@@ -41,6 +41,7 @@ type FileBrowserViewProps = {
   search: UseGlobalSearchApi;
   uploads: UseUploadsApi;
   actions: UseFileActionsApi;
+  publicBaseUrl?: string;
   selection: SelectionApi;
   searchInput: RefObject<HTMLInputElement | null>;
   onOpenFolder: (prefix: string) => void;
@@ -59,6 +60,7 @@ export function FileBrowserView({
   search,
   uploads,
   actions,
+  publicBaseUrl,
   selection,
   searchInput,
   onOpenFolder,
@@ -112,6 +114,7 @@ export function FileBrowserView({
     openMove,
     openCopy,
     openShare,
+    copyMarkdown,
     setPendingDelete,
     setPendingFolderDelete,
     openFolderDialog,
@@ -309,6 +312,7 @@ export function FileBrowserView({
                 onCopy={openCopy}
                 onDownload={(file) => void downloadFile(file)}
                 onCopyLink={(file) => openShare([file])}
+                onCopyMarkdown={(file) => void copyMarkdown(file, publicBaseUrl)}
                 onDelete={setPendingDelete}
                 onClearQuery={() => setQuery("")}
                 uploads={visibleUploads}

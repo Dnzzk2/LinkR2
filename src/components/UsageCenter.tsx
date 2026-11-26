@@ -209,11 +209,14 @@ function UsageDetail({
               hardPercent={hardPercent}
             />
           </div>
-          {usageNote ? (
-            <p className={cn("mt-3 text-xs text-muted-foreground", loading && !usage && "animate-pulse")}>
-              {usageNote}
-            </p>
-          ) : null}
+          <p
+            className={cn(
+              "mt-3 min-h-4 text-xs text-muted-foreground",
+              loading && !usage && "animate-pulse",
+            )}
+          >
+            {usageNote}
+          </p>
         </CardContent>
       </Card>
 
@@ -566,11 +569,16 @@ function AccountCard({
           />
         </div>
 
-        {usageNote ? (
-          <p className={cn("mt-3 text-xs text-muted-foreground", loading && !usage && "animate-pulse")}>
-            {usageNote}
-          </p>
-        ) : null}
+        {/* Always reserve the note line: without it the card shrinks the
+            moment usage arrives and the page jumps. */}
+        <p
+          className={cn(
+            "mt-3 min-h-4 text-xs text-muted-foreground",
+            loading && !usage && "animate-pulse",
+          )}
+        >
+          {usageNote}
+        </p>
 
         <div className="mt-auto flex items-center justify-between gap-2 pt-4">
           <Button

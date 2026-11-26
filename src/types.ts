@@ -4,7 +4,7 @@ export type VaultStatus = {
 };
 
 /** Top-level screens: the file browser doubles as the overview when no bucket is open. */
-export type AppView = "objects" | "gallery" | "usage" | "preferences";
+export type AppView = "objects" | "usage" | "preferences";
 
 export type ConnectionHealth = "unknown" | "testing" | "ok" | "error";
 
@@ -71,6 +71,8 @@ export type ConnectionInfo = {
   bucket?: string;
   quota: ConnectionQuota;
   hasAnalyticsToken: boolean;
+  /** Public HTTP prefix used to build permanent links, e.g. https://cdn.example.com */
+  publicBaseUrl?: string;
   createdAt: string;
 };
 
@@ -85,6 +87,7 @@ export type ConnectionInput = {
   bucket?: string;
   quota?: Partial<ConnectionQuota>;
   analyticsToken?: string;
+  publicBaseUrl?: string;
 };
 
 export type UsagePoint = {

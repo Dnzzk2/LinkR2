@@ -43,6 +43,7 @@ export type ConnectionInput = {
   bucket?: string;
   quota?: Partial<ConnectionQuota>;
   analyticsToken?: string;
+  publicBaseUrl?: string;
 };
 
 export type PublicConnection = {
@@ -56,6 +57,7 @@ export type PublicConnection = {
   bucket?: string;
   quota: ConnectionQuota;
   hasAnalyticsToken: boolean;
+  publicBaseUrl?: string;
   createdAt: string;
 };
 
@@ -96,6 +98,7 @@ type StoredConnection = {
   region: string;
   bucket?: string;
   quota?: ConnectionQuota;
+  publicBaseUrl?: string;
   analyticsToken?: SealedSecret;
   accessKeyId: SealedSecret;
   secretAccessKey: SealedSecret;
@@ -263,6 +266,7 @@ function publicConnection(connection: StoredConnection): PublicConnection {
     bucket: connection.bucket,
     quota: normalizeQuota(connection.quota),
     hasAnalyticsToken: Boolean(connection.analyticsToken),
+    publicBaseUrl: connection.publicBaseUrl,
     createdAt: connection.createdAt,
   };
 }
@@ -483,6 +487,7 @@ export function addConnection(input: ConnectionInput): PublicConnection {
     endpoint,
     region: input.region?.trim() || "auto",
     bucket: input.bucket?.trim() || undefined,
+    publicBaseUrl: input.publicBaseUrl?.trim() || undefined,
     quota:
       input.quota !== undefined
         ? normalizeQuota(input.quota, normalizeQuota(sharedQuota))
@@ -514,6 +519,9 @@ export function updateConnection(
   if (input.region !== undefined) connection.region = input.region.trim() || "auto";
   if (input.accountId !== undefined) connection.accountId = input.accountId.trim() || undefined;
   if (input.bucket !== undefined) connection.bucket = input.bucket.trim() || undefined;
+  if (input.publicBaseUrl !== undefined) {
+    connection.publicBaseUrl = input.publicBaseUrl.trim() || undefined;
+  }
   if (input.accountLabel !== undefined) {
     const accountKey = accountKeyOf(connection.endpoint, connection.accountId);
     const label = input.accountLabel.trim() || undefined;

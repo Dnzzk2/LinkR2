@@ -70,6 +70,29 @@ export function useFileActions({
     setFolderDeleteError(null);
   }, [pendingFolderDelete]);
 
+  async function copyMarkdown(file: FileEntry, publicBaseUrl?: string) {
+    try {
+      let url: string;
+      if (publicBaseUrl) {
+        url = `${publicBaseUrl.replace(/\/+$/, "")}/${file.key}`;
+      } else {
+        const presigned = await api.presignDownload(bucket, file.key, false, {
+          expiresIn: 3600,
+        });
+        url = presigned.url;
+      }
+      await navigator.clipboard.writeText(`![${file.name}](${url})`);
+      notify(
+        publicBaseUrl
+          ? t("已复制 Markdown 链接")
+          : t("已复制 Markdown 链接（临时，配置公开域名后会变成永久链接）"),
+        publicBaseUrl ? "success" : "warning",
+      );
+    } catch (cause) {
+      notify(messageOf(cause), "error");
+    }
+  }
+
   function openShare(files: FileEntry[]) {
     if (files.length === 0) return;
     setShareTargets(files);
@@ -429,6 +452,7 @@ export function useFileActions({
   }
 
   return {
+    copyMarkdown,
     shareTargets,
     setShareTargets,
     openShare,

@@ -44,6 +44,7 @@ export function ConnectionDialog({
   const [accessKeyId, setAccessKeyId] = useState("");
   const [secretAccessKey, setSecretAccessKey] = useState("");
   const [bucket, setBucket] = useState("");
+  const [publicBaseUrl, setPublicBaseUrl] = useState("");
   const [error, setError] = useState<string | null>(null);
   const { t } = useI18n();
   const [busy, setBusy] = useState(false);
@@ -54,6 +55,7 @@ export function ConnectionDialog({
     setAccountLabel(connection?.accountLabel ?? "");
     setEndpoint(connection?.endpoint ?? "");
     setBucket(connection?.bucket ?? "");
+    setPublicBaseUrl(connection?.publicBaseUrl ?? "");
     setAccessKeyId("");
     setSecretAccessKey("");
     setError(null);
@@ -95,6 +97,7 @@ export function ConnectionDialog({
       accessKeyId: accessKeyId.trim(),
       secretAccessKey: secretAccessKey.trim(),
       bucket: bucket.trim() || undefined,
+      publicBaseUrl: publicBaseUrl.trim() || undefined,
     };
 
     const startedAt = performance.now();
@@ -107,6 +110,7 @@ export function ConnectionDialog({
             accountLabel: base.accountLabel ?? "",
             endpoint: base.endpoint,
             bucket: bucket.trim(),
+            publicBaseUrl: publicBaseUrl.trim(),
             ...(base.accessKeyId
               ? {
                   accessKeyId: base.accessKeyId,
@@ -248,6 +252,23 @@ export function ConnectionDialog({
             <p className="text-[11px] leading-relaxed text-muted-foreground text-pretty">
               {t(
                 "填了它，连接就只访问这个桶，也不需要 ListBuckets 权限。Token 只授权了一个桶时，这是最省事的选择。",
+              )}
+            </p>
+          </Field>
+
+          <Field>
+            <FieldLabel htmlFor="connection-public-url">{t("公开域名（可选）")}</FieldLabel>
+            <Input
+              id="connection-public-url"
+              value={publicBaseUrl}
+              onChange={(event) => setPublicBaseUrl(event.target.value)}
+              placeholder="https://cdn.example.com"
+              spellCheck={false}
+              disabled={busy}
+            />
+            <p className="text-[11px] leading-relaxed text-muted-foreground text-pretty">
+              {t(
+                "给这个桶绑定自定义域名后填在这里，复制 Markdown 时就会用永久链接；留空则使用会过期的临时链接。",
               )}
             </p>
           </Field>

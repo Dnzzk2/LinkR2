@@ -7,6 +7,7 @@ import {
   Copy,
   Download,
   Eye,
+  FileText,
   FolderOpen,
   Info,
   Link2,
@@ -79,6 +80,7 @@ type ObjectsTableProps = {
   onCopy: (file: FileEntry) => void;
   onDownload: (file: FileEntry) => void;
   onCopyLink: (file: FileEntry) => void;
+  onCopyMarkdown: (file: FileEntry) => void;
   onDelete: (file: FileEntry) => void;
   onClearQuery: () => void;
   uploads?: UploadItem[];
@@ -266,6 +268,7 @@ export function ObjectsTable({
   onCopy,
   onDownload,
   onCopyLink,
+  onCopyMarkdown,
   onDelete,
   onClearQuery,
   uploads = [],
@@ -395,6 +398,9 @@ export function ObjectsTable({
                     <DropdownMenuItem onSelect={() => onCopyLink(file)}>
                       <Link2 /> {t("分享链接")}
                     </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => onCopyMarkdown(file)}>
+                      <FileText /> {t("复制 Markdown")}
+                    </DropdownMenuItem>
                     <DropdownMenuItem onSelect={() => onDownload(file)}>
                       <Download /> {t("下载")}
                     </DropdownMenuItem>
@@ -422,6 +428,9 @@ export function ObjectsTable({
                 </ContextMenuItem>
                 <ContextMenuItem onSelect={() => onCopyLink(file)}>
                   <Link2 /> {t("复制链接")}
+                </ContextMenuItem>
+                <ContextMenuItem onSelect={() => onCopyMarkdown(file)}>
+                  <FileText /> {t("复制 Markdown")}
                 </ContextMenuItem>
                 <ContextMenuItem onSelect={() => onDownload(file)}>
                   <Download /> {t("下载")}

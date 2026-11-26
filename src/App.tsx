@@ -24,7 +24,6 @@ const PreviewDialog = lazy(() =>
   import("./components/PreviewDialog").then((module) => ({ default: module.PreviewDialog })),
 );
 
-import { GalleryView } from "./components/GalleryView";
 import { UsageCenter } from "./components/UsageCenter";
 import { PreferencesPanel, DEFAULT_QUOTA_POLICY } from "./components/PreferencesPanel";
 import { countResumable } from "./lib/upload";
@@ -497,21 +496,13 @@ export default function App() {
               onSettings={setUsageSettings}
               onUse={(connection) => void changeConnection(connection)}
             />
-          ) : view === "gallery" ? (
-            <GalleryView
-              connection={
-                connections.find((connection) => connection.id === activeConnectionId) ??
-                null
-              }
-              bucket={bucket}
-              onPickBucket={() => setView("objects")}
-            />
           ) : bucket ? (
             <FileBrowserView
               browser={browser}
               search={search}
               uploads={uploadsApi}
               actions={actions}
+              publicBaseUrl={activeConnectionForIssue?.publicBaseUrl}
               selection={{ selected, toggleSelected, toggleAllSelected }}
               searchInput={searchInput}
               onOpenFolder={openFolder}
