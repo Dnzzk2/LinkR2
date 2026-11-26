@@ -22,7 +22,7 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-fn sha256_hex(data: &[u8]) -> String {
+pub fn sha256_hex(data: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(data);
     hex(&hasher.finalize())
@@ -81,7 +81,8 @@ fn signing_key(secret: &str, date: &str, region: &str) -> Vec<u8> {
     hmac(&key, b"aws4_request")
 }
 
-/// Header-based SigV4 for real S3 calls (ListBuckets / ListObjectsV2).
+/// Header-based SigV4 for real S3 calls. `extra` headers (e.g. content-type)
+/// are signed as well, sorted together with the host/x-amz headers.
 pub fn signed_headers(
     method: &str,
     host: &str,
@@ -90,14 +91,30 @@ pub fn signed_headers(
     region: &str,
     access_key_id: &str,
     secret_access_key: &str,
+    payload_hash: &str,
+    extra: &[(String, String)],
 ) -> Vec<(String, String)> {
     let amz_date = timestamp();
     let date = amz_date[..8].to_string();
-    let payload_hash = sha256_hex(b"");
-    let signed = "host;x-amz-content-sha256;x-amz-date";
-    let canonical_headers = format!(
-        "host:{host}\nx-amz-content-sha256:{payload_hash}\nx-amz-date:{amz_date}\n"
-    );
+
+    let mut headers: Vec<(String, String)> = vec![
+        ("host".into(), host.to_string()),
+        ("x-amz-content-sha256".into(), payload_hash.to_string()),
+        ("x-amz-date".into(), amz_date.clone()),
+    ];
+    headers.extend(extra.iter().cloned());
+    headers.sort_by(|a, b| a.0.cmp(&b.0));
+
+    let canonical_headers = headers
+        .iter()
+        .map(|(name, value)| format!("{name}:{}\n", value.trim()))
+        .collect::<String>();
+    let signed = headers
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .collect::<Vec<_>>()
+        .join(";");
+
     let canonical_request = format!(
         "{method}\n{path}\n{query}\n{canonical_headers}\n{signed}\n{payload_hash}"
     );
@@ -108,16 +125,19 @@ pub fn signed_headers(
     );
     let key = signing_key(secret_access_key, &date, region);
     let signature = hex(&hmac(&key, string_to_sign.as_bytes()));
-    vec![
+
+    let mut out: Vec<(String, String)> = vec![
         ("x-amz-date".into(), amz_date),
-        ("x-amz-content-sha256".into(), payload_hash),
+        ("x-amz-content-sha256".into(), payload_hash.to_string()),
         (
             "authorization".into(),
             format!(
                 "{ALGORITHM} Credential={access_key_id}/{scope}, SignedHeaders={signed}, Signature={signature}"
             ),
         ),
-    ]
+    ];
+    out.extend(extra.iter().cloned());
+    out
 }
 
 pub struct PresignRequest<'a> {

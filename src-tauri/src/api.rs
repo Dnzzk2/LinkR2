@@ -59,9 +59,29 @@ pub fn router() -> Router {
         .route("/api/vault/lock", post(vault_lock))
         .route("/api/buckets", get(buckets))
         .route("/api/buckets/{bucket}/objects", get(objects))
+        .route("/api/buckets/{bucket}/multipart/create", post(multipart_create))
+        .route("/api/buckets/{bucket}/multipart/part-url", post(multipart_part_url))
+        .route("/api/buckets/{bucket}/multipart/complete", post(multipart_complete))
+        .route("/api/buckets/{bucket}/multipart/abort", post(multipart_abort))
+        .route("/api/buckets/{bucket}/multipart/parts", get(multipart_parts))
+        .route("/api/buckets/{bucket}/object", axum::routing::delete(delete_object))
         .route("/api/buckets/{bucket}/presign-upload", post(presign_upload))
         .route("/api/buckets/{bucket}/presign-download", get(presign_download))
+        // Unknown API paths must answer JSON, not the SPA, so the client gets a
+        // clean error instead of an HTML body it cannot parse.
+        .route("/api/{*rest}", axum::routing::any(not_ported))
         .fallback_service(ServeDir::new(dist).not_found_service(ServeFile::new(index)))
+}
+
+async fn not_ported() -> Response {
+    (
+        StatusCode::NOT_IMPLEMENTED,
+        Json(json!({
+            "error": "该接口还没有迁移到 Rust。",
+            "code": "NOT_PORTED",
+        })),
+    )
+        .into_response()
 }
 
 async fn health() -> Json<Value> {
@@ -310,6 +330,208 @@ async fn objects(
             }
             Json(body).into_response()
         }
+        Err(cause) => error(StatusCode::BAD_GATEWAY, &cause),
+    }
+}
+
+
+fn target_for(headers: &HeaderMap) -> Result<vault::Target, Response> {
+    if !authorized(headers) {
+        return Err(error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。"));
+    }
+    vault::target(connection_id(headers).as_deref())
+        .ok_or_else(|| error(StatusCode::UNAUTHORIZED, "Vault 未解锁。"))
+}
+
+fn body_str<'a>(body: &'a Value, name: &str) -> Result<&'a str, Response> {
+    body.get(name)
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| error(StatusCode::BAD_REQUEST, &format!("缺少 {name}。")))
+}
+
+async fn multipart_create(
+    Path(bucket): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let target = match target_for(&headers) {
+        Ok(target) => target,
+        Err(response) => return response,
+    };
+    let key = match body_str(&body, "key") {
+        Ok(key) => key.to_string(),
+        Err(response) => return response,
+    };
+    let content_type = body
+        .get("contentType")
+        .and_then(Value::as_str)
+        .unwrap_or("application/octet-stream");
+
+    match s3::create_multipart(&target, &bucket, &key, content_type).await {
+        Ok(upload_id) => Json(json!({
+            "uploadId": upload_id,
+            "key": key,
+            "contentType": content_type,
+        }))
+        .into_response(),
+        Err(cause) => error(StatusCode::BAD_GATEWAY, &cause),
+    }
+}
+
+async fn multipart_part_url(
+    Path(bucket): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let target = match target_for(&headers) {
+        Ok(target) => target,
+        Err(response) => return response,
+    };
+    let key = match body_str(&body, "key") {
+        Ok(key) => key.to_string(),
+        Err(response) => return response,
+    };
+    let upload_id = match body_str(&body, "uploadId") {
+        Ok(value) => value.to_string(),
+        Err(response) => return response,
+    };
+    let part_number = body
+        .get("partNumber")
+        .and_then(Value::as_u64)
+        .unwrap_or(0) as u32;
+
+    match s3::presign_part(&target, &bucket, &key, &upload_id, part_number) {
+        Ok(url) => Json(json!({
+            "url": url,
+            "partNumber": part_number,
+            "expiresIn": 3600,
+        }))
+        .into_response(),
+        Err(cause) => error(StatusCode::BAD_REQUEST, &cause),
+    }
+}
+
+async fn multipart_complete(
+    Path(bucket): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let target = match target_for(&headers) {
+        Ok(target) => target,
+        Err(response) => return response,
+    };
+    let key = match body_str(&body, "key") {
+        Ok(key) => key.to_string(),
+        Err(response) => return response,
+    };
+    let upload_id = match body_str(&body, "uploadId") {
+        Ok(value) => value.to_string(),
+        Err(response) => return response,
+    };
+    let parts: Vec<(u32, String)> = body
+        .get("parts")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    Some((
+                        item.get("partNumber")?.as_u64()? as u32,
+                        item.get("etag")?.as_str()?.to_string(),
+                    ))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if parts.is_empty() {
+        return error(StatusCode::BAD_REQUEST, "parts 不能为空。");
+    }
+
+    match s3::complete_multipart(&target, &bucket, &key, &upload_id, &parts).await {
+        Ok(etag) => {
+            let mut payload = json!({ "key": key });
+            if let Some(etag) = etag {
+                payload["etag"] = json!(etag);
+            }
+            Json(payload).into_response()
+        }
+        Err(cause) => error(StatusCode::BAD_GATEWAY, &cause),
+    }
+}
+
+async fn multipart_abort(
+    Path(bucket): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let target = match target_for(&headers) {
+        Ok(target) => target,
+        Err(response) => return response,
+    };
+    let key = match body_str(&body, "key") {
+        Ok(key) => key.to_string(),
+        Err(response) => return response,
+    };
+    let upload_id = match body_str(&body, "uploadId") {
+        Ok(value) => value.to_string(),
+        Err(response) => return response,
+    };
+
+    match s3::abort_multipart(&target, &bucket, &key, &upload_id).await {
+        Ok(()) => Json(json!({ "aborted": true })).into_response(),
+        Err(cause) => error(StatusCode::BAD_GATEWAY, &cause),
+    }
+}
+
+async fn multipart_parts(
+    Path(bucket): Path<String>,
+    headers: HeaderMap,
+    Query(params): Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    let target = match target_for(&headers) {
+        Ok(target) => target,
+        Err(response) => return response,
+    };
+    let (Some(key), Some(upload_id)) = (params.get("key"), params.get("uploadId")) else {
+        return error(StatusCode::BAD_REQUEST, "缺少 key 或 uploadId。");
+    };
+
+    match s3::list_parts(&target, &bucket, key, upload_id).await {
+        Ok(parts) => Json(json!({
+            "parts": parts
+                .iter()
+                .map(|part| {
+                    let mut map = serde_json::Map::new();
+                    map.insert("partNumber".into(), json!(part.part_number));
+                    map.insert("size".into(), json!(part.size));
+                    if let Some(etag) = &part.etag {
+                        map.insert("etag".into(), json!(etag));
+                    }
+                    Value::Object(map)
+                })
+                .collect::<Vec<_>>(),
+        }))
+        .into_response(),
+        Err(cause) => error(StatusCode::BAD_GATEWAY, &cause),
+    }
+}
+
+async fn delete_object(
+    Path(bucket): Path<String>,
+    headers: HeaderMap,
+    Query(params): Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    let target = match target_for(&headers) {
+        Ok(target) => target,
+        Err(response) => return response,
+    };
+    let Some(key) = params.get("key").filter(|value| !value.is_empty()) else {
+        return error(StatusCode::BAD_REQUEST, "缺少 key。");
+    };
+
+    match s3::delete_object(&target, &bucket, key).await {
+        Ok(()) => Json(json!({ "deleted": true })).into_response(),
         Err(cause) => error(StatusCode::BAD_GATEWAY, &cause),
     }
 }

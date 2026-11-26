@@ -25,13 +25,16 @@ npm run desktop:api    # API only, no window (useful for curl)
 | SigV4 presigner + presign-upload / presign-download | done, signatures verified |
 | ListBuckets + ListObjectsV2 (signed GET, XML) | done, XML unit-tested |
 | Session gate on protected routes | done |
-| Connections CRUD / usage analytics | not ported |
+| Multipart upload (create / part-url / complete / abort / parts) | done |
+| Delete object | done |
+| Connections CRUD / preferences / activity / usage | not ported (JSON 501) |
 | Usage analytics | not ported |
 
 The Rust vault reads the same file as the Node sidecar: same scrypt parameters
 (N=32768, r=8, p=1), same AES-256-GCM sealing and the same AAD labels
 (`verifier`, `conn:<id>:access`, `conn:<id>:secret`, `conn:<id>:analytics`).
 
-Until the connection/presign endpoints are ported the desktop window unlocks
-and then fails on the bucket calls; the browser build keeps using the Node
-sidecar.
+The desktop build can unlock, list buckets and objects, download, upload
+(single PUT and multipart) and delete. Anything else — connections CRUD,
+preferences, activity, usage — answers `501 NOT_PORTED` so the client fails
+cleanly instead of parsing HTML. The browser build still uses the Node sidecar.

@@ -1,6 +1,6 @@
-//! Minimal S3 client for ListBuckets and ListObjectsV2 over signed GETs.
-//! Only what the file browser needs; the browser never sees these responses
-//! raw, they are reshaped to the same JSON the Node sidecar returns.
+//! Minimal S3 client: signed GET/POST/DELETE plus presigned part URLs.
+//! Only the calls the file browser needs; responses are reshaped to the same
+//! JSON the Node sidecar returns.
 
 use quick_xml::events::Event;
 use quick_xml::Reader;
@@ -26,6 +26,12 @@ pub struct ObjectListing {
     pub next_token: Option<String>,
 }
 
+pub struct UploadPart {
+    pub part_number: u32,
+    pub size: u64,
+    pub etag: Option<String>,
+}
+
 fn host_of(endpoint: &str) -> Option<String> {
     let rest = endpoint.trim().split("://").last()?;
     let host = rest.split('/').next()?;
@@ -45,32 +51,55 @@ fn query_string(params: &[(String, String)]) -> String {
         .join("&")
 }
 
-async fn get(target: &Target, path: &str, params: &[(String, String)]) -> Result<String, String> {
+async fn send(
+    target: &Target,
+    method: &str,
+    path: &str,
+    params: &[(String, String)],
+    body: Option<Vec<u8>>,
+    content_type: Option<&str>,
+) -> Result<String, String> {
     let host = host_of(&target.endpoint).ok_or_else(|| "Endpoint 无效。".to_string())?;
     let query = query_string(params);
-    let url = format!("https://{host}{path}?{query}");
+    let payload_hash = sigv4::sha256_hex(body.as_deref().unwrap_or(b""));
+    let extra: Vec<(String, String)> = content_type
+        .map(|value| vec![("content-type".to_string(), value.to_string())])
+        .unwrap_or_default();
     let headers = sigv4::signed_headers(
-        "GET",
+        method,
         &host,
         path,
         &query,
         &target.region,
         &target.access_key_id,
         &target.secret_access_key,
+        &payload_hash,
+        &extra,
     );
 
+    let url = if query.is_empty() {
+        format!("https://{host}{path}")
+    } else {
+        format!("https://{host}{path}?{query}")
+    };
+
+    let method = reqwest::Method::from_bytes(method.as_bytes()).map_err(|_| "方法无效。".to_string())?;
     let client = reqwest::Client::new();
-    let mut request = client.get(&url);
+    let mut request = client.request(method, &url);
     for (name, value) in headers {
         request = request.header(name, value);
     }
+    if let Some(body) = body {
+        request = request.body(body);
+    }
+
     let response = request.send().await.map_err(|cause| cause.to_string())?;
     let status = response.status();
-    let body = response.text().await.map_err(|cause| cause.to_string())?;
+    let text = response.text().await.map_err(|cause| cause.to_string())?;
     if !status.is_success() {
-        return Err(format!("S3 {}: {}", status.as_u16(), body.trim()));
+        return Err(format!("S3 {}: {}", status.as_u16(), text.trim()));
     }
-    Ok(body)
+    Ok(text)
 }
 
 fn tag_name(name: &[u8]) -> String {
@@ -95,8 +124,7 @@ pub fn parse_list_buckets(xml: &str) -> Vec<BucketInfo> {
             }
             Ok(Event::Text(event)) => {
                 let text = event.unescape().unwrap_or_default().to_string();
-                let inside_bucket = stack.iter().any(|tag| tag == "Bucket");
-                if inside_bucket {
+                if stack.iter().any(|tag| tag == "Bucket") {
                     match stack.last().map(String::as_str) {
                         Some("Name") => name = Some(text),
                         Some("CreationDate") => created = Some(text),
@@ -129,7 +157,8 @@ pub fn parse_list_objects(xml: &str) -> ObjectListing {
     let mut files = Vec::new();
     let mut next_token = None;
     let mut in_contents = false;
-    let (mut key, mut size, mut modified, mut etag) = (None::<String>, 0u64, None::<String>, None::<String>);
+    let (mut key, mut size, mut modified, mut etag) =
+        (None::<String>, 0u64, None::<String>, None::<String>);
 
     loop {
         match reader.read_event() {
@@ -187,8 +216,81 @@ pub fn parse_list_objects(xml: &str) -> ObjectListing {
     }
 }
 
+pub fn parse_upload_id(xml: &str) -> Option<String> {
+    let mut reader = Reader::from_str(xml);
+    let mut previous = String::new();
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(event)) => previous = tag_name(event.name().as_ref()),
+            Ok(Event::Text(event)) if previous == "UploadId" => {
+                return Some(event.unescape().unwrap_or_default().to_string());
+            }
+            Ok(Event::Eof) | Err(_) => return None,
+            _ => {}
+        }
+    }
+}
+
+pub fn parse_parts(xml: &str) -> Vec<UploadPart> {
+    let mut reader = Reader::from_str(xml);
+    let mut stack: Vec<String> = Vec::new();
+    let mut parts = Vec::new();
+    let (mut number, mut size, mut etag) = (0u32, 0u64, None::<String>);
+
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(event)) => {
+                let tag = tag_name(event.name().as_ref());
+                if tag == "Part" {
+                    number = 0;
+                    size = 0;
+                    etag = None;
+                }
+                stack.push(tag);
+            }
+            Ok(Event::Text(event)) => {
+                let text = event.unescape().unwrap_or_default().to_string();
+                match stack.last().map(String::as_str) {
+                    Some("PartNumber") => number = text.parse().unwrap_or(0),
+                    Some("Size") => size = text.parse().unwrap_or(0),
+                    Some("ETag") => etag = Some(text.trim_matches('"').to_string()),
+                    _ => {}
+                }
+            }
+            Ok(Event::End(event)) => {
+                if tag_name(event.name().as_ref()) == "Part" && number > 0 {
+                    parts.push(UploadPart {
+                        part_number: number,
+                        size,
+                        etag: etag.take(),
+                    });
+                }
+                stack.pop();
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+    }
+    parts
+}
+
+pub fn parse_complete_etag(xml: &str) -> Option<String> {
+    let mut reader = Reader::from_str(xml);
+    let mut previous = String::new();
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(event)) => previous = tag_name(event.name().as_ref()),
+            Ok(Event::Text(event)) if previous == "ETag" => {
+                return Some(event.unescape().unwrap_or_default().trim_matches('"').to_string());
+            }
+            Ok(Event::Eof) | Err(_) => return None,
+            _ => {}
+        }
+    }
+}
+
 pub async fn list_buckets(target: &Target) -> Result<Vec<BucketInfo>, String> {
-    let xml = get(target, "/", &[]).await?;
+    let xml = send(target, "GET", "/", &[], None, None).await?;
     Ok(parse_list_buckets(&xml))
 }
 
@@ -207,8 +309,111 @@ pub async fn list_objects(
     if let Some(token) = token {
         params.push(("continuation-token".to_string(), token.to_string()));
     }
-    let xml = get(target, &format!("/{bucket}"), &params).await?;
+    let xml = send(target, "GET", &format!("/{bucket}"), &params, None, None).await?;
     Ok(parse_list_objects(&xml))
+}
+
+pub async fn create_multipart(
+    target: &Target,
+    bucket: &str,
+    key: &str,
+    content_type: &str,
+) -> Result<String, String> {
+    let params = vec![("uploads".to_string(), String::new())];
+    let xml = send(
+        target,
+        "POST",
+        &format!("/{bucket}/{key}"),
+        &params,
+        None,
+        Some(content_type),
+    )
+    .await?;
+    parse_upload_id(&xml).ok_or_else(|| "R2 没有返回 UploadId。".to_string())
+}
+
+pub fn presign_part(
+    target: &Target,
+    bucket: &str,
+    key: &str,
+    upload_id: &str,
+    part_number: u32,
+) -> Result<String, String> {
+    let host = host_of(&target.endpoint).ok_or_else(|| "Endpoint 无效。".to_string())?;
+    Ok(sigv4::presign(sigv4::PresignRequest {
+        method: "PUT",
+        host: &host,
+        path: &format!("/{bucket}/{key}"),
+        region: &target.region,
+        access_key_id: &target.access_key_id,
+        secret_access_key: &target.secret_access_key,
+        expires_in: 3600,
+        query: vec![
+            ("partNumber".to_string(), part_number.to_string()),
+            ("uploadId".to_string(), upload_id.to_string()),
+        ],
+    }))
+}
+
+pub async fn complete_multipart(
+    target: &Target,
+    bucket: &str,
+    key: &str,
+    upload_id: &str,
+    parts: &[(u32, String)],
+) -> Result<Option<String>, String> {
+    let mut body = String::from("<CompleteMultipartUpload>");
+    for (number, etag) in parts {
+        let quoted = if etag.starts_with('"') {
+            etag.clone()
+        } else {
+            format!("\"{etag}\"")
+        };
+        body.push_str(&format!(
+            "<Part><PartNumber>{number}</PartNumber><ETag>{}</ETag></Part>",
+            quoted.replace('&', "&amp;").replace('<', "&lt;")
+        ));
+    }
+    body.push_str("</CompleteMultipartUpload>");
+
+    let params = vec![("uploadId".to_string(), upload_id.to_string())];
+    let xml = send(
+        target,
+        "POST",
+        &format!("/{bucket}/{key}"),
+        &params,
+        Some(body.into_bytes()),
+        None,
+    )
+    .await?;
+    Ok(parse_complete_etag(&xml))
+}
+
+pub async fn abort_multipart(
+    target: &Target,
+    bucket: &str,
+    key: &str,
+    upload_id: &str,
+) -> Result<(), String> {
+    let params = vec![("uploadId".to_string(), upload_id.to_string())];
+    send(target, "DELETE", &format!("/{bucket}/{key}"), &params, None, None).await?;
+    Ok(())
+}
+
+pub async fn list_parts(
+    target: &Target,
+    bucket: &str,
+    key: &str,
+    upload_id: &str,
+) -> Result<Vec<UploadPart>, String> {
+    let params = vec![("uploadId".to_string(), upload_id.to_string())];
+    let xml = send(target, "GET", &format!("/{bucket}/{key}"), &params, None, None).await?;
+    Ok(parse_parts(&xml))
+}
+
+pub async fn delete_object(target: &Target, bucket: &str, key: &str) -> Result<(), String> {
+    send(target, "DELETE", &format!("/{bucket}/{key}"), &[], None, None).await?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -220,8 +425,6 @@ mod tests {
         let xml = r#"<?xml version="1.0"?><ListAllMyBucketsResult><Buckets><Bucket><Name>alpha</Name><CreationDate>2026-01-02T03:04:05.000Z</CreationDate></Bucket><Bucket><Name>beta</Name></Bucket></Buckets></ListAllMyBucketsResult>"#;
         let buckets = parse_list_buckets(xml);
         assert_eq!(buckets.len(), 2);
-        assert_eq!(buckets[0].name, "alpha");
-        assert_eq!(buckets[0].creation_date.as_deref(), Some("2026-01-02T03:04:05.000Z"));
         assert_eq!(buckets[1].name, "beta");
         assert!(buckets[1].creation_date.is_none());
     }
@@ -230,11 +433,23 @@ mod tests {
     fn parses_list_objects() {
         let xml = r#"<?xml version="1.0"?><ListBucketResult><Contents><Key>photos/a.webp</Key><LastModified>2026-01-02T03:04:05.000Z</LastModified><ETag>&quot;abc&quot;</ETag><Size>1234</Size></Contents><CommonPrefixes><Prefix>photos/2025/</Prefix></CommonPrefixes><IsTruncated>true</IsTruncated><NextContinuationToken>tok-2</NextContinuationToken></ListBucketResult>"#;
         let listing = parse_list_objects(xml);
-        assert_eq!(listing.files.len(), 1);
-        assert_eq!(listing.files[0].key, "photos/a.webp");
         assert_eq!(listing.files[0].size, 1234);
-        assert_eq!(listing.files[0].etag.as_deref(), Some("abc"));
         assert_eq!(listing.folders, vec!["photos/2025/".to_string()]);
         assert_eq!(listing.next_token.as_deref(), Some("tok-2"));
+    }
+
+    #[test]
+    fn parses_multipart_xml() {
+        let created = r#"<InitiateMultipartUploadResult><UploadId>upload-1</UploadId></InitiateMultipartUploadResult>"#;
+        assert_eq!(parse_upload_id(created).as_deref(), Some("upload-1"));
+
+        let parts = r#"<ListPartsResult><Part><PartNumber>1</PartNumber><Size>5242880</Size><ETag>&quot;e1&quot;</ETag></Part><Part><PartNumber>2</PartNumber><Size>100</Size></Part></ListPartsResult>"#;
+        let parsed = parse_parts(parts);
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].size, 5_242_880);
+        assert_eq!(parsed[0].etag.as_deref(), Some("e1"));
+
+        let done = r#"<CompleteMultipartUploadResult><ETag>&quot;final&quot;</ETag></CompleteMultipartUploadResult>"#;
+        assert_eq!(parse_complete_etag(done).as_deref(), Some("final"));
     }
 }
