@@ -584,6 +584,16 @@ pub async fn create_folder(target: &Target, bucket: &str, key: &str) -> Result<(
     Ok(())
 }
 
+pub async fn create_bucket(target: &Target, bucket: &str) -> Result<(), String> {
+    send(target, "PUT", &format!("/{bucket}"), &[], None, &[]).await?;
+    Ok(())
+}
+
+pub async fn delete_bucket(target: &Target, bucket: &str) -> Result<(), String> {
+    send(target, "DELETE", &format!("/{bucket}"), &[], None, &[]).await?;
+    Ok(())
+}
+
 pub async fn delete_object(target: &Target, bucket: &str, key: &str) -> Result<(), String> {
     send(target, "DELETE", &format!("/{bucket}/{key}"), &[], None, &[]).await?;
     Ok(())

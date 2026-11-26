@@ -70,6 +70,11 @@ pub fn router() -> Router {
         .route("/api/connections/{id}/test", post(test_connection))
         .route("/api/connections/{id}/usage", get(connection_usage))
         .route("/api/connections/{id}/metrics", get(connection_metrics))
+        .route("/api/buckets/{bucket}", axum::routing::delete(delete_bucket))
+        .route("/api/buckets", axum::routing::post(create_bucket))
+        .route("/api/auth/status", get(auth_status))
+        .route("/api/logout", post(vault_lock))
+        .route("/api/config", get(app_config))
         .route("/api/activity", get(activity_list).post(activity_record))
         .route("/api/buckets", get(buckets))
         .route("/api/buckets/{bucket}/objects", get(objects))
@@ -156,6 +161,11 @@ async fn vault_unlock(Json(body): Json<Value>) -> Response {
 
 /// Protected routes need the signed session cookie, exactly like the Node gate.
 fn authorized(headers: &HeaderMap) -> bool {
+    // A stateless cookie stays valid after /api/logout, so the unlocked state
+    // is part of the check: locking must invalidate the session immediately.
+    if !vault::is_unlocked() {
+        return false;
+    }
     let Some(token) = session_from_headers(headers) else {
         return false;
     };
@@ -1009,6 +1019,123 @@ async fn delete_object(
     match s3::delete_object(&target, &bucket, key).await {
         Ok(()) => Json(json!({ "deleted": true })).into_response(),
         Err(cause) => error(StatusCode::BAD_GATEWAY, &cause),
+    }
+}
+
+
+const BUCKET_NAME_MAX: usize = 63;
+
+fn valid_bucket_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    if bytes.len() < 3 || bytes.len() > BUCKET_NAME_MAX {
+        return false;
+    }
+    let alnum = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
+    if !alnum(bytes[0]) || !alnum(bytes[bytes.len() - 1]) {
+        return false;
+    }
+    bytes
+        .iter()
+        .all(|byte| alnum(*byte) || *byte == b'.' || *byte == b'-')
+}
+
+async fn auth_status(headers: HeaderMap) -> Response {
+    let vault = vault::status();
+    let initialized = vault.get("initialized").and_then(Value::as_bool).unwrap_or(false);
+    let unlocked = vault.get("unlocked").and_then(Value::as_bool).unwrap_or(false);
+    let authenticated = initialized
+        && unlocked
+        && session_from_headers(&headers)
+            .map(|token| session::verify_token(&config().session_secret, &token))
+            .unwrap_or(false);
+    Json(json!({
+        "required": initialized,
+        "authenticated": authenticated,
+        "vault": vault,
+    }))
+    .into_response()
+}
+
+async fn app_config(headers: HeaderMap) -> Response {
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
+    }
+    let requested = connection_id(&headers);
+    let connections = vault::list_connections();
+    let connection = match requested {
+        Some(id) => connections
+            .iter()
+            .find(|item| item.get("id").and_then(Value::as_str) == Some(id.as_str())),
+        None => connections.first(),
+    };
+    match connection {
+        Some(connection) => Json(json!({
+            "configured": true,
+            "endpoint": connection.get("endpoint"),
+            "region": connection.get("region"),
+            "accountId": connection.get("accountId"),
+            "bucket": connection.get("bucket"),
+            "missing": [],
+        }))
+        .into_response(),
+        None => Json(json!({
+            "configured": false,
+            "endpoint": null,
+            "region": "auto",
+            "accountId": null,
+            "bucket": null,
+            "missing": ["connection"],
+        }))
+        .into_response(),
+    }
+}
+
+async fn create_bucket(headers: HeaderMap, Json(body): Json<Value>) -> Response {
+    let target = match target_for(&headers) {
+        Ok(target) => target,
+        Err(response) => return response,
+    };
+    if target.bucket.is_some() {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "这个连接限定在一个桶，不能创建新桶。先去掉连接里的 Bucket 限制。",
+        );
+    }
+    let name = body
+        .get("name")
+        .and_then(Value::as_str)
+        .map(|value| value.trim().to_lowercase())
+        .unwrap_or_default();
+    if !valid_bucket_name(&name) {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "桶名需为 3-63 位小写字母、数字或连字符，且不能以连字符开头或结尾。",
+        );
+    }
+    match s3::create_bucket(&target, &name).await {
+        Ok(()) => Json(json!({ "ok": true, "name": name })).into_response(),
+        Err(cause) => error(StatusCode::BAD_GATEWAY, &cause),
+    }
+}
+
+async fn delete_bucket(Path(bucket): Path<String>, headers: HeaderMap) -> Response {
+    let target = match target_for(&headers) {
+        Ok(target) => target,
+        Err(response) => return response,
+    };
+    match s3::delete_bucket(&target, &bucket).await {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(cause) => {
+            if cause.contains("403") {
+                error(StatusCode::FORBIDDEN, "这个连接没有删除存储桶的权限。")
+            } else if cause.to_lowercase().contains("not empty")
+                || cause.contains("BucketNotEmpty")
+            {
+                error(StatusCode::CONFLICT, "存储桶不是空的，先删除里面的对象。")
+            } else {
+                error(StatusCode::BAD_GATEWAY, &cause)
+            }
+        }
     }
 }
 
