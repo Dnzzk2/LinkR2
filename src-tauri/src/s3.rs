@@ -26,6 +26,12 @@ pub struct ObjectListing {
     pub next_token: Option<String>,
 }
 
+pub struct SearchPage {
+    pub files: Vec<ObjectEntry>,
+    pub scanned: usize,
+    pub next_token: Option<String>,
+}
+
 pub struct UploadPart {
     pub part_number: u32,
     pub size: u64,
@@ -309,6 +315,39 @@ pub async fn list_objects(
     }
     let xml = send(target, "GET", &format!("/{bucket}"), &params, None, &[]).await?;
     Ok(parse_list_objects(&xml))
+}
+
+/// One recursive page of a global search: ListObjectsV2 without a delimiter,
+/// then filter keys that contain the query. Mirrors the Node sidecar.
+pub async fn search_objects(
+    target: &Target,
+    bucket: &str,
+    query: &str,
+    token: Option<&str>,
+    prefix: Option<&str>,
+) -> Result<SearchPage, String> {
+    let mut params = vec![
+        ("list-type".to_string(), "2".to_string()),
+        ("max-keys".to_string(), "1000".to_string()),
+    ];
+    if let Some(prefix) = prefix.filter(|value| !value.is_empty()) {
+        params.push(("prefix".to_string(), prefix.to_string()));
+    }
+    if let Some(token) = token.filter(|value| !value.is_empty()) {
+        params.push(("continuation-token".to_string(), token.to_string()));
+    }
+    let xml = send(target, "GET", &format!("/{bucket}"), &params, None, &[]).await?;
+    let mut listing = parse_list_objects(&xml);
+    let scanned = listing.files.len();
+    let needle = query.to_lowercase();
+    listing.files.retain(|file| {
+        !file.key.ends_with('/') && file.key.to_lowercase().contains(&needle)
+    });
+    Ok(SearchPage {
+        files: listing.files,
+        scanned,
+        next_token: listing.next_token,
+    })
 }
 
 pub async fn create_multipart(

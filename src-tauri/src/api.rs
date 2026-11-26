@@ -76,6 +76,7 @@ pub fn router() -> Router {
         .route("/api/buckets/{bucket}/multipart/abort", post(multipart_abort))
         .route("/api/buckets/{bucket}/multipart/parts", get(multipart_parts))
         .route("/api/buckets/{bucket}/object", axum::routing::delete(delete_object))
+        .route("/api/buckets/{bucket}/search", get(search))
         .route("/api/buckets/{bucket}/objects/copy", post(batch_copy))
         .route("/api/buckets/{bucket}/object/copy", post(copy_object))
         .route("/api/buckets/{bucket}/folder", post(create_folder))
@@ -279,6 +280,58 @@ fn bucket_values(list: &[s3::BucketInfo]) -> Vec<Value> {
 }
 
 
+
+
+async fn search(
+    Path(bucket): Path<String>,
+    headers: HeaderMap,
+    Query(params): Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    let target = match target_for(&headers) {
+        Ok(target) => target,
+        Err(response) => return response,
+    };
+    let Some(query) = params.get("q").map(|value| value.trim()).filter(|value| !value.is_empty()) else {
+        return error(StatusCode::BAD_REQUEST, "先输入搜索词。");
+    };
+
+    match s3::search_objects(
+        &target,
+        &bucket,
+        query,
+        params.get("token").map(String::as_str),
+        params.get("prefix").map(String::as_str),
+    )
+    .await
+    {
+        Ok(page) => {
+            let files: Vec<Value> = page
+                .files
+                .iter()
+                .map(|file| {
+                    let mut map = serde_json::Map::new();
+                    map.insert("key".into(), json!(file.key));
+                    map.insert(
+                        "name".into(),
+                        json!(file.key.rsplit('/').next().unwrap_or(&file.key)),
+                    );
+                    map.insert("size".into(), json!(file.size));
+                    map.insert("lastModified".into(), json!(file.last_modified));
+                    if let Some(etag) = &file.etag {
+                        map.insert("etag".into(), json!(etag));
+                    }
+                    Value::Object(map)
+                })
+                .collect();
+            let mut body = json!({ "files": files, "scanned": page.scanned });
+            if let Some(token) = page.next_token {
+                body["nextToken"] = json!(token);
+            }
+            Json(body).into_response()
+        }
+        Err(cause) => error(StatusCode::BAD_GATEWAY, &cause),
+    }
+}
 
 async fn batch_copy(
     Path(bucket): Path<String>,

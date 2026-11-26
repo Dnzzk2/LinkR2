@@ -32,15 +32,16 @@ npm run desktop:api    # API only, no window (useful for curl)
 | Activity log (JSONL, filters, 200 cap) | done |
 | Single copy/move + create folder | done |
 | Batch copy/move | done |
-| Global search, usage analytics | not ported (JSON 501) |
+| Global search (recursive ListObjectsV2 + filters) | done |
+| Usage analytics | not ported (JSON 501) |
 | Usage analytics | not ported |
 
 The Rust vault reads the same file as the Node sidecar: same scrypt parameters
 (N=32768, r=8, p=1), same AES-256-GCM sealing and the same AAD labels
 (`verifier`, `conn:<id>:access`, `conn:<id>:secret`, `conn:<id>:analytics`).
 
-The desktop build can unlock, manage connections and preferences, list
-buckets and objects, download, upload (single PUT and multipart) and delete.
-Global search and usage analytics still answer `501 NOT_PORTED` so the client
-fails cleanly instead of parsing HTML. The browser build still uses the Node
-sidecar.
+The desktop build can unlock, manage connections and preferences, list buckets
+and objects, search, download, upload (single PUT and multipart), delete,
+copy/move (single and batch) and create folders.
+Usage analytics still answers `501 NOT_PORTED` so the client fails cleanly
+instead of parsing HTML. The browser build still uses the Node sidecar.
