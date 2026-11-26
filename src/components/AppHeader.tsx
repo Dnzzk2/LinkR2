@@ -79,7 +79,7 @@ export function AppHeader({
   const lastInputWasPointer = useLastInputWasPointer();
 
   return (
-        <header className="relative flex h-14 shrink-0 items-center gap-2 border-b border-border/50 bg-background/70 px-4 backdrop-blur-sm dark:bg-muted/30">
+        <header className="app-backdrop-blur relative flex h-14 shrink-0 items-center gap-2 border-b border-border/50 bg-background/70 px-4 backdrop-blur-sm dark:bg-muted/30">
           <div className="flex items-center gap-2 md:hidden">
             <Brand iconOnly />
           </div>

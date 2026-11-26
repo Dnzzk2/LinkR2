@@ -414,10 +414,18 @@ export default function App() {
     >
       <div
       className={cn(
-        "flex h-dvh overflow-hidden bg-background text-foreground",
+        "app-shell relative flex h-dvh overflow-hidden bg-background text-foreground",
         locking && "pointer-events-none",
       )}
     >
+      {typeof document !== "undefined" &&
+      document.documentElement.dataset.tauri === "true" ? (
+        <div
+          aria-hidden
+          data-tauri-drag-region
+          className="app-drag-region absolute inset-x-0 top-0 z-50 h-7"
+        />
+      ) : null}
       <AppSidebar
         themeMode={mode}
         onCycleTheme={cycleMode}

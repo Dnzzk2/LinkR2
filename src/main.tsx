@@ -6,6 +6,23 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { I18nProvider } from "@/lib/i18n";
 import "./styles.css";
 
+// The desktop shell uses a macOS overlay title bar: the traffic lights float
+// over the content, so the app shifts down and provides a drag strip.
+if ("__TAURI_INTERNALS__" in window) {
+  document.documentElement.dataset.tauri = "true";
+}
+
+// WebKit re-samples backdrop filters on every frame while the window is being
+// resized; turning them off for the duration keeps the drag smooth.
+let resizeTimer = 0;
+window.addEventListener("resize", () => {
+  document.documentElement.dataset.resizing = "true";
+  window.clearTimeout(resizeTimer);
+  resizeTimer = window.setTimeout(() => {
+    delete document.documentElement.dataset.resizing;
+  }, 160);
+});
+
 const container = document.getElementById("root");
 
 if (!container) {
