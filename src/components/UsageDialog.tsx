@@ -59,7 +59,7 @@ function Metric({
 }) {
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center justify-between gap-3 text-sm">
+      <div className="flex items-baseline justify-between gap-3 text-sm">
         <span>{label}</span>
         <span className="text-xs text-muted-foreground tabular-nums">{value}</span>
       </div>

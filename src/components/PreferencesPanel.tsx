@@ -325,7 +325,7 @@ export function PreferencesPanel({
                 {t("默认关闭：达到额度 100% 才阻止。开启后可提前止损。")}
               </FieldDescription>
               {form.hardPercent < 100 ? (
-                <div className="mt-2 flex items-center gap-2">
+                <div className="mt-2 flex items-baseline gap-2">
                   <span className="text-xs text-muted-foreground">{t("阻止于")}</span>
                   <Input
                     type="number"

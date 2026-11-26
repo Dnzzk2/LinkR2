@@ -213,7 +213,7 @@ export function Onboarding({
                     </span>
                   </label>
                   {earlyBlock ? (
-                    <div className="mt-3 flex items-center gap-2">
+                    <div className="mt-3 flex items-baseline gap-2">
                       <span className="text-xs text-muted-foreground">{t("阻止于")}</span>
                       <Input
                         type="number"
