@@ -1,3 +1,4 @@
+pub mod activity;
 pub mod api;
 pub mod s3;
 pub mod session;

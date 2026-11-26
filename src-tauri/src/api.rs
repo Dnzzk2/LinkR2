@@ -9,7 +9,7 @@ use axum::{Json, Router};
 use serde_json::{json, Value};
 use tower_http::services::{ServeDir, ServeFile};
 
-use crate::{s3, session, sigv4, vault};
+use crate::{activity, s3, session, sigv4, vault};
 
 /// Loopback port for the desktop API. The dev sidecar uses 8787, so these do
 /// not collide.
@@ -67,6 +67,7 @@ pub fn router() -> Router {
             axum::routing::patch(update_connection).delete(delete_connection),
         )
         .route("/api/connections/{id}/test", post(test_connection))
+        .route("/api/activity", get(activity_list).post(activity_record))
         .route("/api/buckets", get(buckets))
         .route("/api/buckets/{bucket}/objects", get(objects))
         .route("/api/buckets/{bucket}/multipart/create", post(multipart_create))
@@ -272,6 +273,36 @@ fn bucket_values(list: &[s3::BucketInfo]) -> Vec<Value> {
             Value::Object(map)
         })
         .collect()
+}
+
+async fn activity_list(
+    headers: HeaderMap,
+    Query(params): Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
+    }
+    let limit = params
+        .get("limit")
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(20);
+    let events = activity::list(
+        limit,
+        params.get("connection").map(String::as_str),
+        params.get("bucket").map(String::as_str),
+        params.get("type").map(String::as_str),
+    );
+    Json(json!({ "events": events })).into_response()
+}
+
+async fn activity_record(headers: HeaderMap, Json(body): Json<Value>) -> Response {
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
+    }
+    match activity::record(&body) {
+        Some(event) => Json(json!({ "event": event })).into_response(),
+        None => error(StatusCode::BAD_REQUEST, "活动数据不合法。"),
+    }
 }
 
 async fn preferences(headers: HeaderMap) -> Response {
