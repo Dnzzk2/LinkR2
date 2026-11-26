@@ -524,42 +524,15 @@ function AccountCard({
           </div>
 
           <div className="flex flex-col items-end gap-1.5">
-            <div className="flex flex-wrap items-center justify-end gap-2">
-              <span
-                className={cn(
-                  "inline-flex items-center gap-1.5 text-[13px]",
-                  statusClass,
-                )}
-              >
-                <span className={cn("size-1.5 rounded-full", dotClass)} />
-                {statusLabel}
-              </span>
-              {activeConnection ? (
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-border/70 px-2.5 py-1 text-xs text-muted-foreground">
-                  <span className="size-1.5 rounded-full bg-emerald-500" />
-                  {t("当前使用")}
-                </span>
-              ) : (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => onUse(target)}
-                >
-                  {t("切换")}
-                </Button>
+            <span
+              className={cn(
+                "inline-flex items-center gap-1.5 text-[13px]",
+                statusClass,
               )}
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label={t("设置")}
-                title={t("设置")}
-                onClick={() => onSettings(settingsTarget)}
-              >
-                <SlidersHorizontal />
-              </Button>
-            </div>
+            >
+              <span className={cn("size-1.5 rounded-full", dotClass)} />
+              {statusLabel}
+            </span>
             <SourceLabel usage={usage} />
           </div>
         </div>
@@ -610,6 +583,33 @@ function AccountCard({
             {t("查看指标")}
             <ArrowRight />
           </Button>
+          <div className="flex items-center gap-1.5">
+            {activeConnection ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-border/70 px-2.5 py-1 text-xs text-muted-foreground">
+                <span className="size-1.5 rounded-full bg-emerald-500" />
+                {t("当前使用")}
+              </span>
+            ) : (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => onUse(target)}
+              >
+                {t("切换")}
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label={t("设置")}
+              title={t("设置")}
+              onClick={() => onSettings(settingsTarget)}
+            >
+              <SlidersHorizontal />
+            </Button>
+          </div>
         </div>
       </CardContent>
     </Card>
