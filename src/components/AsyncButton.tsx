@@ -5,6 +5,13 @@ import { cn } from "@/lib/utils";
 import { useDelayedFlag } from "@/lib/useDelayedFlag";
 import { Spinner } from "./Spinner";
 
+/** Below this the work feels instant; showing anything reads as a glitch. */
+const MIN_DELAY = 400;
+/** Once shown, hold long enough for one full turn (see SPIN). */
+const MIN_VISIBLE = 700;
+/** Match the spin to the hold, so a shown spinner always completes a turn. */
+const SPIN = "[&_svg]:[animation-duration:700ms]";
+
 type AsyncButtonProps = ComponentProps<typeof Button> & {
   busy?: boolean;
   icon?: ReactNode;
@@ -14,17 +21,21 @@ type AsyncButtonProps = ComponentProps<typeof Button> & {
 export function AsyncButton({
   busy = false,
   icon,
-  spinnerDelay = 200,
+  spinnerDelay = MIN_DELAY,
   disabled,
   children,
   className,
   onClick,
   ...props
 }: AsyncButtonProps) {
-  // Some call sites used `spinnerDelay={0}` to "show it straight away", which
-  // flashes the spinner on fast saves. A floor keeps quick operations silent:
-  // the label only moves once the work actually takes a moment.
-  const showSpinner = useDelayedFlag(busy, Math.max(spinnerDelay, 150), 500);
+  // Two guards: wait long enough that quick work stays silent, then hold the
+  // indicator so it does not blink out mid-rotation. Hiding it the instant the
+  // request returns would also make it unreadable.
+  const showSpinner = useDelayedFlag(
+    busy,
+    Math.max(spinnerDelay, MIN_DELAY),
+    MIN_VISIBLE,
+  );
   const hasIcon = Boolean(icon);
 
   return (
@@ -44,7 +55,7 @@ export function AsyncButton({
     >
       {hasIcon ? (
         <span className="inline-flex size-4 shrink-0 items-center justify-center">
-          {showSpinner ? <Spinner /> : icon}
+          {showSpinner ? <Spinner className={SPIN} /> : icon}
         </span>
       ) : null}
       {/*
@@ -62,7 +73,7 @@ export function AsyncButton({
       </span>
       {!hasIcon && showSpinner ? (
         <span className="pointer-events-none absolute inset-0 flex items-center justify-center">
-          <Spinner />
+          <Spinner className={SPIN} />
         </span>
       ) : null}
     </Button>
