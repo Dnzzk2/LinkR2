@@ -9,7 +9,7 @@ use axum::{Json, Router};
 use serde_json::{json, Value};
 use tower_http::services::{ServeDir, ServeFile};
 
-use crate::{session, sigv4, vault};
+use crate::{s3, session, sigv4, vault};
 
 /// Loopback port for the desktop API. The dev sidecar uses 8787, so these do
 /// not collide.
@@ -57,6 +57,8 @@ pub fn router() -> Router {
         .route("/api/vault/setup", post(vault_setup))
         .route("/api/vault/unlock", post(vault_unlock))
         .route("/api/vault/lock", post(vault_lock))
+        .route("/api/buckets", get(buckets))
+        .route("/api/buckets/{bucket}/objects", get(objects))
         .route("/api/buckets/{bucket}/presign-upload", post(presign_upload))
         .route("/api/buckets/{bucket}/presign-download", get(presign_download))
         .fallback_service(ServeDir::new(dist).not_found_service(ServeFile::new(index)))
@@ -112,6 +114,14 @@ async fn vault_unlock(Json(body): Json<Value>) -> Response {
     }
 }
 
+/// Protected routes need the signed session cookie, exactly like the Node gate.
+fn authorized(headers: &HeaderMap) -> bool {
+    let Some(token) = session_from_headers(headers) else {
+        return false;
+    };
+    session::verify_token(&config().session_secret, &token)
+}
+
 fn connection_id(headers: &HeaderMap) -> Option<String> {
     headers
         .get("x-r2-connection")
@@ -136,6 +146,9 @@ async fn presign_upload(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Response {
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
+    }
     let Some(key) = body.get("key").and_then(Value::as_str) else {
         return error(StatusCode::BAD_REQUEST, "请求体需要包含 key。");
     };
@@ -165,6 +178,9 @@ async fn presign_download(
     headers: HeaderMap,
     Query(params): Query<std::collections::HashMap<String, String>>,
 ) -> Response {
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
+    }
     let Some(key) = params.get("key").filter(|value| !value.is_empty()) else {
         return error(StatusCode::BAD_REQUEST, "缺少 key。");
     };
@@ -212,6 +228,90 @@ async fn presign_download(
         query,
     });
     presign_response(url, expires_in)
+}
+
+async fn buckets(headers: HeaderMap) -> Response {
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
+    }
+    let Some(target) = vault::target(connection_id(&headers).as_deref()) else {
+        return error(StatusCode::UNAUTHORIZED, "Vault 未解锁。");
+    };
+    if let Some(bucket) = target.bucket.clone() {
+        return Json(json!({ "buckets": [{ "name": bucket }] })).into_response();
+    }
+    match s3::list_buckets(&target).await {
+        Ok(list) => {
+            let items: Vec<Value> = list
+                .iter()
+                .map(|bucket| {
+                    let mut map = serde_json::Map::new();
+                    map.insert("name".into(), json!(bucket.name));
+                    if let Some(date) = &bucket.creation_date {
+                        map.insert("creationDate".into(), json!(date));
+                    }
+                    Value::Object(map)
+                })
+                .collect();
+            Json(json!({ "buckets": items })).into_response()
+        }
+        Err(cause) => error(StatusCode::BAD_GATEWAY, &cause),
+    }
+}
+
+async fn objects(
+    Path(bucket): Path<String>,
+    headers: HeaderMap,
+    Query(params): Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
+    }
+    let Some(target) = vault::target(connection_id(&headers).as_deref()) else {
+        return error(StatusCode::UNAUTHORIZED, "Vault 未解锁。");
+    };
+    let prefix = params.get("prefix").cloned().unwrap_or_default();
+    if prefix.len() > 1024 {
+        return error(StatusCode::BAD_REQUEST, "prefix 不能超过 1024 字节。");
+    }
+    let token = params.get("token").filter(|value| !value.is_empty()).map(String::as_str);
+
+    match s3::list_objects(&target, &bucket, &prefix, token).await {
+        Ok(listing) => {
+            let folders: Vec<Value> = listing
+                .folders
+                .iter()
+                .map(|folder| {
+                    let name = folder.strip_prefix(&prefix).unwrap_or(folder).trim_end_matches('/');
+                    json!({ "prefix": folder, "name": name })
+                })
+                .collect();
+            let files: Vec<Value> = listing
+                .files
+                .iter()
+                .map(|file| {
+                    let mut map = serde_json::Map::new();
+                    map.insert("key".into(), json!(file.key));
+                    map.insert(
+                        "name".into(),
+                        json!(file.key.strip_prefix(&prefix).unwrap_or(&file.key)),
+                    );
+                    map.insert("size".into(), json!(file.size));
+                    map.insert("lastModified".into(), json!(file.last_modified));
+                    if let Some(etag) = &file.etag {
+                        map.insert("etag".into(), json!(etag));
+                    }
+                    Value::Object(map)
+                })
+                .collect();
+            let mut body = json!({ "prefix": prefix, "folders": folders, "files": files });
+            if let Some(token) = listing.next_token {
+                body["nextToken"] = json!(token);
+            }
+            Json(body).into_response()
+        }
+        Err(cause) => error(StatusCode::BAD_GATEWAY, &cause),
+    }
 }
 
 async fn vault_lock() -> Response {

@@ -1,4 +1,5 @@
 pub mod api;
+pub mod s3;
 pub mod session;
 pub mod sigv4;
 pub mod vault;

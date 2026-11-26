@@ -74,6 +74,52 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
     (if m <= 2 { y + 1 } else { y }, m as u32, d as u32)
 }
 
+fn signing_key(secret: &str, date: &str, region: &str) -> Vec<u8> {
+    let mut key = hmac(format!("AWS4{secret}").as_bytes(), date.as_bytes());
+    key = hmac(&key, region.as_bytes());
+    key = hmac(&key, SERVICE.as_bytes());
+    hmac(&key, b"aws4_request")
+}
+
+/// Header-based SigV4 for real S3 calls (ListBuckets / ListObjectsV2).
+pub fn signed_headers(
+    method: &str,
+    host: &str,
+    path: &str,
+    query: &str,
+    region: &str,
+    access_key_id: &str,
+    secret_access_key: &str,
+) -> Vec<(String, String)> {
+    let amz_date = timestamp();
+    let date = amz_date[..8].to_string();
+    let payload_hash = sha256_hex(b"");
+    let signed = "host;x-amz-content-sha256;x-amz-date";
+    let canonical_headers = format!(
+        "host:{host}\nx-amz-content-sha256:{payload_hash}\nx-amz-date:{amz_date}\n"
+    );
+    let canonical_request = format!(
+        "{method}\n{path}\n{query}\n{canonical_headers}\n{signed}\n{payload_hash}"
+    );
+    let scope = format!("{date}/{region}/{SERVICE}/aws4_request");
+    let string_to_sign = format!(
+        "{ALGORITHM}\n{amz_date}\n{scope}\n{}",
+        sha256_hex(canonical_request.as_bytes())
+    );
+    let key = signing_key(secret_access_key, &date, region);
+    let signature = hex(&hmac(&key, string_to_sign.as_bytes()));
+    vec![
+        ("x-amz-date".into(), amz_date),
+        ("x-amz-content-sha256".into(), payload_hash),
+        (
+            "authorization".into(),
+            format!(
+                "{ALGORITHM} Credential={access_key_id}/{scope}, SignedHeaders={signed}, Signature={signature}"
+            ),
+        ),
+    ]
+}
+
 pub struct PresignRequest<'a> {
     pub method: &'a str,
     pub host: &'a str,
@@ -128,13 +174,7 @@ pub fn presign(request: PresignRequest<'_>) -> String {
         sha256_hex(canonical_request.as_bytes())
     );
 
-    let mut key = hmac(
-        format!("AWS4{}", request.secret_access_key).as_bytes(),
-        date.as_bytes(),
-    );
-    key = hmac(&key, request.region.as_bytes());
-    key = hmac(&key, SERVICE.as_bytes());
-    key = hmac(&key, b"aws4_request");
+    let key = signing_key(request.secret_access_key, date, request.region);
     let signature = hex(&hmac(&key, string_to_sign.as_bytes()));
 
     let mut final_query = canonical_query;
