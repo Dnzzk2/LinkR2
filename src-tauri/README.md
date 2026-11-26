@@ -30,7 +30,8 @@ npm run desktop:api    # API only, no window (useful for curl)
 | Preferences (quota policy) GET/PATCH | done |
 | Connections CRUD + test connection | done |
 | Activity log (JSONL, filters, 200 cap) | done |
-| Usage analytics / copy-move / mkdir / search | not ported (JSON 501) |
+| Single copy/move + create folder | done |
+| Batch copy/move, global search, usage analytics | not ported (JSON 501) |
 | Usage analytics | not ported |
 
 The Rust vault reads the same file as the Node sidecar: same scrypt parameters
@@ -39,6 +40,6 @@ The Rust vault reads the same file as the Node sidecar: same scrypt parameters
 
 The desktop build can unlock, manage connections and preferences, list
 buckets and objects, download, upload (single PUT and multipart) and delete.
-Usage analytics, copy/move, mkdir and global search still answer
+Batch copy/move, global search and usage analytics still answer
 `501 NOT_PORTED` so the client fails cleanly instead of parsing HTML. The
 browser build still uses the Node sidecar.

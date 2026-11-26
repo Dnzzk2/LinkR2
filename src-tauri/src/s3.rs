@@ -57,14 +57,12 @@ async fn send(
     path: &str,
     params: &[(String, String)],
     body: Option<Vec<u8>>,
-    content_type: Option<&str>,
+    extra_headers: &[(String, String)],
 ) -> Result<String, String> {
     let host = host_of(&target.endpoint).ok_or_else(|| "Endpoint 无效。".to_string())?;
     let query = query_string(params);
     let payload_hash = sigv4::sha256_hex(body.as_deref().unwrap_or(b""));
-    let extra: Vec<(String, String)> = content_type
-        .map(|value| vec![("content-type".to_string(), value.to_string())])
-        .unwrap_or_default();
+    let extra = extra_headers.to_vec();
     let headers = sigv4::signed_headers(
         method,
         &host,
@@ -290,7 +288,7 @@ pub fn parse_complete_etag(xml: &str) -> Option<String> {
 }
 
 pub async fn list_buckets(target: &Target) -> Result<Vec<BucketInfo>, String> {
-    let xml = send(target, "GET", "/", &[], None, None).await?;
+    let xml = send(target, "GET", "/", &[], None, &[]).await?;
     Ok(parse_list_buckets(&xml))
 }
 
@@ -309,7 +307,7 @@ pub async fn list_objects(
     if let Some(token) = token {
         params.push(("continuation-token".to_string(), token.to_string()));
     }
-    let xml = send(target, "GET", &format!("/{bucket}"), &params, None, None).await?;
+    let xml = send(target, "GET", &format!("/{bucket}"), &params, None, &[]).await?;
     Ok(parse_list_objects(&xml))
 }
 
@@ -326,7 +324,7 @@ pub async fn create_multipart(
         &format!("/{bucket}/{key}"),
         &params,
         None,
-        Some(content_type),
+        &[("content-type".to_string(), content_type.to_string())],
     )
     .await?;
     parse_upload_id(&xml).ok_or_else(|| "R2 没有返回 UploadId。".to_string())
@@ -383,7 +381,7 @@ pub async fn complete_multipart(
         &format!("/{bucket}/{key}"),
         &params,
         Some(body.into_bytes()),
-        None,
+        &[],
     )
     .await?;
     Ok(parse_complete_etag(&xml))
@@ -396,7 +394,7 @@ pub async fn abort_multipart(
     upload_id: &str,
 ) -> Result<(), String> {
     let params = vec![("uploadId".to_string(), upload_id.to_string())];
-    send(target, "DELETE", &format!("/{bucket}/{key}"), &params, None, None).await?;
+    send(target, "DELETE", &format!("/{bucket}/{key}"), &params, None, &[]).await?;
     Ok(())
 }
 
@@ -407,12 +405,51 @@ pub async fn list_parts(
     upload_id: &str,
 ) -> Result<Vec<UploadPart>, String> {
     let params = vec![("uploadId".to_string(), upload_id.to_string())];
-    let xml = send(target, "GET", &format!("/{bucket}/{key}"), &params, None, None).await?;
+    let xml = send(target, "GET", &format!("/{bucket}/{key}"), &params, None, &[]).await?;
     Ok(parse_parts(&xml))
 }
 
+/// CopyObject uses a signed `x-amz-copy-source` header and an empty body.
+pub async fn copy_object(
+    target: &Target,
+    source_bucket: &str,
+    source_key: &str,
+    target_bucket: &str,
+    target_key: &str,
+) -> Result<(), String> {
+    let source = format!(
+        "/{}/{}",
+        source_bucket,
+        sigv4::uri_encode(source_key, false)
+    );
+    send(
+        target,
+        "PUT",
+        &format!("/{target_bucket}/{target_key}"),
+        &[],
+        None,
+        &[("x-amz-copy-source".to_string(), source)],
+    )
+    .await?;
+    Ok(())
+}
+
+/// Zero-byte marker object that makes a "folder" visible in listings.
+pub async fn create_folder(target: &Target, bucket: &str, key: &str) -> Result<(), String> {
+    send(
+        target,
+        "PUT",
+        &format!("/{bucket}/{key}"),
+        &[],
+        None,
+        &[],
+    )
+    .await?;
+    Ok(())
+}
+
 pub async fn delete_object(target: &Target, bucket: &str, key: &str) -> Result<(), String> {
-    send(target, "DELETE", &format!("/{bucket}/{key}"), &[], None, None).await?;
+    send(target, "DELETE", &format!("/{bucket}/{key}"), &[], None, &[]).await?;
     Ok(())
 }
 

@@ -76,6 +76,8 @@ pub fn router() -> Router {
         .route("/api/buckets/{bucket}/multipart/abort", post(multipart_abort))
         .route("/api/buckets/{bucket}/multipart/parts", get(multipart_parts))
         .route("/api/buckets/{bucket}/object", axum::routing::delete(delete_object))
+        .route("/api/buckets/{bucket}/object/copy", post(copy_object))
+        .route("/api/buckets/{bucket}/folder", post(create_folder))
         .route("/api/buckets/{bucket}/presign-upload", post(presign_upload))
         .route("/api/buckets/{bucket}/presign-download", get(presign_download))
         // Unknown API paths must answer JSON, not the SPA, so the client gets a
@@ -273,6 +275,82 @@ fn bucket_values(list: &[s3::BucketInfo]) -> Vec<Value> {
             Value::Object(map)
         })
         .collect()
+}
+
+
+async fn copy_object(
+    Path(bucket): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let target = match target_for(&headers) {
+        Ok(target) => target,
+        Err(response) => return response,
+    };
+    let Some(source_key) = body.get("sourceKey").and_then(Value::as_str).filter(|v| !v.is_empty()) else {
+        return error(StatusCode::BAD_REQUEST, "请求体需要包含 sourceKey 和 destinationKey。");
+    };
+    let Some(destination_key) = body.get("destinationKey").and_then(Value::as_str).filter(|v| !v.is_empty()) else {
+        return error(StatusCode::BAD_REQUEST, "请求体需要包含 sourceKey 和 destinationKey。");
+    };
+    let target_bucket = body
+        .get("targetBucket")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(&bucket)
+        .to_string();
+    let moved = body.get("move").and_then(Value::as_bool).unwrap_or(false);
+
+    if source_key == destination_key && target_bucket == bucket {
+        return error(StatusCode::BAD_REQUEST, "源 key 和目标 key 不能相同。");
+    }
+
+    match s3::copy_object(&target, &bucket, source_key, &target_bucket, destination_key).await {
+        Ok(()) => {
+            if moved {
+                if let Err(cause) = s3::delete_object(&target, &bucket, source_key).await {
+                    return error(StatusCode::BAD_GATEWAY, &cause);
+                }
+            }
+            Json(json!({
+                "key": destination_key,
+                "bucket": target_bucket,
+                "moved": moved,
+            }))
+            .into_response()
+        }
+        Err(cause) => error(StatusCode::BAD_GATEWAY, &cause),
+    }
+}
+
+async fn create_folder(
+    Path(bucket): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let target = match target_for(&headers) {
+        Ok(target) => target,
+        Err(response) => return response,
+    };
+    let Some(prefix) = body
+        .get("prefix")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    else {
+        return error(StatusCode::BAD_REQUEST, "请求体需要包含 prefix。");
+    };
+    let key = if prefix.ends_with('/') {
+        prefix.to_string()
+    } else {
+        format!("{prefix}/")
+    };
+
+    match s3::create_folder(&target, &bucket, &key).await {
+        Ok(()) => Json(json!({ "key": key })).into_response(),
+        Err(cause) => error(StatusCode::BAD_GATEWAY, &cause),
+    }
 }
 
 async fn activity_list(
