@@ -44,10 +44,15 @@ export function AsyncButton({
           {showSpinner ? <Spinner /> : icon}
         </span>
       ) : null}
+      {/*
+        The label stays in the layout while loading (invisible + nudged up), so
+        the button keeps its exact width and the surrounding toolbar never
+        shifts. The spinner is centred absolutely on top of it.
+      */}
       <span
         className={cn(
-          "transition-opacity duration-[var(--duration-xs)]",
-          !hasIcon && showSpinner && "opacity-0",
+          "transition-[opacity,translate] duration-[var(--duration-sm)] ease-[var(--ease-out)] motion-reduce:transition-none",
+          !hasIcon && showSpinner && "-translate-y-1 opacity-0",
         )}
       >
         {children}
