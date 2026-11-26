@@ -303,23 +303,26 @@ function CompactMeter({
   hardPercent: number;
 }) {
   const { t } = useI18n();
+  // At 0.01% the fill is sub-pixel, which makes an empty track read as a
+  // divider. A visible sliver keeps "a little used" distinct from "nothing".
+  const filled = percent <= 0 ? 0 : Math.max(percent, 2);
   return (
     <div className="min-w-0">
       <div className="flex items-baseline justify-between gap-2 text-[11px]">
         <span className="text-muted-foreground">{label}</span>
         <span className="truncate tabular-nums text-foreground/80">{value}</span>
       </div>
-      <div className="relative mt-1 h-1.5 rounded-full bg-muted">
+      <div className="relative mt-1 h-2 rounded-full bg-muted">
         <span
           className={cn(
-            "absolute inset-y-0 left-0 block origin-left rounded-full transition-transform duration-700 ease-[cubic-bezier(0.65,0,0.2,1)]",
+            "absolute inset-y-0 left-0 block w-full origin-left rounded-full transition-transform duration-700 ease-[cubic-bezier(0.65,0,0.2,1)]",
             percent >= hardPercent
               ? "bg-destructive"
               : percent >= warningPercent
                 ? "bg-amber-500"
                 : "bg-foreground/75",
           )}
-          style={{ transform: `scaleX(${Math.min(100, percent) / 100})` }}
+          style={{ transform: `scaleX(${Math.min(100, filled) / 100})` }}
         />
         <Tooltip>
           <TooltipTrigger asChild>
