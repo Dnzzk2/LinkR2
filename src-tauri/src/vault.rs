@@ -319,6 +319,35 @@ pub fn target(connection_id: Option<&str>) -> Option<Target> {
     })
 }
 
+/// Account id and Analytics token for a connection (both needed for usage).
+pub fn analytics_target(connection_id: &str) -> Option<(String, String)> {
+    let key = (*UNLOCKED.lock().ok()?)?;
+    let file = read_vault().ok()?;
+    let connection = file.connections.iter().find(|item| item.id == connection_id)?;
+    let token = open(
+        &key,
+        connection.analytics_token.as_ref()?,
+        format!("conn:{}:analytics", connection.id).as_bytes(),
+    )?;
+    let account_id = connection
+        .account_id
+        .clone()
+        .or_else(|| infer_account_id(&connection.endpoint))?;
+    Some((
+        account_id,
+        String::from_utf8(token).ok()?,
+    ))
+}
+
+pub fn connection_quota(connection_id: &str) -> Option<Quota> {
+    read_vault()
+        .ok()?
+        .connections
+        .iter()
+        .find(|item| item.id == connection_id)
+        .map(|item| item.quota.clone().unwrap_or_default())
+}
+
 pub fn list_connections() -> Vec<Value> {
     read_vault()
         .map(|file| file.connections.iter().map(public_connection).collect())

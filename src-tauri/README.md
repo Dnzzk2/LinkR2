@@ -33,7 +33,8 @@ npm run desktop:api    # API only, no window (useful for curl)
 | Single copy/move + create folder | done |
 | Batch copy/move | done |
 | Global search (recursive ListObjectsV2 + filters) | done |
-| Usage analytics | not ported (JSON 501) |
+| Usage totals (Cloudflare GraphQL, 5 min cache) | done |
+| Local ledger fallback + metrics series | not ported |
 | Usage analytics | not ported |
 
 The Rust vault reads the same file as the Node sidecar: same scrypt parameters
@@ -43,5 +44,6 @@ The Rust vault reads the same file as the Node sidecar: same scrypt parameters
 The desktop build can unlock, manage connections and preferences, list buckets
 and objects, search, download, upload (single PUT and multipart), delete,
 copy/move (single and batch) and create folders.
-Usage analytics still answers `501 NOT_PORTED` so the client fails cleanly
-instead of parsing HTML. The browser build still uses the Node sidecar.
+Connections without an Analytics Token (and the metrics time series) still
+answer `501 NOT_PORTED` so the client fails cleanly instead of parsing HTML.
+The browser build still uses the Node sidecar.
