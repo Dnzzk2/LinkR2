@@ -21,8 +21,8 @@
         "minWidth": 960,
         "minHeight": 640,
         "trafficLightPosition": {
-          "x": 24,
-          "y": 21
+          "x": 20,
+          "y": 26
         }
       }
     ],

@@ -75,12 +75,12 @@ export function VaultGate({ status, onUnlocked }: VaultGateProps) {
   }
 
   return (
-    <div data-tauri-drag-region className="app-gate relative min-h-dvh bg-background p-3 sm:p-4 md:p-6">
+    <div className="app-gate relative min-h-dvh bg-background p-3 sm:p-4 md:p-6">
       <Button
         type="button"
         variant="ghost"
         size="sm"
-        className="absolute top-4 right-4 z-10 gap-1.5 text-muted-foreground hover:bg-transparent hover:text-foreground"
+        className="absolute top-4 right-4 z-30 gap-1.5 text-muted-foreground hover:bg-transparent hover:text-foreground"
         onClick={toggleLocale}
         aria-label={locale === "zh" ? "Switch to English" : "切换到中文"}
       >

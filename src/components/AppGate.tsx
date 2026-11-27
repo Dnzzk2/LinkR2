@@ -6,6 +6,7 @@ import { ConnectionDialog } from "@/components/ConnectionDialog";
 import { Brand } from "@/components/Brand";
 import { Onboarding } from "@/components/Onboarding";
 import { VaultGate } from "@/components/VaultGate";
+import { WindowDragStrip } from "@/components/WindowDragStrip";
 import { useI18n } from "@/lib/i18n";
 import type { UseVaultSessionApi } from "@/hooks/useVaultSession";
 import type { Theme } from "@/hooks/useTheme";
@@ -43,18 +44,25 @@ export function AppGate({
   const { vault, booting, bootError, bootstrap, enterApp, onboardingActive, finishOnboarding } =
     session;
 
+  const frame = (content: ReactNode) => (
+    <>
+      <WindowDragStrip />
+      {content}
+    </>
+  );
+
   if (booting) {
-    return (
-      <div data-tauri-drag-region className="flex min-h-dvh flex-col items-center justify-center gap-4 bg-background">
+    return frame(
+      <div className="app-gate flex min-h-dvh flex-col items-center justify-center gap-4 bg-background">
         <Brand />
         <span className="text-sm text-muted-foreground">{t("加载中…")}</span>
-      </div>
+      </div>,
     );
   }
 
   if (bootError) {
-    return (
-      <div data-tauri-drag-region className="flex min-h-dvh items-center justify-center bg-muted p-6">
+    return frame(
+      <div className="app-gate flex min-h-dvh items-center justify-center bg-muted p-6">
         <div className="w-full max-w-sm rounded-xl border border-border bg-card p-6">
           <h1 className="text-base font-medium">{t("连接失败")}</h1>
           <p className="mt-2 text-sm text-muted-foreground">{bootError}</p>
@@ -62,24 +70,24 @@ export function AppGate({
             {t("重试")}
           </Button>
         </div>
-      </div>
+      </div>,
     );
   }
 
   if (!vault) {
-    return (
-      <div data-tauri-drag-region className="flex min-h-dvh items-center justify-center bg-background text-sm text-muted-foreground">
+    return frame(
+      <div className="app-gate flex min-h-dvh items-center justify-center bg-background text-sm text-muted-foreground">
         {t("加载中…")}
-      </div>
+      </div>,
     );
   }
 
   if (!vault.initialized || !vault.unlocked) {
-    return <VaultGate status={vault} onUnlocked={(result) => enterApp(result)} />;
+    return frame(<VaultGate status={vault} onUnlocked={(result) => enterApp(result)} />);
   }
 
   if (onboardingActive) {
-    return (
+    return frame(
       <div>
         <Onboarding
           connections={connections}
@@ -98,12 +106,12 @@ export function AppGate({
           }}
           onSaved={(connection) => void onConnectionSaved(connection)}
         />
-      </div>
+      </div>,
     );
   }
 
   if (connections.length === 0) {
-    return (
+    return frame(
       <div className="app-gate flex min-h-dvh items-center justify-center bg-muted p-6">
         <div className="w-full max-w-sm rounded-xl border border-border bg-card p-6">
           <h1 className="text-base font-medium">{t("连接 R2")}</h1>
@@ -128,7 +136,7 @@ export function AppGate({
           onSaved={(connection) => void onConnectionSaved(connection)}
         />
         <Toaster theme={theme} position="bottom-right" />
-      </div>
+      </div>,
     );
   }
 
