@@ -18,6 +18,7 @@
     "typecheck": "tsc --noEmit",
     "check:signature": "node scripts/check-signature.mjs",
     "desktop": "npm run build && cd src-tauri && cargo run --bin r2-lab-desktop",
+    "desktop:dev": "bash scripts/desktop-dev.sh",
     "desktop:api": "cd src-tauri && cargo run --bin r2lab-api"
   },
   "dependencies": {
