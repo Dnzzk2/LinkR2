@@ -154,7 +154,10 @@ export function AppSidebar({
           </Button>
         </div>
         <div className="app-scroll min-h-0 flex-1 space-y-5 overflow-y-auto px-1 pb-3">
-          <Brand className="px-2 pt-1" />
+          {/* The brand row drags too, so the "title bar" area feels larger. */}
+          <div data-tauri-drag-region className="shrink-0">
+            <Brand className="pointer-events-none px-2 pt-1" />
+          </div>
 
           <div className="space-y-1">
             <div className="relative flex h-7 items-center px-2">
