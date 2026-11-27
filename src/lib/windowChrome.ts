@@ -23,8 +23,10 @@ const DRAG_SELECTOR = "[data-window-drag]";
 const CONTROL_SELECTOR = "button, a, input, select, textarea, [role='button']";
 const ZOOM_FRAMES = 12;
 
-export const isDesktopShell =
-  typeof document !== "undefined" && document.documentElement.dataset.tauri === "true";
+/** Evaluated lazily: main.tsx sets the data attribute after this module loads. */
+export function isDesktopShell(): boolean {
+  return typeof document !== "undefined" && document.documentElement.dataset.tauri === "true";
+}
 
 function internals(): Internals | undefined {
   return (window as unknown as { __TAURI_INTERNALS__?: Internals }).__TAURI_INTERNALS__;
@@ -84,7 +86,7 @@ async function animateTo(target: Rect) {
 
 /** Double-click behaviour on the window's drag areas. */
 export async function toggleZoomAnimated() {
-  if (!isDesktopShell) return;
+  if (!isDesktopShell()) return;
   try {
     const monitor = await call<Monitor | null>("current_monitor");
     const work = monitor?.workArea;
@@ -128,7 +130,7 @@ function handleDoubleClick(event: MouseEvent) {
 let installed = false;
 
 export function installWindowChrome() {
-  if (!isDesktopShell || installed) return;
+  if (!isDesktopShell() || installed) return;
   installed = true;
   document.addEventListener("mousedown", startDrag, true);
   document.addEventListener("dblclick", handleDoubleClick, true);

@@ -157,6 +157,17 @@ export const api = {
       `/api/connections/${encodeURIComponent(id)}/usage${query({ bucket, refresh: refresh ? "1" : undefined })}`,
     ),
 
+  publicAccess: (bucket: string, connectionId?: string) =>
+    request<{
+      bucket: string;
+      managed: { enabled: boolean; domain?: string | null; error?: string | null };
+      customDomains: Array<{ domain: string; enabled: boolean; zoneName?: string | null }>;
+    }>(
+      `/api/buckets/${encodeURIComponent(bucket)}/public-access`,
+      undefined,
+      connectionId,
+    ),
+
   createBucket: (name: string, connectionId?: string) =>
     request<{ ok: boolean; name: string }>(
       "/api/buckets",

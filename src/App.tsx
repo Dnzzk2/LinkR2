@@ -34,6 +34,7 @@ import { useDownloads } from "./hooks/useDownloads";
 import { useVaultSession } from "./hooks/useVaultSession";
 import { ConnectionIssueCard } from "./components/ConnectionIssueCard";
 import { AppGate } from "./components/AppGate";
+import { BucketAccessDialog } from "./components/BucketAccessDialog";
 import { ConnectionFixDialog } from "./components/ConnectionFixDialog";
 import { AppHeader } from "./components/AppHeader";
 import { AppSidebar } from "./components/AppSidebar";
@@ -64,6 +65,10 @@ export default function App() {
   const [activeConnectionId, setActiveConnectionId] = useState("");
   const [commandOpen, setCommandOpen] = useState(false);
   const [view, setView] = useState<AppView>("objects");
+  const [bucketAccessTarget, setBucketAccessTarget] = useState<{
+    connection: ConnectionInfo;
+    bucket: string;
+  } | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(() => {
     try {
       return localStorage.getItem("r2lab.sidebar") !== "closed";
@@ -469,6 +474,7 @@ export default function App() {
         testConnection={testConnection}
         logout={logout}
         onToggleSidebar={toggleSidebar}
+        onBucketAccess={(connection, bucket) => setBucketAccessTarget({ connection, bucket })}
       />
       </div>
 
@@ -637,6 +643,18 @@ export default function App() {
       />
       <UploadDialogs uploads={uploadsApi} />
       <SearchDialogs search={search} bucket={bucket} query={query} />
+
+      <BucketAccessDialog
+        open={bucketAccessTarget !== null}
+        connection={bucketAccessTarget?.connection ?? null}
+        bucket={bucketAccessTarget?.bucket ?? ""}
+        onClose={() => setBucketAccessTarget(null)}
+        onConnectionChange={(connection) =>
+          setConnections((list) =>
+            list.map((item) => (item.id === connection.id ? connection : item)),
+          )
+        }
+      />
 
       <ConnectionFixDialog
         connection={fixTarget}

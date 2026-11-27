@@ -381,7 +381,7 @@ export function UsageDialog({
             {t("不超过 Cloudflare 免费额度：10 GB / 100 万 Class A / 1000 万 Class B。")}
           </FieldDescription>
           <Field>
-            <FieldLabel htmlFor="analytics-token">Analytics Token</FieldLabel>
+            <FieldLabel htmlFor="analytics-token">{t("Cloudflare API Token")}</FieldLabel>
             <Input
               id="analytics-token"
               type="password"
@@ -393,7 +393,7 @@ export function UsageDialog({
               placeholder={
                 connection?.hasAnalyticsToken && !clearToken
                   ? t("已保存，留空保持")
-                  : t("可选，Account Analytics Read")
+                  : t("可选：Account Analytics:Read + R2:Read（查自定义域名加 Zone:Read）")
               }
               autoComplete="off"
               disabled={saving || loading}

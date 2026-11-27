@@ -1,5 +1,6 @@
 pub mod activity;
 pub mod api;
+pub mod cloudflare;
 pub mod s3;
 pub mod session;
 pub mod sigv4;
@@ -7,6 +8,7 @@ pub mod metrics;
 pub mod overview;
 pub mod usage;
 pub mod vault;
+pub mod window_state;
 
 use tauri::Manager;
 
@@ -18,17 +20,29 @@ pub fn run() {
 
     tauri::Builder::default()
         .setup(|app| {
-            // Dev convenience: R2LAB_URL points the window at the Vite dev
-            // server so the UI hot-reloads instead of needing a fresh dist and
-            // a restart.
-            if let Ok(url) = std::env::var("R2LAB_URL") {
-                if let Ok(url) = url.parse() {
-                    if let Some(window) = app.get_webview_window("main") {
+            if let Some(window) = app.get_webview_window("main") {
+                // Restore the last session's size/position before the UI shows.
+                window_state::restore(&window);
+
+                // Dev convenience: R2LAB_URL points the window at the Vite dev
+                // server so the UI hot-reloads instead of needing a fresh dist
+                // and a restart.
+                if let Ok(url) = std::env::var("R2LAB_URL") {
+                    if let Ok(url) = url.parse() {
                         let _ = window.navigate(url);
                     }
                 }
             }
             Ok(())
+        })
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
+                window_state::save_throttled(window)
+            }
+            tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed => {
+                window_state::save(window)
+            }
+            _ => {}
         })
         .run(tauri::generate_context!())
         .expect("failed to run the desktop shell");

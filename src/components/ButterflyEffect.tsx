@@ -446,6 +446,7 @@ export function ButterflyEffect({
   return (
     <div ref={hostRef} className={cn("relative overflow-hidden bg-black", className)}>
       <video
+        draggable={false}
         ref={videoRef}
         className="absolute inset-0 h-full w-full object-cover"
         src={src}
@@ -459,6 +460,7 @@ export function ButterflyEffect({
         aria-hidden="true"
       />
       <canvas
+        draggable={false}
         ref={canvasRef}
         className={cn(
           "pointer-events-none absolute inset-0 h-full w-full",

@@ -16,7 +16,7 @@ import {
 
 import { Brand } from "@/components/Brand";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { PanelLeftClose } from "lucide-react";
+import { Globe, PanelLeftClose } from "lucide-react";
 import { THEME_MODE_LABEL, ThemeModeIcon } from "@/components/ThemeModeMenu";
 import { ConnectionStatusDot } from "@/components/ConnectionStatusDot";
 import { BucketIcon } from "@/components/Icons";
@@ -102,6 +102,7 @@ type AppSidebarProps = {
   /** Open the repair flow for a connection whose buckets cannot be listed. */
   onFix: (connection: ConnectionInfo) => void;
   onToggleSidebar: () => void;
+  onBucketAccess: (connection: ConnectionInfo, bucket: string) => void;
 };
 
 /** Connection/bucket navigation, workspace pages and the utility footer. */
@@ -131,6 +132,7 @@ export function AppSidebar({
   logout,
   onFix,
   onToggleSidebar,
+  onBucketAccess,
 }: AppSidebarProps) {
   const { locale, t, toggleLocale } = useI18n();
 
@@ -140,10 +142,10 @@ export function AppSidebar({
             row drags the window. In the browser it stays hidden. */}
         <div
           data-window-drag
-          className="app-sidebar-header hidden h-12 shrink-0 items-center px-1 md:flex"
+          className="app-sidebar-header -mx-1 hidden h-12 shrink-0 items-center px-1 md:flex"
         >
-          {/* Same geometry as the + / … actions so they line up in one column. */}
-          <div className="relative flex h-7 w-full items-center px-2">
+          {/* Pinned to the sidebar's right edge (8px in). */}
+          <div className="relative flex h-7 w-full items-center">
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
@@ -332,6 +334,11 @@ export function AppSidebar({
                                     </Button>
                                   </DropdownMenuTrigger>
                                   <DropdownMenuContent side="right" align="start" className="w-44">
+                                    <DropdownMenuItem
+                                      onSelect={() => onBucketAccess(connection, item.name)}
+                                    >
+                                      <Globe /> {t("公开访问…")}
+                                    </DropdownMenuItem>
                                     <DropdownMenuItem
                                       variant="destructive"
                                       onSelect={() => {

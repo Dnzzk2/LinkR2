@@ -154,6 +154,44 @@
     overscroll-behavior: none;
   }
 
+  /* Desktop-app text rules: chrome never selects, only the workspace content
+     and any surface that is meant to be copied from (dialogs, menus). */
+  html,
+  body {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  .app-main,
+  [role="dialog"],
+  [role="alertdialog"],
+  [data-radix-popper-content-wrapper],
+  [data-slot="dialog-content"],
+  [data-slot="dropdown-menu-content"],
+  [data-slot="popover-content"],
+  [data-slot="select-content"],
+  [data-slot="command"],
+  input,
+  textarea,
+  [contenteditable="true"] {
+    -webkit-user-select: text;
+    user-select: text;
+  }
+
+  /* The header lives inside .app-main but is still chrome. */
+  .app-main > header {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  /* Media is never draggable out of the window. */
+  img,
+  video,
+  canvas {
+    -webkit-user-drag: none;
+    user-select: none;
+  }
+
   #root {
     height: 100%;
     overflow: hidden;

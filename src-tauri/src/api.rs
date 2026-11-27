@@ -9,7 +9,7 @@ use axum::{Json, Router};
 use serde_json::{json, Value};
 use tower_http::services::{ServeDir, ServeFile};
 
-use crate::{activity, metrics, overview, s3, session, sigv4, usage, vault};
+use crate::{activity, cloudflare, metrics, overview, s3, session, sigv4, usage, vault};
 
 /// Loopback port for the desktop API. The dev sidecar uses 8787, so these do
 /// not collide.
@@ -107,6 +107,7 @@ pub fn router() -> Router {
         .route("/api/buckets/{bucket}/multipart/abort", post(multipart_abort))
         .route("/api/buckets/{bucket}/multipart/parts", get(multipart_parts))
         .route("/api/buckets/{bucket}/object", axum::routing::delete(delete_object))
+        .route("/api/buckets/{bucket}/public-access", get(public_access))
         .route("/api/buckets/{bucket}/object/head", get(object_head))
         .route("/api/buckets/{bucket}/search", get(search))
         .route("/api/buckets/{bucket}/objects/copy", post(batch_copy))
@@ -320,6 +321,23 @@ fn bucket_values(list: &[s3::BucketInfo]) -> Vec<Value> {
 
 
 
+
+
+async fn public_access(Path(bucket): Path<String>, headers: HeaderMap) -> Response {
+    let target = match target_for(&headers) {
+        Ok(target) => target,
+        Err(response) => return response,
+    };
+    let connection = connection_id(&headers);
+    let Some(connection) = connection else {
+        return error(StatusCode::BAD_REQUEST, "缺少连接。");
+    };
+    let _ = target;
+    match cloudflare::public_access(&connection, &bucket).await {
+        Ok(payload) => Json(payload).into_response(),
+        Err(cause) => error(StatusCode::BAD_GATEWAY, &cause),
+    }
+}
 
 async fn object_head(
     Path(bucket): Path<String>,
