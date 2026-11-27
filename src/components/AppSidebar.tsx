@@ -135,27 +135,30 @@ export function AppSidebar({
   const { locale, t, toggleLocale } = useI18n();
 
   return (
-      <aside className="app-sidebar hidden h-dvh w-60 shrink-0 flex-col overflow-hidden border-r border-border bg-background p-3 pt-0 md:flex">
+      <aside className="app-sidebar hidden h-dvh w-60 shrink-0 select-none flex-col overflow-hidden border-r border-border bg-muted/30 p-3 pt-0 md:flex">
         {/* Desktop only: traffic lights + collapse button share this row; the
             row drags the window. In the browser it stays hidden. */}
         <div
           data-window-drag
-          className="app-sidebar-header hidden h-12 shrink-0 items-center justify-end px-2"
+          className="app-sidebar-header hidden h-12 shrink-0 items-center px-1 md:flex"
         >
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                onClick={onToggleSidebar}
-                className="text-muted-foreground"
-              >
-                <PanelLeftClose />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>{t("收起侧边栏")}</TooltipContent>
-          </Tooltip>
+          {/* Same geometry as the + / … actions so they line up in one column. */}
+          <div className="relative flex h-7 w-full items-center px-2">
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  onClick={onToggleSidebar}
+                  className="absolute top-1/2 right-1 -translate-y-1/2 text-muted-foreground"
+                >
+                  <PanelLeftClose />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{t("收起侧边栏")}</TooltipContent>
+            </Tooltip>
+          </div>
         </div>
         <div className="app-scroll min-h-0 flex-1 space-y-5 overflow-y-auto px-1 pb-3">
           <Brand className="px-2 pt-1" />

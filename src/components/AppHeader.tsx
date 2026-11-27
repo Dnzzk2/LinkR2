@@ -86,7 +86,7 @@ export function AppHeader({
   return (
         <header
           data-window-drag
-          className="relative flex h-12 shrink-0 items-center gap-2 border-b border-border/50 bg-background px-4"
+          className="relative flex h-12 shrink-0 select-none items-center gap-2 border-b border-border/50 bg-background px-4"
         >
           {sidebarOpen ? null : (
             <Tooltip>
