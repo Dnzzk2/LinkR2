@@ -40,8 +40,9 @@ const EN: Record<string, string> = {
   "菜单": "Menu",
   "浏览文件": "Browse files",
   "搜索": "Search",
-  "收起侧边栏": "Collapse sidebar",
+  
   "展开侧边栏": "Expand sidebar",
+  "收起侧边栏": "Collapse sidebar",
   "搜索文件": "Search files",
   "先输入搜索词。": "Enter a search term first.",
   "新建文件夹": "New folder",

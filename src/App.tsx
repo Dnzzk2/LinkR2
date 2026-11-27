@@ -463,6 +463,7 @@ export default function App() {
         toggleConnectionGroup={toggleConnectionGroup}
         testConnection={testConnection}
         logout={logout}
+        onToggleSidebar={toggleSidebar}
       />
       ) : null}
 
