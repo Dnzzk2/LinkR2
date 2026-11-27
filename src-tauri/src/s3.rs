@@ -45,6 +45,12 @@ fn host_of(endpoint: &str) -> Option<String> {
     (!host.is_empty()).then(|| host.to_string())
 }
 
+/// Object keys are user data: they must be percent-encoded in both the URL and
+/// the canonical request, or keys with spaces/brackets fail signature checks.
+fn object_path(bucket: &str, key: &str) -> String {
+    format!("/{bucket}/{}", sigv4::uri_encode(key, false))
+}
+
 fn query_string(params: &[(String, String)]) -> String {
     let mut encoded: Vec<(String, String)> = params
         .iter()
@@ -372,7 +378,7 @@ pub async fn create_multipart(
     let xml = send(
         target,
         "POST",
-        &format!("/{bucket}/{key}"),
+        &object_path(bucket, key),
         &params,
         None,
         &[("content-type".to_string(), content_type.to_string())],
@@ -429,7 +435,7 @@ pub async fn complete_multipart(
     let xml = send(
         target,
         "POST",
-        &format!("/{bucket}/{key}"),
+        &object_path(bucket, key),
         &params,
         Some(body.into_bytes()),
         &[],
@@ -445,7 +451,7 @@ pub async fn abort_multipart(
     upload_id: &str,
 ) -> Result<(), String> {
     let params = vec![("uploadId".to_string(), upload_id.to_string())];
-    send(target, "DELETE", &format!("/{bucket}/{key}"), &params, None, &[]).await?;
+    send(target, "DELETE", &object_path(bucket, key), &params, None, &[]).await?;
     Ok(())
 }
 
@@ -456,7 +462,15 @@ pub async fn list_parts(
     upload_id: &str,
 ) -> Result<Vec<UploadPart>, String> {
     let params = vec![("uploadId".to_string(), upload_id.to_string())];
-    let xml = send(target, "GET", &format!("/{bucket}/{key}"), &params, None, &[]).await?;
+    let xml = send(
+        target,
+        "GET",
+        &object_path(bucket, key),
+        &params,
+        None,
+        &[],
+    )
+    .await?;
     Ok(parse_parts(&xml))
 }
 
@@ -508,7 +522,7 @@ async fn head_headers(
 }
 
 pub async fn head_object(target: &Target, bucket: &str, key: &str) -> Result<Value, String> {
-    let headers = head_headers(target, &format!("/{bucket}/{key}"), &[]).await?;
+    let headers = head_headers(target, &object_path(bucket, key), &[]).await?;
     let header = |name: &str| {
         headers
             .iter()
@@ -561,7 +575,7 @@ pub async fn copy_object(
     send(
         target,
         "PUT",
-        &format!("/{target_bucket}/{target_key}"),
+        &object_path(target_bucket, target_key),
         &[],
         None,
         &[("x-amz-copy-source".to_string(), source)],
@@ -572,15 +586,7 @@ pub async fn copy_object(
 
 /// Zero-byte marker object that makes a "folder" visible in listings.
 pub async fn create_folder(target: &Target, bucket: &str, key: &str) -> Result<(), String> {
-    send(
-        target,
-        "PUT",
-        &format!("/{bucket}/{key}"),
-        &[],
-        None,
-        &[],
-    )
-    .await?;
+    send(target, "PUT", &object_path(bucket, key), &[], None, &[]).await?;
     Ok(())
 }
 
@@ -595,7 +601,7 @@ pub async fn delete_bucket(target: &Target, bucket: &str) -> Result<(), String> 
 }
 
 pub async fn delete_object(target: &Target, bucket: &str, key: &str) -> Result<(), String> {
-    send(target, "DELETE", &format!("/{bucket}/{key}"), &[], None, &[]).await?;
+    send(target, "DELETE", &object_path(bucket, key), &[], None, &[]).await?;
     Ok(())
 }
 
