@@ -10,7 +10,7 @@ export function WindowDragStrip() {
   return (
     <div
       aria-hidden
-      data-tauri-drag-region
+      data-window-drag
       className="fixed inset-x-0 top-0 z-20 h-12"
     />
   );

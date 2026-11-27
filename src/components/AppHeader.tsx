@@ -85,21 +85,24 @@ export function AppHeader({
 
   return (
         <header
-          data-tauri-drag-region
+          data-window-drag
           className="relative flex h-12 shrink-0 items-center gap-2 border-b border-border/50 bg-background px-4"
         >
           {sidebarOpen ? null : (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label={t("展开侧边栏")}
-              title={t("展开侧边栏")}
-              onClick={onToggleSidebar}
-              className="hidden shrink-0 text-muted-foreground md:inline-flex"
-            >
-              <PanelLeft />
-            </Button>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={onToggleSidebar}
+                  className="hidden shrink-0 text-muted-foreground md:inline-flex"
+                >
+                  <PanelLeft />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{t("展开侧边栏")}</TooltipContent>
+            </Tooltip>
           )}
 
           <div className="flex items-center gap-2 md:hidden">

@@ -5,11 +5,13 @@ import App from "./App";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { I18nProvider } from "@/lib/i18n";
 import "./styles.css";
+import { installWindowChrome } from "@/lib/windowChrome";
 
 // The desktop shell uses a macOS overlay title bar: the traffic lights float
 // over the content, so the app shifts down and provides a drag strip.
 if ("__TAURI_INTERNALS__" in window) {
   document.documentElement.dataset.tauri = "true";
+  installWindowChrome();
 }
 
 // WebKit re-samples backdrop filters on every frame while the window is being
