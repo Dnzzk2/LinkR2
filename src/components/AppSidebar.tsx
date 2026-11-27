@@ -136,9 +136,9 @@ export function AppSidebar({
             brand starts to their right and this row drags the window. */}
         <div
           data-tauri-drag-region
-          className="app-sidebar-header mb-1 flex h-11 shrink-0 items-center px-2"
+          className="app-sidebar-header mb-1 flex h-11 shrink-0 items-center gap-2.5 px-2"
         >
-          <Brand className="pointer-events-none" />
+          <Brand className="pointer-events-none [&_img]:size-7 [&_span]:text-base" />
         </div>
         <div className="app-scroll min-h-0 flex-1 space-y-5 overflow-y-auto px-1">
 

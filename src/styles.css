@@ -868,8 +868,15 @@ html.auth-transition::view-transition-new(root) {
 /* macOS overlay title bar (Tauri): the traffic lights float over the app, so
    the shell starts below them and the top strip drags the window. */
 html[data-tauri] .app-sidebar-header {
-  /* Clear the three traffic lights (~76px) plus the aside's own padding. */
-  padding-left: 72px;
+  /* Clear the three traffic lights, then leave a 12px gap before the brand.
+     The aside adds 12px of its own padding, so 72 + 12 = 84px from the edge. */
+  padding-left: calc(var(--traffic-lights-width, 60px) + 12px);
+}
+
+/* When the sidebar is collapsed the traffic lights sit over the main header,
+   so that header needs the same inset. */
+html[data-tauri] .app-main[data-collapsed="true"] > header {
+  padding-left: calc(var(--traffic-lights-width, 60px) + 24px);
 }
 
 html[data-tauri] .app-drag-region {

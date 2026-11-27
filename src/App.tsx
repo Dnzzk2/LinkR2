@@ -2,6 +2,7 @@ import { LOCATION_KEY } from "./lib/location";
 import {
   lazy,
   Suspense,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -63,6 +64,24 @@ export default function App() {
   const [activeConnectionId, setActiveConnectionId] = useState("");
   const [commandOpen, setCommandOpen] = useState(false);
   const [view, setView] = useState<AppView>("objects");
+  const [sidebarOpen, setSidebarOpen] = useState(() => {
+    try {
+      return localStorage.getItem("r2lab.sidebar") !== "closed";
+    } catch {
+      return true;
+    }
+  });
+
+  const toggleSidebar = useCallback(() => {
+    setSidebarOpen((open) => {
+      try {
+        localStorage.setItem("r2lab.sidebar", open ? "closed" : "open");
+      } catch {
+        // Storage can be unavailable; the toggle still works for the session.
+      }
+      return !open;
+    });
+  }, []);
   const [preferences, setPreferences] = useState<QuotaPolicy>(DEFAULT_QUOTA_POLICY);
   const { theme, mode, setMode, cycleMode } = useTheme();
   const { selected, setSelected, toggleSelected, toggleAllSelected } = useSelection();
@@ -418,6 +437,7 @@ export default function App() {
         locking && "pointer-events-none",
       )}
     >
+      {sidebarOpen ? (
       <AppSidebar
         themeMode={mode}
         onCycleTheme={cycleMode}
@@ -444,9 +464,11 @@ export default function App() {
         testConnection={testConnection}
         logout={logout}
       />
+      ) : null}
 
       <main
-        className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-gradient-to-b from-muted/30 via-background to-background"
+        data-collapsed={sidebarOpen ? undefined : "true"}
+        className="app-main relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-gradient-to-b from-muted/30 via-background to-background"
         onDragEnter={handleDragEnter}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
@@ -469,6 +491,8 @@ export default function App() {
           refresh={refresh}
           loading={loading}
           logout={logout}
+          sidebarOpen={sidebarOpen}
+          onToggleSidebar={toggleSidebar}
         />
 
         <div className="app-scroll relative min-h-0 flex-1 overflow-y-auto">

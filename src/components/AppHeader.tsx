@@ -1,5 +1,7 @@
 import {
   ChevronRight,
+  PanelLeft,
+  PanelLeftClose,
   FolderOpen,
   Gauge,
   Languages,
@@ -54,6 +56,8 @@ type AppHeaderProps = {
   refresh: (manual?: boolean) => void;
   loading: boolean;
   logout: () => Promise<void>;
+  sidebarOpen: boolean;
+  onToggleSidebar: () => void;
 };
 
 /** Breadcrumbs, command trigger, mobile selectors and utility menus. */
@@ -74,6 +78,8 @@ export function AppHeader({
   refresh,
   loading,
   logout,
+  sidebarOpen,
+  onToggleSidebar,
 }: AppHeaderProps) {
   const { locale, t, toggleLocale } = useI18n();
   const lastInputWasPointer = useLastInputWasPointer();
@@ -83,6 +89,18 @@ export function AppHeader({
           data-tauri-drag-region
           className="app-backdrop-blur relative flex h-14 shrink-0 items-center gap-2 border-b border-border/50 bg-background/70 px-4 backdrop-blur-sm dark:bg-muted/30"
         >
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label={t(sidebarOpen ? "收起侧边栏" : "展开侧边栏")}
+            title={t(sidebarOpen ? "收起侧边栏" : "展开侧边栏")}
+            onClick={onToggleSidebar}
+            className="hidden shrink-0 text-muted-foreground md:inline-flex"
+          >
+            {sidebarOpen ? <PanelLeftClose /> : <PanelLeft />}
+          </Button>
+
           <div className="flex items-center gap-2 md:hidden">
             <Brand iconOnly />
           </div>
