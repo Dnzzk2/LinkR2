@@ -45,7 +45,7 @@ export function AppGate({
 
   if (booting) {
     return (
-      <div className="flex min-h-dvh flex-col items-center justify-center gap-4 bg-background">
+      <div data-tauri-drag-region className="flex min-h-dvh flex-col items-center justify-center gap-4 bg-background">
         <Brand />
         <span className="text-sm text-muted-foreground">{t("加载中…")}</span>
       </div>
@@ -54,7 +54,7 @@ export function AppGate({
 
   if (bootError) {
     return (
-      <div className="flex min-h-dvh items-center justify-center bg-muted p-6">
+      <div data-tauri-drag-region className="flex min-h-dvh items-center justify-center bg-muted p-6">
         <div className="w-full max-w-sm rounded-xl border border-border bg-card p-6">
           <h1 className="text-base font-medium">{t("连接失败")}</h1>
           <p className="mt-2 text-sm text-muted-foreground">{bootError}</p>
@@ -68,7 +68,7 @@ export function AppGate({
 
   if (!vault) {
     return (
-      <div className="flex min-h-dvh items-center justify-center bg-background text-sm text-muted-foreground">
+      <div data-tauri-drag-region className="flex min-h-dvh items-center justify-center bg-background text-sm text-muted-foreground">
         {t("加载中…")}
       </div>
     );

@@ -15,7 +15,6 @@ import {
 } from "lucide-react";
 
 import { Brand } from "@/components/Brand";
-import { isDesktop, toggleZoom } from "@/lib/desktop";
 import { THEME_MODE_LABEL, ThemeModeIcon } from "@/components/ThemeModeMenu";
 import { ConnectionStatusDot } from "@/components/ConnectionStatusDot";
 import { BucketIcon } from "@/components/Icons";
@@ -132,13 +131,12 @@ export function AppSidebar({
   const { locale, t, toggleLocale } = useI18n();
 
   return (
-      <aside className="hidden h-dvh w-60 shrink-0 flex-col overflow-hidden border-r border-border bg-muted/30 p-3 md:flex">
+      <aside className="hidden h-dvh w-60 shrink-0 flex-col overflow-hidden border-r border-border bg-muted/30 p-3 pt-0 md:flex">
         {/* With the macOS overlay title bar the traffic lights sit here, so the
             brand starts to their right and this row drags the window. */}
         <div
           data-tauri-drag-region
-          onDoubleClick={isDesktop ? toggleZoom : undefined}
-          className="app-sidebar-header mb-1 flex h-9 shrink-0 items-center px-2"
+          className="app-sidebar-header mb-1 flex h-11 shrink-0 items-center px-2"
         >
           <Brand className="pointer-events-none" />
         </div>
