@@ -437,7 +437,12 @@ export default function App() {
         locking && "pointer-events-none",
       )}
     >
-      {sidebarOpen ? (
+      <div
+        className={cn(
+          "hidden shrink-0 overflow-hidden transition-[width] duration-200 ease-[var(--ease-out)] motion-reduce:transition-none md:block",
+          sidebarOpen ? "w-60" : "w-0",
+        )}
+      >
       <AppSidebar
         themeMode={mode}
         onCycleTheme={cycleMode}
@@ -465,11 +470,11 @@ export default function App() {
         logout={logout}
         onToggleSidebar={toggleSidebar}
       />
-      ) : null}
+      </div>
 
       <main
         data-collapsed={sidebarOpen ? undefined : "true"}
-        className="app-main relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-gradient-to-b from-muted/30 via-background to-background"
+        className="app-main relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
         onDragEnter={handleDragEnter}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}

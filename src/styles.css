@@ -899,7 +899,13 @@ html[data-tauri] .app-gate {
 /* When the sidebar is collapsed the traffic lights sit over the main header,
    so that header needs the same inset. */
 html[data-tauri] .app-main[data-collapsed="true"] > header {
-  padding-left: calc(var(--traffic-lights-width, 52px) + 24px);
+  /* 24px start + 52px of buttons + 16px gap. */
+  padding-left: calc(var(--traffic-lights-width, 52px) + 40px);
+}
+
+/* Follow the sidebar's width animation instead of jumping. */
+html[data-tauri] .app-main > header {
+  transition: padding-left 200ms var(--ease-out);
 }
 
 html[data-tauri] .app-drag-region {
@@ -907,8 +913,4 @@ html[data-tauri] .app-drag-region {
   app-region: drag;
 }
 
-/* Keep live window resize cheap: no backdrop filters while dragging. */
-html[data-resizing] .app-backdrop-blur {
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-}
+

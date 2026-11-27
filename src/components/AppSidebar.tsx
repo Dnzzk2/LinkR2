@@ -134,7 +134,7 @@ export function AppSidebar({
   const { locale, t, toggleLocale } = useI18n();
 
   return (
-      <aside className="app-sidebar hidden h-dvh w-60 shrink-0 flex-col overflow-hidden border-r border-border bg-muted/30 p-3 pt-0 md:flex">
+      <aside className="app-sidebar hidden h-dvh w-60 shrink-0 flex-col overflow-hidden border-r border-border bg-background p-3 pt-0 md:flex">
         {/* Desktop only: traffic lights + collapse button share this row; the
             row drags the window. In the browser it stays hidden. */}
         <div

@@ -86,7 +86,7 @@ export function AppHeader({
   return (
         <header
           data-tauri-drag-region
-          className="app-backdrop-blur relative flex h-12 shrink-0 items-center gap-2 border-b border-border/50 bg-background/70 px-4 backdrop-blur-sm dark:bg-muted/30"
+          className="relative flex h-12 shrink-0 items-center gap-2 border-b border-border/50 bg-background px-4"
         >
           {sidebarOpen ? null : (
             <Button
