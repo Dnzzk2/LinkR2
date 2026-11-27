@@ -116,7 +116,7 @@ export function messageOf(error: unknown): string {
 
 export function maskAccount(value?: string | null): string {
   if (!value) return "—";
-  return value.length > 12 ? `${value.slice(0, 6)}…${value.slice(-4)}` : value;
+  return value.length > 24 ? `${value.slice(0, 10)}…${value.slice(-10)}` : value;
 }
 
 /** Server-provided machine code for a failed request, when present. */

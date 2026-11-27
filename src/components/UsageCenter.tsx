@@ -277,7 +277,7 @@ function SourceLabel({
   const { t } = useI18n();
   const label =
     usage?.source === "cloudflare"
-      ? t("Cloudflare Analytics · 本月")
+      ? t("Cloudflare Analytics")
       : t(usage?.source === "local" ? "本地扫描 + 账本 · 本应用" : "未同步");
   return (
     <span
@@ -326,7 +326,9 @@ function CompactMeter({
           {loading ? (
             <span className="ml-1.5 inline-block h-2.5 w-9 animate-pulse rounded bg-muted align-middle" />
           ) : (
-            <span className="ml-1.5 tabular-nums opacity-70">({formatPercent(percent)}%)</span>
+            <span className="ml-1.5 animate-in fade-in-0 tabular-nums opacity-70 duration-300">
+              ({formatPercent(percent)}%)
+            </span>
           )}
           {detail ? <span className="ml-1.5 opacity-70">({detail})</span> : null}
         </span>
@@ -334,10 +336,10 @@ function CompactMeter({
           {loading ? (
             <span className="inline-block h-3 w-20 animate-pulse rounded bg-muted align-middle" />
           ) : (
-            <>
+            <span className="animate-in fade-in-0 duration-300">
               <span className="font-medium text-foreground">{used}</span>
               <span className="text-muted-foreground"> / {limit}</span>
-            </>
+            </span>
           )}
         </span>
       </div>
@@ -351,7 +353,7 @@ function CompactMeter({
                 ? "bg-amber-500"
                 : "bg-foreground/75",
           )}
-          style={{ width: `${Math.min(100, filled)}%` }}
+          style={{ width: `${loading ? 0 : Math.min(100, filled)}%` }}
         />
         <Tooltip>
           <TooltipTrigger asChild>
@@ -498,43 +500,27 @@ function AccountCard({
   return (
     <Card className="flex flex-col overflow-hidden py-0">
       <CardContent className="flex flex-1 flex-col p-4">
-        <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <CardTitle className="truncate text-xl">
-                {accountTitle(group, t)}
-              </CardTitle>
-              {recommended ? (
-                <Badge variant="secondary" className="shrink-0">
-                  {t("推荐")}
-                </Badge>
-              ) : null}
-            </div>
-            <div className="mt-1.5 flex items-center gap-0.5 text-sm text-muted-foreground">
-              <span className="truncate">
-                {t("Cloudflare 账号")} · {maskAccount(group.key)}
-              </span>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                className="text-muted-foreground"
-                aria-label={t("复制账号 ID")}
-                title={t("复制账号 ID")}
-                onClick={() => void copyAccount()}
-              >
-                <Copy />
-              </Button>
-            </div>
+        {/* Account identity + status share one row; the id gets its own row so a
+            wider status block can never squeeze (and overlap) it. */}
+        <div className="flex items-center justify-between gap-x-4">
+          <div className="flex min-w-0 items-center gap-2">
+            <CardTitle className="truncate text-xl">
+              {accountTitle(group, t)}
+            </CardTitle>
+            {recommended ? (
+              <Badge variant="secondary" className="shrink-0">
+                {t("推荐")}
+              </Badge>
+            ) : null}
           </div>
 
-          <div className="flex flex-col items-end gap-1.5">
+          <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
             {loading && !usage ? (
               <span className="inline-block h-3 w-14 animate-pulse rounded bg-muted" />
             ) : (
               <span
                 className={cn(
-                  "inline-flex items-center gap-1.5 text-[13px]",
+                  "inline-flex animate-in fade-in-0 items-center gap-1.5 text-[13px] duration-300",
                   statusClass,
                 )}
               >
@@ -542,11 +528,29 @@ function AccountCard({
                 {statusLabel}
               </span>
             )}
-            <SourceLabel usage={usage} />
           </div>
         </div>
 
-        <div className="mt-5 grid gap-x-6 gap-y-4 sm:grid-cols-3">
+        <div className="mt-1.5 flex min-w-0 items-center gap-1.5 overflow-hidden text-[13px] text-muted-foreground">
+          <span className="min-w-0 whitespace-nowrap font-mono">{maskAccount(group.key)}</span>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                className="text-muted-foreground"
+                onClick={() => void copyAccount()}
+              >
+                <Copy />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>{t("复制账号 ID")}</TooltipContent>
+          </Tooltip>
+          <SourceLabel usage={usage} className="ml-auto shrink-0 whitespace-nowrap" />
+        </div>
+
+        <div className="mt-5 grid gap-3.5">
           <CompactMeter
             label={usage?.source === "cloudflare" ? t("平均存储") : t("存储")}
             used={storageUsed}
@@ -791,7 +795,7 @@ export function UsageCenter({
         </div>
       ) : null}
 
-      <div className="grid gap-4">
+      <div className="grid gap-4 lg:grid-cols-2 2xl:grid-cols-3">
         {groups.map((group) => (
           <AccountCard
             key={group.key}

@@ -193,7 +193,7 @@ export function UsageDialog({
   const classBLimit = Math.max(0, Number(classBWan) || 0) * 10_000;
   const source = usage
     ? usage.source === "cloudflare"
-      ? t("Cloudflare Analytics · 本月")
+      ? t("Cloudflare Analytics")
       : t("本地扫描 + 账本 · 本应用")
     : t("未同步");
   const worst = usage
@@ -250,6 +250,8 @@ export function UsageDialog({
         </div>
       }
     >
+      {/* The metrics skeleton keeps the loading and loaded heights equal, so
+          the centred dialog no longer grows (and jumps upward) when data lands. */}
       <div className="space-y-4">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
@@ -315,9 +317,20 @@ export function UsageDialog({
               </FieldDescription>
             ) : null}
           </div>
-        ) : loading ? (
-          <p className="text-sm text-muted-foreground">{t("读取用量…")}</p>
-        ) : null}
+        ) : (
+          <div className="space-y-3" aria-hidden>
+            {[0, 1, 2].map((index) => (
+              <div key={index} className="space-y-1.5">
+                {/* h-5 matches the real metric row (text-sm = 20px) exactly. */}
+                <div className="flex h-5 items-center justify-between gap-3">
+                  <span className="inline-block h-3.5 w-16 animate-pulse rounded bg-muted" />
+                  <span className="inline-block h-3 w-24 animate-pulse rounded bg-muted" />
+                </div>
+                <div className="h-2 w-full animate-pulse rounded-full bg-muted" />
+              </div>
+            ))}
+          </div>
+        )}
 
         <Separator />
 

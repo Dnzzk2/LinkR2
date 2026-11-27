@@ -1,10 +1,9 @@
-/// Standalone runner for the Rust API, so it can be exercised without a window.
-#[tokio::main]
-async fn main() {
-    let addr = r2_lab_desktop::api::API_ADDR;
-    let listener = tokio::net::TcpListener::bind(addr).await.expect("bind");
-    println!("r2-lab api listening on http://{addr}");
-    axum::serve(listener, r2_lab_desktop::api::router())
-        .await
-        .expect("serve");
+//! Standalone API runner (no desktop window), e.g. for scripted checks.
+
+fn main() {
+    let port = r2_lab_desktop::api::spawn();
+    println!("r2-lab api listening on http://127.0.0.1:{port}");
+    loop {
+        std::thread::sleep(std::time::Duration::from_secs(3600));
+    }
 }

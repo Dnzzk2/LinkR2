@@ -16,12 +16,17 @@ type Point = { x: number; y: number };
 type Monitor = {
   size: Size;
   position: Point;
+  scaleFactor: number;
   workArea?: { position: Point; size: Size };
 };
 
 const DRAG_SELECTOR = "[data-window-drag]";
 const CONTROL_SELECTOR = "button, a, input, select, textarea, [role='button']";
-const ZOOM_FRAMES = 12;
+/** Matches the initial window in tauri.conf.json, in logical pixels. */
+const DEFAULT_SIZE = { width: 1280, height: 860 } as const;
+const MIN_SIZE = { width: 960, height: 640 } as const;
+/** Long enough to read as a resize, short enough to stay out of the way. */
+const ZOOM_DURATION_MS = 380;
 
 /** Evaluated lazily: main.tsx sets the data attribute after this module loads. */
 export function isDesktopShell(): boolean {
@@ -48,6 +53,33 @@ function easeOut(t: number) {
   return 1 - (1 - t) ** 3;
 }
 
+function rectsMatch(a: Rect, b: Rect, tolerance = 4): boolean {
+  return (
+    Math.abs(a.x - b.x) <= tolerance &&
+    Math.abs(a.y - b.y) <= tolerance &&
+    Math.abs(a.width - b.width) <= tolerance &&
+    Math.abs(a.height - b.height) <= tolerance
+  );
+}
+
+/** The initial window size, centered in the monitor's usable area. */
+function centeredDefaultRect(work: { position: Point; size: Size }, scaleFactor: number): Rect {
+  const width = Math.min(
+    work.size.width,
+    Math.max(MIN_SIZE.width, DEFAULT_SIZE.width) * scaleFactor,
+  );
+  const height = Math.min(
+    work.size.height,
+    Math.max(MIN_SIZE.height, DEFAULT_SIZE.height) * scaleFactor,
+  );
+  return {
+    x: Math.round(work.position.x + (work.size.width - width) / 2),
+    y: Math.round(work.position.y + (work.size.height - height) / 2),
+    width: Math.round(width),
+    height: Math.round(height),
+  };
+}
+
 async function animateTo(target: Rect) {
   const [inner, outer, position] = await Promise.all([
     call<Size>("inner_size"),
@@ -64,9 +96,12 @@ async function animateTo(target: Rect) {
   };
 
   animating = true;
+  const startedAt = performance.now();
   try {
-    for (let step = 1; step <= ZOOM_FRAMES; step += 1) {
-      const t = easeOut(step / ZOOM_FRAMES);
+    for (;;) {
+      const elapsed = performance.now() - startedAt;
+      const progress = Math.min(1, elapsed / ZOOM_DURATION_MS);
+      const t = easeOut(progress);
       const width = Math.round(from.width + (target.width - from.width) * t);
       const height = Math.round(from.height + (target.height - from.height) * t);
       const x = Math.round(from.x + (target.x - from.x) * t);
@@ -77,6 +112,7 @@ async function animateTo(target: Rect) {
         }),
         call("set_position", { value: { Physical: { x, y } } }),
       ]);
+      if (progress >= 1) break;
       await new Promise((resolve) => requestAnimationFrame(resolve));
     }
   } finally {
@@ -86,19 +122,43 @@ async function animateTo(target: Rect) {
 
 /** Double-click behaviour on the window's drag areas. */
 export async function toggleZoomAnimated() {
-  if (!isDesktopShell()) return;
+  if (!isDesktopShell() || animating) return;
   try {
     const monitor = await call<Monitor | null>("current_monitor");
     const work = monitor?.workArea;
     if (!work) return;
 
+    const [outer, position] = await Promise.all([
+      call<Size>("outer_size"),
+      call<Point>("outer_position"),
+    ]);
+    const current: Rect = {
+      x: position.x,
+      y: position.y,
+      width: outer.width,
+      height: outer.height,
+    };
+    const fullscreen: Rect = {
+      x: work.position.x,
+      y: work.position.y,
+      width: work.size.width,
+      height: work.size.height,
+    };
+
     if (!zoomed) {
-      const [outer, position] = await Promise.all([
-        call<Size>("outer_size"),
-        call<Point>("outer_position"),
-      ]);
-      restoreRect = { x: position.x, y: position.y, width: outer.width, height: outer.height };
-      await animateTo({ x: work.position.x, y: work.position.y, ...work.size });
+      // A restored fullscreen window is already at the zoom target, so a
+      // double-click would otherwise do nothing. Treat it as "zoomed" and
+      // bring it back to the initial centered window instead.
+      if (rectsMatch(current, fullscreen)) {
+        await animateTo(
+          centeredDefaultRect(work, monitor?.scaleFactor ?? 1),
+        );
+        zoomed = false;
+        return;
+      }
+
+      restoreRect = current;
+      await animateTo(fullscreen);
       zoomed = true;
     } else if (restoreRect) {
       await animateTo(restoreRect);

@@ -137,7 +137,7 @@ export function ConnectionDialog({
         if (busy) return;
         onClose();
       }}
-      className="sm:max-w-md"
+      className="sm:max-w-lg"
       footer={
         <div className="flex justify-end gap-2">
           <Button
@@ -155,7 +155,7 @@ export function ConnectionDialog({
       }
     >
       <form id={formId} onSubmit={handleSubmit}>
-        <FieldGroup>
+        <FieldGroup className="gap-4 sm:grid sm:grid-cols-2">
           <Field>
             <FieldLabel htmlFor="connection-name">{t("名称")}</FieldLabel>
             <Input
@@ -178,7 +178,7 @@ export function ConnectionDialog({
             />
           </Field>
 
-          <Field>
+          <Field className="sm:col-span-2">
             <FieldLabel htmlFor="connection-endpoint">Account ID / Endpoint</FieldLabel>
             <Input
               id="connection-endpoint"
@@ -218,7 +218,7 @@ export function ConnectionDialog({
             {error ? <FieldError>{error}</FieldError> : null}
           </Field>
 
-          <details className="rounded-lg border border-border/70 px-3 py-2">
+          <details className="rounded-lg border border-border/70 px-3 py-2 sm:col-span-2">
             <summary className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-foreground">
               <CircleHelp className="size-3.5 text-muted-foreground" />
               {t("如何获取 Access Key？")}

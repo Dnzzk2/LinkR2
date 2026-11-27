@@ -16,21 +16,23 @@ use tauri::Manager;
 /// loads the loopback URL rather than a `tauri://` asset URL so the session
 /// cookie stays same-origin and the existing auth model keeps working.
 pub fn run() {
-    api::spawn();
+    let port = api::spawn();
 
     tauri::Builder::default()
-        .setup(|app| {
+        .setup(move |app| {
             if let Some(window) = app.get_webview_window("main") {
                 // Restore the last session's size/position before the UI shows.
                 window_state::restore(&window);
 
-                // Dev convenience: R2LAB_URL points the window at the Vite dev
-                // server so the UI hot-reloads instead of needing a fresh dist
-                // and a restart.
-                if let Ok(url) = std::env::var("R2LAB_URL") {
-                    if let Ok(url) = url.parse() {
-                        let _ = window.navigate(url);
-                    }
+                // R2LAB_URL points the window at the Vite dev server; otherwise
+                // it follows the API port, which may not be the default if
+                // another instance already holds it.
+                let target = std::env::var("R2LAB_URL")
+                    .ok()
+                    .filter(|value| !value.trim().is_empty())
+                    .unwrap_or_else(|| format!("http://127.0.0.1:{port}/"));
+                if let Ok(url) = target.parse() {
+                    let _ = window.navigate(url);
                 }
             }
             Ok(())

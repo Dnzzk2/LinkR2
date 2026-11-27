@@ -13,7 +13,8 @@ use crate::{activity, cloudflare, metrics, overview, s3, session, sigv4, usage, 
 
 /// Loopback port for the desktop API. The dev sidecar uses 8787, so these do
 /// not collide.
-pub const API_ADDR: &str = "127.0.0.1:8788";
+pub const API_PORT: u16 = 8788;
+const PORT_ATTEMPTS: u16 = 8;
 
 struct Config {
     session_secret: String,
@@ -1213,18 +1214,40 @@ fn error(status: StatusCode, message: &str) -> Response {
 }
 
 /// Run the API on its own thread. The Tauri event loop owns the main thread.
-pub fn spawn() {
-    std::thread::spawn(|| {
-        let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
-        runtime.block_on(async {
-            let listener = tokio::net::TcpListener::bind(API_ADDR)
-                .await
-                .expect("bind the local API");
-            axum::serve(listener, router())
-                .await
-                .expect("serve the local API");
-        });
-    });
+/// Binds the local API and returns the port it got. A second instance (or a
+/// leftover test server) must not crash the app, so the neighbouring ports are
+/// tried in order and the window is pointed at whichever one was free.
+pub fn spawn() -> u16 {
+    let mut last_error = None;
+
+    for offset in 0..PORT_ATTEMPTS {
+        let port = API_PORT + offset;
+        match std::net::TcpListener::bind(("127.0.0.1", port)) {
+            Ok(listener) => {
+                let _ = listener.set_nonblocking(true);
+                std::thread::spawn(move || {
+                    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+                    runtime.block_on(async {
+                        let listener =
+                            tokio::net::TcpListener::from_std(listener).expect("local API listener");
+                        if let Err(cause) = axum::serve(listener, router()).await {
+                            eprintln!("R2 Lab: local API stopped: {cause}");
+                        }
+                    });
+                });
+                return port;
+            }
+            Err(error) => last_error = Some(error),
+        }
+    }
+
+    eprintln!(
+        "R2 Lab: could not bind a local port {}–{}: {:?}",
+        API_PORT,
+        API_PORT + PORT_ATTEMPTS - 1,
+        last_error
+    );
+    std::process::exit(1);
 }
 
 /// Exposed for the standalone binary; keeps the header parsing helper honest.
