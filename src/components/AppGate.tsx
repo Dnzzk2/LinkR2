@@ -104,7 +104,7 @@ export function AppGate({
 
   if (connections.length === 0) {
     return (
-      <div className="flex min-h-dvh items-center justify-center bg-muted p-6">
+      <div className="app-gate flex min-h-dvh items-center justify-center bg-muted p-6">
         <div className="w-full max-w-sm rounded-xl border border-border bg-card p-6">
           <h1 className="text-base font-medium">{t("连接 R2")}</h1>
           <p className="mt-1 text-sm text-muted-foreground">{t("添加第一个连接。")}</p>

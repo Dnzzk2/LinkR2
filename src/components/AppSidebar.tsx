@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 
 import { Brand } from "@/components/Brand";
+import { PanelLeftClose } from "lucide-react";
 import { THEME_MODE_LABEL, ThemeModeIcon } from "@/components/ThemeModeMenu";
 import { ConnectionStatusDot } from "@/components/ConnectionStatusDot";
 import { BucketIcon } from "@/components/Icons";
@@ -99,6 +100,7 @@ type AppSidebarProps = {
   logout: () => Promise<void>;
   /** Open the repair flow for a connection whose buckets cannot be listed. */
   onFix: (connection: ConnectionInfo) => void;
+  onToggleSidebar: () => void;
 };
 
 /** Connection/bucket navigation, workspace pages and the utility footer. */
@@ -127,11 +129,30 @@ export function AppSidebar({
   testConnection,
   logout,
   onFix,
+  onToggleSidebar,
 }: AppSidebarProps) {
   const { locale, t, toggleLocale } = useI18n();
 
   return (
       <aside className="app-sidebar hidden h-dvh w-60 shrink-0 flex-col overflow-hidden border-r border-border bg-muted/30 p-3 md:flex">
+        {/* Desktop only: traffic lights + collapse button share this row; the
+            row drags the window. In the browser it stays hidden. */}
+        <div
+          data-tauri-drag-region
+          className="app-sidebar-header hidden h-12 shrink-0 items-center"
+        >
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label={t("收起侧边栏")}
+            title={t("收起侧边栏")}
+            onClick={onToggleSidebar}
+            className="text-muted-foreground"
+          >
+            <PanelLeftClose />
+          </Button>
+        </div>
         <div className="app-scroll min-h-0 flex-1 space-y-5 overflow-y-auto px-1">
           <Brand className="px-2 pt-1" />
 

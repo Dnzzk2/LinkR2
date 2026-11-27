@@ -75,7 +75,7 @@ export function VaultGate({ status, onUnlocked }: VaultGateProps) {
   }
 
   return (
-    <div data-tauri-drag-region className="relative min-h-dvh bg-background p-3 sm:p-4 md:p-6">
+    <div data-tauri-drag-region className="app-gate relative min-h-dvh bg-background p-3 sm:p-4 md:p-6">
       <Button
         type="button"
         variant="ghost"

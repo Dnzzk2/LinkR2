@@ -867,10 +867,16 @@ html.auth-transition::view-transition-new(root) {
 
 /* macOS overlay title bar (Tauri): the traffic lights float over the app, so
    the shell starts below them and the top strip drags the window. */
-/* Overlay title bar: keep the sidebar's own content clear of the traffic
-   lights instead of squeezing it to their right. */
-html[data-tauri] .app-sidebar {
-  padding-top: 2.5rem;
+/* Overlay title bar (Tauri). The sidebar's top row holds the traffic lights
+   (native, at x=24) and the collapse button right after them. */
+html[data-tauri] .app-sidebar-header {
+  display: flex;
+  padding-left: 72px;
+}
+
+/* Gate screens (setup/unlock/boot) also clear the traffic lights. */
+html[data-tauri] .app-gate {
+  padding-top: 3rem;
 }
 
 /* When the sidebar is collapsed the traffic lights sit over the main header,
