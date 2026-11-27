@@ -139,11 +139,25 @@
 
   html {
     @apply font-sans;
+    height: 100%;
+    overflow: hidden;
+    /* No macOS rubber-band on the document: it reveals the background and
+       snaps back, which reads as a web page instead of an app. */
+    overscroll-behavior: none;
   }
 
   body {
     @apply bg-background text-foreground antialiased;
     margin: 0;
+    height: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+
+  #root {
+    height: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
   }
 
   button,
@@ -698,6 +712,8 @@ html.auth-transition::view-transition-new(root) {
 
 .app-scroll {
   scrollbar-gutter: stable;
+  /* Keep the elastic overscroll out of the panes as well. */
+  overscroll-behavior: none;
 }
 
 /* Metrics charts: short, non-blocking draw-in. */
