@@ -134,12 +134,12 @@ export function AppSidebar({
   const { locale, t, toggleLocale } = useI18n();
 
   return (
-      <aside className="app-sidebar hidden h-dvh w-60 shrink-0 flex-col overflow-hidden border-r border-border bg-muted/30 p-3 md:flex">
+      <aside className="app-sidebar hidden w-60 shrink-0 flex-col overflow-hidden rounded-xl border border-border/60 bg-card/60 md:flex">
         {/* Desktop only: traffic lights + collapse button share this row; the
             row drags the window. In the browser it stays hidden. */}
         <div
           data-tauri-drag-region
-          className="app-sidebar-header hidden h-12 shrink-0 items-center"
+          className="app-sidebar-header hidden h-12 shrink-0 items-center justify-end px-2"
         >
           <Button
             type="button"
@@ -153,8 +153,8 @@ export function AppSidebar({
             <PanelLeftClose />
           </Button>
         </div>
-        <div className="app-scroll min-h-0 flex-1 space-y-5 overflow-y-auto px-1">
-          <Brand className="px-2 pt-1" />
+        <div className="app-scroll min-h-0 flex-1 space-y-5 overflow-y-auto px-4 pb-4">
+          <Brand className="pt-1" />
 
           <div className="space-y-1">
             <div className="relative flex h-7 items-center px-2">

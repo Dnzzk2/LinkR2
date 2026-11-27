@@ -87,7 +87,7 @@ export function VaultGate({ status, onUnlocked }: VaultGateProps) {
         <Languages />
         {locale === "zh" ? "EN" : "中文"}
       </Button>
-      <div className="grid gap-4 md:min-h-[calc(100dvh-3rem)] md:grid-cols-[1.02fr_0.98fr] md:gap-8">
+      <div className="grid gap-4 md:min-h-[calc(100dvh-3rem-var(--gate-inset,0px))] md:grid-cols-[1.02fr_0.98fr] md:gap-8">
         <div className="relative h-64 overflow-hidden rounded-[24px] bg-black md:h-auto">
         <ButterflyEffect
           src={BUTTERFLY_VIDEO}

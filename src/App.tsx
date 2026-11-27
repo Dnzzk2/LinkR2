@@ -433,7 +433,7 @@ export default function App() {
     >
       <div
       className={cn(
-        "app-shell relative flex h-dvh overflow-hidden bg-background text-foreground",
+        "app-shell relative flex h-dvh gap-2 overflow-hidden bg-muted/50 p-2 text-foreground",
         locking && "pointer-events-none",
       )}
     >
@@ -469,7 +469,7 @@ export default function App() {
 
       <main
         data-collapsed={sidebarOpen ? undefined : "true"}
-        className="app-main relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-gradient-to-b from-muted/30 via-background to-background"
+        className="app-main relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border/60 bg-background"
         onDragEnter={handleDragEnter}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}

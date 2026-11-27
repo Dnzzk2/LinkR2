@@ -871,18 +871,19 @@ html.auth-transition::view-transition-new(root) {
    (native, at x=24) and the collapse button right after them. */
 html[data-tauri] .app-sidebar-header {
   display: flex;
-  padding-left: 72px;
 }
 
-/* Gate screens (setup/unlock/boot) also clear the traffic lights. */
+/* Gate screens (setup/unlock/boot) clear the traffic lights without pushing
+   their content past the bottom edge. */
 html[data-tauri] .app-gate {
-  padding-top: 3rem;
+  --gate-inset: 2.5rem;
+  padding-top: calc(1.5rem + var(--gate-inset));
 }
 
 /* When the sidebar is collapsed the traffic lights sit over the main header,
    so that header needs the same inset. */
 html[data-tauri] .app-main[data-collapsed="true"] > header {
-  padding-left: calc(var(--traffic-lights-width, 60px) + 24px);
+  padding-left: calc(var(--traffic-lights-width, 52px) + 24px);
 }
 
 html[data-tauri] .app-drag-region {
