@@ -149,7 +149,7 @@ export function AppSidebar({
                 <Button
                   type="button"
                   variant="ghost"
-                  size="icon-xs"
+                  size="icon-sm"
                   onClick={onToggleSidebar}
                   className="absolute top-1/2 right-1 -translate-y-1/2 text-muted-foreground"
                 >
