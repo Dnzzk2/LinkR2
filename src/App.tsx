@@ -418,14 +418,6 @@ export default function App() {
         locking && "pointer-events-none",
       )}
     >
-      {typeof document !== "undefined" &&
-      document.documentElement.dataset.tauri === "true" ? (
-        <div
-          aria-hidden
-          data-tauri-drag-region
-          className="app-drag-region absolute inset-x-0 top-0 z-50 h-7"
-        />
-      ) : null}
       <AppSidebar
         themeMode={mode}
         onCycleTheme={cycleMode}

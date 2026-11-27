@@ -10,6 +10,7 @@ import {
   Settings2,
 } from "lucide-react";
 
+import { isDesktop, toggleZoom } from "@/lib/desktop";
 import { Brand } from "@/components/Brand";
 import { ThemeModeItems } from "@/components/ThemeModeMenu";
 import { BucketIcon } from "@/components/Icons";
@@ -79,7 +80,11 @@ export function AppHeader({
   const lastInputWasPointer = useLastInputWasPointer();
 
   return (
-        <header className="app-backdrop-blur relative flex h-14 shrink-0 items-center gap-2 border-b border-border/50 bg-background/70 px-4 backdrop-blur-sm dark:bg-muted/30">
+        <header
+          data-tauri-drag-region
+          onDoubleClick={isDesktop ? toggleZoom : undefined}
+          className="app-backdrop-blur relative flex h-14 shrink-0 items-center gap-2 border-b border-border/50 bg-background/70 px-4 backdrop-blur-sm dark:bg-muted/30"
+        >
           <div className="flex items-center gap-2 md:hidden">
             <Brand iconOnly />
           </div>

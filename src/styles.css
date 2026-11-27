@@ -867,8 +867,9 @@ html.auth-transition::view-transition-new(root) {
 
 /* macOS overlay title bar (Tauri): the traffic lights float over the app, so
    the shell starts below them and the top strip drags the window. */
-html[data-tauri] .app-shell {
-  padding-top: 28px;
+html[data-tauri] .app-sidebar-header {
+  /* Clear the three traffic lights (~76px) plus the aside's own padding. */
+  padding-left: 72px;
 }
 
 html[data-tauri] .app-drag-region {
