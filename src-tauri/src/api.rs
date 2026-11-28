@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use axum::extract::{Path, Query};
+use axum::extract::{Path, Query, RawQuery};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -9,7 +9,7 @@ use axum::{Json, Router};
 use serde_json::{json, Value};
 use tower_http::services::{ServeDir, ServeFile};
 
-use crate::{activity, cloudflare, metrics, overview, s3, session, sigv4, usage, vault};
+use crate::{activity, archive, cloudflare, metrics, overview, s3, session, sigv4, usage, vault};
 
 /// Loopback port for the desktop API. The dev sidecar uses 8787, so these do
 /// not collide.
@@ -99,6 +99,7 @@ pub fn router() -> Router {
         .route("/api/auth/status", get(auth_status))
         .route("/api/logout", post(vault_lock))
         .route("/api/config", get(app_config))
+        .route("/api/desktop/notify", post(desktop_notify))
         .route("/api/activity", get(activity_list).post(activity_record))
         .route("/api/buckets", get(buckets))
         .route("/api/buckets/{bucket}/objects", get(objects))
@@ -109,7 +110,14 @@ pub fn router() -> Router {
         .route("/api/buckets/{bucket}/multipart/parts", get(multipart_parts))
         .route("/api/buckets/{bucket}/object", axum::routing::delete(delete_object))
         .route("/api/buckets/{bucket}/public-access", get(public_access))
+        .route(
+            "/api/buckets/{bucket}/cors",
+            get(get_bucket_cors)
+                .put(put_bucket_cors)
+                .delete(delete_bucket_cors),
+        )
         .route("/api/buckets/{bucket}/object/head", get(object_head))
+        .route("/api/buckets/{bucket}/object/content", get(object_content))
         .route("/api/buckets/{bucket}/search", get(search))
         .route("/api/buckets/{bucket}/objects/copy", post(batch_copy))
         .route("/api/buckets/{bucket}/objects/delete", post(batch_delete))
@@ -117,25 +125,71 @@ pub fn router() -> Router {
         .route("/api/buckets/{bucket}/folder", post(create_folder))
         .route("/api/buckets/{bucket}/presign-upload", post(presign_upload))
         .route("/api/buckets/{bucket}/presign-download", get(presign_download))
+        .route("/api/buckets/{bucket}/archive", get(download_archive))
+        .route(
+            "/api/s3-put",
+            axum::routing::put(proxy_s3_put)
+                .layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024)),
+        )
         // Unknown API paths must answer JSON, not the SPA, so the client gets a
         // clean error instead of an HTML body it cannot parse.
-        .route("/api/{*rest}", axum::routing::any(not_ported))
+        .route("/api/{*rest}", axum::routing::any(not_found))
         .fallback_service(ServeDir::new(dist).not_found_service(ServeFile::new(index)))
 }
 
-async fn not_ported() -> Response {
-    (
-        StatusCode::NOT_IMPLEMENTED,
-        Json(json!({
-            "error": "该接口还没有迁移到 Rust。",
-            "code": "NOT_PORTED",
-        })),
-    )
-        .into_response()
+async fn not_found() -> Response {
+    error(StatusCode::NOT_FOUND, "接口不存在。")
 }
 
 async fn health() -> Json<Value> {
     Json(json!({ "ok": true, "backend": "rust" }))
+}
+
+fn sanitize_applescript(input: &str) -> String {
+    input
+        .chars()
+        .filter(|c| !c.is_control() || *c == ' ')
+        .take(240)
+        .collect::<String>()
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+}
+
+async fn desktop_notify(headers: HeaderMap, Json(body): Json<Value>) -> Response {
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
+    }
+    let title = body
+        .get("title")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .unwrap_or("LinkR2");
+    let message = body
+        .get("body")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    if message.is_empty() {
+        return error(StatusCode::BAD_REQUEST, "缺少通知内容。");
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let script = format!(
+            "display notification \"{}\" with title \"{}\"",
+            sanitize_applescript(message),
+            sanitize_applescript(title),
+        );
+        std::thread::spawn(move || {
+            let _ = std::process::Command::new("osascript")
+                .arg("-e")
+                .arg(script)
+                .status();
+        });
+    }
+
+    Json(json!({ "ok": true })).into_response()
 }
 
 async fn vault_status() -> Json<Value> {
@@ -216,6 +270,12 @@ fn presign_response(url: String, expires_in: u64) -> Response {
     Json(json!({ "url": url, "expiresIn": expires_in })).into_response()
 }
 
+fn read_size(body: &Value) -> u64 {
+    body.get("size")
+        .and_then(|v| v.as_u64().or_else(|| v.as_f64().filter(|n| n.is_finite() && *n > 0.0).map(|n| n as u64)))
+        .unwrap_or(0)
+}
+
 async fn presign_upload(
     Path(bucket): Path<String>,
     headers: HeaderMap,
@@ -227,16 +287,21 @@ async fn presign_upload(
     let Some(key) = body.get("key").and_then(Value::as_str) else {
         return error(StatusCode::BAD_REQUEST, "请求体需要包含 key。");
     };
-    let Some(target) = vault::target(connection_id(&headers).as_deref()) else {
+    let conn = connection_id(&headers);
+    let Some(target) = vault::target(conn.as_deref()) else {
         return error(StatusCode::UNAUTHORIZED, "Vault 未解锁。");
     };
     let Some(host) = host_of(&target.endpoint) else {
         return error(StatusCode::BAD_REQUEST, "Endpoint 无效。");
     };
+    if let Err(msg) = usage::assert_quota(conn.as_deref(), &bucket, usage::QuotaAction::Upload, read_size(&body)).await {
+        return error(StatusCode::FORBIDDEN, &msg);
+    }
 
     let expires_in = 900;
     let url = sigv4::presign(sigv4::PresignRequest {
         method: "PUT",
+        scheme: sigv4::scheme_of(&target.endpoint),
         host: &host,
         path: &format!("/{bucket}/{key}"),
         region: &target.region,
@@ -245,7 +310,73 @@ async fn presign_upload(
         expires_in,
         query: Vec::new(),
     });
+    usage::record_operation(conn.as_deref(), 'A', 1);
     presign_response(url, expires_in)
+}
+
+/// Same-origin PUT proxy for desktop uploads when the bucket's CORS policy does
+/// not allow the local desktop origin (`http://127.0.0.1:8788`). Only forwards
+/// to hosts belonging to a configured connection in the unlocked vault.
+async fn proxy_s3_put(headers: HeaderMap, body: axum::body::Bytes) -> Response {
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
+    }
+    let Some(target_url) = headers
+        .get("x-r2-target-url")
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| value.starts_with("https://") || value.starts_with("http://"))
+    else {
+        return error(StatusCode::BAD_REQUEST, "缺少有效的目标上传地址。");
+    };
+
+    let Some(target_host) = host_of(target_url) else {
+        return error(StatusCode::BAD_REQUEST, "目标上传地址无效。");
+    };
+    let allowed = vault::list_connections().iter().any(|conn| {
+        conn.get("endpoint")
+            .and_then(Value::as_str)
+            .and_then(host_of)
+            .map(|h| h.eq_ignore_ascii_case(&target_host))
+            .unwrap_or(false)
+    });
+    if !allowed {
+        return error(StatusCode::FORBIDDEN, "目标主机不在已配置的连接中。");
+    }
+
+    let content_type = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("application/octet-stream");
+
+    let client = reqwest::Client::new();
+    let upstream = match client
+        .put(target_url)
+        .header(header::CONTENT_TYPE, content_type)
+        .header(header::CONTENT_LENGTH, body.len())
+        .body(body)
+        .send()
+        .await
+    {
+        Ok(resp) => resp,
+        Err(cause) => return error(StatusCode::BAD_GATEWAY, &cause.to_string()),
+    };
+
+    let status = StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+    let etag = upstream
+        .headers()
+        .get(header::ETAG)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_string);
+    let text = upstream.text().await.unwrap_or_default();
+
+    let mut response = (status, text).into_response();
+    if let Some(etag) = etag {
+        if let Ok(value) = HeaderValue::from_str(&etag) {
+            response.headers_mut().insert(header::ETAG, value);
+        }
+    }
+    response
 }
 
 async fn presign_download(
@@ -259,12 +390,16 @@ async fn presign_download(
     let Some(key) = params.get("key").filter(|value| !value.is_empty()) else {
         return error(StatusCode::BAD_REQUEST, "缺少 key。");
     };
-    let Some(target) = vault::target(connection_id(&headers).as_deref()) else {
+    let conn = connection_id(&headers);
+    let Some(target) = vault::target(conn.as_deref()) else {
         return error(StatusCode::UNAUTHORIZED, "Vault 未解锁。");
     };
     let Some(host) = host_of(&target.endpoint) else {
         return error(StatusCode::BAD_REQUEST, "Endpoint 无效。");
     };
+    if let Err(msg) = usage::assert_quota(conn.as_deref(), &bucket, usage::QuotaAction::Download, 0).await {
+        return error(StatusCode::FORBIDDEN, &msg);
+    }
 
     let download = params.get("download").map(|value| value == "1").unwrap_or(false);
     let requested = params
@@ -294,6 +429,7 @@ async fn presign_download(
 
     let url = sigv4::presign(sigv4::PresignRequest {
         method: "GET",
+        scheme: sigv4::scheme_of(&target.endpoint),
         host: &host,
         path: &format!("/{bucket}/{key}"),
         region: &target.region,
@@ -302,7 +438,128 @@ async fn presign_download(
         expires_in,
         query,
     });
+    usage::record_operation(conn.as_deref(), 'B', 1);
     presign_response(url, expires_in)
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b'%' if i + 2 < bytes.len() => {
+                if let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
+                    out.push((hi << 4) | lo);
+                    i += 3;
+                    continue;
+                }
+                out.push(b'%');
+                i += 1;
+            }
+            byte => {
+                out.push(byte);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_val(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+async fn download_archive(
+    Path(bucket): Path<String>,
+    headers: HeaderMap,
+    RawQuery(raw_query): RawQuery,
+) -> Response {
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
+    }
+
+    let mut keys: Vec<String> = Vec::new();
+    let mut prefix = String::new();
+    let mut query_conn: Option<String> = None;
+
+    if let Some(raw) = raw_query {
+        for pair in raw.split('&') {
+            if pair.is_empty() {
+                continue;
+            }
+            let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+            let k = percent_decode(k);
+            let v = percent_decode(v);
+            match k.as_str() {
+                "key" if !v.is_empty() => {
+                    if !keys.iter().any(|existing| existing == &v) {
+                        keys.push(v);
+                    }
+                }
+                "prefix" => prefix = v,
+                "connection" if !v.trim().is_empty() => query_conn = Some(v.trim().to_string()),
+                _ => {}
+            }
+        }
+    }
+
+    if keys.is_empty() {
+        return error(StatusCode::BAD_REQUEST, "没有选择文件。");
+    }
+    if keys.len() > 100 {
+        return error(StatusCode::BAD_REQUEST, "一次最多打包 100 个文件。");
+    }
+
+    let conn = query_conn.or_else(|| connection_id(&headers));
+    let Some(target) = vault::target(conn.as_deref()) else {
+        return error(StatusCode::UNAUTHORIZED, "Vault 未解锁。");
+    };
+    if let Err(msg) = usage::assert_quota(conn.as_deref(), &bucket, usage::QuotaAction::Download, 0).await {
+        return error(StatusCode::FORBIDDEN, &msg);
+    }
+
+    let mut builder = archive::ZipBuilder::new();
+    let mut seen = std::collections::HashSet::new();
+    for key in &keys {
+        let bytes = match s3::get_object_bytes(&target, &bucket, key).await {
+            Ok(data) => data,
+            Err(cause) => return error(StatusCode::BAD_GATEWAY, &cause),
+        };
+        let name = archive::deduplicate_name(key, &prefix, &mut seen);
+        builder.add_file(&name, &bytes);
+        usage::record_operation(conn.as_deref(), 'B', 1);
+    }
+
+    let zip_bytes = builder.finish();
+    let filename = archive::archive_filename(&bucket, &prefix);
+    let disposition = format!(
+        "attachment; filename=\"archive.zip\"; filename*=UTF-8''{}",
+        sigv4::uri_encode(&filename, true)
+    );
+
+    let mut response = (StatusCode::OK, zip_bytes).into_response();
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/zip"),
+    );
+    if let Ok(value) = HeaderValue::from_str(&disposition) {
+        response.headers_mut().insert(header::CONTENT_DISPOSITION, value);
+    }
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("no-store"),
+    );
+    response
 }
 
 
@@ -340,6 +597,164 @@ async fn public_access(Path(bucket): Path<String>, headers: HeaderMap) -> Respon
     }
 }
 
+fn is_access_denied(cause: &str) -> bool {
+    cause.contains("403") || cause.contains("AccessDenied")
+}
+
+async fn get_bucket_cors(Path(bucket): Path<String>, headers: HeaderMap) -> Response {
+    let target = match target_for(&headers) {
+        Ok(target) => target,
+        Err(response) => return response,
+    };
+    let conn = connection_id(&headers);
+    match s3::get_bucket_cors(&target, &bucket).await {
+        Ok(rules) => {
+            usage::record_operation(conn.as_deref(), 'B', 1);
+            Json(json!({ "rules": rules })).into_response()
+        }
+        Err(cause) if is_access_denied(&cause) => {
+            if let Some(meta) = vault::connection_meta(conn.as_deref()) {
+                if vault::analytics_target(&meta.id).is_some() {
+                    return match cloudflare::get_bucket_cors(&meta.id, &bucket).await {
+                        Ok(rules) => Json(json!({ "rules": rules })).into_response(),
+                        Err(cf_err) => error(
+                            StatusCode::FORBIDDEN,
+                            &format!("无法读取 CORS（S3 密钥无 Admin 权限，Cloudflare API 回退也失败：{cf_err}）。"),
+                        ),
+                    };
+                }
+            }
+            error(
+                StatusCode::FORBIDDEN,
+                "当前 R2 S3 密钥没有读取桶 CORS 的权限（需要 Admin Read & Write），或在连接中配置带 R2:Read 权限的 Cloudflare API Token。",
+            )
+        }
+        Err(cause) => error(StatusCode::BAD_GATEWAY, &cause),
+    }
+}
+
+const VALID_CORS_METHODS: [&str; 5] = ["GET", "PUT", "POST", "DELETE", "HEAD"];
+
+async fn put_bucket_cors(
+    Path(bucket): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let target = match target_for(&headers) {
+        Ok(target) => target,
+        Err(response) => return response,
+    };
+    let Some(raw_rules) = body.get("rules") else {
+        return error(StatusCode::BAD_REQUEST, "请求体需要包含 rules 数组。");
+    };
+    let mut rules: Vec<s3::CorsRule> = match serde_json::from_value(raw_rules.clone()) {
+        Ok(list) => list,
+        Err(cause) => return error(StatusCode::BAD_REQUEST, &format!("CORS 规则格式不正确：{cause}")),
+    };
+    for (idx, rule) in rules.iter_mut().enumerate() {
+        rule.allowed_origins = rule
+            .allowed_origins
+            .iter()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+            .collect();
+        rule.allowed_methods = rule
+            .allowed_methods
+            .iter()
+            .map(|v| v.trim().to_uppercase())
+            .filter(|v| !v.is_empty())
+            .collect();
+        rule.allowed_headers = rule
+            .allowed_headers
+            .iter()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+            .collect();
+        rule.expose_headers = rule
+            .expose_headers
+            .iter()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+            .collect();
+
+        if rule.allowed_origins.is_empty() {
+            return error(
+                StatusCode::BAD_REQUEST,
+                &format!("第 {} 条规则缺少 AllowedOrigins。", idx + 1),
+            );
+        }
+        if rule.allowed_methods.is_empty() {
+            return error(
+                StatusCode::BAD_REQUEST,
+                &format!("第 {} 条规则缺少 AllowedMethods。", idx + 1),
+            );
+        }
+        for method in &rule.allowed_methods {
+            if !VALID_CORS_METHODS.contains(&method.as_str()) {
+                return error(
+                    StatusCode::BAD_REQUEST,
+                    &format!("不支持的 HTTP 方法：{method}（仅支持 GET / PUT / POST / DELETE / HEAD）。"),
+                );
+            }
+        }
+    }
+
+    let conn = connection_id(&headers);
+    match s3::put_bucket_cors(&target, &bucket, &rules).await {
+        Ok(()) => {
+            usage::record_operation(conn.as_deref(), 'A', 1);
+            Json(json!({ "ok": true, "rules": rules })).into_response()
+        }
+        Err(cause) if is_access_denied(&cause) => {
+            if let Some(meta) = vault::connection_meta(conn.as_deref()) {
+                if vault::analytics_target(&meta.id).is_some() {
+                    return match cloudflare::put_bucket_cors(&meta.id, &bucket, &rules).await {
+                        Ok(()) => Json(json!({ "ok": true, "rules": rules })).into_response(),
+                        Err(cf_err) => error(
+                            StatusCode::FORBIDDEN,
+                            &format!("无法保存 CORS（S3 密钥无 Admin 权限，Cloudflare API 回退也失败：{cf_err}）。"),
+                        ),
+                    };
+                }
+            }
+            error(
+                StatusCode::FORBIDDEN,
+                "当前 R2 S3 密钥没有修改桶 CORS 的权限（需要 Admin Read & Write），或在连接中配置带 R2:Edit 权限的 Cloudflare API Token。",
+            )
+        }
+        Err(cause) => error(StatusCode::BAD_GATEWAY, &cause),
+    }
+}
+
+async fn delete_bucket_cors(Path(bucket): Path<String>, headers: HeaderMap) -> Response {
+    let target = match target_for(&headers) {
+        Ok(target) => target,
+        Err(response) => return response,
+    };
+    let conn = connection_id(&headers);
+    match s3::delete_bucket_cors(&target, &bucket).await {
+        Ok(()) => Json(json!({ "ok": true, "rules": [] })).into_response(),
+        Err(cause) if is_access_denied(&cause) => {
+            if let Some(meta) = vault::connection_meta(conn.as_deref()) {
+                if vault::analytics_target(&meta.id).is_some() {
+                    return match cloudflare::delete_bucket_cors(&meta.id, &bucket).await {
+                        Ok(()) => Json(json!({ "ok": true, "rules": [] })).into_response(),
+                        Err(cf_err) => error(
+                            StatusCode::FORBIDDEN,
+                            &format!("无法清空 CORS（S3 密钥无 Admin 权限，Cloudflare API 回退也失败：{cf_err}）。"),
+                        ),
+                    };
+                }
+            }
+            error(
+                StatusCode::FORBIDDEN,
+                "当前 R2 S3 密钥没有删除桶 CORS 的权限（需要 Admin Read & Write），或在连接中配置带 R2:Edit 权限的 Cloudflare API Token。",
+            )
+        }
+        Err(cause) => error(StatusCode::BAD_GATEWAY, &cause),
+    }
+}
+
 async fn object_head(
     Path(bucket): Path<String>,
     headers: HeaderMap,
@@ -353,7 +768,42 @@ async fn object_head(
         return error(StatusCode::BAD_REQUEST, "缺少 key。");
     };
     match s3::head_object(&target, &bucket, key).await {
-        Ok(metadata) => Json(metadata).into_response(),
+        Ok(metadata) => {
+            usage::record_operation(connection_id(&headers).as_deref(), 'B', 1);
+            Json(metadata).into_response()
+        }
+        Err(cause) => error(StatusCode::BAD_GATEWAY, &cause),
+    }
+}
+
+/// Same-origin object content proxy for PreviewDialog when the bucket's CORS
+/// policy blocks direct browser `fetch()` from the local desktop origin.
+async fn object_content(
+    Path(bucket): Path<String>,
+    headers: HeaderMap,
+    Query(params): Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    let target = match target_for(&headers) {
+        Ok(target) => target,
+        Err(response) => return response,
+    };
+    let Some(key) = params.get("key").filter(|value| !value.is_empty()) else {
+        return error(StatusCode::BAD_REQUEST, "缺少 key。");
+    };
+    let conn = connection_id(&headers);
+    if let Err(msg) = usage::assert_quota(conn.as_deref(), &bucket, usage::QuotaAction::Download, 0).await {
+        return error(StatusCode::FORBIDDEN, &msg);
+    }
+    match s3::get_object_bytes(&target, &bucket, key).await {
+        Ok(bytes) => {
+            usage::record_operation(conn.as_deref(), 'B', 1);
+            let mut response = (StatusCode::OK, bytes).into_response();
+            response.headers_mut().insert(
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("private, max-age=60"),
+            );
+            response
+        }
         Err(cause) => error(StatusCode::BAD_GATEWAY, &cause),
     }
 }
@@ -370,6 +820,10 @@ async fn search(
     let Some(query) = params.get("q").map(|value| value.trim()).filter(|value| !value.is_empty()) else {
         return error(StatusCode::BAD_REQUEST, "先输入搜索词。");
     };
+    let conn = connection_id(&headers);
+    if let Err(msg) = usage::assert_quota(conn.as_deref(), &bucket, usage::QuotaAction::List, 0).await {
+        return error(StatusCode::FORBIDDEN, &msg);
+    }
 
     match s3::search_objects(
         &target,
@@ -381,6 +835,7 @@ async fn search(
     .await
     {
         Ok(page) => {
+            usage::record_operation(conn.as_deref(), 'A', 1);
             let files: Vec<Value> = page
                 .files
                 .iter()
@@ -458,6 +913,10 @@ async fn batch_copy(
         format!("{raw_prefix}/")
     };
     let moved = body.get("move").and_then(Value::as_bool).unwrap_or(false);
+    let conn = connection_id(&headers);
+    if let Err(msg) = usage::assert_quota(conn.as_deref(), &target_bucket, usage::QuotaAction::Copy, 0).await {
+        return error(StatusCode::FORBIDDEN, &msg);
+    }
 
     let mut copied: Vec<Value> = Vec::new();
     let mut failed: Vec<Value> = Vec::new();
@@ -469,7 +928,10 @@ async fn batch_copy(
             continue;
         }
         match s3::copy_object(&target, &bucket, &key, &target_bucket, &destination).await {
-            Ok(()) => copied.push(json!({ "from": key, "to": destination })),
+            Ok(()) => {
+                usage::record_operation(conn.as_deref(), 'A', 1);
+                copied.push(json!({ "from": key, "to": destination }));
+            }
             Err(cause) => failed.push(json!({ "key": key, "error": cause })),
         }
     }
@@ -568,9 +1030,14 @@ async fn copy_object(
     if source_key == destination_key && target_bucket == bucket {
         return error(StatusCode::BAD_REQUEST, "源 key 和目标 key 不能相同。");
     }
+    let conn = connection_id(&headers);
+    if let Err(msg) = usage::assert_quota(conn.as_deref(), &target_bucket, usage::QuotaAction::Copy, 0).await {
+        return error(StatusCode::FORBIDDEN, &msg);
+    }
 
     match s3::copy_object(&target, &bucket, source_key, &target_bucket, destination_key).await {
         Ok(()) => {
+            usage::record_operation(conn.as_deref(), 'A', 1);
             if moved {
                 if let Err(cause) = s3::delete_object(&target, &bucket, source_key).await {
                     return error(StatusCode::BAD_GATEWAY, &cause);
@@ -609,9 +1076,16 @@ async fn create_folder(
     } else {
         format!("{prefix}/")
     };
+    let conn = connection_id(&headers);
+    if let Err(msg) = usage::assert_quota(conn.as_deref(), &bucket, usage::QuotaAction::Upload, 0).await {
+        return error(StatusCode::FORBIDDEN, &msg);
+    }
 
     match s3::create_folder(&target, &bucket, &key).await {
-        Ok(()) => Json(json!({ "key": key })).into_response(),
+        Ok(()) => {
+            usage::record_operation(conn.as_deref(), 'A', 1);
+            Json(json!({ "key": key })).into_response()
+        }
         Err(cause) => error(StatusCode::BAD_GATEWAY, &cause),
     }
 }
@@ -626,16 +1100,10 @@ async fn connection_usage(
         return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
     }
     let refresh = params.get("refresh").map(|value| value == "1").unwrap_or(false);
-    match usage::for_connection(&id, refresh).await {
+    let bucket = params.get("bucket").map(String::as_str).unwrap_or("");
+    match usage::for_connection(&id, bucket, refresh).await {
         Ok(payload) => Json(payload).into_response(),
-        Err(usage::UsageError::NotConfigured) => (
-            StatusCode::NOT_IMPLEMENTED,
-            Json(json!({
-                "error": "这个连接没有配置 Analytics Token，本地账本尚未迁移到 Rust。",
-                "code": "NOT_PORTED",
-            })),
-        )
-            .into_response(),
+        Err(usage::UsageError::NotFound) => error(StatusCode::NOT_FOUND, "连接不存在。"),
         Err(usage::UsageError::Upstream(cause)) => error(StatusCode::BAD_GATEWAY, &cause),
     }
 }
@@ -655,11 +1123,7 @@ async fn connection_metrics(
 
     match metrics::for_connection(&id, range, bucket, refresh).await {
         Ok(payload) => Json(payload).into_response(),
-        Err(cause) if cause.contains("Analytics Token") => (
-            StatusCode::NOT_IMPLEMENTED,
-            Json(json!({ "error": cause, "code": "NOT_PORTED" })),
-        )
-            .into_response(),
+        Err(cause) if cause.contains("Analytics Token") => error(StatusCode::BAD_REQUEST, &cause),
         Err(cause) => error(StatusCode::BAD_GATEWAY, &cause),
     }
 }
@@ -753,7 +1217,10 @@ async fn update_connection(
         return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
     }
     match vault::update_connection(&id, &body) {
-        Ok(connection) => Json(json!({ "connection": connection })).into_response(),
+        Ok(connection) => {
+            usage::clear_cache();
+            Json(json!({ "connection": connection })).into_response()
+        }
         Err(cause) => vault_error(cause),
     }
 }
@@ -763,7 +1230,10 @@ async fn delete_connection(Path(id): Path<String>, headers: HeaderMap) -> Respon
         return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
     }
     match vault::delete_connection(&id) {
-        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Ok(()) => {
+            usage::clear_cache();
+            Json(json!({ "ok": true })).into_response()
+        }
         Err(cause) => vault_error(cause),
     }
 }
@@ -785,11 +1255,13 @@ async fn buckets(headers: HeaderMap) -> Response {
     if !authorized(&headers) {
         return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
     }
-    let Some(target) = vault::target(connection_id(&headers).as_deref()) else {
+    let conn = connection_id(&headers);
+    let Some(target) = vault::target(conn.as_deref()) else {
         return error(StatusCode::UNAUTHORIZED, "Vault 未解锁。");
     };
     match s3::list_buckets(&target).await {
         Ok(list) => {
+            usage::record_operation(conn.as_deref(), 'A', 1);
             let items: Vec<Value> = list
                 .iter()
                 .map(|bucket| {
@@ -815,7 +1287,8 @@ async fn objects(
     if !authorized(&headers) {
         return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
     }
-    let Some(target) = vault::target(connection_id(&headers).as_deref()) else {
+    let conn = connection_id(&headers);
+    let Some(target) = vault::target(conn.as_deref()) else {
         return error(StatusCode::UNAUTHORIZED, "Vault 未解锁。");
     };
     let prefix = params.get("prefix").cloned().unwrap_or_default();
@@ -823,9 +1296,13 @@ async fn objects(
         return error(StatusCode::BAD_REQUEST, "prefix 不能超过 1024 字节。");
     }
     let token = params.get("token").filter(|value| !value.is_empty()).map(String::as_str);
+    if let Err(msg) = usage::assert_quota(conn.as_deref(), &bucket, usage::QuotaAction::List, 0).await {
+        return error(StatusCode::FORBIDDEN, &msg);
+    }
 
     match s3::list_objects(&target, &bucket, &prefix, token).await {
         Ok(listing) => {
+            usage::record_operation(conn.as_deref(), 'A', 1);
             let folders: Vec<Value> = listing
                 .folders
                 .iter()
@@ -895,14 +1372,21 @@ async fn multipart_create(
         .get("contentType")
         .and_then(Value::as_str)
         .unwrap_or("application/octet-stream");
+    let conn = connection_id(&headers);
+    if let Err(msg) = usage::assert_quota(conn.as_deref(), &bucket, usage::QuotaAction::Upload, read_size(&body)).await {
+        return error(StatusCode::FORBIDDEN, &msg);
+    }
 
     match s3::create_multipart(&target, &bucket, &key, content_type).await {
-        Ok(upload_id) => Json(json!({
-            "uploadId": upload_id,
-            "key": key,
-            "contentType": content_type,
-        }))
-        .into_response(),
+        Ok(upload_id) => {
+            usage::record_operation(conn.as_deref(), 'A', 1);
+            Json(json!({
+                "uploadId": upload_id,
+                "key": key,
+                "contentType": content_type,
+            }))
+            .into_response()
+        }
         Err(cause) => error(StatusCode::BAD_GATEWAY, &cause),
     }
 }
@@ -930,12 +1414,15 @@ async fn multipart_part_url(
         .unwrap_or(0) as u32;
 
     match s3::presign_part(&target, &bucket, &key, &upload_id, part_number) {
-        Ok(url) => Json(json!({
-            "url": url,
-            "partNumber": part_number,
-            "expiresIn": 3600,
-        }))
-        .into_response(),
+        Ok(url) => {
+            usage::record_operation(connection_id(&headers).as_deref(), 'A', 1);
+            Json(json!({
+                "url": url,
+                "partNumber": part_number,
+                "expiresIn": 3600,
+            }))
+            .into_response()
+        }
         Err(cause) => error(StatusCode::BAD_REQUEST, &cause),
     }
 }
@@ -978,6 +1465,7 @@ async fn multipart_complete(
 
     match s3::complete_multipart(&target, &bucket, &key, &upload_id, &parts).await {
         Ok(etag) => {
+            usage::record_operation(connection_id(&headers).as_deref(), 'A', 1);
             let mut payload = json!({ "key": key });
             if let Some(etag) = etag {
                 payload["etag"] = json!(etag);
@@ -1026,21 +1514,24 @@ async fn multipart_parts(
     };
 
     match s3::list_parts(&target, &bucket, key, upload_id).await {
-        Ok(parts) => Json(json!({
-            "parts": parts
-                .iter()
-                .map(|part| {
-                    let mut map = serde_json::Map::new();
-                    map.insert("partNumber".into(), json!(part.part_number));
-                    map.insert("size".into(), json!(part.size));
-                    if let Some(etag) = &part.etag {
-                        map.insert("etag".into(), json!(etag));
-                    }
-                    Value::Object(map)
-                })
-                .collect::<Vec<_>>(),
-        }))
-        .into_response(),
+        Ok(parts) => {
+            usage::record_operation(connection_id(&headers).as_deref(), 'A', 1);
+            Json(json!({
+                "parts": parts
+                    .iter()
+                    .map(|part| {
+                        let mut map = serde_json::Map::new();
+                        map.insert("partNumber".into(), json!(part.part_number));
+                        map.insert("size".into(), json!(part.size));
+                        if let Some(etag) = &part.etag {
+                            map.insert("etag".into(), json!(etag));
+                        }
+                        Value::Object(map)
+                    })
+                    .collect::<Vec<_>>(),
+            }))
+            .into_response()
+        }
         Err(cause) => error(StatusCode::BAD_GATEWAY, &cause),
     }
 }
@@ -1155,7 +1646,14 @@ async fn create_bucket(headers: HeaderMap, Json(body): Json<Value>) -> Response 
         );
     }
     match s3::create_bucket(&target, &name).await {
-        Ok(()) => Json(json!({ "ok": true, "name": name })).into_response(),
+        Ok(()) => {
+            usage::record_operation(connection_id(&headers).as_deref(), 'A', 1);
+            Json(json!({ "ok": true, "name": name })).into_response()
+        }
+        Err(cause) if is_access_denied(&cause) => error(
+            StatusCode::FORBIDDEN,
+            "这个连接没有创建存储桶的权限（需要 R2 Admin Read & Write 权限）。",
+        ),
         Err(cause) => error(StatusCode::BAD_GATEWAY, &cause),
     }
 }
@@ -1183,6 +1681,7 @@ async fn delete_bucket(Path(bucket): Path<String>, headers: HeaderMap) -> Respon
 
 async fn vault_lock() -> Response {
     vault::lock();
+    usage::clear_cache();
     let mut response = Json(json!({ "ok": true })).into_response();
     if let Ok(value) = HeaderValue::from_str(&session::clear_cookie_header()) {
         response.headers_mut().insert(header::SET_COOKIE, value);

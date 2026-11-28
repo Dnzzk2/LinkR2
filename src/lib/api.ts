@@ -56,6 +56,15 @@ async function request<T>(
   return payload as T;
 }
 
+export type CorsRule = {
+  id?: string;
+  allowedOrigins: string[];
+  allowedMethods: string[];
+  allowedHeaders: string[];
+  exposeHeaders: string[];
+  maxAgeSeconds?: number;
+};
+
 export const api = {
   authStatus: () => request<AuthStatus>("/api/auth/status"),
 
@@ -165,6 +174,27 @@ export const api = {
     }>(
       `/api/buckets/${encodeURIComponent(bucket)}/public-access`,
       undefined,
+      connectionId,
+    ),
+
+  getBucketCors: (bucket: string, connectionId?: string) =>
+    request<{ rules: CorsRule[] }>(
+      `/api/buckets/${encodeURIComponent(bucket)}/cors`,
+      undefined,
+      connectionId,
+    ),
+
+  putBucketCors: (bucket: string, rules: CorsRule[], connectionId?: string) =>
+    request<{ ok: true; rules: CorsRule[] }>(
+      `/api/buckets/${encodeURIComponent(bucket)}/cors`,
+      { method: "PUT", body: JSON.stringify({ rules }) },
+      connectionId,
+    ),
+
+  deleteBucketCors: (bucket: string, connectionId?: string) =>
+    request<{ ok: true; rules: CorsRule[] }>(
+      `/api/buckets/${encodeURIComponent(bucket)}/cors`,
+      { method: "DELETE" },
       connectionId,
     ),
 
@@ -385,12 +415,38 @@ export const api = {
  * also a good reminder that the bytes never pass through the lab server: the
  * request below goes to <account>.r2.cloudflarestorage.com.
  */
-export function putFile(
+function parsePutError(status: number, responseText: string): string {
+  const trimmed = responseText.trim();
+  if (trimmed.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(trimmed) as { error?: string };
+      if (parsed?.error) return parsed.error;
+    } catch {
+      // Fall through to XML / plain text handling.
+    }
+  }
+  const code = trimmed.match(/<Code>([^<]+)<\/Code>/)?.[1]?.trim();
+  const message = trimmed.match(/<Message>([^<]+)<\/Message>/)?.[1]?.trim();
+  if (code === "AccessDenied") {
+    return "上传被拒绝（403 AccessDenied）：当前 R2 密钥没有写入权限，或受 Bucket 限制。";
+  }
+  if (code === "SignatureDoesNotMatch") {
+    return "上传签名校验失败（403 SignatureDoesNotMatch），请检查密钥或系统时间。";
+  }
+  if (code) {
+    return message
+      ? `R2 返回 HTTP ${status}（${code}）：${message}`
+      : `R2 返回 HTTP ${status}（${code}）`;
+  }
+  return `R2 返回 HTTP ${status}：${trimmed.slice(0, 200) || "没有响应体"}`;
+}
+
+function sendPut(
   url: string,
   blob: Blob,
   contentType: string,
   onProgress: (ratio: number) => void,
-  options: { signal?: AbortSignal } = {},
+  options: { signal?: AbortSignal; extraHeaders?: Record<string, string>; withCredentials?: boolean },
 ): Promise<{ etag: string | null }> {
   return new Promise((resolve, reject) => {
     if (options.signal?.aborted) {
@@ -403,7 +459,13 @@ export function putFile(
     const cleanup = () => options.signal?.removeEventListener("abort", onAbort);
 
     xhr.open("PUT", url);
+    xhr.withCredentials = Boolean(options.withCredentials);
     xhr.setRequestHeader("Content-Type", contentType);
+    if (options.extraHeaders) {
+      for (const [name, value] of Object.entries(options.extraHeaders)) {
+        xhr.setRequestHeader(name, value);
+      }
+    }
     xhr.timeout = 30 * 60 * 1000;
 
     xhr.upload.onprogress = (event) => {
@@ -419,18 +481,14 @@ export function putFile(
         resolve({ etag: xhr.getResponseHeader("ETag") });
         return;
       }
-      reject(
-        new Error(
-          `R2 返回 HTTP ${xhr.status}：${xhr.responseText.slice(0, 200) || "没有响应体"}`,
-        ),
-      );
+      reject(new Error(parsePutError(xhr.status, xhr.responseText)));
     };
 
     xhr.onerror = () => {
       cleanup();
       reject(
         new Error(
-          "网络错误。最常见的原因是桶没有配置 CORS，或 AllowedOrigins 没包含当前页面地址。",
+          "NETWORK_CORS_ERROR",
         ),
       );
     };
@@ -448,4 +506,34 @@ export function putFile(
     options.signal?.addEventListener("abort", onAbort, { once: true });
     xhr.send(blob);
   });
+}
+
+export async function putFile(
+  url: string,
+  blob: Blob,
+  contentType: string,
+  onProgress: (ratio: number) => void,
+  options: { signal?: AbortSignal } = {},
+): Promise<{ etag: string | null }> {
+  try {
+    return await sendPut(url, blob, contentType, onProgress, options);
+  } catch (cause) {
+    if (cause instanceof Error && cause.message === "NETWORK_CORS_ERROR") {
+      try {
+        return await sendPut("/api/s3-put", blob, contentType, onProgress, {
+          signal: options.signal,
+          withCredentials: true,
+          extraHeaders: { "x-r2-target-url": url },
+        });
+      } catch (proxyCause) {
+        if (proxyCause instanceof Error && proxyCause.message === "NETWORK_CORS_ERROR") {
+          throw new Error(
+            "网络错误。最常见的原因是桶没有配置 CORS，或 AllowedOrigins 没包含当前页面地址。",
+          );
+        }
+        throw proxyCause;
+      }
+    }
+    throw cause;
+  }
 }

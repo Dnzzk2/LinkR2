@@ -11,6 +11,7 @@ import {
   Pencil,
   Plus,
   Settings2,
+  Shield,
   Trash2,
 } from "lucide-react";
 
@@ -103,6 +104,7 @@ type AppSidebarProps = {
   onFix: (connection: ConnectionInfo) => void;
   onToggleSidebar: () => void;
   onBucketAccess: (connection: ConnectionInfo, bucket: string) => void;
+  onBucketCors: (connection: ConnectionInfo, bucket: string) => void;
 };
 
 /** Connection/bucket navigation, workspace pages and the utility footer. */
@@ -133,6 +135,7 @@ export function AppSidebar({
   onFix,
   onToggleSidebar,
   onBucketAccess,
+  onBucketCors,
 }: AppSidebarProps) {
   const { locale, t, toggleLocale } = useI18n();
 
@@ -338,6 +341,11 @@ export function AppSidebar({
                                       onSelect={() => onBucketAccess(connection, item.name)}
                                     >
                                       <Globe /> {t("公开访问…")}
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem
+                                      onSelect={() => onBucketCors(connection, item.name)}
+                                    >
+                                      <Shield /> {t("CORS 策略…")}
                                     </DropdownMenuItem>
                                     <DropdownMenuItem
                                       variant="destructive"

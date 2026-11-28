@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { CircleHelp, KeyRound, ShieldCheck } from "lucide-react";
 
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { AsyncButton } from "./AsyncButton";
 import {
   Field,
   FieldError,
@@ -9,13 +10,12 @@ import {
   FieldLabel,
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { CircleHelp } from "lucide-react";
-
 import { api } from "@/lib/api";
-import { useI18n } from "@/lib/i18n";
 import { messageOf } from "@/lib/format";
+import { useI18n } from "@/lib/i18n";
 import { settleSpinner } from "@/lib/timing";
 import type { ConnectionInfo, ConnectionInput } from "@/types";
+import { AsyncButton } from "./AsyncButton";
 import { Dialog } from "./Dialog";
 
 type ConnectionDialogProps = {
@@ -44,7 +44,10 @@ export function ConnectionDialog({
   const [accessKeyId, setAccessKeyId] = useState("");
   const [secretAccessKey, setSecretAccessKey] = useState("");
   const [bucket, setBucket] = useState("");
-  const [publicBaseUrl, setPublicBaseUrl] = useState("");
+  const [analyticsToken, setAnalyticsToken] = useState("");
+  const [clearToken, setClearToken] = useState(false);
+  const [editingS3Keys, setEditingS3Keys] = useState(false);
+  const [editingCfToken, setEditingCfToken] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { t } = useI18n();
   const [busy, setBusy] = useState(false);
@@ -55,9 +58,12 @@ export function ConnectionDialog({
     setAccountLabel(connection?.accountLabel ?? "");
     setEndpoint(connection?.endpoint ?? "");
     setBucket(connection?.bucket ?? "");
-    setPublicBaseUrl(connection?.publicBaseUrl ?? "");
     setAccessKeyId("");
     setSecretAccessKey("");
+    setAnalyticsToken("");
+    setClearToken(false);
+    setEditingS3Keys(!connection);
+    setEditingCfToken(!connection);
     setError(null);
     setDisplayConnection(connection ?? null);
     const frame = requestAnimationFrame(() => {
@@ -84,6 +90,10 @@ export function ConnectionDialog({
       setError(t("还要填 Secret。"));
       return;
     }
+    if (!accessKeyId.trim() && secretAccessKey.trim()) {
+      setError(t("Access Key 和 Secret 都要填。"));
+      return;
+    }
 
     const input = endpoint.trim();
     const resolvedEndpoint = /^[0-9a-f]{32}$/i.test(input)
@@ -97,7 +107,7 @@ export function ConnectionDialog({
       accessKeyId: accessKeyId.trim(),
       secretAccessKey: secretAccessKey.trim(),
       bucket: bucket.trim() || undefined,
-      publicBaseUrl: publicBaseUrl.trim() || undefined,
+      analyticsToken: analyticsToken.trim() || undefined,
     };
 
     const startedAt = performance.now();
@@ -110,7 +120,11 @@ export function ConnectionDialog({
             accountLabel: base.accountLabel ?? "",
             endpoint: base.endpoint,
             bucket: bucket.trim(),
-            publicBaseUrl: publicBaseUrl.trim(),
+            ...(clearToken
+              ? { analyticsToken: "" }
+              : analyticsToken.trim()
+                ? { analyticsToken: analyticsToken.trim() }
+                : {}),
             ...(base.accessKeyId
               ? {
                   accessKeyId: base.accessKeyId,
@@ -128,6 +142,8 @@ export function ConnectionDialog({
       setBusy(false);
     }
   }
+
+  const hasSavedCfToken = Boolean(shownConnection?.hasAnalyticsToken && !clearToken);
 
   return (
     <Dialog
@@ -191,32 +207,187 @@ export function ConnectionDialog({
             />
           </Field>
 
-          <Field>
-            <FieldLabel htmlFor="connection-access">Access Key ID</FieldLabel>
-            <Input
-              id="connection-access"
-              value={accessKeyId}
-              onChange={(event) => setAccessKeyId(event.target.value)}
-              placeholder={editing ? t("留空保持不变") : undefined}
-              autoComplete="off"
-              spellCheck={false}
-              disabled={busy}
-            />
-          </Field>
+          {editing ? (
+            <div className="space-y-2 rounded-lg border border-border/70 bg-muted/20 p-3 sm:col-span-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs">
+                  <KeyRound className="size-3.5 text-muted-foreground" />
+                  <span className="font-medium">{t("R2 S3 密钥")}</span>
+                  <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">
+                    {t("已配置")}
+                  </Badge>
+                </div>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  className="h-6 px-2 text-xs text-muted-foreground hover:text-foreground"
+                  onClick={() => {
+                    setEditingS3Keys((v) => !v);
+                    setAccessKeyId("");
+                    setSecretAccessKey("");
+                  }}
+                >
+                  {editingS3Keys ? t("取消更换") : t("更换密钥")}
+                </Button>
+              </div>
 
-          <Field data-invalid={Boolean(error)}>
-            <FieldLabel htmlFor="connection-secret">Secret Access Key</FieldLabel>
-            <Input
-              id="connection-secret"
-              type="password"
-              value={secretAccessKey}
-              onChange={(event) => setSecretAccessKey(event.target.value)}
-              placeholder={editing ? t("留空保持不变") : undefined}
-              autoComplete="off"
-              disabled={busy}
-            />
-            {error ? <FieldError>{error}</FieldError> : null}
-          </Field>
+              {editingS3Keys ? (
+                <div className="grid gap-3 pt-1 sm:grid-cols-2">
+                  <Field>
+                    <FieldLabel htmlFor="connection-access">Access Key ID</FieldLabel>
+                    <Input
+                      id="connection-access"
+                      value={accessKeyId}
+                      onChange={(event) => setAccessKeyId(event.target.value)}
+                      placeholder={t("输入新的 Access Key ID")}
+                      autoComplete="off"
+                      spellCheck={false}
+                      disabled={busy}
+                    />
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="connection-secret">Secret Access Key</FieldLabel>
+                    <Input
+                      id="connection-secret"
+                      type="password"
+                      value={secretAccessKey}
+                      onChange={(event) => setSecretAccessKey(event.target.value)}
+                      placeholder={t("输入新的 Secret")}
+                      autoComplete="off"
+                      disabled={busy}
+                    />
+                  </Field>
+                </div>
+              ) : null}
+
+              <div className="border-t border-border/60 pt-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs">
+                    <ShieldCheck className="size-3.5 text-muted-foreground" />
+                    <span className="font-medium">Cloudflare API Token</span>
+                    <Badge
+                      variant={hasSavedCfToken ? "secondary" : "outline"}
+                      className="h-5 px-1.5 text-[10px]"
+                    >
+                      {hasSavedCfToken ? t("已配置") : t("未配置")}
+                    </Badge>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    {hasSavedCfToken ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        className="h-6 px-2 text-xs text-muted-foreground hover:text-destructive"
+                        onClick={() => {
+                          setClearToken(true);
+                          setAnalyticsToken("");
+                          setEditingCfToken(false);
+                        }}
+                      >
+                        {t("清除")}
+                      </Button>
+                    ) : null}
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      className="h-6 px-2 text-xs text-muted-foreground hover:text-foreground"
+                      onClick={() => {
+                        setEditingCfToken((v) => !v);
+                        setAnalyticsToken("");
+                      }}
+                    >
+                      {editingCfToken
+                        ? t("取消")
+                        : hasSavedCfToken
+                          ? t("更换")
+                          : t("配置")}
+                    </Button>
+                  </div>
+                </div>
+
+                {editingCfToken ? (
+                  <div className="mt-2 space-y-1.5">
+                    <Input
+                      id="connection-cf-token"
+                      type="password"
+                      value={analyticsToken}
+                      onChange={(event) => {
+                        setAnalyticsToken(event.target.value);
+                        setClearToken(false);
+                      }}
+                      placeholder={t(
+                        "统一 Token：Account Analytics:Read + Workers R2 Storage:Edit + Zone:Read",
+                      )}
+                      autoComplete="off"
+                      disabled={busy}
+                    />
+                    <p className="text-[11px] leading-relaxed text-muted-foreground">
+                      {t(
+                        "整个 Cloudflare 账号只需配置这 1 个 API Token：解锁用量趋势图、公开域名查询，并在 S3 密钥无 Admin 权限时自动回退管理 CORS。",
+                      )}
+                    </p>
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          ) : (
+            <>
+              <Field>
+                <FieldLabel htmlFor="connection-access">Access Key ID</FieldLabel>
+                <Input
+                  id="connection-access"
+                  value={accessKeyId}
+                  onChange={(event) => setAccessKeyId(event.target.value)}
+                  autoComplete="off"
+                  spellCheck={false}
+                  disabled={busy}
+                />
+              </Field>
+
+              <Field>
+                <FieldLabel htmlFor="connection-secret">Secret Access Key</FieldLabel>
+                <Input
+                  id="connection-secret"
+                  type="password"
+                  value={secretAccessKey}
+                  onChange={(event) => setSecretAccessKey(event.target.value)}
+                  autoComplete="off"
+                  disabled={busy}
+                />
+              </Field>
+
+              <Field className="sm:col-span-2">
+                <FieldLabel htmlFor="connection-cf-token">
+                  {t("Cloudflare API Token（可选，同账号共用）")}
+                </FieldLabel>
+                <Input
+                  id="connection-cf-token"
+                  type="password"
+                  value={analyticsToken}
+                  onChange={(event) => setAnalyticsToken(event.target.value)}
+                  placeholder={t(
+                    "统一 Token：Account Analytics:Read + Workers R2 Storage:Edit + Zone:Read",
+                  )}
+                  autoComplete="off"
+                  disabled={busy}
+                />
+                <p className="text-[11px] leading-relaxed text-muted-foreground text-pretty">
+                  {t(
+                    "整个 Cloudflare 账号只需配置这 1 个 API Token：解锁用量趋势图、公开域名查询，并在 S3 密钥无 Admin 权限时自动回退管理 CORS。",
+                  )}
+                </p>
+              </Field>
+            </>
+          )}
+
+          {error ? (
+            <div className="sm:col-span-2">
+              <FieldError>{error}</FieldError>
+            </div>
+          ) : null}
 
           <details className="rounded-lg border border-border/70 px-3 py-2 sm:col-span-2">
             <summary className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-foreground">
@@ -228,52 +399,45 @@ export function ConnectionDialog({
                 {t("打开 Cloudflare Dashboard → R2 → Manage R2 API Tokens → Create API Token。")}
               </li>
               <li>
-                {t("只管理文件选 Object Read & Write；要列出、创建或删除存储桶，选 Admin Read & Write。")}
+                {t(
+                  "推荐选择 Admin Read & Write（一次性覆盖文件读写、列桶/建桶/删桶和 CORS 策略）；仅管理单桶文件可选 Object Read & Write。",
+                )}
               </li>
               <li>
                 {t("复制 Access Key ID 和 Secret Access Key；Secret 只显示一次。")}
               </li>
               <li>
-                {t("Token 只能访问一个桶？把桶名填到下面的 Bucket，LinkR2 就不会去列桶。")}
+                {t("公开域名与 CORS 在左侧存储桶菜单中按桶独立配置。")}
               </li>
             </ol>
           </details>
 
-          <Field>
-            <FieldLabel htmlFor="connection-bucket">{t("Bucket（可选）")}</FieldLabel>
-            <Input
-              id="connection-bucket"
-              value={bucket}
-              onChange={(event) => setBucket(event.target.value)}
-              placeholder={t("可选，例如 my-bucket")}
-              spellCheck={false}
-              disabled={busy}
-            />
-            <p className="text-[11px] leading-relaxed text-muted-foreground text-pretty">
-              {t(
-                "填了它，连接就只访问这个桶，也不需要 ListBuckets 权限。Token 只授权了一个桶时，这是最省事的选择。",
-              )}
-            </p>
-          </Field>
-
-          <Field>
-            <FieldLabel htmlFor="connection-public-url">{t("公开域名（可选）")}</FieldLabel>
-            <Input
-              id="connection-public-url"
-              value={publicBaseUrl}
-              onChange={(event) => setPublicBaseUrl(event.target.value)}
-              placeholder="https://cdn.example.com"
-              spellCheck={false}
-              disabled={busy}
-            />
-            <p className="text-[11px] leading-relaxed text-muted-foreground text-pretty">
-              {t(
-                "给这个桶绑定自定义域名后填在这里，复制 Markdown 时就会用永久链接；留空则使用会过期的临时链接。",
-              )}
-            </p>
-          </Field>
-
-
+          <details
+            open={Boolean(shownConnection?.bucket)}
+            className="rounded-lg border border-border/70 px-3 py-2 sm:col-span-2"
+          >
+            <summary className="cursor-pointer text-xs font-medium text-muted-foreground hover:text-foreground">
+              {t("高级选项：仅限单个存储桶")}
+            </summary>
+            <div className="mt-2.5">
+              <Field>
+                <FieldLabel htmlFor="connection-bucket">{t("Bucket（可选）")}</FieldLabel>
+                <Input
+                  id="connection-bucket"
+                  value={bucket}
+                  onChange={(event) => setBucket(event.target.value)}
+                  placeholder={t("可选，例如 my-bucket")}
+                  spellCheck={false}
+                  disabled={busy}
+                />
+                <p className="text-[11px] leading-relaxed text-muted-foreground text-pretty">
+                  {t(
+                    "填了它，连接就只访问这个桶，也不需要 ListBuckets 权限。Token 只授权了一个桶时，这是最省事的选择。",
+                  )}
+                </p>
+              </Field>
+            </div>
+          </details>
         </FieldGroup>
       </form>
     </Dialog>

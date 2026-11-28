@@ -11,10 +11,11 @@ type FileActionDialogsProps = {
   actions: UseFileActionsApi;
   buckets: BucketInfo[];
   bucket: string;
+  publicBaseUrl?: string;
 };
 
 /** Rename/copy/create-folder prompts and the delete confirmations they feed. */
-export function FileActionDialogs({ actions, buckets, bucket }: FileActionDialogsProps) {
+export function FileActionDialogs({ actions, buckets, bucket, publicBaseUrl }: FileActionDialogsProps) {
   const { t } = useI18n();
   const {
     folderOpen,
@@ -215,6 +216,7 @@ export function FileActionDialogs({ actions, buckets, bucket }: FileActionDialog
     open={shareTargets !== null}
     files={shareTargets ?? []}
     bucket={bucket}
+    publicBaseUrl={publicBaseUrl}
     onClose={() => setShareTargets(null)}
   />
     </>

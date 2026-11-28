@@ -6,6 +6,8 @@ import { messageOf } from "@/lib/format";
 import type { Translate } from "@/lib/i18n";
 import { notify } from "@/lib/notify";
 import { logActivity } from "@/lib/activity";
+import { prefersReducedMotion, supportsViewTransition } from "@/lib/motion";
+import { buildPublicUrl } from "@/lib/paths";
 import { holdAction, holdDeleteIndicator, settleSpinner } from "@/lib/timing";
 import { useLastValue } from "@/hooks/useLastValue";
 import type { FileEntry, FolderEntry, Listing } from "@/types";
@@ -74,7 +76,7 @@ export function useFileActions({
     try {
       let url: string;
       if (publicBaseUrl) {
-        url = `${publicBaseUrl.replace(/\/+$/, "")}/${file.key}`;
+        url = buildPublicUrl(publicBaseUrl, file.key);
       } else {
         const presigned = await api.presignDownload(bucket, file.key, false, {
           expiresIn: 3600,
@@ -115,11 +117,20 @@ export function useFileActions({
         next.delete(deletedKey);
         return next;
       });
-      patchListing((listing) => ({
-        ...listing,
-        files: listing.files.filter((file) => file.key !== deletedKey),
-      }));
-      patchSearchResults((results) => results.filter((file) => file.key !== deletedKey));
+      const applyRemoval = () => {
+        patchListing((listing) => ({
+          ...listing,
+          files: listing.files.filter((file) => file.key !== deletedKey),
+        }));
+        patchSearchResults((results) => results.filter((file) => file.key !== deletedKey));
+      };
+      if (supportsViewTransition && !prefersReducedMotion) {
+        (document as Document & { startViewTransition: (cb: () => void) => void }).startViewTransition(
+          applyRemoval,
+        );
+      } else {
+        applyRemoval();
+      }
     } catch (cause) {
       const message = messageOf(cause);
       await settleSpinner(startedAt);

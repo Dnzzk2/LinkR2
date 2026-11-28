@@ -19,7 +19,10 @@
     "check:signature": "node scripts/check-signature.mjs",
     "desktop": "npm run build && cd src-tauri && cargo run --bin r2-lab-desktop",
     "desktop:dev": "bash scripts/desktop-dev.sh",
-    "desktop:api": "cd src-tauri && cargo run --bin r2lab-api"
+    "desktop:api": "cd src-tauri && cargo run --bin r2lab-api",
+    "desktop:build": "npm run build && cd src-tauri && cargo build --release --bin r2-lab-desktop",
+    "desktop:package": "bash scripts/package-macos.sh",
+    "desktop:test": "cd src-tauri && cargo test"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1173.0",

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, Copy, Link2 } from "lucide-react";
+import { Check, Copy, Globe, Link2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,8 +11,9 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { api } from "@/lib/api";
-import { messageOf } from "@/lib/format";
+import { fileKind, messageOf } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
+import { buildPublicUrl } from "@/lib/paths";
 import type { FileEntry } from "@/types";
 import { Dialog } from "./Dialog";
 
@@ -55,11 +56,13 @@ export function ShareDialog({
   open,
   files,
   bucket,
+  publicBaseUrl,
   onClose,
 }: {
   open: boolean;
   files: FileEntry[];
   bucket: string;
+  publicBaseUrl?: string;
   onClose: () => void;
 }) {
   const { t } = useI18n();
@@ -159,6 +162,92 @@ export function ShareDialog({
       }
     >
       <div className="space-y-4">
+        {publicBaseUrl && files.length > 0 ? (
+          <div className="space-y-2 rounded-lg border border-border/70 bg-muted/25 p-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <Globe className="size-3.5 text-muted-foreground" />
+                <p className="text-xs font-medium">{t("公开直链")}</p>
+                <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+                  {t("永久")}
+                </span>
+              </div>
+              {files.length > 1 ? (
+                <button
+                  type="button"
+                  className="text-[11px] text-muted-foreground underline underline-offset-2 hover:text-foreground"
+                  onClick={() =>
+                    void copy(
+                      files.map((file) => buildPublicUrl(publicBaseUrl, file.key)).join("\n"),
+                      "pub-all",
+                    )
+                  }
+                >
+                  {copied === "pub-all" ? t("已复制") : t("全部复制")}
+                </button>
+              ) : null}
+            </div>
+            <div className="max-h-40 space-y-1.5 overflow-y-auto">
+              {files.slice(0, 50).map((file) => {
+                const publicUrl = buildPublicUrl(publicBaseUrl, file.key);
+                const isImage = fileKind(file.name) === "image";
+                const markdown = isImage
+                  ? `![${file.name}](${publicUrl})`
+                  : `[${file.name}](${publicUrl})`;
+                const html = isImage
+                  ? `<img src="${publicUrl}" alt="${file.name}" />`
+                  : `<a href="${publicUrl}">${file.name}</a>`;
+                const urlId = `pub-url-${file.key}`;
+                const mdId = `pub-md-${file.key}`;
+                const htmlId = `pub-html-${file.key}`;
+                return (
+                  <div
+                    key={file.key}
+                    className="flex items-center gap-2 rounded-md border border-border/60 bg-background px-2.5 py-1.5"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-xs">{file.name}</p>
+                      <p className="truncate font-mono text-[10px] text-muted-foreground">
+                        {publicUrl}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        className="h-6 px-1.5 text-[10px]"
+                        onClick={() => void copy(markdown, mdId)}
+                      >
+                        {copied === mdId ? <Check className="size-3" /> : "MD"}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        className="h-6 px-1.5 text-[10px]"
+                        onClick={() => void copy(html, htmlId)}
+                      >
+                        {copied === htmlId ? <Check className="size-3" /> : "HTML"}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-xs"
+                        aria-label={t("复制公开链接")}
+                        title={t("复制公开链接")}
+                        onClick={() => void copy(publicUrl, urlId)}
+                      >
+                        {copied === urlId ? <Check /> : <Copy />}
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
+
         <div className="flex flex-wrap items-end gap-3">
           <div className="space-y-1.5">
             <p className="text-xs text-muted-foreground">{t("有效期")}</p>

@@ -11,3 +11,17 @@ export const notify: Notify = (text, tone = inferToastTone(text)) => {
   else if (tone === "warning") toast.warning(text);
   else toast.info(text);
 };
+
+/** Send a native OS notification when the desktop window is hidden or unfocused. */
+export function notifyDesktop(title: string, body: string) {
+  if (typeof document === "undefined") return;
+  if (!document.hidden && document.hasFocus()) return;
+  void fetch("/api/desktop/notify", {
+    method: "POST",
+    credentials: "include",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ title, body }),
+  }).catch(() => {
+    // Ignore in web-only mode or if notification fails.
+  });
+}

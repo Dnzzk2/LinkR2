@@ -31,15 +31,8 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { api } from "@/lib/api";
-import { formatBytes, formatDate, maskAccount, messageOf } from "@/lib/format";
+import { formatBytes, formatDate, messageOf } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 import { ConnectionStatusDot } from "@/components/ConnectionStatusDot";
 import type { ConnectionTone } from "@/lib/connectionStatus";
@@ -251,7 +244,6 @@ export function OverviewPage({
     : "";
   const number = new Intl.NumberFormat(locale === "zh" ? "zh-CN" : "en");
 
-  const connectionsHeightRef = useAnimatedHeight<HTMLDivElement>();
   const bucketsHeightRef = useAnimatedHeight<HTMLDivElement>();
 
   return (
@@ -325,89 +317,139 @@ export function OverviewPage({
             ))}
           </div>
 
-          <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr))]">
-            <Card className="overview-enter overview-card" style={{ animationDelay: "70ms" }}>
-              <CardHeader className="pb-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <CardTitle className="text-sm font-medium">{t("Connections")}</CardTitle>
-                    <CardDescription>{t("Cloudflare R2 accounts")}</CardDescription>
-                  </div>
-                  <Button type="button" variant="ghost" size="icon-sm" onClick={onAddConnection} aria-label={t("Add connection")}>
-                    <Plus />
-                  </Button>
+          <Card className="overview-enter overview-card gap-3" style={{ animationDelay: "70ms" }}>
+            <CardHeader className="pb-0">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <CardTitle className="text-sm font-medium">{t("Buckets")}</CardTitle>
+                  <CardDescription>{t("Open a bucket to manage files")}</CardDescription>
                 </div>
-              </CardHeader>
-              <CardContent ref={connectionsHeightRef} className="space-y-1">
-                {connections.slice(0, 8).map((connection) => {
-                  const row = overview.connections.find((item) => item.id === connection.id);
-                  const tone = connectionTone(health[connection.id], issues?.[connection.id]);
-                  const label = statusLabel(tone, t);
-                  return (
-                    <button key={connection.id} type="button" className="-mx-2 flex w-[calc(100%+1rem)] items-center gap-3 rounded-lg px-2 py-2 text-left transition-colors hover:bg-muted/50" onClick={() => onOpenConnection(connection)}>
-                      <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-[var(--brand-soft)] text-[var(--brand)]"><Cloud className="size-4" /></span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm">{connection.name}</span>
-                        <span className="block truncate text-[10px] text-muted-foreground">
-                          {connection.accountLabel?.trim() || maskAccount(connection.accountId ?? connection.accountKey)}
-                        </span>
-                      </span>
-                      <span className="hidden text-[11px] text-muted-foreground sm:block">
-                        {t(
-                          (row?.bucketCount ?? 0) === 1 ? "{count} bucket" : "{count} buckets",
-                          { count: row?.bucketCount ?? 0 },
-                        )}
-                      </span>
-                      <span className="flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground"><ConnectionStatusDot health={health[connection.id]} issue={issues?.[connection.id]} className="size-1.5" />{label}</span>
-                    </button>
-                  );
-                })}
-                {connections.length > 8 ? <p className="px-2 pt-2 text-[11px] text-muted-foreground">+{connections.length - 8} {t("more connections")}</p> : null}
-              </CardContent>
-            </Card>
+                <div className="relative w-full sm:w-52">
+                  <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                    className="h-8 w-full pl-8 text-xs"
+                    placeholder={t("Search buckets")}
+                    aria-label={t("Search buckets")}
+                  />
+                </div>
+              </div>
 
-            <Card className="overview-enter overview-card" style={{ animationDelay: "130ms" }}>
-              <CardHeader className="pb-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <CardTitle className="text-sm font-medium">{t("Buckets")}</CardTitle>
-                    <CardDescription>{t("Open a bucket to manage files")}</CardDescription>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <div className="relative">
-                      <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-                      <Input value={query} onChange={(event) => setQuery(event.target.value)} className="h-8 w-32 pl-7 text-xs" placeholder={t("Search")} aria-label={t("Search buckets")} />
-                    </div>
-                    <Select value={connectionFilter} onValueChange={setConnectionFilter}>
-                      <SelectTrigger size="sm" className="h-8 w-36 py-0 text-xs" aria-label={t("Filter by connection")}><SelectValue /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="all">{t("All connections")}</SelectItem>
-                        {connections.map((connection) => <SelectItem key={connection.id} value={connection.id}>{connection.name}</SelectItem>)}
-                      </SelectContent>
-                    </Select>
+              <div className="mt-2.5 flex items-center gap-2">
+                <div className="min-w-0 flex-1 overflow-x-auto pr-14 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [mask-image:linear-gradient(to_right,black_calc(100%-56px),transparent)] [-webkit-mask-image:linear-gradient(to_right,black_calc(100%-56px),transparent)]">
+                  <div className="flex w-max items-center gap-1.5">
+                    <button
+                      type="button"
+                      aria-pressed={connectionFilter === "all"}
+                      onClick={() => setConnectionFilter("all")}
+                      className={
+                        "inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 text-xs transition-colors " +
+                        (connectionFilter === "all"
+                          ? "border-foreground/25 bg-foreground text-background"
+                          : "border-border/70 bg-muted/30 text-muted-foreground hover:border-border hover:text-foreground")
+                      }
+                    >
+                      <span>{t("All connections")}</span>
+                      <span className="tabular-nums opacity-70">{overview.buckets.length}</span>
+                    </button>
+
+                    {connections.map((connection) => {
+                      const row = overview.connections.find((item) => item.id === connection.id);
+                      const tone = connectionTone(health[connection.id], issues?.[connection.id]);
+                      const label = statusLabel(tone, t);
+                      const active = connectionFilter === connection.id;
+                      return (
+                        <button
+                          key={connection.id}
+                          type="button"
+                          aria-pressed={active}
+                          title={`${connection.name} · ${label}`}
+                          onClick={() =>
+                            setConnectionFilter((current) =>
+                              current === connection.id ? "all" : connection.id,
+                            )
+                          }
+                          onDoubleClick={() => onOpenConnection(connection)}
+                          className={
+                            "inline-flex h-7 max-w-48 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 text-xs transition-colors " +
+                            (active
+                              ? "border-foreground/25 bg-foreground text-background"
+                              : "border-border/70 bg-muted/30 text-muted-foreground hover:border-border hover:text-foreground")
+                          }
+                        >
+                          <ConnectionStatusDot
+                            health={health[connection.id]}
+                            issue={issues?.[connection.id]}
+                            className="size-1.5 shrink-0"
+                          />
+                          <span className="truncate">{connection.name}</span>
+                          <span className="shrink-0 tabular-nums opacity-70">
+                            {row?.bucketCount ?? 0}
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
-              </CardHeader>
-              <CardContent ref={bucketsHeightRef} className="space-y-1">
-                {buckets.length === 0 ? (
-                  <p className="px-2 py-8 text-center text-xs text-muted-foreground">{query ? t("No matching buckets.") : t("No buckets yet.")}</p>
-                ) : buckets.slice(0, 8).map((bucket) => {
+
+                <button
+                  type="button"
+                  onClick={onAddConnection}
+                  className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-dashed border-border/80 px-2.5 text-xs text-muted-foreground transition-colors hover:border-foreground/40 hover:text-foreground"
+                >
+                  <Plus className="size-3" />
+                  <span>{t("Add connection")}</span>
+                </button>
+              </div>
+            </CardHeader>
+
+            <CardContent ref={bucketsHeightRef} className="space-y-1">
+              {buckets.length === 0 ? (
+                <p className="px-2 py-8 text-center text-xs text-muted-foreground">
+                  {query ? t("No matching buckets.") : t("No buckets yet.")}
+                </p>
+              ) : (
+                buckets.slice(0, 12).map((bucket) => {
                   const connection = connections.find((item) => item.id === bucket.connectionId);
                   return (
-                    <button key={`${bucket.connectionId}:${bucket.name}`} type="button" className="group -mx-2 flex w-[calc(100%+1rem)] items-center gap-3 rounded-lg px-2 py-2 text-left transition-colors hover:bg-muted/50" onClick={() => connection && onOpenBucket(connection, bucket.name)}>
-                      <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground"><BucketIcon className="size-4" /></span>
-                      <span className="min-w-0 flex-1"><span className="block truncate text-sm">{bucket.name}</span><span className="block truncate text-[10px] text-muted-foreground">{bucket.connectionName}</span></span>
-                      <span className="hidden text-right text-[10px] text-muted-foreground tabular-nums sm:block">{bucket.storageBytes === null ? "—" : formatBytes(bucket.storageBytes)}<br />{bucket.creationDate ? formatDate(bucket.creationDate) : ""}</span>
+                    <button
+                      key={`${bucket.connectionId}:${bucket.name}`}
+                      type="button"
+                      className="group -mx-2 flex w-[calc(100%+1rem)] items-center gap-3 rounded-lg px-2 py-2 text-left transition-colors hover:bg-muted/50"
+                      onClick={() => connection && onOpenBucket(connection, bucket.name)}
+                    >
+                      <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                        <BucketIcon className="size-4" />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-medium">{bucket.name}</span>
+                        <span className="block truncate text-[11px] text-muted-foreground">
+                          {bucket.connectionName}
+                        </span>
+                      </span>
+                      <span className="hidden text-right text-[11px] text-muted-foreground tabular-nums sm:block">
+                        {bucket.storageBytes === null ? "—" : formatBytes(bucket.storageBytes)}
+                        {bucket.creationDate ? (
+                          <span className="block text-[10px] opacity-75">
+                            {formatDate(bucket.creationDate)}
+                          </span>
+                        ) : null}
+                      </span>
                       <FolderOpen className="size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
                     </button>
                   );
-                })}
-                {buckets.length > 8 ? <p className="px-2 pt-2 text-[11px] text-muted-foreground">+{buckets.length - 8} {t("more buckets")}</p> : null}
-              </CardContent>
-            </Card>
-          </div>
+                })
+              )}
+              {buckets.length > 12 ? (
+                <p className="px-2 pt-2 text-[11px] text-muted-foreground">
+                  +{buckets.length - 12} {t("more buckets")}
+                </p>
+              ) : null}
+            </CardContent>
+          </Card>
 
-          <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr))]">
+          <div className="grid items-start gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,480px),1fr))]">
             <div className="flex flex-col gap-4">
             <Card className="overview-enter overview-card w-full self-start" style={{ animationDelay: "180ms" }}>
               <CardHeader className="pb-2">
@@ -548,7 +590,7 @@ export function OverviewPage({
             </Card>
           </div>
 
-          <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr))]">
+          <div className="grid items-start gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,480px),1fr))]">
             <Card className="overview-enter overview-card" style={{ animationDelay: "360ms" }}>
               <CardHeader className="pb-2">
                 <div className="flex items-center justify-between gap-2">

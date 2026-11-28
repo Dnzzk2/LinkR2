@@ -3,8 +3,9 @@
 //! JSON the Node sidecar returns.
 
 use quick_xml::events::Event;
-use serde_json::{json, Value};
 use quick_xml::Reader;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 
 use crate::sigv4;
 use crate::vault::Target;
@@ -88,29 +89,92 @@ async fn send(
         &extra,
     );
 
+    let scheme = sigv4::scheme_of(&target.endpoint);
     let url = if query.is_empty() {
-        format!("https://{host}{path}")
+        format!("{scheme}://{host}{path}")
     } else {
-        format!("https://{host}{path}?{query}")
+        format!("{scheme}://{host}{path}?{query}")
     };
 
     let method = reqwest::Method::from_bytes(method.as_bytes()).map_err(|_| "方法无效。".to_string())?;
+    let is_write = matches!(method, reqwest::Method::PUT | reqwest::Method::POST);
     let client = reqwest::Client::new();
     let mut request = client.request(method, &url);
     for (name, value) in headers {
         request = request.header(name, value);
     }
     if let Some(body) = body {
-        request = request.body(body);
+        request = request
+            .header(reqwest::header::CONTENT_LENGTH, body.len())
+            .body(body);
+    } else if is_write {
+        request = request.header(reqwest::header::CONTENT_LENGTH, 0);
     }
 
     let response = request.send().await.map_err(|cause| cause.to_string())?;
     let status = response.status();
     let text = response.text().await.map_err(|cause| cause.to_string())?;
     if !status.is_success() {
-        return Err(format!("S3 {}: {}", status.as_u16(), text.trim()));
+        return Err(format_s3_error(status.as_u16(), &text));
     }
     Ok(text)
+}
+
+/// Extract `<Code>` and `<Message>` from an S3 XML error body so the UI never
+/// displays raw `<?xml ...>` tags.
+pub fn format_s3_error(status: u16, body: &str) -> String {
+    let trimmed = body.trim();
+    if trimmed.is_empty() {
+        return format!("S3 {status}");
+    }
+    let mut reader = Reader::from_str(trimmed);
+    let mut current: Option<String> = None;
+    let mut code: Option<String> = None;
+    let mut message: Option<String> = None;
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(event)) => {
+                let tag = tag_name(event.name().as_ref());
+                if tag == "Code" || tag == "Message" {
+                    current = Some(tag);
+                }
+            }
+            Ok(Event::Text(event)) => {
+                if let Some(tag) = current.as_deref() {
+                    let text = event.unescape().unwrap_or_default().trim().to_string();
+                    if !text.is_empty() {
+                        if tag == "Code" && code.is_none() {
+                            code = Some(text);
+                        } else if tag == "Message" && message.is_none() {
+                            message = Some(text);
+                        }
+                    }
+                }
+            }
+            Ok(Event::End(_)) => current = None,
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+    }
+
+    match code.as_deref() {
+        Some("AccessDenied") => {
+            "访问被拒绝（403 AccessDenied）：当前 R2 密钥权限不足或受 Bucket 限制。".to_string()
+        }
+        Some("InvalidAccessKeyId") => "Access Key ID 无效（403 InvalidAccessKeyId）。".to_string(),
+        Some("SignatureDoesNotMatch") => {
+            "S3 签名校验失败（403 SignatureDoesNotMatch），请检查密钥或系统时间。".to_string()
+        }
+        Some("NoSuchBucket") => "存储桶不存在（404 NoSuchBucket）。".to_string(),
+        Some("NoSuchKey") => "对象不存在（404 NoSuchKey）。".to_string(),
+        Some("BucketNotEmpty") => "存储桶不是空的，请先删除里面的对象（409 BucketNotEmpty）。".to_string(),
+        Some("NoSuchCORSConfiguration") => format!("S3 {status}: NoSuchCORSConfiguration"),
+        Some(c) => match message {
+            Some(m) => format!("S3 {status} ({c}): {m}"),
+            None => format!("S3 {status} ({c})"),
+        },
+        None => format!("S3 {status}: {}", trimmed.chars().take(200).collect::<String>()),
+    }
 }
 
 fn tag_name(name: &[u8]) -> String {
@@ -387,6 +451,83 @@ pub async fn create_multipart(
     parse_upload_id(&xml).ok_or_else(|| "R2 没有返回 UploadId。".to_string())
 }
 
+pub struct BucketScan {
+    pub bytes: u64,
+    pub objects: u64,
+    pub pages: u64,
+}
+
+/// Paginate ListObjectsV2 across the whole bucket for local storage fallback.
+pub async fn bucket_usage(target: &Target, bucket: &str) -> Result<BucketScan, String> {
+    let mut bytes = 0u64;
+    let mut objects = 0u64;
+    let mut pages = 0u64;
+    let mut token: Option<String> = None;
+
+    loop {
+        let mut params = vec![
+            ("list-type".to_string(), "2".to_string()),
+            ("max-keys".to_string(), "1000".to_string()),
+        ];
+        if let Some(ref continuation) = token {
+            params.push(("continuation-token".to_string(), continuation.clone()));
+        }
+        let xml = send(target, "GET", &format!("/{bucket}"), &params, None, &[]).await?;
+        let listing = parse_list_objects(&xml);
+        pages += 1;
+        for file in &listing.files {
+            bytes = bytes.saturating_add(file.size);
+            objects += 1;
+        }
+        match listing.next_token {
+            Some(next) if !next.is_empty() => token = Some(next),
+            _ => break,
+        }
+    }
+
+    Ok(BucketScan {
+        bytes,
+        objects,
+        pages,
+    })
+}
+
+/// Download raw object bytes via signed GET (used by ZIP archive downloads).
+pub async fn get_object_bytes(target: &Target, bucket: &str, key: &str) -> Result<Vec<u8>, String> {
+    let host = host_of(&target.endpoint).ok_or_else(|| "Endpoint 无效。".to_string())?;
+    let path = object_path(bucket, key);
+    let payload_hash = sigv4::sha256_hex(b"");
+    let headers = sigv4::signed_headers(
+        "GET",
+        &host,
+        &path,
+        "",
+        &target.region,
+        &target.access_key_id,
+        &target.secret_access_key,
+        &payload_hash,
+        &[],
+    );
+    let scheme = sigv4::scheme_of(&target.endpoint);
+    let url = format!("{scheme}://{host}{path}");
+    let client = reqwest::Client::new();
+    let mut request = client.get(&url);
+    for (name, value) in headers {
+        request = request.header(name, value);
+    }
+    let response = request.send().await.map_err(|cause| cause.to_string())?;
+    let status = response.status();
+    if !status.is_success() {
+        let text = response.text().await.unwrap_or_default();
+        return Err(format_s3_error(status.as_u16(), &text));
+    }
+    response
+        .bytes()
+        .await
+        .map(|b| b.to_vec())
+        .map_err(|cause| cause.to_string())
+}
+
 pub fn presign_part(
     target: &Target,
     bucket: &str,
@@ -397,6 +538,7 @@ pub fn presign_part(
     let host = host_of(&target.endpoint).ok_or_else(|| "Endpoint 无效。".to_string())?;
     Ok(sigv4::presign(sigv4::PresignRequest {
         method: "PUT",
+        scheme: sigv4::scheme_of(&target.endpoint),
         host: &host,
         path: &format!("/{bucket}/{key}"),
         region: &target.region,
@@ -494,10 +636,11 @@ async fn head_headers(
         &payload_hash,
         &[],
     );
+    let scheme = sigv4::scheme_of(&target.endpoint);
     let url = if query.is_empty() {
-        format!("https://{host}{path}")
+        format!("{scheme}://{host}{path}")
     } else {
-        format!("https://{host}{path}?{query}")
+        format!("{scheme}://{host}{path}?{query}")
     };
     let client = reqwest::Client::new();
     let mut request = client.head(&url);
@@ -577,7 +720,7 @@ pub async fn copy_object(
         "PUT",
         &object_path(target_bucket, target_key),
         &[],
-        None,
+        Some(Vec::new()),
         &[("x-amz-copy-source".to_string(), source)],
     )
     .await?;
@@ -586,12 +729,12 @@ pub async fn copy_object(
 
 /// Zero-byte marker object that makes a "folder" visible in listings.
 pub async fn create_folder(target: &Target, bucket: &str, key: &str) -> Result<(), String> {
-    send(target, "PUT", &object_path(bucket, key), &[], None, &[]).await?;
+    send(target, "PUT", &object_path(bucket, key), &[], Some(Vec::new()), &[]).await?;
     Ok(())
 }
 
 pub async fn create_bucket(target: &Target, bucket: &str) -> Result<(), String> {
-    send(target, "PUT", &format!("/{bucket}"), &[], None, &[]).await?;
+    send(target, "PUT", &format!("/{bucket}"), &[], Some(Vec::new()), &[]).await?;
     Ok(())
 }
 
@@ -603,6 +746,158 @@ pub async fn delete_bucket(target: &Target, bucket: &str) -> Result<(), String> 
 pub async fn delete_object(target: &Target, bucket: &str, key: &str) -> Result<(), String> {
     send(target, "DELETE", &object_path(bucket, key), &[], None, &[]).await?;
     Ok(())
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CorsRule {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub allowed_origins: Vec<String>,
+    #[serde(default)]
+    pub allowed_methods: Vec<String>,
+    #[serde(default)]
+    pub allowed_headers: Vec<String>,
+    #[serde(default)]
+    pub expose_headers: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_age_seconds: Option<u32>,
+}
+
+fn xml_escape(input: &str) -> String {
+    input
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
+pub fn parse_cors_xml(xml: &str) -> Vec<CorsRule> {
+    let mut reader = Reader::from_str(xml);
+    let mut stack: Vec<String> = Vec::new();
+    let mut rules = Vec::new();
+    let mut current: Option<CorsRule> = None;
+
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(event)) => {
+                let tag = tag_name(event.name().as_ref());
+                if tag == "CORSRule" {
+                    current = Some(CorsRule::default());
+                }
+                stack.push(tag);
+            }
+            Ok(Event::Text(event)) => {
+                if let Some(rule) = current.as_mut() {
+                    let text = event.unescape().unwrap_or_default().trim().to_string();
+                    if text.is_empty() {
+                        continue;
+                    }
+                    match stack.last().map(String::as_str) {
+                        Some("ID") => rule.id = Some(text),
+                        Some("AllowedOrigin") => rule.allowed_origins.push(text),
+                        Some("AllowedMethod") => rule.allowed_methods.push(text),
+                        Some("AllowedHeader") => rule.allowed_headers.push(text),
+                        Some("ExposeHeader") => rule.expose_headers.push(text),
+                        Some("MaxAgeSeconds") => rule.max_age_seconds = text.parse::<u32>().ok(),
+                        _ => {}
+                    }
+                }
+            }
+            Ok(Event::End(event)) => {
+                if tag_name(event.name().as_ref()) == "CORSRule" {
+                    if let Some(rule) = current.take() {
+                        rules.push(rule);
+                    }
+                }
+                stack.pop();
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+    }
+    rules
+}
+
+pub fn build_cors_xml(rules: &[CorsRule]) -> String {
+    let mut out = String::from(
+        r#"<?xml version="1.0" encoding="UTF-8"?><CORSConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/">"#,
+    );
+    for rule in rules {
+        out.push_str("<CORSRule>");
+        if let Some(id) = rule.id.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+            out.push_str(&format!("<ID>{}</ID>", xml_escape(id)));
+        }
+        for origin in &rule.allowed_origins {
+            out.push_str(&format!("<AllowedOrigin>{}</AllowedOrigin>", xml_escape(origin)));
+        }
+        for method in &rule.allowed_methods {
+            out.push_str(&format!("<AllowedMethod>{}</AllowedMethod>", xml_escape(method)));
+        }
+        for header in &rule.allowed_headers {
+            out.push_str(&format!("<AllowedHeader>{}</AllowedHeader>", xml_escape(header)));
+        }
+        for header in &rule.expose_headers {
+            out.push_str(&format!("<ExposeHeader>{}</ExposeHeader>", xml_escape(header)));
+        }
+        if let Some(max_age) = rule.max_age_seconds {
+            out.push_str(&format!("<MaxAgeSeconds>{max_age}</MaxAgeSeconds>"));
+        }
+        out.push_str("</CORSRule>");
+    }
+    out.push_str("</CORSConfiguration>");
+    out
+}
+
+pub async fn get_bucket_cors(target: &Target, bucket: &str) -> Result<Vec<CorsRule>, String> {
+    let params = vec![("cors".to_string(), String::new())];
+    match send(target, "GET", &format!("/{bucket}"), &params, None, &[]).await {
+        Ok(xml) => Ok(parse_cors_xml(&xml)),
+        Err(cause) if cause.contains("S3 404") || cause.contains("NoSuchCORSConfiguration") => {
+            Ok(Vec::new())
+        }
+        Err(cause) => Err(cause),
+    }
+}
+
+pub async fn put_bucket_cors(
+    target: &Target,
+    bucket: &str,
+    rules: &[CorsRule],
+) -> Result<(), String> {
+    if rules.is_empty() {
+        return delete_bucket_cors(target, bucket).await;
+    }
+    let xml = build_cors_xml(rules);
+    let body = xml.into_bytes();
+    let md5 = sigv4::md5_base64(&body);
+    let params = vec![("cors".to_string(), String::new())];
+    send(
+        target,
+        "PUT",
+        &format!("/{bucket}"),
+        &params,
+        Some(body),
+        &[
+            ("content-md5".to_string(), md5),
+            ("content-type".to_string(), "application/xml".to_string()),
+        ],
+    )
+    .await?;
+    Ok(())
+}
+
+pub async fn delete_bucket_cors(target: &Target, bucket: &str) -> Result<(), String> {
+    let params = vec![("cors".to_string(), String::new())];
+    match send(target, "DELETE", &format!("/{bucket}"), &params, None, &[]).await {
+        Ok(_) => Ok(()),
+        Err(cause) if cause.contains("S3 404") || cause.contains("NoSuchCORSConfiguration") => {
+            Ok(())
+        }
+        Err(cause) => Err(cause),
+    }
 }
 
 #[cfg(test)]
@@ -640,5 +935,19 @@ mod tests {
 
         let done = r#"<CompleteMultipartUploadResult><ETag>&quot;final&quot;</ETag></CompleteMultipartUploadResult>"#;
         assert_eq!(parse_complete_etag(done).as_deref(), Some("final"));
+    }
+
+    #[test]
+    fn roundtrips_cors_xml() {
+        let rules = vec![CorsRule {
+            id: Some("linkr2".to_string()),
+            allowed_origins: vec!["http://127.0.0.1:8788".to_string()],
+            allowed_methods: vec!["GET".to_string(), "PUT".to_string()],
+            allowed_headers: vec!["*".to_string()],
+            expose_headers: vec!["ETag".to_string()],
+            max_age_seconds: Some(3600),
+        }];
+        let xml = build_cors_xml(&rules);
+        assert_eq!(parse_cors_xml(&xml), rules);
     }
 }

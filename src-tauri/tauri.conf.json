@@ -2,9 +2,9 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "LinkR2",
   "version": "0.1.0",
-  "identifier": "dev.r2lab.desktop",
+  "identifier": "com.linkr2.desktop",
   "build": {
-    "beforeDevCommand": "npm run dev",
+    "beforeDevCommand": "npm run dev:web",
     "beforeBuildCommand": "npm run build",
     "frontendDist": "../dist"
   },
@@ -36,6 +36,9 @@
       "app",
       "dmg"
     ],
+    "resources": {
+      "../dist/": "dist/"
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

@@ -39,19 +39,17 @@ npm run desktop:api    # API only, no window (useful for curl)
 | Overview aggregation (buckets + 30d metrics) | done |
 | Batch delete | done |
 | Bucket create/delete, auth status, logout, config | done |
-| Local ledger fallback / archive (zip stream) | not ported |
-| Usage analytics | not ported |
+| Local ledger fallback + bucket scan + quota enforcement | done |
+| Archive (ZIP download) | done |
+| Usage analytics & metrics | done |
 
 The Rust vault reads the same file as the Node sidecar: same scrypt parameters
 (N=32768, r=8, p=1), same AES-256-GCM sealing and the same AAD labels
-(`verifier`, `conn:<id>:access`, `conn:<id>:secret`, `conn:<id>:analytics`).
+(`verifier`, `conn:<id>:access`, `conn:<id>:secret`, `conn:<id>:analytics`),
+and the same monthly `.data/usage-ledger.json` format.
 
-The desktop build can unlock, manage connections and preferences, list buckets
-and objects, search, download, upload (single PUT and multipart), delete,
-copy/move (single and batch) and create folders.
-Connections without an Analytics Token (and the metrics time series) still
-answer `501 NOT_PORTED` so the client fails cleanly instead of parsing HTML.
-The browser build still uses the Node sidecar.
+All API endpoints are now natively implemented in Rust — no Node sidecar is
+required for the desktop build. Unknown `/api/*` routes return `404` JSON.
 
 ## Running the desktop app
 

@@ -35,6 +35,9 @@ import { useVaultSession } from "./hooks/useVaultSession";
 import { ConnectionIssueCard } from "./components/ConnectionIssueCard";
 import { AppGate } from "./components/AppGate";
 import { BucketAccessDialog } from "./components/BucketAccessDialog";
+import { BucketCorsDialog } from "./components/BucketCorsDialog";
+import { resolvePublicBaseUrl } from "./lib/paths";
+import { prewarmHighlighter } from "./lib/shiki";
 import { ConnectionFixDialog } from "./components/ConnectionFixDialog";
 import { AppHeader } from "./components/AppHeader";
 import { AppSidebar } from "./components/AppSidebar";
@@ -66,6 +69,10 @@ export default function App() {
   const [commandOpen, setCommandOpen] = useState(false);
   const [view, setView] = useState<AppView>("objects");
   const [bucketAccessTarget, setBucketAccessTarget] = useState<{
+    connection: ConnectionInfo;
+    bucket: string;
+  } | null>(null);
+  const [bucketCorsTarget, setBucketCorsTarget] = useState<{
     connection: ConnectionInfo;
     bucket: string;
   } | null>(null);
@@ -284,6 +291,7 @@ export default function App() {
   useEffect(() => {
     const timer = window.setTimeout(() => {
       void import("./components/PreviewDialog");
+      prewarmHighlighter();
     }, 1200);
     return () => window.clearTimeout(timer);
   }, []);
@@ -443,9 +451,11 @@ export default function App() {
       )}
     >
       <div
+        aria-hidden={!sidebarOpen}
+        inert={!sidebarOpen}
         className={cn(
-          "hidden shrink-0 overflow-hidden transition-[width] duration-200 ease-[var(--ease-out)] motion-reduce:transition-none md:block",
-          sidebarOpen ? "w-60" : "w-0",
+          "hidden md:block absolute inset-y-0 left-0 z-0 w-60",
+          !sidebarOpen && "pointer-events-none",
         )}
       >
       <AppSidebar
@@ -475,12 +485,16 @@ export default function App() {
         logout={logout}
         onToggleSidebar={toggleSidebar}
         onBucketAccess={(connection, bucket) => setBucketAccessTarget({ connection, bucket })}
+        onBucketCors={(connection, bucket) => setBucketCorsTarget({ connection, bucket })}
       />
       </div>
 
       <main
         data-collapsed={sidebarOpen ? undefined : "true"}
-        className="app-main relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
+        className={cn(
+          "app-main relative z-10 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background transition-[margin-left] duration-250 ease-[var(--ease-out)] motion-reduce:transition-none",
+          sidebarOpen ? "md:ml-60" : "md:ml-0",
+        )}
         onDragEnter={handleDragEnter}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
@@ -538,7 +552,7 @@ export default function App() {
               search={search}
               uploads={uploadsApi}
               actions={actions}
-              publicBaseUrl={activeConnectionForIssue?.publicBaseUrl}
+              publicBaseUrl={resolvePublicBaseUrl(activeConnectionForIssue, bucket)}
               selection={{ selected, toggleSelected, toggleAllSelected }}
               searchInput={searchInput}
               onOpenFolder={openFolder}
@@ -614,8 +628,29 @@ export default function App() {
           file={preview}
           bucket={bucket}
           connectionId={activeConnectionId}
+          publicBaseUrl={resolvePublicBaseUrl(activeConnectionForIssue, bucket)}
           onClose={() => setPreview(null)}
           onDownload={(file) => void downloadFile(file)}
+          onSaved={(savedFile, updated) => {
+            const nextEntry = {
+              ...savedFile,
+              size: updated.size,
+              lastModified: updated.lastModified,
+              etag: undefined,
+            };
+            setPreview((current) =>
+              current && current.key === savedFile.key ? nextEntry : current,
+            );
+            patchListing((listing) => ({
+              ...listing,
+              files: listing.files.map((item) =>
+                item.key === savedFile.key ? nextEntry : item,
+              ),
+            }));
+            patchSearchResults((results) =>
+              results.map((item) => (item.key === savedFile.key ? nextEntry : item)),
+            );
+          }}
         />
       </Suspense>
 
@@ -631,7 +666,12 @@ export default function App() {
         onDownload={(file) => void downloadFile(file)}
       />
 
-      <FileActionDialogs actions={actions} buckets={buckets} bucket={bucket} />
+      <FileActionDialogs
+        actions={actions}
+        buckets={buckets}
+        bucket={bucket}
+        publicBaseUrl={resolvePublicBaseUrl(activeConnectionForIssue, bucket)}
+      />
       <ConnectionDialogs
         connections={connectionsApi}
         usage={usage}
@@ -654,6 +694,13 @@ export default function App() {
             list.map((item) => (item.id === connection.id ? connection : item)),
           )
         }
+      />
+
+      <BucketCorsDialog
+        open={bucketCorsTarget !== null}
+        connection={bucketCorsTarget?.connection ?? null}
+        bucket={bucketCorsTarget?.bucket ?? ""}
+        onClose={() => setBucketCorsTarget(null)}
       />
 
       <ConnectionFixDialog

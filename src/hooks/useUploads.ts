@@ -14,7 +14,7 @@ import { collectDroppedEntries, type FsEntry, type UploadCandidate } from "@/lib
 import { messageOf } from "@/lib/format";
 import type { Translate } from "@/lib/i18n";
 import { baseOf, folderAncestors, parentOf } from "@/lib/paths";
-import { notify } from "@/lib/notify";
+import { notify, notifyDesktop } from "@/lib/notify";
 import { countResumable, isMultipartFile, uploadFile } from "@/lib/upload";
 import { useLastValue } from "@/hooks/useLastValue";
 import type { ConnectionInfo, Listing, UploadItem } from "@/types";
@@ -137,6 +137,10 @@ export function useUploads({
         notify(t("已重命名 {count} 个同名文件。", { count: pending.conflicts.length }), "success");
       }
 
+      const succeeded: UploadCandidate[] = [];
+      let failedCount = 0;
+      let firstError = "";
+
       for (const candidate of resolved) {
         const key = `${targetPrefix}${candidate.path}`;
         const activeKey = `${target.connection.id}:${targetBucket}:${key}`;
@@ -189,6 +193,7 @@ export function useUploads({
             },
           });
 
+          succeeded.push(candidate);
           setUploads((current) =>
             current.map((item) =>
               item.id === id
@@ -218,13 +223,18 @@ export function useUploads({
           });
         } catch (cause) {
           const canceled = controller.signal.aborted;
+          const errMsg = messageOf(cause);
+          if (!canceled) {
+            failedCount += 1;
+            if (!firstError) firstError = errMsg;
+          }
           setUploads((current) =>
             current.map((item) =>
               item.id === id
                 ? {
                     ...item,
                     status: canceled ? "canceled" : "error",
-                    error: canceled ? t("已取消") : messageOf(cause),
+                    error: canceled ? t("已取消") : errMsg,
                   }
                 : item,
             ),
@@ -237,7 +247,7 @@ export function useUploads({
               bucket: targetBucket,
               key,
               size: file.size,
-              error: messageOf(cause),
+              error: errMsg,
             });
           }
         } finally {
@@ -246,16 +256,41 @@ export function useUploads({
         }
       }
 
+      if (failedCount === 1) {
+        notify(t("上传失败：{message}", { message: firstError }), "error");
+        notifyDesktop("LinkR2", t("上传失败：{message}", { message: firstError }));
+      } else if (failedCount > 1) {
+        notify(
+          t("{count} 个文件上传失败：{message}", { count: failedCount, message: firstError }),
+          "error",
+        );
+        notifyDesktop(
+          "LinkR2",
+          t("{count} 个文件上传失败：{message}", { count: failedCount, message: firstError }),
+        );
+      } else if (succeeded.length > 0) {
+        notifyDesktop(
+          "LinkR2",
+          succeeded.length === 1
+            ? t("已上传 {name}", { name: succeeded[0].path })
+            : t("已完成 {count} 个文件上传", { count: succeeded.length }),
+        );
+      }
+
       const folders = new Set(pending.emptyDirs);
-      for (const candidate of resolved) {
+      for (const candidate of succeeded) {
         for (const dir of folderAncestors(candidate.path)) folders.add(dir);
       }
+      let folderErrorShown = false;
       for (const dir of folders) {
         const key = `${targetPrefix}${dir}`;
         try {
           await api.createFolder(target.bucket, key, target.connection.id);
         } catch (cause) {
-          notify(t("创建空文件夹失败：{message}", { message: messageOf(cause) }), "error");
+          if (!folderErrorShown) {
+            folderErrorShown = true;
+            notify(t("创建空文件夹失败：{message}", { message: messageOf(cause) }), "error");
+          }
         }
       }
 

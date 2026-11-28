@@ -33,3 +33,59 @@ export function folderAncestors(path: string): string[] {
   }
   return result;
 }
+
+/** Build a properly percent-encoded permanent public URL for an object key. */
+export function buildPublicUrl(publicBaseUrl: string, key: string): string {
+  const base = publicBaseUrl.trim().replace(/\/+$/, "");
+  const encodedKey = key
+    .replace(/^\/+/, "")
+    .split("/")
+    .map((segment) => encodeURIComponent(segment))
+    .join("/");
+  return `${base}/${encodedKey}`;
+}
+
+/** Resolve the effective public base URL for a specific bucket on a connection. */
+export function resolvePublicBaseUrl(
+  connection: { publicBaseUrl?: string; publicBaseUrls?: Record<string, string> } | null | undefined,
+  bucket: string,
+): string | undefined {
+  if (!connection) return undefined;
+  if (bucket && connection.publicBaseUrls?.[bucket]) {
+    return connection.publicBaseUrls[bucket];
+  }
+  return connection.publicBaseUrl || undefined;
+}
+
+const MIME_BY_EXT: Record<string, string> = {
+  md: "text/markdown; charset=utf-8",
+  markdown: "text/markdown; charset=utf-8",
+  mdx: "text/markdown; charset=utf-8",
+  json: "application/json; charset=utf-8",
+  jsonl: "application/x-ndjson; charset=utf-8",
+  csv: "text/csv; charset=utf-8",
+  tsv: "text/tab-separated-values; charset=utf-8",
+  html: "text/html; charset=utf-8",
+  htm: "text/html; charset=utf-8",
+  css: "text/css; charset=utf-8",
+  js: "text/javascript; charset=utf-8",
+  mjs: "text/javascript; charset=utf-8",
+  cjs: "text/javascript; charset=utf-8",
+  ts: "text/typescript; charset=utf-8",
+  tsx: "text/typescript; charset=utf-8",
+  jsx: "text/javascript; charset=utf-8",
+  xml: "application/xml; charset=utf-8",
+  svg: "image/svg+xml; charset=utf-8",
+  yaml: "text/yaml; charset=utf-8",
+  yml: "text/yaml; charset=utf-8",
+  toml: "application/toml; charset=utf-8",
+  txt: "text/plain; charset=utf-8",
+};
+
+/** Infer a sensible UTF-8 Content-Type when saving an edited text/code object. */
+export function contentTypeForFilename(name: string): string {
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0) return "text/plain; charset=utf-8";
+  const ext = name.slice(dot + 1).toLowerCase();
+  return MIME_BY_EXT[ext] ?? "text/plain; charset=utf-8";
+}

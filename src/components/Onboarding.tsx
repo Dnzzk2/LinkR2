@@ -126,7 +126,7 @@ export function Onboarding({
                   <div className="rounded-lg border border-border/70 bg-muted/30 p-4 text-sm">
                     <p className="font-medium">{t("还没有连接")}</p>
                     <p className="mt-1 text-xs text-muted-foreground">
-                      {t("需要 Account ID、Access Key 和 Secret。Bucket 可以稍后设置。")}
+                      {t("需要 Account ID 和 R2 S3 密钥（推荐 Admin Read & Write）；可选填 1 个统一 Cloudflare API Token 解锁用量与域名管理。")}
                     </p>
                     <div className="mt-4 flex flex-wrap gap-2">
                       <Button type="button" onClick={onAddConnection}>

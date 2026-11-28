@@ -73,6 +73,8 @@ export type ConnectionInfo = {
   hasAnalyticsToken: boolean;
   /** Public HTTP prefix used to build permanent links, e.g. https://cdn.example.com */
   publicBaseUrl?: string;
+  /** Per-bucket public HTTP prefixes (takes precedence over legacy `publicBaseUrl`). */
+  publicBaseUrls?: Record<string, string>;
   createdAt: string;
 };
 
@@ -88,6 +90,7 @@ export type ConnectionInput = {
   quota?: Partial<ConnectionQuota>;
   analyticsToken?: string;
   publicBaseUrl?: string;
+  publicBaseUrls?: Record<string, string>;
 };
 
 export type UsagePoint = {

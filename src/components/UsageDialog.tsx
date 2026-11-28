@@ -406,7 +406,7 @@ export function UsageDialog({
               placeholder={
                 connection?.hasAnalyticsToken && !clearToken
                   ? t("已保存，留空保持")
-                  : t("可选：Account Analytics:Read + R2:Read（查自定义域名加 Zone:Read）")
+                  : t("可选：Account Analytics:Read + Workers R2 Storage:Edit（查自定义域名加 Zone:Read）")
               }
               autoComplete="off"
               disabled={saving || loading}

@@ -1,79 +1,40 @@
 import { useEffect, useState } from "react";
-import type { Highlighter } from "shiki";
 
-const LANGUAGES = [
-  "javascript",
-  "typescript",
-  "tsx",
-  "jsx",
-  "json",
-  "bash",
-  "python",
-  "css",
-  "html",
-  "markdown",
-  "sql",
-  "yaml",
-  "xml",
-  "go",
-  "rust",
-  "java",
-  "c",
-  "cpp",
-  "csharp",
-  "php",
-  "ruby",
-  "swift",
-  "kotlin",
-  "toml",
-  "ini",
-  "graphql",
-  "vue",
-  "svelte",
-] as const;
+import { highlightCode } from "@/lib/shiki";
 
-const ALIASES: Record<string, string> = {
-  js: "javascript",
-  mjs: "javascript",
-  cjs: "javascript",
-  ts: "typescript",
-  tsx: "tsx",
-  jsx: "jsx",
-  sh: "bash",
-  shell: "bash",
-  zsh: "bash",
-  py: "python",
-  yml: "yaml",
-  md: "markdown",
-  rb: "ruby",
-  rs: "rust",
-  kt: "kotlin",
-  kts: "kotlin",
-  cs: "csharp",
-  h: "c",
-  hpp: "cpp",
-  htm: "html",
-  gql: "graphql",
-  dockerfile: "bash",
-  makefile: "bash",
-};
+const CODE_LINES: Array<{ indent: number; width: string }> = [
+  { indent: 0, width: "36%" },
+  { indent: 0, width: "52%" },
+  { indent: 1, width: "68%" },
+  { indent: 2, width: "58%" },
+  { indent: 2, width: "74%" },
+  { indent: 1, width: "44%" },
+  { indent: 0, width: "16%" },
+  { indent: 0, width: "48%" },
+  { indent: 1, width: "62%" },
+  { indent: 2, width: "40%" },
+  { indent: 1, width: "56%" },
+  { indent: 0, width: "22%" },
+];
 
-let highlighterPromise: Promise<Highlighter> | null = null;
-
-function languageOf(raw: string | undefined): string {
-  const normalized = (raw ?? "").trim().toLowerCase();
-  const language = ALIASES[normalized] ?? normalized;
-  return (LANGUAGES as readonly string[]).includes(language) ? language : "text";
-}
-
-async function highlighter(): Promise<Highlighter> {
-  highlighterPromise ??= import("shiki").then(({ createHighlighter }) =>
-    createHighlighter({
-      themes: ["github-light", "github-dark"],
-      langs: [...LANGUAGES],
-    }),
+export function CodeSkeleton() {
+  return (
+    <div className="space-y-2 p-4 font-mono" aria-hidden="true">
+      {CODE_LINES.map((line, index) => (
+        <div key={index} className="flex items-center gap-4">
+          <div className="h-3 w-5 shrink-0 animate-pulse rounded bg-muted-foreground/10" />
+          <div
+            className="h-3.5 animate-pulse rounded bg-muted-foreground/15"
+            style={{
+              width: line.width,
+              marginLeft: `${line.indent * 1.25}rem`,
+              animationDelay: `${index * 35}ms`,
+            }}
+          />
+        </div>
+      ))}
+    </div>
   );
-  return highlighterPromise;
 }
 
 export function CodeBlock({
@@ -84,8 +45,9 @@ export function CodeBlock({
   language?: string;
 }) {
   const [html, setHtml] = useState<string | null>(null);
-  const [dark, setDark] = useState(
-    () => document.documentElement.classList.contains("dark"),
+  const [failed, setFailed] = useState(false);
+  const [dark, setDark] = useState(() =>
+    document.documentElement.classList.contains("dark"),
   );
 
   useEffect(() => {
@@ -101,26 +63,29 @@ export function CodeBlock({
 
   useEffect(() => {
     let cancelled = false;
-    setHtml(null);
-    highlighter()
-      .then((instance) => {
-        const output = instance.codeToHtml(code, {
-          lang: languageOf(language),
-          theme: dark ? "github-dark" : "github-light",
-        });
+    setFailed(false);
+    void highlightCode(code, language, dark)
+      .then((output) => {
         if (!cancelled) setHtml(output);
       })
       .catch(() => {
-        if (!cancelled) setHtml(null);
+        if (!cancelled) {
+          setHtml(null);
+          setFailed(true);
+        }
       });
     return () => {
       cancelled = true;
     };
   }, [code, language, dark]);
 
+  if (!html && !failed) {
+    return <CodeSkeleton />;
+  }
+
   if (!html) {
     return (
-      <pre className="preview-code-fallback max-h-[65vh] overflow-auto p-4 text-xs leading-relaxed">
+      <pre className="preview-code-fallback h-full overflow-auto p-4 text-xs leading-relaxed animate-in fade-in-0 duration-200">
         {code}
       </pre>
     );
@@ -128,7 +93,7 @@ export function CodeBlock({
 
   return (
     <div
-      className="preview-code max-h-[65vh] overflow-auto"
+      className="preview-code h-full overflow-auto animate-in fade-in-0 duration-200"
       dangerouslySetInnerHTML={{ __html: html }}
     />
   );

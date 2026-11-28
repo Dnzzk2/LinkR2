@@ -53,14 +53,16 @@ function easeOut(t: number) {
   return 1 - (1 - t) ** 3;
 }
 
-function rectsMatch(a: Rect, b: Rect, tolerance = 4): boolean {
+/** Full-size means "within a title-bar's worth of the work area". */
+function isAtWorkArea(current: Rect, work: Rect): boolean {
   return (
-    Math.abs(a.x - b.x) <= tolerance &&
-    Math.abs(a.y - b.y) <= tolerance &&
-    Math.abs(a.width - b.width) <= tolerance &&
-    Math.abs(a.height - b.height) <= tolerance
+    current.width >= work.width - 32 &&
+    current.height >= work.height - 32 &&
+    Math.abs(current.x - work.x) <= 16 &&
+    Math.abs(current.y - work.y) <= 16
   );
 }
+
 
 /** The initial window size, centered in the monitor's usable area. */
 function centeredDefaultRect(work: { position: Point; size: Size }, scaleFactor: number): Rect {
@@ -146,13 +148,15 @@ export async function toggleZoomAnimated() {
     };
 
     if (!zoomed) {
-      // A restored fullscreen window is already at the zoom target, so a
-      // double-click would otherwise do nothing. Treat it as "zoomed" and
-      // bring it back to the initial centered window instead.
-      if (rectsMatch(current, fullscreen)) {
-        await animateTo(
-          centeredDefaultRect(work, monitor?.scaleFactor ?? 1),
-        );
+      // A window opened (or restored) full-size is already at the zoom target,
+      // so a double-click would otherwise do nothing. Shrink it to the saved
+      // normal rect, or the default centred size when there is none.
+      if (isAtWorkArea(current, fullscreen)) {
+        const target =
+          restoreRect && !isAtWorkArea(restoreRect, fullscreen)
+            ? restoreRect
+            : centeredDefaultRect(work, monitor?.scaleFactor ?? 1);
+        await animateTo(target);
         zoomed = false;
         return;
       }
@@ -160,8 +164,12 @@ export async function toggleZoomAnimated() {
       restoreRect = current;
       await animateTo(fullscreen);
       zoomed = true;
-    } else if (restoreRect) {
-      await animateTo(restoreRect);
+    } else {
+      const target =
+        restoreRect && !isAtWorkArea(restoreRect, fullscreen)
+          ? restoreRect
+          : centeredDefaultRect(work, monitor?.scaleFactor ?? 1);
+      await animateTo(target);
       zoomed = false;
     }
   } catch {

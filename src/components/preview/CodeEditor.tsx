@@ -1,0 +1,127 @@
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+
+import { highlightCode } from "@/lib/shiki";
+
+type CodeEditorProps = {
+  value: string;
+  language?: string;
+  ariaLabel: string;
+  onChange: (value: string) => void;
+  onSave: () => void;
+};
+
+/**
+ * Lightweight syntax-highlighted code editor: a transparent monospace textarea
+ * (with visible caret and native selection) layered cleanly over a scroll-synced
+ * Shiki-highlighted backdrop.
+ */
+export function CodeEditor({
+  value,
+  language,
+  ariaLabel,
+  onChange,
+  onSave,
+}: CodeEditorProps) {
+  const [html, setHtml] = useState<string | null>(null);
+  const [dark, setDark] = useState(() =>
+    document.documentElement.classList.contains("dark"),
+  );
+  const backdropRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    const observer = new MutationObserver(() => {
+      setDark(document.documentElement.classList.contains("dark"));
+    });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class"],
+    });
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    // Append a trailing newline so an empty last line matches textarea height.
+    const source = value.endsWith("\n") ? `${value} ` : value;
+    const timer = window.setTimeout(() => {
+      void highlightCode(source, language, dark)
+        .then((output) => {
+          if (!cancelled) setHtml(output);
+        })
+        .catch(() => {
+          if (!cancelled) setHtml(null);
+        });
+    }, html === null ? 0 : 45);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [value, language, dark]);
+
+  function syncScroll() {
+    const ta = textareaRef.current;
+    const bg = backdropRef.current;
+    if (!ta || !bg) return;
+    bg.scrollTop = ta.scrollTop;
+    bg.scrollLeft = ta.scrollLeft;
+  }
+
+  function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
+      event.preventDefault();
+      onSave();
+      return;
+    }
+    if (event.key === "Tab") {
+      event.preventDefault();
+      const el = event.currentTarget;
+      const start = el.selectionStart;
+      const end = el.selectionEnd;
+      const next = `${value.slice(0, start)}  ${value.slice(end)}`;
+      onChange(next);
+      window.requestAnimationFrame(() => {
+        el.selectionStart = start + 2;
+        el.selectionEnd = start + 2;
+      });
+    }
+  }
+
+  return (
+    <div className="relative h-[calc(65vh-2.25rem)] w-full overflow-hidden bg-background">
+      <div
+        ref={backdropRef}
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 overflow-hidden [&_pre]:m-0! [&_pre]:min-h-full! [&_pre]:w-max! [&_pre]:min-w-full! [&_pre]:bg-transparent! [&_pre]:p-4! [&_pre]:font-mono! [&_pre]:text-xs! [&_pre]:leading-relaxed! [&_pre]:whitespace-pre! [&_code]:font-mono! [&_code]:text-xs! [&_code]:leading-relaxed!"
+        style={{ tabSize: 2 }}
+      >
+        {html ? (
+          <div dangerouslySetInnerHTML={{ __html: html }} />
+        ) : (
+          <pre className="m-0 min-h-full p-4 font-mono text-xs leading-relaxed whitespace-pre text-foreground">
+            {value.endsWith("\n") ? `${value} ` : value}
+          </pre>
+        )}
+      </div>
+
+      <textarea
+        ref={textareaRef}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        onScroll={syncScroll}
+        onKeyDown={handleKeyDown}
+        spellCheck={false}
+        autoCapitalize="off"
+        autoComplete="off"
+        autoCorrect="off"
+        aria-label={ariaLabel}
+        style={{ tabSize: 2 }}
+        className={
+          "relative z-10 h-full w-full resize-none overflow-auto bg-transparent p-4 font-mono text-xs leading-relaxed whitespace-pre outline-none " +
+          (html ? "text-transparent caret-foreground selection:bg-primary/25" : "text-foreground caret-foreground")
+        }
+      />
+    </div>
+  );
+}

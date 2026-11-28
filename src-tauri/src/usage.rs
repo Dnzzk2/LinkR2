@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::vault;
+use crate::{ledger, s3, vault};
 
 const ENDPOINT: &str = "https://api.cloudflare.com/client/v4/graphql";
 const TTL: Duration = Duration::from_secs(300);
@@ -155,7 +155,7 @@ fn month_window() -> (String, String) {
     (start, end)
 }
 
-fn civil_from_days(days: i64) -> (i64, u32, u32) {
+pub(crate) fn civil_from_days(days: i64) -> (i64, u32, u32) {
     let z = days + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
     let doe = z - era * 146_097;
@@ -168,7 +168,7 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
     (if m <= 2 { y + 1 } else { y }, m as u32, d as u32)
 }
 
-fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+pub(crate) fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
     let y = if month <= 2 { year - 1 } else { year };
     let era = if y >= 0 { y } else { y - 399 } / 400;
     let yoe = y - era * 400;
@@ -191,19 +191,152 @@ pub(crate) fn format_iso(secs: u64) -> String {
 }
 
 pub enum UsageError {
-    NotConfigured,
+    NotFound,
     Upstream(String),
 }
 
-pub async fn for_connection(connection_id: &str, refresh: bool) -> Result<Value, UsageError> {
+#[derive(Clone, Copy)]
+pub enum QuotaAction {
+    Upload,
+    Copy,
+    Download,
+    List,
+}
+
+impl QuotaAction {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Upload => "上传",
+            Self::Copy => "复制/移动",
+            Self::Download => "下载",
+            Self::List => "浏览/列表",
+        }
+    }
+
+    fn blocked_by(self, policy: &vault::QuotaPolicy) -> bool {
+        match self {
+            Self::Upload => policy.block_uploads,
+            Self::Copy => policy.block_copies,
+            Self::Download => policy.block_downloads,
+            Self::List => policy.block_lists,
+        }
+    }
+}
+
+pub fn clear_cache() {
+    if let Ok(mut guard) = CACHE.lock() {
+        if let Some(map) = guard.as_mut() {
+            map.clear();
+        }
+    }
+}
+
+pub fn record_operation(connection_id: Option<&str>, kind: char, count: u64) {
+    if count == 0 {
+        return;
+    }
+    let Some(meta) = vault::connection_meta(connection_id) else {
+        return;
+    };
+    ledger::record_operation(&meta.account_key, kind, count);
+    let prefix = format!("local:{}:", meta.account_key);
+    if let Ok(mut guard) = CACHE.lock() {
+        if let Some(map) = guard.as_mut() {
+            for (key, (_, payload)) in map.iter_mut() {
+                if !key.starts_with(&prefix) {
+                    continue;
+                }
+                if let Some(usage) = payload.get_mut("usage").and_then(Value::as_object_mut) {
+                    if usage.get("source").and_then(Value::as_str) != Some("local") {
+                        continue;
+                    }
+                    let field = if kind == 'A' { "classA" } else { "classB" };
+                    let next = usage.get(field).and_then(Value::as_f64).unwrap_or(0.0) + count as f64;
+                    usage.insert(field.into(), json!(next));
+                    let total = usage.get("totalOps").and_then(Value::as_f64).unwrap_or(0.0) + count as f64;
+                    usage.insert("totalOps".into(), json!(total));
+                }
+            }
+        }
+    }
+}
+
+pub async fn for_connection(
+    connection_id: &str,
+    bucket_override: &str,
+    refresh: bool,
+) -> Result<Value, UsageError> {
+    let meta = vault::connection_meta(Some(connection_id)).ok_or(UsageError::NotFound)?;
+    let bucket = if !bucket_override.is_empty() {
+        bucket_override.to_string()
+    } else {
+        meta.bucket.clone().unwrap_or_default()
+    };
+    let analytics = vault::analytics_target(connection_id);
+    let cache_key = if analytics.is_some() {
+        format!("analytics:{}", meta.account_key)
+    } else {
+        format!("local:{}:{}", meta.account_key, bucket)
+    };
+
     if !refresh {
-        if let Some(cached) = read_cache(connection_id) {
+        if let Some(cached) = read_cache(&cache_key) {
             return Ok(cached);
         }
     }
 
-    let (account_id, token) = vault::analytics_target(connection_id)
-        .ok_or(UsageError::NotConfigured)?;
+    let quota = meta.quota;
+    let quota_json = json!({
+        "storageGB": quota.storage_gb,
+        "classA": quota.class_a,
+        "classB": quota.class_b,
+    });
+
+    if let Some((account_id, token)) = analytics {
+        let usage = fetch_cloudflare_usage(&account_id, &token).await?;
+        let payload = json!({ "usage": usage, "quota": quota_json });
+        write_cache(&cache_key, payload.clone());
+        return Ok(payload);
+    }
+
+    // Local fallback: monthly operation ledger + optional current-bucket scan.
+    let mut snap = ledger::read_ledger(&meta.account_key);
+    let mut storage_bytes = 0u64;
+    let mut object_count = 0u64;
+    let mut bucket_count = 0u64;
+
+    if !bucket.is_empty() {
+        if let Some(target) = vault::target(Some(connection_id)) {
+            let scan = s3::bucket_usage(&target, &bucket)
+                .await
+                .map_err(UsageError::Upstream)?;
+            storage_bytes = scan.bytes;
+            object_count = scan.objects;
+            bucket_count = 1;
+            if scan.pages > 0 {
+                ledger::record_operation(&meta.account_key, 'A', scan.pages);
+                snap.class_a = snap.class_a.saturating_add(scan.pages);
+            }
+        }
+    }
+
+    let usage = json!({
+        "source": "local",
+        "storageBytes": storage_bytes,
+        "objectCount": object_count,
+        "classA": snap.class_a,
+        "classB": snap.class_b,
+        "totalOps": snap.class_a.saturating_add(snap.class_b),
+        "bucketCount": bucket_count,
+        "periodStart": snap.period_start,
+        "periodEnd": snap.period_end,
+    });
+    let payload = json!({ "usage": usage, "quota": quota_json });
+    write_cache(&cache_key, payload.clone());
+    Ok(payload)
+}
+
+async fn fetch_cloudflare_usage(account_id: &str, token: &str) -> Result<Value, UsageError> {
     if account_id.len() != 32 || !account_id.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err(UsageError::Upstream(
             "连接缺少有效的 Cloudflare Account ID。".to_string(),
@@ -214,7 +347,7 @@ pub async fn for_connection(connection_id: &str, refresh: bool) -> Result<Value,
     let client = reqwest::Client::new();
     let response = client
         .post(ENDPOINT)
-        .bearer_auth(&token)
+        .bearer_auth(token)
         .json(&json!({
             "query": QUERY,
             "variables": { "accountTag": account_id, "start": start, "end": end },
@@ -300,7 +433,7 @@ pub async fn for_connection(connection_id: &str, refresh: bool) -> Result<Value,
         object_count += objects;
     }
 
-    let usage = json!({
+    Ok(json!({
         "source": "cloudflare",
         "storageBytes": storage_bytes,
         "objectCount": object_count,
@@ -310,30 +443,117 @@ pub async fn for_connection(connection_id: &str, refresh: bool) -> Result<Value,
         "bucketCount": storage.len(),
         "periodStart": start,
         "periodEnd": end,
-    });
-    let quota = vault::connection_quota(connection_id).unwrap_or_default();
-    let payload = json!({
-        "usage": usage,
-        "quota": {
-            "storageGB": quota.storage_gb,
-            "classA": quota.class_a,
-            "classB": quota.class_b,
-        },
-    });
-    write_cache(connection_id, payload.clone());
-    Ok(payload)
+    }))
 }
 
-fn read_cache(connection_id: &str) -> Option<Value> {
+/// Enforce the user's quota policy before an S3 action, mirroring `assertQuota`
+/// in `server/index.ts`. Returns `Err(message)` when blocked (HTTP 403).
+pub async fn assert_quota(
+    connection_id: Option<&str>,
+    bucket: &str,
+    action: QuotaAction,
+    expected_bytes: u64,
+) -> Result<(), String> {
+    let Some(meta) = vault::connection_meta(connection_id) else {
+        return Ok(());
+    };
+    let policy = vault::quota_policy_typed();
+    if !action.blocked_by(&policy) {
+        return Ok(());
+    }
+
+    let payload = match for_connection(&meta.id, bucket, false).await {
+        Ok(value) => value,
+        Err(_) => {
+            if policy.unknown_usage == "block" {
+                return Err(format!(
+                    "无法确认当前用量，已按偏好阻止{}。",
+                    action.label()
+                ));
+            }
+            return Ok(());
+        }
+    };
+
+    let Some(usage) = payload.get("usage") else {
+        return Ok(());
+    };
+    let storage_bytes = usage.get("storageBytes").and_then(Value::as_f64).unwrap_or(0.0);
+    let class_a = usage.get("classA").and_then(Value::as_f64);
+    let class_b = usage.get("classB").and_then(Value::as_f64);
+
+    let storage_limit = meta.quota.storage_gb * 1_000_000_000.0;
+    let mut checks: Vec<(&str, f64)> = Vec::new();
+    if policy.block_on_storage && storage_limit > 0.0 {
+        checks.push((
+            "存储",
+            ((storage_bytes + expected_bytes as f64) / storage_limit) * 100.0,
+        ));
+    }
+    if policy.block_on_class_a && meta.quota.class_a > 0.0 {
+        if let Some(value) = class_a {
+            checks.push(("Class A", (value / meta.quota.class_a) * 100.0));
+        }
+    }
+    if policy.block_on_class_b && meta.quota.class_b > 0.0 {
+        if let Some(value) = class_b {
+            checks.push(("Class B", (value / meta.quota.class_b) * 100.0));
+        }
+    }
+
+    if let Some((label, percent)) = checks
+        .into_iter()
+        .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+    {
+        if percent >= policy.hard_percent as f64 {
+            return Err(format!(
+                "{}已被额度偏好阻止：{} {:.0}% 已达到 {}% 上限。",
+                action.label(),
+                label,
+                percent,
+                policy.hard_percent
+            ));
+        }
+    }
+
+    if matches!(action, QuotaAction::Upload) && expected_bytes > 0 {
+        // Reserve projected upload bytes in cache so back-to-back uploads respect the cap.
+        let analytics = vault::analytics_target(&meta.id).is_some();
+        let resolved_bucket = if !bucket.is_empty() {
+            bucket
+        } else {
+            meta.bucket.as_deref().unwrap_or("")
+        };
+        let cache_key = if analytics {
+            format!("analytics:{}", meta.account_key)
+        } else {
+            format!("local:{}:{}", meta.account_key, resolved_bucket)
+        };
+        if let Ok(mut guard) = CACHE.lock() {
+            if let Some(map) = guard.as_mut() {
+                if let Some((_, entry)) = map.get_mut(&cache_key) {
+                    if let Some(obj) = entry.get_mut("usage").and_then(Value::as_object_mut) {
+                        let current = obj.get("storageBytes").and_then(Value::as_f64).unwrap_or(0.0);
+                        obj.insert("storageBytes".into(), json!(current + expected_bytes as f64));
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(())
+}
+
+fn read_cache(key: &str) -> Option<Value> {
     let guard = CACHE.lock().ok()?;
     let map = guard.as_ref()?;
-    let (stamp, value) = map.get(connection_id)?;
+    let (stamp, value) = map.get(key)?;
     (stamp.elapsed() < TTL).then(|| value.clone())
 }
 
-fn write_cache(connection_id: &str, value: Value) {
+fn write_cache(key: &str, value: Value) {
     if let Ok(mut guard) = CACHE.lock() {
         let map = guard.get_or_insert_with(HashMap::new);
-        map.insert(connection_id.to_string(), (Instant::now(), value));
+        map.insert(key.to_string(), (Instant::now(), value));
     }
 }

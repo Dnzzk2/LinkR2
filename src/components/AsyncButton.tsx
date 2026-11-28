@@ -65,7 +65,7 @@ export function AsyncButton({
       */}
       <span
         className={cn(
-          "transition-[opacity,translate] duration-[var(--duration-sm)] ease-[var(--ease-out)] motion-reduce:transition-none",
+          "inline-flex items-center gap-1.5 transition-[opacity,translate] duration-[var(--duration-sm)] ease-[var(--ease-out)] motion-reduce:transition-none",
           !hasIcon && showSpinner && "-translate-y-1 opacity-0",
         )}
       >

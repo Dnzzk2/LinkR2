@@ -4,6 +4,7 @@
 //! same AES-256-GCM sealing with the AAD labels the Node code uses, so an
 //! existing vault file can be opened by either implementation.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -111,6 +112,8 @@ pub struct StoredConnection {
     pub quota: Option<Quota>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub public_base_url: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub public_base_urls: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub analytics_token: Option<SealedSecret>,
     pub access_key_id: SealedSecret,
@@ -175,11 +178,19 @@ pub fn vault_path() -> PathBuf {
         }
     }
 
-    // Packaged app: keep the vault in the OS app-data folder.
+    // Packaged app: keep the vault in the OS app-data folder under LinkR2
+    // (with seamless fallback if a legacy r2-lab-desktop vault already exists).
     if let Some(home) = std::env::var_os("HOME") {
-        return PathBuf::from(home)
-            .join("Library/Application Support/r2-lab-desktop")
-            .join("vault.json");
+        let base = PathBuf::from(home).join("Library/Application Support");
+        let primary = base.join("LinkR2").join("vault.json");
+        if primary.exists() {
+            return primary;
+        }
+        let legacy = base.join("r2-lab-desktop").join("vault.json");
+        if legacy.exists() {
+            return legacy;
+        }
+        return primary;
     }
 
     PathBuf::from(".data/vault.json")
@@ -339,23 +350,69 @@ pub fn target(connection_id: Option<&str>) -> Option<Target> {
 }
 
 /// Account id and Analytics token for a connection (both needed for usage).
+/// Falls back to any other connection sharing the same Cloudflare account key,
+/// matching the Node sidecar's `getAccountAnalytics`.
 pub fn analytics_target(connection_id: &str) -> Option<(String, String)> {
     let key = (*UNLOCKED.lock().ok()?)?;
     let file = read_vault().ok()?;
     let connection = file.connections.iter().find(|item| item.id == connection_id)?;
+    let target_key = account_key_of(&connection.endpoint, connection.account_id.as_deref());
+
+    let carrier = if connection.analytics_token.is_some() {
+        connection
+    } else {
+        file.connections.iter().find(|item| {
+            item.analytics_token.is_some()
+                && account_key_of(&item.endpoint, item.account_id.as_deref()) == target_key
+        })?
+    };
+
     let token = open(
         &key,
-        connection.analytics_token.as_ref()?,
-        format!("conn:{}:analytics", connection.id).as_bytes(),
+        carrier.analytics_token.as_ref()?,
+        format!("conn:{}:analytics", carrier.id).as_bytes(),
     )?;
-    let account_id = connection
+    let account_id = carrier
         .account_id
         .clone()
+        .or_else(|| infer_account_id(&carrier.endpoint))
+        .or_else(|| connection.account_id.clone())
         .or_else(|| infer_account_id(&connection.endpoint))?;
     Some((
         account_id,
         String::from_utf8(token).ok()?,
     ))
+}
+
+#[derive(Debug, Clone)]
+pub struct ConnectionMeta {
+    pub id: String,
+    pub account_key: String,
+    pub bucket: Option<String>,
+    pub quota: Quota,
+}
+
+pub fn connection_meta(connection_id: Option<&str>) -> Option<ConnectionMeta> {
+    let file = read_vault().ok()?;
+    let connection = match connection_id {
+        Some(id) if !id.is_empty() => file.connections.iter().find(|item| item.id == id)?,
+        _ => file.connections.first()?,
+    };
+    Some(ConnectionMeta {
+        id: connection.id.clone(),
+        account_key: account_key_of(&connection.endpoint, connection.account_id.as_deref()),
+        bucket: connection.bucket.clone(),
+        quota: connection.quota.clone().unwrap_or_default(),
+    })
+}
+
+pub fn quota_policy_typed() -> QuotaPolicy {
+    let file = read_vault().ok();
+    let base = file
+        .as_ref()
+        .and_then(|file| file.quota_policy.clone())
+        .unwrap_or_default();
+    normalize_quota_policy(None, &base)
 }
 
 pub fn connection_quota(connection_id: &str) -> Option<Quota> {
@@ -433,6 +490,9 @@ fn public_connection(connection: &StoredConnection) -> Value {
     );
     if let Some(value) = &connection.public_base_url {
         map.insert("publicBaseUrl".into(), json!(value));
+    }
+    if !connection.public_base_urls.is_empty() {
+        map.insert("publicBaseUrls".into(), json!(connection.public_base_urls));
     }
     map.insert("createdAt".into(), json!(connection.created_at));
     Value::Object(map)
@@ -606,6 +666,7 @@ pub fn add_connection(input: &Value) -> Result<Value, VaultError> {
         bucket: input.get("bucket").and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty()).map(str::to_string),
         quota: Some(quota),
         public_base_url: text_field(input, "publicBaseUrl"),
+        public_base_urls: BTreeMap::new(),
         analytics_token: analytics
             .map(|token| seal(&key, token.as_bytes(), format!("conn:{id}:analytics").as_bytes())),
         access_key_id: seal(&key, access_key_id.as_bytes(), format!("conn:{id}:access").as_bytes()),
@@ -647,6 +708,22 @@ pub fn update_connection(id: &str, input: &Value) -> Result<Value, VaultError> {
     }
     if let Some(value) = input.get("publicBaseUrl") {
         file.connections[index].public_base_url = value.as_str().map(str::trim).filter(|v| !v.is_empty()).map(str::to_string);
+    }
+    if let Some(obj) = input.get("publicBaseUrls").and_then(Value::as_object) {
+        for (bucket_name, raw_url) in obj {
+            let bucket_key = bucket_name.trim();
+            if bucket_key.is_empty() {
+                continue;
+            }
+            let url = raw_url.as_str().map(str::trim).unwrap_or("");
+            if url.is_empty() {
+                file.connections[index].public_base_urls.remove(bucket_key);
+            } else {
+                file.connections[index]
+                    .public_base_urls
+                    .insert(bucket_key.to_string(), url.trim_end_matches('/').to_string());
+            }
+        }
     }
 
     let account_key = account_key_of(&file.connections[index].endpoint, file.connections[index].account_id.as_deref());
