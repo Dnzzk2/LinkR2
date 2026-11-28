@@ -1730,7 +1730,7 @@ pub fn spawn() -> u16 {
                         let listener =
                             tokio::net::TcpListener::from_std(listener).expect("local API listener");
                         if let Err(cause) = axum::serve(listener, router()).await {
-                            eprintln!("R2 Lab: local API stopped: {cause}");
+                            eprintln!("LinkR2: local API stopped: {cause}");
                         }
                     });
                 });
@@ -1741,7 +1741,7 @@ pub fn spawn() -> u16 {
     }
 
     eprintln!(
-        "R2 Lab: could not bind a local port {}–{}: {:?}",
+        "LinkR2: could not bind a local port {}–{}: {:?}",
         API_PORT,
         API_PORT + PORT_ATTEMPTS - 1,
         last_error
