@@ -11,7 +11,7 @@ export function Brand({ className, iconOnly = false }: BrandProps) {
       <img
         src="/linkora-icon.svg"
         alt=""
-        className="size-9 shrink-0 rounded-md"
+        className="size-9 shrink-0"
         draggable={false}
       />
       {iconOnly ? null : (
