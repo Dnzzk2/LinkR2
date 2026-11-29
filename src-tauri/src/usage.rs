@@ -403,7 +403,8 @@ async fn fetch_cloudflare_usage(account_id: &str, token: &str) -> Result<Value, 
         }
     }
 
-    let mut storage: HashMap<String, (f64, f64, String, f64)> = HashMap::new();
+    // Per bucket: (sum_bytes, sample_count, latest_datetime, latest_bytes, latest_objects)
+    let mut storage: HashMap<String, (f64, f64, String, f64, f64)> = HashMap::new();
     for group in account.storage.unwrap_or_default() {
         let Some(dimensions) = group.dimensions else {
             continue;
@@ -417,25 +418,29 @@ async fn fetch_cloudflare_usage(account_id: &str, token: &str) -> Result<Value, 
         let objects = max.and_then(|value| value.object_count).unwrap_or(0.0);
         let entry = storage
             .entry(bucket)
-            .or_insert((0.0, 0.0, String::new(), 0.0));
+            .or_insert((0.0, 0.0, String::new(), 0.0, 0.0));
         entry.0 += bytes;
         entry.1 += 1.0;
         if datetime > entry.2 {
             entry.2 = datetime;
-            entry.3 = objects;
+            entry.3 = bytes;
+            entry.4 = objects;
         }
     }
 
-    let mut storage_bytes = 0f64;
+    let mut current_storage_bytes = 0f64;
+    let mut average_storage_bytes = 0f64;
     let mut object_count = 0f64;
-    for (total, samples, _, objects) in storage.values() {
-        storage_bytes += total / samples.max(1.0);
+    for (total, samples, _, latest_bytes, objects) in storage.values() {
+        current_storage_bytes += latest_bytes;
+        average_storage_bytes += total / samples.max(1.0);
         object_count += objects;
     }
 
     Ok(json!({
         "source": "cloudflare",
-        "storageBytes": storage_bytes,
+        "storageBytes": current_storage_bytes,
+        "averageStorageBytes": average_storage_bytes,
         "objectCount": object_count,
         "classA": class_a,
         "classB": class_b,

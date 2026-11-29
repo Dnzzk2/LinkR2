@@ -105,6 +105,7 @@ export type Usage = {
   source: "cloudflare" | "local";
   series?: UsagePoint[];
   storageBytes: number;
+  averageStorageBytes?: number;
   objectCount: number;
   classA: number | null;
   classB: number | null;

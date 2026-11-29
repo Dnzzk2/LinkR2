@@ -183,7 +183,12 @@ function UsageDetail({
         <CardContent className="p-5">
           <div className="grid gap-5 sm:grid-cols-3 sm:gap-6">
             <CompactMeter
-              label={usage?.source === "cloudflare" ? t("平均存储") : t("存储")}
+              label={t("当前存储")}
+              labelTooltip={
+                usage?.source === "cloudflare" && usage.averageStorageBytes != null
+                  ? t("本月计费均值 {avg}", { avg: formatBytes(usage.averageStorageBytes) })
+                  : undefined
+              }
               used={storageUsed}
               limit={`${group.quota.storageGB} GB`}
               percent={storagePercent}
@@ -297,6 +302,7 @@ function formatPercent(value: number): string {
 
 function CompactMeter({
   label,
+  labelTooltip,
   detail,
   used,
   limit,
@@ -306,6 +312,7 @@ function CompactMeter({
   loading = false,
 }: {
   label: string;
+  labelTooltip?: string;
   detail?: string;
   used: string;
   limit: string;
@@ -322,7 +329,18 @@ function CompactMeter({
     <div className="min-w-0">
       <div className="flex items-baseline justify-between gap-3 text-[13px]">
         <span className="min-w-0 truncate text-muted-foreground">
-          {label}
+          {labelTooltip ? (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span className="cursor-help underline decoration-dotted decoration-muted-foreground/45 underline-offset-4">
+                  {label}
+                </span>
+              </TooltipTrigger>
+              <TooltipContent>{labelTooltip}</TooltipContent>
+            </Tooltip>
+          ) : (
+            label
+          )}
           {loading ? (
             <span className="ml-1.5 inline-block h-2.5 w-9 animate-pulse rounded bg-muted align-middle" />
           ) : (
@@ -557,7 +575,12 @@ function AccountCard({
           )}
         >
           <CompactMeter
-            label={usage?.source === "cloudflare" ? t("平均存储") : t("存储")}
+            label={t("当前存储")}
+            labelTooltip={
+              usage?.source === "cloudflare" && usage.averageStorageBytes != null
+                ? t("本月计费均值 {avg}", { avg: formatBytes(usage.averageStorageBytes) })
+                : undefined
+            }
             used={storageUsed}
             limit={`${group.quota.storageGB} GB`}
             percent={storagePercent}

@@ -229,24 +229,6 @@ const ZH: Record<string, string> = {
   "Cloudflare R2 accounts": "Cloudflare R2 账号",
   "Search buckets": "搜索桶",
   "Cloudflare API Token": "Cloudflare API Token",
-  "公开访问…": "Public access…",
-  "公开访问 · {bucket}": "Public access · {bucket}",
-  "已设为这个连接的公开域名": "Set as this connection's public domain",
-  "已开启": "Enabled",
-  "未开启": "Disabled",
-  "用这个域名": "Use this domain",
-  "r2.dev 是开发用域名，有速率限制，不建议生产使用。":
-    "r2.dev is a development domain with rate limits; not recommended for production.",
-  "自定义域名": "Custom domains",
-  "这个桶还没有绑定自定义域名。": "This bucket has no custom domain yet.",
-  "未生效": "Inactive",
-  "公开访问是桶级别的；这里只读取状态，不会改动 Cloudflare 配置。":
-    "Public access is bucket-wide; this only reads the state and never changes Cloudflare settings.",
-  "需要在连接里配置带 R2:Read 权限的 Cloudflare API Token。":
-    "Configure a Cloudflare API Token with R2:Read on the connection.",
-
-  "可选：Account Analytics:Read + R2:Read（查自定义域名加 Zone:Read）":
-    "Optional: Account Analytics:Read + R2:Read (add Zone:Read for custom domains)",
   "Filter by connection": "按连接筛选",
   "All connections": "全部连接",
   "No matching buckets.": "没有匹配的桶。",
@@ -1129,4 +1111,22 @@ Object.assign(EN, {
     "Domain status is read-only from Cloudflare; selecting one saves it locally without modifying Cloudflare.",
   "已上传 {name}": "Uploaded {name}",
   "已完成 {count} 个文件上传": "Uploaded {count} files",
+  "公开访问…": "Public access…",
+  "公开访问 · {bucket}": "Public access · {bucket}",
+  "已设为这个连接的公开域名": "Set as this connection's public domain",
+  "已开启": "Enabled",
+  "未开启": "Disabled",
+  "用这个域名": "Use this domain",
+  "r2.dev 是开发用域名，有速率限制，不建议生产使用。":
+    "r2.dev is a development domain with rate limits; not recommended for production.",
+  "自定义域名": "Custom domains",
+  "这个桶还没有绑定自定义域名。": "This bucket has no custom domain yet.",
+  "未生效": "Inactive",
+  "公开访问是桶级别的；这里只读取状态，不会改动 Cloudflare 配置。":
+    "Public access is bucket-wide; this only reads the state and never changes Cloudflare settings.",
+  "需要在连接里配置带 R2:Read 权限的 Cloudflare API Token。":
+    "Configure a Cloudflare API Token with R2:Read on the connection.",
+  "清除": "Clear",
+  "当前存储": "Current storage",
+  "本月计费均值 {avg}": "Monthly billing avg {avg}",
 });
