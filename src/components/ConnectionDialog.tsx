@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { CircleHelp, KeyRound, ShieldCheck } from "lucide-react";
+import { CircleHelp, ExternalLink, KeyRound, ShieldCheck } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -13,7 +13,13 @@ import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
 import { messageOf } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
+import {
+  CF_API_TOKEN_TEMPLATE_URL,
+  CF_R2_S3_TOKEN_URL,
+  openExternalUrl,
+} from "@/lib/platform";
 import { settleSpinner } from "@/lib/timing";
+import { cn } from "@/lib/utils";
 import type { ConnectionInfo, ConnectionInput } from "@/types";
 import { AsyncButton } from "./AsyncButton";
 import { Dialog } from "./Dialog";
@@ -232,34 +238,41 @@ export function ConnectionDialog({
                 </Button>
               </div>
 
-              {editingS3Keys ? (
-                <div className="grid gap-3 pt-1 sm:grid-cols-2">
-                  <Field>
-                    <FieldLabel htmlFor="connection-access">Access Key ID</FieldLabel>
-                    <Input
-                      id="connection-access"
-                      value={accessKeyId}
-                      onChange={(event) => setAccessKeyId(event.target.value)}
-                      placeholder={t("输入新的 Access Key ID")}
-                      autoComplete="off"
-                      spellCheck={false}
-                      disabled={busy}
-                    />
-                  </Field>
-                  <Field>
-                    <FieldLabel htmlFor="connection-secret">Secret Access Key</FieldLabel>
-                    <Input
-                      id="connection-secret"
-                      type="password"
-                      value={secretAccessKey}
-                      onChange={(event) => setSecretAccessKey(event.target.value)}
-                      placeholder={t("输入新的 Secret")}
-                      autoComplete="off"
-                      disabled={busy}
-                    />
-                  </Field>
+              <div
+                className={cn(
+                  "grid transition-[grid-template-rows,opacity] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]",
+                  editingS3Keys ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
+                )}
+              >
+                <div className="overflow-hidden">
+                  <div className="grid gap-3 pt-2 sm:grid-cols-2">
+                    <Field>
+                      <FieldLabel htmlFor="connection-access">Access Key ID</FieldLabel>
+                      <Input
+                        id="connection-access"
+                        value={accessKeyId}
+                        onChange={(event) => setAccessKeyId(event.target.value)}
+                        placeholder={t("输入新的 Access Key ID")}
+                        autoComplete="off"
+                        spellCheck={false}
+                        disabled={busy || !editingS3Keys}
+                      />
+                    </Field>
+                    <Field>
+                      <FieldLabel htmlFor="connection-secret">Secret Access Key</FieldLabel>
+                      <Input
+                        id="connection-secret"
+                        type="password"
+                        value={secretAccessKey}
+                        onChange={(event) => setSecretAccessKey(event.target.value)}
+                        placeholder={t("输入新的 Secret")}
+                        autoComplete="off"
+                        disabled={busy || !editingS3Keys}
+                      />
+                    </Field>
+                  </div>
                 </div>
-              ) : null}
+              </div>
 
               <div className="border-t border-border/60 pt-2">
                 <div className="flex items-center justify-between gap-2">
@@ -308,35 +321,56 @@ export function ConnectionDialog({
                   </div>
                 </div>
 
-                {editingCfToken ? (
-                  <div className="mt-2 space-y-1.5">
-                    <Input
-                      id="connection-cf-token"
-                      type="password"
-                      value={analyticsToken}
-                      onChange={(event) => {
-                        setAnalyticsToken(event.target.value);
-                        setClearToken(false);
-                      }}
-                      placeholder={t(
-                        "统一 Token：Account Analytics:Read + Workers R2 Storage:Edit + Zone:Read",
-                      )}
-                      autoComplete="off"
-                      disabled={busy}
-                    />
-                    <p className="text-[11px] leading-relaxed text-muted-foreground">
-                      {t(
-                        "整个 Cloudflare 账号只需配置这 1 个 API Token：解锁用量趋势图、公开域名查询，并在 S3 密钥无 Admin 权限时自动回退管理 CORS。",
-                      )}
-                    </p>
+                <div
+                  className={cn(
+                    "grid transition-[grid-template-rows,opacity] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]",
+                    editingCfToken ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
+                  )}
+                >
+                  <div className="overflow-hidden">
+                    <div className="mt-2 space-y-2">
+                      <Input
+                        id="connection-cf-token"
+                        type="password"
+                        value={analyticsToken}
+                        onChange={(event) => {
+                          setAnalyticsToken(event.target.value);
+                          setClearToken(false);
+                        }}
+                        placeholder={t("粘贴生成的 Cloudflare API Token")}
+                        autoComplete="off"
+                        disabled={busy || !editingCfToken}
+                      />
+                      <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                        <span>{t("已预选所需权限，打开后直接生成即可。")}</span>
+                        <button
+                          type="button"
+                          onClick={() => void openExternalUrl(CF_API_TOKEN_TEMPLATE_URL)}
+                          className="inline-flex shrink-0 cursor-pointer items-center gap-1 font-medium text-[var(--brand)] hover:underline"
+                        >
+                          {t("一键生成 Token")}
+                          <ExternalLink className="size-3" />
+                        </button>
+                      </div>
+                    </div>
                   </div>
-                ) : null}
+                </div>
               </div>
             </div>
           ) : (
             <>
               <Field>
-                <FieldLabel htmlFor="connection-access">Access Key ID</FieldLabel>
+                <div className="flex items-center justify-between gap-2">
+                  <FieldLabel htmlFor="connection-access">Access Key ID</FieldLabel>
+                  <button
+                    type="button"
+                    onClick={() => void openExternalUrl(CF_R2_S3_TOKEN_URL)}
+                    className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-medium text-[var(--brand)] hover:underline"
+                  >
+                    {t("前往获取")}
+                    <ExternalLink className="size-3" />
+                  </button>
+                </div>
                 <Input
                   id="connection-access"
                   value={accessKeyId}
@@ -360,23 +394,31 @@ export function ConnectionDialog({
               </Field>
 
               <Field className="sm:col-span-2">
-                <FieldLabel htmlFor="connection-cf-token">
-                  {t("Cloudflare API Token（可选，同账号共用）")}
-                </FieldLabel>
+                <div className="flex items-center justify-between gap-2">
+                  <FieldLabel htmlFor="connection-cf-token">
+                    {t("Cloudflare API Token（可选）")}
+                  </FieldLabel>
+                  <button
+                    type="button"
+                    onClick={() => void openExternalUrl(CF_API_TOKEN_TEMPLATE_URL)}
+                    className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-medium text-[var(--brand)] hover:underline"
+                  >
+                    {t("一键前往 Cloudflare 生成")}
+                    <ExternalLink className="size-3" />
+                  </button>
+                </div>
                 <Input
                   id="connection-cf-token"
                   type="password"
                   value={analyticsToken}
                   onChange={(event) => setAnalyticsToken(event.target.value)}
-                  placeholder={t(
-                    "统一 Token：Account Analytics:Read + Workers R2 Storage:Edit + Zone:Read",
-                  )}
+                  placeholder={t("粘贴生成的 Cloudflare API Token")}
                   autoComplete="off"
                   disabled={busy}
                 />
                 <p className="text-[11px] leading-relaxed text-muted-foreground text-pretty">
                   {t(
-                    "整个 Cloudflare 账号只需配置这 1 个 API Token：解锁用量趋势图、公开域名查询，并在 S3 密钥无 Admin 权限时自动回退管理 CORS。",
+                    "点上方链接已为你预选好全部权限（Analytics、R2、Zone、DNS），直接点击生成即可。解锁用量统计、公开域名与 CORS。",
                   )}
                 </p>
               </Field>
@@ -392,22 +434,16 @@ export function ConnectionDialog({
           <details className="rounded-lg border border-border/70 px-3 py-2 sm:col-span-2">
             <summary className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-foreground">
               <CircleHelp className="size-3.5 text-muted-foreground" />
-              {t("如何获取 Access Key？")}
+              {t("如何获取密钥与 API Token？")}
             </summary>
             <ol className="mt-2 list-decimal space-y-1.5 pl-4 text-[11px] leading-relaxed text-muted-foreground">
               <li>
-                {t("打开 Cloudflare Dashboard → R2 → Manage R2 API Tokens → Create API Token。")}
+                <span className="font-medium text-foreground/85">{t("R2 S3 密钥")}：</span>
+                {t("前往 R2 → Manage R2 API Tokens，推荐选 Admin Read & Write，复制 Access Key ID 与 Secret。")}
               </li>
               <li>
-                {t(
-                  "推荐选择 Admin Read & Write（一次性覆盖文件读写、列桶/建桶/删桶和 CORS 策略）；仅管理单桶文件可选 Object Read & Write。",
-                )}
-              </li>
-              <li>
-                {t("复制 Access Key ID 和 Secret Access Key；Secret 只显示一次。")}
-              </li>
-              <li>
-                {t("公开域名与 CORS 在左侧存储桶菜单中按桶独立配置。")}
+                <span className="font-medium text-foreground/85">Cloudflare API Token：</span>
+                {t("点击上方「一键前往 Cloudflare 生成」，所需权限已预选好，点 Continue → Create Token 即可。")}
               </li>
             </ol>
           </details>

@@ -100,6 +100,7 @@ pub fn router() -> Router {
         .route("/api/logout", post(vault_lock))
         .route("/api/config", get(app_config))
         .route("/api/desktop/notify", post(desktop_notify))
+        .route("/api/desktop/open-external", post(desktop_open_external))
         .route("/api/activity", get(activity_list).post(activity_record))
         .route("/api/buckets", get(buckets))
         .route("/api/buckets/{bucket}/objects", get(objects))
@@ -153,6 +154,36 @@ fn sanitize_applescript(input: &str) -> String {
         .collect::<String>()
         .replace('\\', "\\\\")
         .replace('"', "\\\"")
+}
+
+async fn desktop_open_external(headers: HeaderMap, Json(body): Json<Value>) -> Response {
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
+    }
+    let Some(url) = body
+        .get("url")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| value.starts_with("https://") || value.starts_with("http://"))
+    else {
+        return error(StatusCode::BAD_REQUEST, "仅支持打开 http/https 链接。");
+    };
+    let target = url.to_string();
+    #[cfg(target_os = "macos")]
+    std::thread::spawn(move || {
+        let _ = std::process::Command::new("open").arg(target).status();
+    });
+    #[cfg(target_os = "linux")]
+    std::thread::spawn(move || {
+        let _ = std::process::Command::new("xdg-open").arg(target).status();
+    });
+    #[cfg(target_os = "windows")]
+    std::thread::spawn(move || {
+        let _ = std::process::Command::new("cmd")
+            .args(["/C", "start", "", &target])
+            .status();
+    });
+    Json(json!({ "ok": true })).into_response()
 }
 
 async fn desktop_notify(headers: HeaderMap, Json(body): Json<Value>) -> Response {

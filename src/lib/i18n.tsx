@@ -917,6 +917,19 @@ Object.assign(EN, {
   "万次": "×10k",
   "预警": "warn",
   "阻止": "block",
+  "粘贴生成的 Cloudflare API Token": "Paste your Cloudflare API Token",
+  "已预选所需权限，打开后直接生成即可。": "Required permissions are pre-selected — just click Create.",
+  "一键生成 Token": "Create token",
+  "前往获取": "Get keys",
+  "Cloudflare API Token（可选）": "Cloudflare API Token (optional)",
+  "一键前往 Cloudflare 生成": "Create in Cloudflare",
+  "点上方链接已为你预选好全部权限（Analytics、R2、Zone、DNS），直接点击生成即可。解锁用量统计、公开域名与 CORS。":
+    "Opens Cloudflare with Analytics, R2, Zone & DNS permissions pre-selected. Unlocks usage, public domains, and CORS.",
+  "如何获取密钥与 API Token？": "How to get keys & API Token?",
+  "前往 R2 → Manage R2 API Tokens，推荐选 Admin Read & Write，复制 Access Key ID 与 Secret。":
+    "Go to R2 → Manage R2 API Tokens, pick Admin Read & Write, and copy Access Key ID & Secret.",
+  "点击上方「一键前往 Cloudflare 生成」，所需权限已预选好，点 Continue → Create Token 即可。":
+    "Click 'Create in Cloudflare' above — permissions are pre-filled; just click Continue → Create Token.",
 });
 
 Object.assign(EN, {

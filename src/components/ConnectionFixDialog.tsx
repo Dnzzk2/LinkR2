@@ -8,10 +8,9 @@ import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { useI18n } from "@/lib/i18n";
 import { messageOf } from "@/lib/format";
+import { CF_R2_S3_TOKEN_URL, openExternalUrl } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import type { ConnectionFixMode, ConnectionInfo, ConnectionIssue } from "@/types";
-
-const TOKEN_URL = "https://dash.cloudflare.com/?to=/:account/r2/api-tokens";
 
 type ConnectionFixDialogProps = {
   connection: ConnectionInfo | null;
@@ -243,7 +242,7 @@ export function ConnectionFixDialog({
                     type="button"
                     size="sm"
                     variant="outline"
-                    onClick={() => window.open(TOKEN_URL, "_blank", "noopener")}
+                    onClick={() => void openExternalUrl(CF_R2_S3_TOKEN_URL)}
                   >
                     {t("打开 Dashboard")}
                     <ArrowUpRight className="opacity-60" />
