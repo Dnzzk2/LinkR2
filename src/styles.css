@@ -636,77 +636,87 @@ html.auth-transition::view-transition-new(root) {
 }
 
 ::view-transition-group(file-list) {
-  animation-duration: var(--duration-sm);
-  animation-timing-function: var(--ease-out);
+  animation: none;
 }
 
-/* Directional folder drill-in / drill-out transitions */
+::view-transition-image-pair(file-list) {
+  isolation: isolate;
+}
+
+::view-transition-old(file-list),
+::view-transition-new(file-list) {
+  height: auto;
+  animation-duration: 200ms;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Silky spatial depth zoom for folder drill-in / drill-out */
 html.folder-nav-in::view-transition-old(file-list) {
-  animation: folder-out-left 210ms var(--ease-in, cubic-bezier(0.42, 0, 1, 1)) both;
+  animation: folder-zoom-out-fade 200ms cubic-bezier(0.32, 0.72, 0, 1) both;
 }
 
 html.folder-nav-in::view-transition-new(file-list) {
-  animation: folder-in-right 280ms var(--ease-out-strong, cubic-bezier(0.22, 1, 0.36, 1)) both;
+  animation: folder-zoom-in-emerge 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 html.folder-nav-out::view-transition-old(file-list) {
-  animation: folder-out-right 210ms var(--ease-in, cubic-bezier(0.42, 0, 1, 1)) both;
+  animation: folder-recede-fade 200ms cubic-bezier(0.32, 0.72, 0, 1) both;
 }
 
 html.folder-nav-out::view-transition-new(file-list) {
-  animation: folder-in-left 280ms var(--ease-out-strong, cubic-bezier(0.22, 1, 0.36, 1)) both;
+  animation: folder-return-settle 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-/* List <-> Grid optical blur cross-morph */
+/* GPU-only silky List <-> Grid cross-morph (zero blur jank) */
 html.view-mode-swap::view-transition-old(file-list) {
-  animation: view-swap-out 180ms var(--ease-in, cubic-bezier(0.42, 0, 1, 1)) both;
+  animation: view-swap-out 150ms cubic-bezier(0.32, 0.72, 0, 1) both;
 }
 
 html.view-mode-swap::view-transition-new(file-list) {
-  animation: view-swap-in 260ms var(--ease-out-strong, cubic-bezier(0.22, 1, 0.36, 1)) both;
+  animation: view-swap-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-@keyframes folder-out-left {
+@keyframes folder-zoom-out-fade {
   from {
     opacity: 1;
-    transform: translateX(0) scale(1);
+    transform: scale(1);
   }
   to {
     opacity: 0;
-    transform: translateX(-18px) scale(0.985);
+    transform: scale(1.032);
   }
 }
 
-@keyframes folder-in-right {
+@keyframes folder-zoom-in-emerge {
   from {
     opacity: 0;
-    transform: translateX(22px) scale(0.985);
+    transform: scale(0.96);
   }
   to {
     opacity: 1;
-    transform: translateX(0) scale(1);
+    transform: scale(1);
   }
 }
 
-@keyframes folder-out-right {
+@keyframes folder-recede-fade {
   from {
     opacity: 1;
-    transform: translateX(0) scale(1);
+    transform: scale(1);
   }
   to {
     opacity: 0;
-    transform: translateX(18px) scale(0.985);
+    transform: scale(0.965);
   }
 }
 
-@keyframes folder-in-left {
+@keyframes folder-return-settle {
   from {
     opacity: 0;
-    transform: translateX(-22px) scale(0.985);
+    transform: scale(1.032);
   }
   to {
     opacity: 1;
-    transform: translateX(0) scale(1);
+    transform: scale(1);
   }
 }
 
@@ -714,56 +724,33 @@ html.view-mode-swap::view-transition-new(file-list) {
   from {
     opacity: 1;
     transform: scale(1);
-    filter: blur(0px);
   }
   to {
     opacity: 0;
-    transform: scale(0.985);
-    filter: blur(4px);
+    transform: scale(0.992);
   }
 }
 
 @keyframes view-swap-in {
   from {
     opacity: 0;
-    transform: scale(0.985);
-    filter: blur(4px);
+    transform: scale(0.992);
   }
   to {
     opacity: 1;
     transform: scale(1);
-    filter: blur(0px);
   }
-}
-
-/* Staggered card entrance inside grid sections */
-@keyframes grid-card-rise {
-  from {
-    opacity: 0;
-    transform: translateY(8px) scale(0.98);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
-.grid-card-enter {
-  animation: grid-card-rise 280ms var(--ease-out-strong, cubic-bezier(0.22, 1, 0.36, 1)) both;
-  animation-delay: calc(min(var(--stagger-i, 0), 12) * 18ms);
 }
 
 @media (prefers-reduced-motion: reduce) {
+  ::view-transition-old(file-list),
+  ::view-transition-new(file-list),
   html.folder-nav-in::view-transition-old(file-list),
   html.folder-nav-in::view-transition-new(file-list),
   html.folder-nav-out::view-transition-old(file-list),
   html.folder-nav-out::view-transition-new(file-list),
   html.view-mode-swap::view-transition-old(file-list),
   html.view-mode-swap::view-transition-new(file-list) {
-    animation: none !important;
-  }
-
-  .grid-card-enter {
     animation: none !important;
   }
 }
