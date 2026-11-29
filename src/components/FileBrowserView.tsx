@@ -1,4 +1,5 @@
 import { useEffect, useState, type RefObject } from "react";
+import { createPortal, flushSync } from "react-dom";
 import {
   AlertCircle,
   FolderOpen,
@@ -81,12 +82,34 @@ export function FileBrowserView({
   });
 
   function changeViewMode(next: "list" | "grid") {
-    setViewMode(next);
+    if (next === viewMode) return;
     try {
       localStorage.setItem("linkr2:file-view", next);
     } catch {
       // Ignore storage failures
     }
+    const doc = document as Document & {
+      startViewTransition?: (callback: () => void) => {
+        finished?: Promise<unknown>;
+      };
+    };
+    if (supportsViewTransition && !prefersReducedMotion && doc.startViewTransition) {
+      const root = document.documentElement;
+      root.classList.remove("folder-nav-in", "folder-nav-out", "view-mode-swap");
+      root.classList.add("view-mode-swap");
+      try {
+        const transition = doc.startViewTransition(() => {
+          flushSync(() => setViewMode(next));
+        });
+        transition?.finished?.finally(() => {
+          root.classList.remove("view-mode-swap");
+        });
+        return;
+      } catch {
+        root.classList.remove("view-mode-swap");
+      }
+    }
+    setViewMode(next);
   }
 
   const {
@@ -311,28 +334,32 @@ export function FileBrowserView({
               />
           </PageHeader>
 
-          {dragging ? (
-            <div
-              aria-live="polite"
-              className="pointer-events-none fixed inset-0 z-40 flex items-center justify-center bg-background/75 p-6 backdrop-blur-md animate-in fade-in-0 duration-150 motion-reduce:animate-none"
-            >
-              <div className="flex max-w-sm flex-col items-center gap-3 rounded-2xl border-2 border-dashed border-[var(--brand)]/60 bg-card/95 px-10 py-8 text-center shadow-xl animate-in zoom-in-[0.97] duration-200 ease-[var(--ease-out-strong)] motion-reduce:animate-none">
-                <span className="flex size-12 items-center justify-center rounded-2xl bg-[var(--brand-soft)] text-[var(--brand)]">
-                  <Upload className="size-5" />
-                </span>
-                <div>
-                  <p className="text-sm font-medium text-foreground">
-                    {t("松手即可上传到 {target}", {
-                      target: prefix ? prefix.replace(/\/$/, "") : t("根目录"),
-                    })}
-                  </p>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    {t("支持多文件与整个文件夹直接拖入")}
-                  </p>
-                </div>
-              </div>
-            </div>
-          ) : null}
+          {dragging
+            ? createPortal(
+                <div
+                  data-drag-overlay="true"
+                  aria-live="polite"
+                  className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-background/72 p-6 backdrop-blur-md animate-in fade-in-0 duration-150 motion-reduce:animate-none"
+                >
+                  <div className="flex max-w-sm flex-col items-center gap-3 rounded-2xl border-2 border-dashed border-[var(--brand)]/60 bg-card/95 px-10 py-8 text-center shadow-xl animate-in zoom-in-[0.97] duration-200 ease-[var(--ease-out-strong)] motion-reduce:animate-none">
+                    <span className="flex size-12 items-center justify-center rounded-2xl bg-[var(--brand-soft)] text-[var(--brand)]">
+                      <Upload className="size-5" />
+                    </span>
+                    <div>
+                      <p className="text-sm font-medium text-foreground">
+                        {t("松手即可上传到 {target}", {
+                          target: prefix ? prefix.replace(/\/$/, "") : t("根目录"),
+                        })}
+                      </p>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        {t("支持多文件与整个文件夹直接拖入")}
+                      </p>
+                    </div>
+                  </div>
+                </div>,
+                document.body,
+              )
+            : null}
 
           {resumableCount > 0 ? (
             <p className="mt-3 text-xs text-muted-foreground">
@@ -373,7 +400,7 @@ export function FileBrowserView({
             </div>
           ) : listing && listing.prefix === prefix ? (
             <div
-              key={`${loadId}:${viewMode}`}
+              key={loadId}
               aria-busy={loading}
               className={cn(
                 "file-list mt-4 min-h-[320px]",

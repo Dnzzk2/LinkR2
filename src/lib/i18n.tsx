@@ -1149,6 +1149,7 @@ Object.assign(EN, {
   "列表": "List",
   "网格": "Grid",
   "文件夹": "Folder",
+  "图片与媒体": "Media",
   "视图切换": "View mode",
   "选择": "Select",
 });

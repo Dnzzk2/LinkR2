@@ -16,6 +16,7 @@
         "url": "http://127.0.0.1:8788/",
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
+        "dragDropEnabled": false,
         "width": 1280,
         "height": 860,
         "minWidth": 960,

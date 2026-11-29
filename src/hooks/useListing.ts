@@ -40,6 +40,15 @@ export function useListing({ activeConnectionId, t, onMutate }: ListingInput) {
   );
   const forceListingRefresh = useRef(false);
   const manualRefresh = useRef(false);
+  const lastCommittedLocation = useRef<{
+    connectionId: string;
+    bucket: string;
+    prefix: string;
+  } | null>(null);
+  const currentBucketRef = useRef(bucket);
+  currentBucketRef.current = bucket;
+  const currentConnectionRef = useRef(activeConnectionId);
+  currentConnectionRef.current = activeConnectionId;
 
   const showFileSkeleton = useDelayedFlag(
     (!listing || listing.prefix !== prefix) && loading,
@@ -81,6 +90,34 @@ export function useListing({ activeConnectionId, t, onMutate }: ListingInput) {
   }, []);
 
   const commitListing = useCallback((data: Listing) => {
+    const prev = lastCommittedLocation.current;
+    const nextConnection = currentConnectionRef.current;
+    const nextBucket = currentBucketRef.current;
+    const nextPrefix = data.prefix;
+    lastCommittedLocation.current = {
+      connectionId: nextConnection,
+      bucket: nextBucket,
+      prefix: nextPrefix,
+    };
+
+    let navClass: "folder-nav-in" | "folder-nav-out" | null = null;
+    if (
+      prev &&
+      prev.connectionId === nextConnection &&
+      prev.bucket === nextBucket &&
+      prev.prefix !== nextPrefix
+    ) {
+      if (nextPrefix.startsWith(prev.prefix) && nextPrefix.length > prev.prefix.length) {
+        navClass = "folder-nav-in";
+      } else if (prev.prefix.startsWith(nextPrefix) && prev.prefix.length < nextPrefix.length) {
+        navClass = "folder-nav-out";
+      } else {
+        const prevDepth = prev.prefix.split("/").filter(Boolean).length;
+        const nextDepth = nextPrefix.split("/").filter(Boolean).length;
+        navClass = nextDepth >= prevDepth ? "folder-nav-in" : "folder-nav-out";
+      }
+    }
+
     const update = () => {
       flushSync(() => {
         setListing(data);
@@ -89,13 +126,22 @@ export function useListing({ activeConnectionId, t, onMutate }: ListingInput) {
       });
     };
     const doc = document as Document & {
-      startViewTransition?: (callback: () => void) => unknown;
+      startViewTransition?: (callback: () => void) => {
+        finished?: Promise<unknown>;
+      };
     };
-    if (supportsViewTransition && !prefersReducedMotion) {
+    if (supportsViewTransition && !prefersReducedMotion && doc.startViewTransition) {
+      const root = document.documentElement;
+      root.classList.remove("folder-nav-in", "folder-nav-out", "view-mode-swap");
+      if (navClass) root.classList.add(navClass);
       try {
-        doc.startViewTransition?.(update);
+        const transition = doc.startViewTransition(update);
+        transition?.finished?.finally(() => {
+          if (navClass) root.classList.remove(navClass);
+        });
         return;
       } catch {
+        if (navClass) root.classList.remove(navClass);
         // Fall through to the direct update.
       }
     }

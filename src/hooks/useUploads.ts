@@ -36,12 +36,18 @@ type UploadInput = {
   prefix: string;
   listing: Listing | null;
   routingStrategy: RoutingStrategy;
+  canDrop?: boolean;
   chooseUploadTarget: (
     totalBytes: number,
   ) => Promise<{ connection: ConnectionInfo; bucket: string } | null>;
   refresh: () => void;
   t: Translate;
 };
+
+function hasDraggedFiles(dataTransfer: DataTransfer | null): boolean {
+  if (!dataTransfer) return false;
+  return Array.from(dataTransfer.types ?? []).includes("Files");
+}
 
 /**
  * Upload queue: single PUT and 8 MiB multipart with retry/resume, conflict
@@ -54,6 +60,7 @@ export function useUploads({
   prefix,
   listing,
   routingStrategy,
+  canDrop = true,
   chooseUploadTarget,
   refresh,
   t,
@@ -526,24 +533,51 @@ export function useUploads({
     }
   }
 
+  useEffect(() => {
+    if (!canDrop) {
+      dragDepth.current = 0;
+      setDragging(false);
+    }
+    const clearDrag = () => {
+      dragDepth.current = 0;
+      setDragging(false);
+    };
+    window.addEventListener("dragend", clearDrag);
+    window.addEventListener("blur", clearDrag);
+    return () => {
+      window.removeEventListener("dragend", clearDrag);
+      window.removeEventListener("blur", clearDrag);
+    };
+  }, [canDrop]);
+
   function handleDragEnter(event: DragEvent<HTMLElement>) {
-    if (!event.dataTransfer.types.includes("Files")) return;
+    if (!hasDraggedFiles(event.dataTransfer)) return;
     event.preventDefault();
+    if (!canDrop) return;
     dragDepth.current += 1;
     setDragging(true);
   }
 
   function handleDragOver(event: DragEvent<HTMLElement>) {
-    if (!event.dataTransfer.types.includes("Files")) return;
+    if (!hasDraggedFiles(event.dataTransfer)) return;
     event.preventDefault();
+    if (!canDrop) {
+      event.dataTransfer.dropEffect = "none";
+      return;
+    }
     event.dataTransfer.dropEffect = "copy";
+    setDragging(true);
   }
 
-  function handleDragLeave() {
+  function handleDragLeave(event: DragEvent<HTMLElement>) {
+    const nextTarget = event.relatedTarget as Node | null;
+    const leftContainer = !nextTarget || !event.currentTarget.contains(nextTarget);
     dragDepth.current = Math.max(0, dragDepth.current - 1);
-    if (dragDepth.current === 0) setDragging(false);
+    if (leftContainer || dragDepth.current === 0) {
+      dragDepth.current = 0;
+      setDragging(false);
+    }
   }
-
 
   async function handleDroppedEntries(entries: FsEntry[]) {
     try {
@@ -558,6 +592,7 @@ export function useUploads({
     event.preventDefault();
     dragDepth.current = 0;
     setDragging(false);
+    if (!canDrop) return;
 
     const entries = Array.from(event.dataTransfer.items)
       .map((item) =>

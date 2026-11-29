@@ -20,25 +20,19 @@ export function FileListSkeleton({
         {rows > 0 ? (
           <>
             <div className="flex items-center justify-between px-0.5">
-              <Skeleton className="h-3.5 w-28" />
               <Skeleton className="h-3.5 w-20" />
+              <Skeleton className="h-3.5 w-16" />
             </div>
-            <div className="loading-enter grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+            <div className="loading-enter grid grid-cols-2 gap-x-4 gap-y-5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
               {Array.from({ length: Math.max(rows, 8) }, (_, index) => (
-                <div
-                  key={index}
-                  className="overflow-hidden rounded-2xl border border-border/75 bg-card"
-                >
-                  <div className="aspect-[1.22/1] w-full animate-pulse bg-muted/50" />
-                  <div className="space-y-1.5 border-t border-border/50 px-3 py-2.5">
+                <div key={index} className="space-y-2">
+                  <div className="aspect-[4/3] w-full animate-pulse rounded-xl bg-muted/55 ring-1 ring-border/45" />
+                  <div className="space-y-1.5 px-0.5">
                     <Skeleton
                       className="h-3"
                       style={{ width: `${55 + ((index * 13) % 35)}%` }}
                     />
-                    <div className="flex items-center justify-between gap-2">
-                      <Skeleton className="h-2.5 w-12" />
-                      <Skeleton className="h-2.5 w-14" />
-                    </div>
+                    <Skeleton className="h-2.5 w-16" />
                   </div>
                 </div>
               ))}

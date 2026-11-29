@@ -244,6 +244,7 @@ export default function App() {
     prefix,
     listing,
     routingStrategy,
+    canDrop: view === "objects" && Boolean(bucket),
     chooseUploadTarget,
     refresh,
     t,
@@ -449,6 +450,10 @@ export default function App() {
         "app-shell relative flex h-dvh overflow-hidden bg-background text-foreground",
         locking && "pointer-events-none",
       )}
+      onDragEnter={handleDragEnter}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
     >
       <div
         aria-hidden={!sidebarOpen}
@@ -495,10 +500,6 @@ export default function App() {
           "app-main relative z-10 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background transition-[margin-left] duration-250 ease-[var(--ease-out)] motion-reduce:transition-none",
           sidebarOpen ? "md:ml-60" : "md:ml-0",
         )}
-        onDragEnter={handleDragEnter}
-        onDragOver={handleDragOver}
-        onDragLeave={handleDragLeave}
-        onDrop={handleDrop}
       >
         <AppHeader
           themeMode={mode}
