@@ -892,6 +892,30 @@ Object.assign(EN, {
     "These rules only apply to requests made by LinkR2. They do not stop Cloudflare billing or other clients.",
   "以后再说": "Later",
   "完成设置": "Finish setup",
+  "设置步骤": "Setup steps",
+  "了解 LinkR2": "Overview",
+  "本地加密与账号架构": "Local encryption & accounts",
+  "连接 R2 账号": "Connect R2",
+  "配置 S3 密钥与 API 令牌": "S3 keys & API token",
+  "额度保护": "Quota guard",
+  "设置预警线与止损阈值": "Warnings & hard stop",
+  "所有密钥均使用 AES-GCM 加密保存在本机保险库。":
+    "All credentials are encrypted with AES-GCM inside your local vault.",
+  "Account ID 与 R2 S3 密钥": "Account ID & R2 S3 keys",
+  "必需": "Required",
+  "推荐使用 Admin Read & Write 权限，支持建桶、列桶与文件管理。":
+    "Admin Read & Write is recommended for listing, creating buckets, and managing files.",
+  "统一 Cloudflare API Token": "Unified Cloudflare API Token",
+  "可选": "Optional",
+  "一个令牌同时解锁用量分析、公开访问域名与 CORS 规则管理。":
+    "One token unlocks usage analytics, public domains, and CORS management.",
+  "添加更多": "Add another",
+  "上一步": "Back",
+  "继续": "Continue",
+  "存储额度": "Storage",
+  "万次": "×10k",
+  "预警": "warn",
+  "阻止": "block",
 });
 
 Object.assign(EN, {

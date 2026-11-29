@@ -106,6 +106,7 @@ export function AppGate({
           }}
           onSaved={(connection) => void onConnectionSaved(connection)}
         />
+        <Toaster theme={theme} position="bottom-right" />
       </div>,
     );
   }
