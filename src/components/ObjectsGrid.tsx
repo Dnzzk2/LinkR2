@@ -3,6 +3,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type MouseEvent,
   type RefObject,
 } from "react";
 import {
@@ -209,198 +210,43 @@ function extensionBadge(name: string): string {
   return ext ? ext.toUpperCase().slice(0, 5) : "FILE";
 }
 
-function mayHaveAlphaChannel(name: string): boolean {
-  return ["png", "svg", "webp", "gif", "ico", "avif"].includes(extensionOf(name));
+function extensionInkColor(name: string): string {
+  const kind = fileKind(name);
+  if (kind === "pdf") return "#e11d48";
+  if (kind === "csv" || kind === "xlsx") return "#059669";
+  if (kind === "archive" || kind === "zip") return "#d97706";
+  if (kind === "audio") return "#7c3aed";
+  if (kind === "code" || kind === "json" || kind === "html" || kind === "markdown") {
+    return "#2563eb";
+  }
+  return "#475569";
 }
 
-type FolderPersonality = "sky" | "media" | "video" | "audio" | "archive";
-
-function folderPersonality(name: string): FolderPersonality {
-  const lower = name.toLowerCase();
-  if (/(photo|image|img|pic|avatar|asset|media|gallery|screenshot|照片|图片|素材)/.test(lower)) {
-    return "media";
-  }
-  if (/(video|movie|clip|film|record|视频)/.test(lower)) {
-    return "video";
-  }
-  if (/(music|audio|sound|podcast|song|音频|音乐)/.test(lower)) {
-    return "audio";
-  }
-  if (/(backup|archive|dist|build|release|bundle|zip|export|备份|归档)/.test(lower)) {
-    return "archive";
-  }
-  return "sky";
-}
-
-const FOLDER_PALETTES: Record<
-  FolderPersonality,
-  { back: string; front: string; glow: string; rim: string }
-> = {
-  sky: {
-    back: "from-[#b4d7fb] to-[#87baf3] dark:from-[#365b8c] dark:to-[#22395c]",
-    front:
-      "from-[#a6d1fb]/86 via-[#7fb4f6]/92 to-[#5e98e8]/96 dark:from-[#4674ae]/86 dark:via-[#2e5180]/92 dark:to-[#1e375c]/96",
-    glow: "bg-sky-500/20 dark:bg-sky-400/12",
-    rim: "rgba(255,255,255,0.72)",
-  },
-  media: {
-    back: "from-[#a8dcfa] to-[#74bde9] dark:from-[#2d6285] dark:to-[#1e425d]",
-    front:
-      "from-[#9ad7fa]/86 via-[#6ebce9]/92 to-[#4aa0da]/96 dark:from-[#3b7aa3]/86 dark:via-[#26587b]/92 dark:to-[#193d59]/96",
-    glow: "bg-cyan-500/20 dark:bg-cyan-400/12",
-    rim: "rgba(255,255,255,0.72)",
-  },
-  video: {
-    back: "from-[#b8c6f7] to-[#8a9ee6] dark:from-[#3b477d] dark:to-[#252e57]",
-    front:
-      "from-[#adbcf6]/86 via-[#8499e6]/92 to-[#627ad6]/96 dark:from-[#4b5b9b]/86 dark:via-[#334073]/92 dark:to-[#232d54]/96",
-    glow: "bg-indigo-500/20 dark:bg-indigo-400/12",
-    rim: "rgba(255,255,255,0.68)",
-  },
-  audio: {
-    back: "from-[#d0befa] to-[#a98df0] dark:from-[#533f87] dark:to-[#382961]",
-    front:
-      "from-[#c9b5f9]/86 via-[#a68aef]/92 to-[#896be0]/96 dark:from-[#6951a8]/86 dark:via-[#4b387e]/92 dark:to-[#35275c]/96",
-    glow: "bg-violet-500/20 dark:bg-violet-400/12",
-    rim: "rgba(255,255,255,0.68)",
-  },
-  archive: {
-    back: "from-[#f6d99c] to-[#ebb660] dark:from-[#7d5e2b] dark:to-[#59411b]",
-    front:
-      "from-[#f5d390]/88 via-[#eab256]/93 to-[#dc9734]/97 dark:from-[#947134]/88 dark:via-[#715222]/93 dark:to-[#543b15]/97",
-    glow: "bg-amber-500/22 dark:bg-amber-400/12",
-    rim: "rgba(255,250,235,0.74)",
-  },
-};
-
-function FolderPeekingInserts({ personality }: { personality: FolderPersonality }) {
-  if (personality === "media") {
-    return (
-      <>
-        <div
-          aria-hidden="true"
-          className="absolute top-[10%] left-[14%] h-[54%] w-[40%] -rotate-[6deg] rounded-[6px] bg-white p-1 shadow-[0_2px_6px_rgba(15,35,70,0.14)] ring-1 ring-black/[0.06] transition-transform duration-250 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-2 group-hover/item:-rotate-[9deg] motion-reduce:transition-none dark:bg-slate-100"
-        >
-          <div className="h-[72%] w-full overflow-hidden rounded-[3px] bg-gradient-to-br from-sky-300 via-cyan-200 to-amber-200" />
-          <div className="mt-1 h-[2px] w-2/3 rounded-full bg-slate-300/80" />
-        </div>
-        <div
-          aria-hidden="true"
-          className="absolute top-[12%] right-[11%] h-[54%] w-[41%] rotate-[4deg] rounded-[6px] bg-white p-1 shadow-[0_2px_8px_rgba(15,35,70,0.16)] ring-1 ring-black/[0.06] transition-transform duration-250 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-1.5 group-hover/item:rotate-[7deg] motion-reduce:transition-none dark:bg-slate-100"
-        >
-          <div className="relative h-[72%] w-full overflow-hidden rounded-[3px] bg-gradient-to-tr from-indigo-300 via-sky-200 to-rose-200">
-            <span className="absolute top-1 right-1.5 size-1.5 rounded-full bg-amber-200/90" />
-          </div>
-          <div className="mt-1 h-[2px] w-1/2 rounded-full bg-slate-300/80" />
-        </div>
-      </>
-    );
-  }
-
-  if (personality === "audio") {
-    return (
-      <>
-        <div
-          aria-hidden="true"
-          className="absolute top-[8%] right-[14%] flex size-[46%] items-center justify-center rounded-full bg-gradient-to-tr from-zinc-900 via-zinc-800 to-zinc-700 shadow-[0_3px_10px_rgba(15,23,42,0.28)] ring-1 ring-white/15 transition-transform duration-250 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-2 group-hover/item:rotate-[14deg] motion-reduce:transition-none"
-        >
-          <span className="size-3.5 rounded-full bg-violet-400/90 ring-2 ring-white/80" />
-        </div>
-        <div
-          aria-hidden="true"
-          className="absolute top-[13%] left-[12%] flex h-[50%] w-[44%] -rotate-[4deg] flex-col gap-1.5 rounded-[6px] bg-white/95 p-2 shadow-[0_2px_6px_rgba(15,35,70,0.14)] ring-1 ring-black/[0.05] transition-transform duration-250 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-1.5 group-hover/item:-rotate-[7deg] motion-reduce:transition-none"
-        >
-          <span className="h-[2px] w-3/4 rounded-full bg-violet-300/80" />
-          <span className="h-[2px] w-1/2 rounded-full bg-slate-300/75" />
-        </div>
-      </>
-    );
-  }
-
-  if (personality === "video") {
-    return (
-      <div
-        aria-hidden="true"
-        className="absolute top-[11%] right-[12%] flex h-[52%] w-[56%] rotate-[2.5deg] items-center justify-center rounded-[7px] bg-gradient-to-br from-zinc-900 to-slate-800 shadow-[0_3px_10px_rgba(15,23,42,0.26)] ring-1 ring-white/18 transition-transform duration-250 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-2 group-hover/item:rotate-[5deg] motion-reduce:transition-none"
-      >
-        <span className="mb-2 flex size-4.5 items-center justify-center rounded-full bg-white/18 text-white">
-          <Play className="size-2 fill-current pl-0.5" />
-        </span>
-      </div>
-    );
-  }
-
-  if (personality === "archive") {
-    return (
-      <>
-        <div
-          aria-hidden="true"
-          className="absolute top-[9%] left-[15%] h-[50%] w-[46%] -rotate-[3deg] rounded-[6px] bg-white/95 p-2 shadow-[0_2px_6px_rgba(60,35,10,0.14)] ring-1 ring-black/[0.06] transition-transform duration-250 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-1.5 group-hover/item:-rotate-[6deg] motion-reduce:transition-none"
-        >
-          <span className="absolute -top-1.5 left-3.5 h-1.5 w-5 rounded-t-sm bg-violet-400" />
-          <span className="mt-0.5 block h-[2px] w-4/5 rounded-full bg-stone-300/85" />
-          <span className="mt-1 block h-[2px] w-3/5 rounded-full bg-stone-300/70" />
-        </div>
-        <div
-          aria-hidden="true"
-          className="absolute top-[12%] right-[11%] h-[50%] w-[46%] rotate-[2deg] rounded-[6px] bg-white/98 p-2 shadow-[0_2px_6px_rgba(60,35,10,0.16)] ring-1 ring-black/[0.06] transition-transform duration-250 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-2 group-hover/item:rotate-[5deg] motion-reduce:transition-none"
-        >
-          <span className="absolute -top-1.5 right-3.5 h-1.5 w-5 rounded-t-sm bg-sky-400" />
-          <span className="mt-0.5 block h-[2px] w-3/4 rounded-full bg-stone-300/85" />
-          <span className="mt-1 block h-[2px] w-1/2 rounded-full bg-stone-300/70" />
-        </div>
-      </>
-    );
-  }
-
+/** Unified calm frosted sky-blue macOS folder silhouette (consistent across all folders). */
+function UnifiedFolderArt() {
   return (
-    <>
-      <div
-        aria-hidden="true"
-        className="absolute top-[10%] left-[13%] flex h-[54%] w-[44%] -rotate-[5deg] flex-col gap-1.5 rounded-[6px] bg-white/95 p-2 shadow-[0_2px_6px_rgba(15,35,70,0.12)] ring-1 ring-black/[0.05] transition-transform duration-250 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-2 group-hover/item:-rotate-[8deg] motion-reduce:transition-none dark:bg-slate-100/92"
-      >
-        <span className="h-[2px] w-4/5 rounded-full bg-slate-300/85 dark:bg-slate-500/40" />
-        <span className="h-[2px] w-3/5 rounded-full bg-slate-300/70 dark:bg-slate-500/35" />
-      </div>
-      <div
-        aria-hidden="true"
-        className="absolute top-[13%] right-[10%] flex h-[52%] w-[44%] rotate-[2deg] flex-col gap-1.5 rounded-[6px] bg-white/98 p-2 shadow-[0_2px_6px_rgba(15,35,70,0.14)] ring-1 ring-black/[0.05] transition-transform duration-250 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-1.5 group-hover/item:rotate-[5deg] motion-reduce:transition-none dark:bg-slate-100/94"
-      >
-        <span className="h-[2px] w-3/4 rounded-full bg-slate-300/85 dark:bg-slate-500/40" />
-        <span className="h-[2px] w-1/2 rounded-full bg-slate-300/70 dark:bg-slate-500/35" />
-      </div>
-    </>
-  );
-}
-
-function TactileFolderArt({ name }: { name: string }) {
-  const personality = folderPersonality(name);
-  const palette = FOLDER_PALETTES[personality];
-
-  return (
-    <div className="relative h-full w-full">
-      <div
-        aria-hidden="true"
-        className={cn(
-          "pointer-events-none absolute inset-x-[12%] -bottom-1 h-4 rounded-full blur-md",
-          palette.glow,
-        )}
-      />
+    <div className="relative h-[86%] w-[86%] drop-shadow-[0_6px_14px_rgba(15,23,42,0.14)] dark:drop-shadow-[0_8px_18px_rgba(0,0,0,0.42)]">
+      {/* Back folder plate */}
       <div
         aria-hidden="true"
         style={{ clipPath: "url(#linkr2-folder-back)" }}
-        className={cn(
-          "absolute inset-0 bg-gradient-to-b shadow-[inset_0_1px_0_rgba(255,255,255,0.6)]",
-          palette.back,
-        )}
+        className="absolute inset-0 bg-gradient-to-b from-[#7cc4fa] to-[#4fa6f2] dark:from-[#4e9ce0] dark:to-[#3278be]"
       />
-      <FolderPeekingInserts personality={personality} />
+
+      {/* Crisp white peeking sheets */}
+      <div
+        aria-hidden="true"
+        className="absolute top-[11%] left-[12%] h-[50%] w-[44%] -rotate-[4deg] rounded-[5px] bg-white/95 shadow-[0_1px_4px_rgba(15,35,70,0.12)] transition-transform duration-200 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-1.5 group-hover/item:-rotate-[6deg] motion-reduce:transition-none"
+      />
+      <div
+        aria-hidden="true"
+        className="absolute top-[13%] right-[11%] h-[48%] w-[44%] rotate-[2deg] rounded-[5px] bg-white shadow-[0_1px_4px_rgba(15,35,70,0.14)] transition-transform duration-200 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-1 group-hover/item:rotate-[4deg] motion-reduce:transition-none"
+      />
+
+      {/* Sculpted S-curve frosted front pocket */}
       <div
         style={{ clipPath: "url(#linkr2-folder-front)" }}
-        className={cn(
-          "origin-bottom absolute inset-x-0 bottom-0 top-[20%] flex flex-col justify-end bg-gradient-to-b px-3 pb-2.5 transition-transform duration-250 ease-[var(--ease-out-strong)] group-hover/item:[transform:perspective(680px)_rotateX(-8deg)] motion-reduce:group-hover/item:transform-none",
-          palette.front,
-        )}
+        className="origin-bottom absolute inset-x-0 bottom-0 top-[21%] flex flex-col justify-end bg-gradient-to-b from-[#82c8fb]/90 via-[#57aef6]/95 to-[#3d96ea] px-3 pb-2 transition-transform duration-200 ease-[var(--ease-out-strong)] group-hover/item:[transform:perspective(680px)_rotateX(-7deg)] motion-reduce:group-hover/item:transform-none dark:from-[#5eaef0]/92 dark:via-[#3e8fd9]/96 dark:to-[#2b74be]"
       >
         <svg
           viewBox="0 0 248 168"
@@ -411,21 +257,69 @@ function TactileFolderArt({ name }: { name: string }) {
           <path
             d="M 0 18.5 Q 0 0 18.6 0 L 81.8 0 C 100.4 0 107.9 19.3 125.2 19.3 L 229.4 19.3 Q 248 19.3 248 37.8"
             fill="none"
-            stroke={palette.rim}
-            strokeWidth="1.6"
+            stroke="rgba(255,255,255,0.58)"
+            strokeWidth="1.5"
           />
         </svg>
         <div className="space-y-[3px]" aria-hidden="true">
-          <div className="h-px bg-black/10 shadow-[0_1px_0_rgba(255,255,255,0.24)]" />
-          <div className="h-px bg-black/10 shadow-[0_1px_0_rgba(255,255,255,0.24)]" />
+          <div className="h-px bg-black/8 shadow-[0_1px_0_rgba(255,255,255,0.22)]" />
+          <div className="h-px bg-black/8 shadow-[0_1px_0_rgba(255,255,255,0.22)]" />
         </div>
       </div>
     </div>
   );
 }
 
-/** Tactile frosted-glass photo/video/document art echoing the folder's exact material language. */
-function TactileFileArt({
+/** Authentic macOS Finder folded-corner crisp white paper sheet SVG. */
+function FoldedPaperIcon({ name }: { name: string }) {
+  const badge = extensionBadge(name);
+  const ink = extensionInkColor(name);
+  const fontSize = badge.length >= 5 ? 14 : badge.length === 4 ? 16 : 19;
+
+  return (
+    <svg
+      viewBox="0 0 88 108"
+      aria-hidden="true"
+      className="h-[92%] w-auto drop-shadow-[0_5px_12px_rgba(15,23,42,0.14)] transition-transform duration-200 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-0.5 motion-reduce:transition-none dark:drop-shadow-[0_8px_16px_rgba(0,0,0,0.45)]"
+    >
+      {/* Crisp white sheet body with true 45° dog-ear cut */}
+      <path
+        d="M 10 2 L 58 2 L 86 30 L 86 98 Q 86 106 78 106 L 10 106 Q 2 106 2 98 L 2 10 Q 2 2 10 2 Z"
+        fill="#fafafa"
+        stroke="rgba(15,23,42,0.12)"
+        strokeWidth="1.2"
+      />
+      {/* Subtle underside shadow beneath folded flap */}
+      <path d="M 58 30 L 86 30 L 86 36 L 60 30 Z" fill="rgba(15,23,42,0.08)" />
+      {/* Folded dog-ear corner */}
+      <path
+        d="M 58 2 L 58 22 Q 58 30 66 30 L 86 30 Z"
+        fill="#e5e7eb"
+        stroke="rgba(15,23,42,0.08)"
+        strokeWidth="1"
+      />
+      {/* Clean centered typographic extension mark */}
+      <text
+        x="44"
+        y="64"
+        textAnchor="middle"
+        fill={ink}
+        fontSize={fontSize}
+        fontWeight="700"
+        fontFamily="ui-sans-serif, -apple-system, BlinkMacSystemFont, sans-serif"
+        letterSpacing="0.02em"
+      >
+        {badge}
+      </text>
+      {/* Subtle whisper document lines near bottom */}
+      <rect x="20" y="78" width="48" height="2.4" rx="1.2" fill="rgba(100,116,139,0.24)" />
+      <rect x="28" y="85" width="32" height="2.4" rx="1.2" fill="rgba(100,116,139,0.18)" />
+    </svg>
+  );
+}
+
+/** Clean, restrained file/media art aligned with LinkR2's monochrome + Finder aesthetic. */
+function FinderFileArt({
   file,
   thumbUrl,
   imgLoaded,
@@ -445,234 +339,44 @@ function TactileFileArt({
 
   if (kind === "image") {
     const showImage = Boolean(thumbUrl && !imgError);
+    if (!showImage) {
+      return <FoldedPaperIcon name={file.name} />;
+    }
     return (
-      <div className="relative flex h-full w-full items-center justify-center transition-transform duration-250 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-1 motion-reduce:transition-none">
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-[12%] -bottom-1 h-4 rounded-full bg-sky-500/14 blur-md dark:bg-sky-400/10"
+      <div className="relative h-[88%] w-[90%] overflow-hidden rounded-[9px] bg-muted/40 shadow-[0_5px_14px_rgba(15,23,42,0.14)] ring-1 ring-black/[0.1] transition-transform duration-200 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-0.5 motion-reduce:transition-none dark:shadow-[0_8px_18px_rgba(0,0,0,0.45)] dark:ring-white/[0.14]">
+        {!imgLoaded ? (
+          <div className="absolute inset-0 animate-pulse bg-muted/70" />
+        ) : null}
+        <img
+          src={thumbUrl!}
+          alt={file.name}
+          loading="lazy"
+          decoding="async"
+          onLoad={onLoad}
+          onError={onError}
+          className={cn(
+            "h-full w-full object-cover transition-opacity duration-200",
+            imgLoaded ? "opacity-100" : "opacity-0",
+          )}
         />
-        <div className="relative h-full w-full rounded-[13px] bg-gradient-to-b from-white/95 via-white/80 to-slate-200/75 p-[4px] shadow-[0_6px_18px_-6px_rgba(15,23,42,0.22),inset_0_1px_0_rgba(255,255,255,0.9)] ring-1 ring-black/[0.08] dark:from-white/18 dark:via-white/10 dark:to-white/6 dark:shadow-[0_8px_20px_-8px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.22)] dark:ring-white/14">
-          <div
-            className={cn(
-              "relative h-full w-full overflow-hidden rounded-[9px]",
-              mayHaveAlphaChannel(file.name)
-                ? "bg-[radial-gradient(#94a3b82b_1px,transparent_0)] [background-size:9px_9px] bg-muted/50"
-                : "bg-muted/50",
-            )}
-          >
-            {showImage ? (
-              <>
-                {!imgLoaded ? (
-                  <div className="absolute inset-0 animate-pulse bg-muted/70" />
-                ) : null}
-                <img
-                  src={thumbUrl!}
-                  alt={file.name}
-                  loading="lazy"
-                  decoding="async"
-                  onLoad={onLoad}
-                  onError={onError}
-                  className={cn(
-                    "h-full w-full object-cover transition-opacity duration-200",
-                    imgLoaded ? "opacity-100" : "opacity-0",
-                  )}
-                />
-              </>
-            ) : (
-              <div className="flex h-full w-full items-center justify-center">
-                <span className="rounded-md bg-background/80 px-2 py-0.5 font-mono text-[10px] font-semibold text-muted-foreground">
-                  {badge}
-                </span>
-              </div>
-            )}
-            <span className="pointer-events-none absolute bottom-1.5 left-1.5 rounded bg-black/55 px-1.5 py-0.5 font-mono text-[9px] font-medium tracking-wider text-white/95 opacity-0 transition-opacity duration-150 group-hover/item:opacity-100">
-              {badge}
-            </span>
-          </div>
-        </div>
       </div>
     );
   }
 
   if (kind === "video") {
     return (
-      <div className="relative flex h-full w-full items-center justify-center transition-transform duration-250 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-1 motion-reduce:transition-none">
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-[12%] -bottom-1 h-4 rounded-full bg-indigo-500/20 blur-md dark:bg-indigo-400/12"
-        />
-        <div className="relative flex h-full w-full items-center justify-center overflow-hidden rounded-[13px] bg-gradient-to-b from-slate-800 via-slate-900 to-zinc-950 shadow-[0_8px_20px_-8px_rgba(15,23,42,0.45),inset_0_1px_0_rgba(255,255,255,0.22)] ring-1 ring-white/14">
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_32%,rgba(129,140,248,0.22),transparent_65%)]"
-          />
-          <span className="relative z-10 flex size-10 items-center justify-center rounded-full bg-white/16 text-white shadow-md ring-1 ring-white/25 transition-transform duration-250 ease-[var(--ease-out-strong)] group-hover/item:scale-110 motion-reduce:transition-none">
-            <Play className="size-4 fill-current pl-0.5" />
-          </span>
-          <span className="pointer-events-none absolute bottom-1.5 left-2 rounded bg-white/14 px-1.5 py-0.5 font-mono text-[9px] font-semibold tracking-wider text-white/90">
-            {badge}
-          </span>
-        </div>
-      </div>
-    );
-  }
-
-  if (kind === "audio") {
-    return (
-      <div className="relative flex h-full w-full items-center justify-center transition-transform duration-250 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-1 motion-reduce:transition-none">
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-[16%] -bottom-1 h-4 rounded-full bg-violet-500/22 blur-md dark:bg-violet-400/14"
-        />
-        <div className="relative flex h-[88%] w-[82%] items-center">
-          {/* Peeking vinyl disc echoing the music folder */}
-          <span className="absolute right-0 flex aspect-square h-[82%] items-center justify-center rounded-full bg-gradient-to-tr from-zinc-950 via-zinc-800 to-zinc-700 shadow-md ring-1 ring-white/15 transition-transform duration-300 ease-[var(--ease-out-strong)] group-hover/item:translate-x-1 group-hover/item:rotate-[16deg] motion-reduce:transition-none">
-            <span className="size-4 rounded-full bg-violet-400 ring-2 ring-white/80" />
-          </span>
-          {/* Frosted violet album sleeve */}
-          <div className="relative z-10 flex aspect-square h-[92%] flex-col justify-between overflow-hidden rounded-[12px] bg-gradient-to-b from-[#c7b3f9] via-[#9e7fee] to-[#7c5cd6] p-2.5 shadow-[0_6px_16px_-6px_rgba(109,40,217,0.4),inset_0_1px_0_rgba(255,255,255,0.65)] ring-1 ring-black/10 dark:from-[#6d54b0] dark:via-[#4e3a87] dark:to-[#372763] dark:ring-white/15">
-            <div className="flex items-end gap-[3px] opacity-85" aria-hidden="true">
-              <span className="h-2 w-[3px] rounded-full bg-white/85" />
-              <span className="h-3.5 w-[3px] rounded-full bg-white/95" />
-              <span className="h-2.5 w-[3px] rounded-full bg-white/80" />
-              <span className="h-4 w-[3px] rounded-full bg-white/95" />
-            </div>
-            <span className="font-mono text-[10px] font-bold tracking-wider text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.2)]">
-              {badge}
-            </span>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  if (kind === "archive" || kind === "zip") {
-    return (
-      <div className="relative flex h-full w-full items-center justify-center transition-transform duration-250 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-1 motion-reduce:transition-none">
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-[18%] -bottom-1 h-4 rounded-full bg-amber-500/22 blur-md dark:bg-amber-400/14"
-        />
-        <div className="relative flex h-[92%] w-[74%] flex-col items-center justify-end overflow-hidden rounded-[12px] bg-gradient-to-b from-[#f6d696] via-[#eab35a] to-[#d99330] pb-2.5 shadow-[0_6px_16px_-6px_rgba(180,83,9,0.34),inset_0_1px_0_rgba(255,250,235,0.72)] ring-1 ring-amber-900/15 dark:from-[#8f6c32] dark:via-[#6e4f20] dark:to-[#503814] dark:ring-amber-300/20">
-          <div className="absolute top-0 bottom-8 left-1/2 w-[5px] -translate-x-1/2 border-x border-dashed border-amber-950/35 dark:border-amber-200/35" />
-          <div className="absolute top-[26%] left-1/2 h-[11px] w-[12px] -translate-x-1/2 rounded-[3px] bg-white/85 shadow-xs ring-1 ring-amber-900/20" />
-          <span className="relative z-10 rounded-md bg-amber-950/18 px-2 py-0.5 font-mono text-[10px] font-bold tracking-wider text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.18)]">
-            {badge}
-          </span>
-        </div>
-      </div>
-    );
-  }
-
-  if (kind === "code" || kind === "json" || kind === "html") {
-    return (
-      <div className="relative flex h-full w-full items-center justify-center transition-transform duration-250 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-1 motion-reduce:transition-none">
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-[18%] -bottom-1 h-4 rounded-full bg-sky-500/18 blur-md dark:bg-sky-300/14"
-        />
-        <div className="relative flex h-[92%] w-[72%] flex-col justify-between overflow-hidden rounded-[12px] bg-gradient-to-b from-white to-slate-100/95 p-2.5 shadow-[0_8px_18px_-6px_rgba(15,23,42,0.2),inset_0_1px_0_rgba(255,255,255,0.95)] ring-1 ring-black/[0.08] dark:from-[#f8fafc] dark:to-[#e6edf6] dark:shadow-[0_10px_22px_-8px_rgba(0,0,0,0.5)] dark:ring-white/30">
-          <span
-            aria-hidden="true"
-            className="absolute top-0 right-0 size-4 rounded-bl-[6px] border-b border-l border-slate-300/70 bg-slate-200/80"
-          />
-          <div className="mt-1 flex flex-col gap-1.5 pr-3" aria-hidden="true">
-            <span className="h-[3px] w-4/5 rounded-full bg-sky-500" />
-            <span className="ml-2 h-[3px] w-3/5 rounded-full bg-amber-500/90" />
-            <span className="ml-2 h-[3px] w-2/3 rounded-full bg-emerald-500/90" />
-            <span className="h-[3px] w-1/2 rounded-full bg-slate-300" />
-          </div>
-          <span className="self-start rounded-md bg-slate-900/8 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold tracking-wider text-slate-700">
-            {badge}
-          </span>
-        </div>
-      </div>
-    );
-  }
-
-  if (kind === "pdf") {
-    return (
-      <div className="relative flex h-full w-full items-center justify-center transition-transform duration-250 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-1 motion-reduce:transition-none">
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-[18%] -bottom-1 h-4 rounded-full bg-rose-500/20 blur-md dark:bg-rose-400/14"
-        />
-        <div className="relative flex h-[92%] w-[72%] flex-col overflow-hidden rounded-[12px] bg-gradient-to-b from-white to-rose-50/85 shadow-[0_8px_18px_-6px_rgba(225,29,72,0.22),inset_0_1px_0_rgba(255,255,255,0.95)] ring-1 ring-black/[0.08] dark:from-[#fffafa] dark:to-[#f6e8ec] dark:shadow-[0_10px_22px_-8px_rgba(0,0,0,0.5)] dark:ring-white/30">
-          <div className="flex h-[26px] items-center justify-between bg-gradient-to-r from-rose-500 to-rose-400 px-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.35)]">
-            <span className="font-mono text-[10px] font-bold tracking-wider text-white">
-              PDF
-            </span>
-          </div>
-          <div className="flex flex-1 flex-col justify-center gap-1.5 px-2.5" aria-hidden="true">
-            <span className="h-[3px] w-full rounded-full bg-slate-300/90" />
-            <span className="h-[3px] w-4/5 rounded-full bg-slate-300/75" />
-            <span className="h-[3px] w-3/5 rounded-full bg-slate-200" />
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  if (kind === "csv" || kind === "xlsx") {
-    return (
-      <div className="relative flex h-full w-full items-center justify-center transition-transform duration-250 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-1 motion-reduce:transition-none">
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-[18%] -bottom-1 h-4 rounded-full bg-emerald-500/20 blur-md dark:bg-emerald-400/14"
-        />
-        <div className="relative flex h-[92%] w-[72%] flex-col overflow-hidden rounded-[12px] bg-gradient-to-b from-white to-emerald-50/80 shadow-[0_8px_18px_-6px_rgba(16,185,129,0.22),inset_0_1px_0_rgba(255,255,255,0.95)] ring-1 ring-black/[0.08] dark:from-[#f8fcfa] dark:to-[#e5f2ec] dark:shadow-[0_10px_22px_-8px_rgba(0,0,0,0.5)] dark:ring-white/30">
-          <div className="flex h-[24px] items-center bg-gradient-to-r from-emerald-600 to-emerald-500 px-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.3)]">
-            <span className="font-mono text-[9.5px] font-bold tracking-wider text-white">
-              {badge}
-            </span>
-          </div>
-          <div className="grid flex-1 grid-cols-2 gap-1 p-2.5" aria-hidden="true">
-            <span className="rounded-[2px] bg-emerald-500/25" />
-            <span className="rounded-[2px] bg-slate-200/95" />
-            <span className="rounded-[2px] bg-slate-200/95" />
-            <span className="rounded-[2px] bg-emerald-500/25" />
-            <span className="rounded-[2px] bg-slate-200/85" />
-            <span className="rounded-[2px] bg-slate-200/85" />
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  const isEditorial = kind === "markdown" || kind === "text" || kind === "docx";
-  return (
-    <div className="relative flex h-full w-full items-center justify-center transition-transform duration-250 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-1 motion-reduce:transition-none">
-      <div
-        aria-hidden="true"
-        className={cn(
-          "pointer-events-none absolute inset-x-[18%] -bottom-1 h-4 rounded-full blur-md",
-          isEditorial
-            ? "bg-sky-500/18 dark:bg-sky-300/14"
-            : "bg-slate-400/18 dark:bg-slate-300/12",
-        )}
-      />
-      <div className="relative flex h-[92%] w-[72%] flex-col justify-between overflow-hidden rounded-[12px] bg-gradient-to-b from-white to-slate-100/95 p-2.5 shadow-[0_8px_18px_-6px_rgba(15,23,42,0.18),inset_0_1px_0_rgba(255,255,255,0.95)] ring-1 ring-black/[0.08] dark:from-[#f8fafc] dark:to-[#e7edf5] dark:shadow-[0_10px_22px_-8px_rgba(0,0,0,0.5)] dark:ring-white/30">
-        <span
-          aria-hidden="true"
-          className="absolute top-0 right-0 size-4 rounded-bl-[6px] border-b border-l border-slate-300/70 bg-slate-200/80"
-        />
-        <div className="mt-1 flex flex-col gap-1.5 pr-3" aria-hidden="true">
-          <span
-            className={cn(
-              "h-[3.5px] w-4/5 rounded-full",
-              isEditorial ? "bg-sky-500/90" : "bg-slate-400/85",
-            )}
-          />
-          <span className="h-[2.5px] w-full rounded-full bg-slate-300/90" />
-          <span className="h-[2.5px] w-3/4 rounded-full bg-slate-300/75" />
-          <span className="h-[2.5px] w-2/3 rounded-full bg-slate-200" />
-        </div>
-        <span className="self-start rounded-md bg-slate-900/8 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold tracking-wider text-slate-700">
+      <div className="relative flex h-[88%] w-[90%] items-center justify-center overflow-hidden rounded-[9px] bg-zinc-900 shadow-[0_5px_14px_rgba(15,23,42,0.22)] ring-1 ring-black/20 transition-transform duration-200 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-0.5 motion-reduce:transition-none dark:ring-white/[0.14]">
+        <span className="flex size-9 items-center justify-center rounded-full bg-white/16 text-white ring-1 ring-white/25">
+          <Play className="size-3.5 fill-current pl-0.5" />
+        </span>
+        <span className="pointer-events-none absolute bottom-1.5 left-2 rounded bg-black/55 px-1.5 py-0.5 font-mono text-[9px] font-medium tracking-wider text-white/90">
           {badge}
         </span>
       </div>
-    </div>
-  );
+    );
+  }
+
+  return <FoldedPaperIcon name={file.name} />;
 }
 
 function FileContextMenuItems({
@@ -760,14 +464,14 @@ function FolderGridTile({
   folder,
   isFocused,
   itemRef,
-  onFocusRow,
+  onSelectFolder,
   onOpenFolder,
   onDeleteFolder,
 }: {
   folder: FolderEntry;
   isFocused: boolean;
   itemRef: (el: HTMLDivElement | null) => void;
-  onFocusRow: () => void;
+  onSelectFolder: () => void;
   onOpenFolder: (prefix: string) => void;
   onDeleteFolder: (folder: FolderEntry) => void;
 }) {
@@ -780,26 +484,29 @@ function FolderGridTile({
           ref={itemRef}
           role="button"
           tabIndex={0}
-          onClick={() => {
-            onFocusRow();
+          onClick={(event) => {
+            event.stopPropagation();
+            onSelectFolder();
+          }}
+          onDoubleClick={(event) => {
+            event.stopPropagation();
             onOpenFolder(folder.prefix);
           }}
+          onContextMenu={() => onSelectFolder()}
           onKeyDown={(event) => {
             if (event.key === "Enter" || event.key === " ") {
               event.preventDefault();
               onOpenFolder(folder.prefix);
             }
           }}
-          className={cn(
-            "group/item relative flex cursor-pointer flex-col items-center rounded-2xl px-2.5 pt-3 pb-2.5 text-center outline-none select-none transition-colors duration-150 hover:bg-muted/45 active:scale-[0.985]",
-            isFocused && "bg-[var(--brand)]/[0.09] ring-1 ring-[var(--brand)]/55",
-          )}
+          className="group/item relative flex cursor-default flex-col items-center rounded-xl px-1.5 pt-2 pb-2 text-center outline-none select-none"
         >
-          {/* Hover menu */}
+          {/* Quiet hover ••• menu */}
           <div
             onClick={(event) => event.stopPropagation()}
+            onDoubleClick={(event) => event.stopPropagation()}
             className={cn(
-              "absolute top-2 right-2 z-20 transition-opacity duration-150",
+              "absolute top-2.5 right-2.5 z-20 transition-opacity duration-150",
               isFocused
                 ? "opacity-100"
                 : "opacity-0 group-hover/item:opacity-100 group-focus-within/item:opacity-100 has-[[data-state=open]]:opacity-100",
@@ -812,7 +519,7 @@ function FolderGridTile({
                   variant="ghost"
                   size="icon-xs"
                   aria-label={t("操作 {name}", { name: folder.name })}
-                  className="rounded-full bg-background/85 text-muted-foreground shadow-xs ring-1 ring-border/60 hover:text-foreground"
+                  className="size-6 rounded-full bg-background/85 text-muted-foreground shadow-xs ring-1 ring-border/60 hover:text-foreground"
                 >
                   <MoreHorizontal />
                 </Button>
@@ -832,17 +539,30 @@ function FolderGridTile({
             </DropdownMenu>
           </div>
 
-          <div className="relative mx-auto flex aspect-[1.22/1] w-full max-w-[156px] items-center justify-center">
-            <TactileFolderArt name={folder.name} />
+          {/* macOS Finder icon stage with subtle selection backdrop */}
+          <div
+            className={cn(
+              "relative mx-auto flex aspect-[1.2/1] w-full max-w-[144px] items-center justify-center rounded-xl transition-colors duration-150",
+              isFocused
+                ? "bg-black/[0.06] ring-1 ring-black/[0.08] dark:bg-white/[0.08] dark:ring-white/[0.14]"
+                : "group-hover/item:bg-muted/45",
+            )}
+          >
+            <UnifiedFolderArt />
           </div>
 
-          <div className="mt-2.5 w-full min-w-0 px-0.5">
-            <p className="truncate text-[12.5px] font-medium leading-snug text-foreground/95">
+          {/* macOS Finder centered label + highlight pill when selected */}
+          <div className="mt-1.5 flex w-full min-w-0 flex-col items-center px-0.5">
+            <span
+              className={cn(
+                "max-w-full truncate rounded-[5px] px-1.5 py-[1px] text-[12.5px] font-medium leading-snug transition-colors",
+                isFocused
+                  ? "bg-[var(--brand)] text-white"
+                  : "text-foreground/95",
+              )}
+            >
               {folder.name}
-            </p>
-            <p className="mt-0.5 truncate text-[11px] text-muted-foreground/75">
-              {t("文件夹")}
-            </p>
+            </span>
           </div>
         </div>
       </ContextMenuTrigger>
@@ -869,8 +589,9 @@ function FileGridTile({
   file,
   isSelected,
   isFocused,
+  selectionActive,
   itemRef,
-  onFocusRow,
+  onSelectFile,
   onToggle,
   actions,
 }: {
@@ -879,8 +600,9 @@ function FileGridTile({
   file: FileEntry;
   isSelected: boolean;
   isFocused: boolean;
+  selectionActive: boolean;
   itemRef: (el: HTMLDivElement | null) => void;
-  onFocusRow: () => void;
+  onSelectFile: (event: MouseEvent<HTMLDivElement>) => void;
   onToggle: (key: string, selected: boolean) => void;
   actions: FileActionCallbacks;
 }) {
@@ -895,6 +617,8 @@ function FileGridTile({
     setImgError(false);
   }, [thumbUrl]);
 
+  const active = isSelected || isFocused;
+
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>
@@ -905,9 +629,16 @@ function FileGridTile({
           }}
           role="button"
           tabIndex={0}
-          onClick={() => {
-            onFocusRow();
+          onClick={(event) => {
+            event.stopPropagation();
+            onSelectFile(event);
+          }}
+          onDoubleClick={(event) => {
+            event.stopPropagation();
             actions.onPreview(file);
+          }}
+          onContextMenu={(event) => {
+            if (!isSelected) onSelectFile(event);
           }}
           onKeyDown={(event) => {
             if (event.key === "Enter" || event.key === " ") {
@@ -915,18 +646,15 @@ function FileGridTile({
               actions.onPreview(file);
             }
           }}
-          className={cn(
-            "group/item relative flex cursor-pointer flex-col items-center rounded-2xl px-2.5 pt-3 pb-2.5 text-center outline-none select-none transition-colors duration-150 hover:bg-muted/45 active:scale-[0.985]",
-            (isSelected || isFocused) &&
-              "bg-[var(--brand)]/[0.09] ring-1 ring-[var(--brand)]/55",
-          )}
+          className="group/item relative flex cursor-default flex-col items-center rounded-xl px-1.5 pt-2 pb-2 text-center outline-none select-none"
         >
-          {/* Top-left selection checkbox */}
+          {/* Checkbox: visible on hover or whenever multi-select is active */}
           <div
             onClick={(event) => event.stopPropagation()}
+            onDoubleClick={(event) => event.stopPropagation()}
             className={cn(
-              "absolute top-2 left-2 z-20 flex size-6 items-center justify-center rounded-md bg-background/88 shadow-xs ring-1 ring-border/60 transition-opacity duration-150",
-              isSelected || isFocused
+              "absolute top-2.5 left-2.5 z-20 flex size-5 items-center justify-center rounded-md bg-background/90 shadow-xs ring-1 ring-border/60 transition-opacity duration-150",
+              isSelected || selectionActive
                 ? "opacity-100"
                 : "opacity-0 group-hover/item:opacity-100 group-focus-within/item:opacity-100",
             )}
@@ -938,34 +666,24 @@ function FileGridTile({
             />
           </div>
 
-          {/* Top-right floating menu */}
+          {/* Single quiet ••• menu on hover */}
           <div
             onClick={(event) => event.stopPropagation()}
+            onDoubleClick={(event) => event.stopPropagation()}
             className={cn(
-              "absolute top-2 right-2 z-20 flex items-center gap-0.5 rounded-full bg-background/88 p-0.5 shadow-xs ring-1 ring-border/60 transition-opacity duration-150",
-              isFocused
+              "absolute top-2.5 right-2.5 z-20 transition-opacity duration-150",
+              active
                 ? "opacity-100"
                 : "opacity-0 group-hover/item:opacity-100 group-focus-within/item:opacity-100 has-[[data-state=open]]:opacity-100",
             )}
           >
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              className="rounded-full text-muted-foreground hover:text-foreground"
-              aria-label={t("分享链接")}
-              title={t("分享链接")}
-              onClick={() => actions.onCopyLink(file)}
-            >
-              <Link2 />
-            </Button>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
                   type="button"
                   variant="ghost"
                   size="icon-xs"
-                  className="rounded-full text-muted-foreground hover:text-foreground"
+                  className="size-6 rounded-full bg-background/85 text-muted-foreground shadow-xs ring-1 ring-border/60 hover:text-foreground"
                   aria-label={t("操作 {name}", { name: file.name })}
                 >
                   <MoreHorizontal />
@@ -975,8 +693,16 @@ function FileGridTile({
             </DropdownMenu>
           </div>
 
-          <div className="relative mx-auto flex aspect-[1.22/1] w-full max-w-[156px] items-center justify-center">
-            <TactileFileArt
+          {/* macOS Finder icon stage with subtle selection backdrop */}
+          <div
+            className={cn(
+              "relative mx-auto flex aspect-[1.2/1] w-full max-w-[144px] items-center justify-center rounded-xl transition-colors duration-150",
+              active
+                ? "bg-black/[0.06] ring-1 ring-black/[0.08] dark:bg-white/[0.08] dark:ring-white/[0.14]"
+                : "group-hover/item:bg-muted/45",
+            )}
+          >
+            <FinderFileArt
               file={file}
               thumbUrl={thumbUrl}
               imgLoaded={imgLoaded}
@@ -986,13 +712,21 @@ function FileGridTile({
             />
           </div>
 
-          <div className="mt-2.5 w-full min-w-0 px-0.5">
-            <p className="truncate text-[12.5px] font-medium leading-snug text-foreground/95">
+          {/* macOS Finder centered filename pill + quiet size */}
+          <div className="mt-1.5 flex w-full min-w-0 flex-col items-center px-0.5">
+            <span
+              className={cn(
+                "max-w-full truncate rounded-[5px] px-1.5 py-[1px] text-[12.5px] font-medium leading-snug transition-colors",
+                active
+                  ? "bg-[var(--brand)] text-white"
+                  : "text-foreground/95",
+              )}
+            >
               {file.name}
-            </p>
-            <p className="mt-0.5 truncate text-[11px] tabular-nums text-muted-foreground/75">
+            </span>
+            <span className="mt-0.5 truncate text-[11px] tabular-nums text-muted-foreground/70">
               {formatBytes(file.size)}
-            </p>
+            </span>
           </div>
         </div>
       </ContextMenuTrigger>
@@ -1072,9 +806,9 @@ function UploadGridTile({
     <div
       aria-busy={upload.status === "uploading"}
       title={upload.error}
-      className="relative flex flex-col items-center rounded-2xl px-2.5 pt-3 pb-2.5 text-center"
+      className="relative flex flex-col items-center rounded-xl px-1.5 pt-2 pb-2 text-center"
     >
-      <div className="absolute top-2 right-2 z-20 flex items-center gap-0.5">
+      <div className="absolute top-2.5 right-2.5 z-20 flex items-center gap-0.5">
         {upload.status === "uploading" && onCancel ? (
           <Button
             type="button"
@@ -1115,7 +849,7 @@ function UploadGridTile({
 
       <div
         className={cn(
-          "relative mx-auto flex aspect-[1.22/1] w-full max-w-[156px] flex-col items-center justify-center gap-1.5 rounded-[13px] bg-muted/45 ring-1 ring-border/70",
+          "relative mx-auto flex aspect-[1.2/1] w-full max-w-[144px] flex-col items-center justify-center gap-1.5 rounded-xl bg-muted/45 ring-1 ring-border/70",
           upload.status === "error" && "bg-destructive/5 ring-destructive/40",
           upload.status === "done" && "bg-emerald-500/5 ring-emerald-500/35",
         )}
@@ -1126,11 +860,11 @@ function UploadGridTile({
         </span>
       </div>
 
-      <div className="mt-2.5 w-full min-w-0 px-0.5">
+      <div className="mt-1.5 w-full min-w-0 px-0.5">
         <p className="truncate text-[12.5px] font-medium text-foreground/95">
           {upload.name}
         </p>
-        <p className="mt-0.5 truncate text-[11px] tabular-nums text-muted-foreground/75">
+        <p className="mt-0.5 truncate text-[11px] tabular-nums text-muted-foreground/70">
           {typeof upload.size === "number" ? formatBytes(upload.size) : "—"} · {statusText}
         </p>
       </div>
@@ -1198,6 +932,7 @@ export function ObjectsGrid({
   );
 
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
+  const anchorFileKey = useRef<string | null>(null);
   const itemRefs = useRef<Map<string, HTMLDivElement>>(new Map());
 
   const navigableItems = useMemo(
@@ -1221,6 +956,52 @@ export function ObjectsGrid({
       setFocusedKey(null);
     }
   }, [focusedKey, navigableItems]);
+
+  function clearFileSelection() {
+    if (selected.size > 0) {
+      onToggleAll(false, [...selected]);
+    }
+  }
+
+  function handleSelectFolder(folder: FolderEntry) {
+    clearFileSelection();
+    anchorFileKey.current = null;
+    setFocusedKey(`folder:${folder.prefix}`);
+  }
+
+  function handleSelectFile(file: FileEntry, event: MouseEvent<HTMLDivElement>) {
+    const rowId = `file:${file.key}`;
+    setFocusedKey(rowId);
+
+    const isMeta = event.metaKey || event.ctrlKey;
+    if (event.shiftKey && anchorFileKey.current) {
+      const startIdx = sortedFiles.findIndex((f) => f.key === anchorFileKey.current);
+      const endIdx = sortedFiles.findIndex((f) => f.key === file.key);
+      if (startIdx >= 0 && endIdx >= 0) {
+        const [lo, hi] = startIdx <= endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
+        const rangeKeys = sortedFiles.slice(lo, hi + 1).map((f) => f.key);
+        if (!isMeta) {
+          const rangeSet = new Set(rangeKeys);
+          const toRemove = [...selected].filter((k) => !rangeSet.has(k));
+          if (toRemove.length > 0) onToggleAll(false, toRemove);
+        }
+        onToggleAll(true, rangeKeys);
+        return;
+      }
+    }
+
+    if (isMeta) {
+      anchorFileKey.current = file.key;
+      onToggle(file.key, !selected.has(file.key));
+      return;
+    }
+
+    // Standard macOS Finder single-click: select only this file.
+    anchorFileKey.current = file.key;
+    const toRemove = [...selected].filter((k) => k !== file.key);
+    if (toRemove.length > 0) onToggleAll(false, toRemove);
+    if (!selected.has(file.key)) onToggle(file.key, true);
+  }
 
   useEffect(() => {
     function findVerticalNeighbor(
@@ -1264,6 +1045,19 @@ export function ObjectsGrid({
       return rowCandidates[0]?.id ?? null;
     }
 
+    function focusItem(item: (typeof navigableItems)[number]) {
+      setFocusedKey(item.id);
+      if (item.kind === "file") {
+        anchorFileKey.current = item.file.key;
+        const toRemove = [...selected].filter((k) => k !== item.file.key);
+        if (toRemove.length > 0) onToggleAll(false, toRemove);
+        if (!selected.has(item.file.key)) onToggle(item.file.key, true);
+      } else if (selected.size > 0) {
+        onToggleAll(false, [...selected]);
+      }
+      itemRefs.current.get(item.id)?.scrollIntoView({ block: "nearest" });
+    }
+
     function handleKeyDown(event: KeyboardEvent) {
       const target = event.target as HTMLElement | null;
       if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
@@ -1290,10 +1084,7 @@ export function ObjectsGrid({
             ? 0
             : Math.min(navigableItems.length - 1, Math.max(0, currentIdx + delta));
         const nextItem = navigableItems[nextIdx];
-        if (nextItem) {
-          setFocusedKey(nextItem.id);
-          itemRefs.current.get(nextItem.id)?.scrollIntoView({ block: "nearest" });
-        }
+        if (nextItem) focusItem(nextItem);
         return;
       }
 
@@ -1302,28 +1093,20 @@ export function ObjectsGrid({
         const dir = event.key === "ArrowDown" ? "down" : "up";
         if (!focusedKey) {
           const first = navigableItems[0];
-          if (first) {
-            setFocusedKey(first.id);
-            itemRefs.current.get(first.id)?.scrollIntoView({ block: "nearest" });
-          }
+          if (first) focusItem(first);
           return;
         }
         const neighborId = findVerticalNeighbor(focusedKey, dir);
-        if (neighborId) {
-          setFocusedKey(neighborId);
-          itemRefs.current.get(neighborId)?.scrollIntoView({ block: "nearest" });
-        }
+        const neighbor = neighborId
+          ? navigableItems.find((item) => item.id === neighborId)
+          : undefined;
+        if (neighbor) focusItem(neighbor);
         return;
       }
 
       if (event.key === "Escape") {
-        if (focusedKey) {
-          setFocusedKey(null);
-          return;
-        }
-        if (selected.size > 0) {
-          onToggleAll(false, visibleFiles.map((file) => file.key));
-        }
+        if (focusedKey) setFocusedKey(null);
+        if (selected.size > 0) onToggleAll(false, [...selected]);
         return;
       }
 
@@ -1376,6 +1159,7 @@ export function ObjectsGrid({
     onDeleteFolder,
     onOpenFolder,
     onPreview,
+    onToggle,
     onToggleAll,
     selected,
     visibleFiles,
@@ -1429,7 +1213,13 @@ export function ObjectsGrid({
   };
 
   return (
-    <div className="space-y-3">
+    <div
+      className="min-h-[320px] space-y-3"
+      onClick={() => {
+        setFocusedKey(null);
+        clearFileSelection();
+      }}
+    >
       {/* Shared normalized SVG clip-path definitions for sculpted S-curve folders */}
       <svg
         width="0"
@@ -1448,7 +1238,10 @@ export function ObjectsGrid({
       </svg>
 
       {/* Subtle grid toolbar: select-all + counts */}
-      <div className="flex items-center justify-between px-1 text-xs text-muted-foreground">
+      <div
+        className="flex items-center justify-between px-1 text-xs text-muted-foreground"
+        onClick={(event) => event.stopPropagation()}
+      >
         {visibleFiles.length > 0 ? (
           <label className="inline-flex cursor-pointer items-center gap-2 rounded-md py-0.5 transition-colors hover:text-foreground">
             <Checkbox
@@ -1480,7 +1273,7 @@ export function ObjectsGrid({
         </span>
       </div>
 
-      {/* Single unified macOS Finder–style tactile icon grid */}
+      {/* Single unified macOS Finder–style grid */}
       <div className="grid grid-cols-2 gap-x-3 gap-y-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
         {visibleFolders.map((folder) => {
           const rowId = `folder:${folder.prefix}`;
@@ -1493,7 +1286,7 @@ export function ObjectsGrid({
                 if (el) itemRefs.current.set(rowId, el);
                 else itemRefs.current.delete(rowId);
               }}
-              onFocusRow={() => setFocusedKey(rowId)}
+              onSelectFolder={() => handleSelectFolder(folder)}
               onOpenFolder={onOpenFolder}
               onDeleteFolder={onDeleteFolder}
             />
@@ -1517,12 +1310,13 @@ export function ObjectsGrid({
               file={row.file}
               isSelected={selected.has(row.file.key)}
               isFocused={focusedKey === `file:${row.file.key}`}
+              selectionActive={selected.size > 0}
               itemRef={(el) => {
                 const rowId = `file:${row.file.key}`;
                 if (el) itemRefs.current.set(rowId, el);
                 else itemRefs.current.delete(rowId);
               }}
-              onFocusRow={() => setFocusedKey(`file:${row.file.key}`)}
+              onSelectFile={(event) => handleSelectFile(row.file, event)}
               onToggle={onToggle}
               actions={fileActions}
             />
