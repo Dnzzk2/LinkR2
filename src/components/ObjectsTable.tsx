@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useI18n } from "@/lib/i18n";
 import {
@@ -184,7 +184,7 @@ function UploadRow({
       aria-busy={upload.status === "uploading"}
       title={upload.error}
     >
-      <TableCell>
+      <TableCell className="pl-3.5">
         <UploadRing progress={upload.progress} status={upload.status} />
       </TableCell>
       <TableCell>
@@ -205,7 +205,7 @@ function UploadRow({
               ? t("已取消")
               : t("失败")}
       </TableCell>
-      <TableCell>
+      <TableCell className="pr-3">
         <div className="flex h-6 items-center justify-end gap-1">
           {upload.status === "uploading" && onCancel ? (
             <Button
@@ -296,6 +296,120 @@ export function ObjectsTable({
     return leftName.localeCompare(rightName);
   });
 
+  const [focusedKey, setFocusedKey] = useState<string | null>(null);
+  const rowRefs = useRef<Map<string, HTMLTableRowElement>>(new Map());
+
+  const navigableItems = useMemo(
+    () => [
+      ...visibleFolders.map((folder) => ({
+        id: `folder:${folder.prefix}`,
+        kind: "folder" as const,
+        folder,
+      })),
+      ...visibleFiles.map((file) => ({
+        id: `file:${file.key}`,
+        kind: "file" as const,
+        file,
+      })),
+    ],
+    [visibleFolders, visibleFiles],
+  );
+
+  useEffect(() => {
+    if (focusedKey && !navigableItems.some((item) => item.id === focusedKey)) {
+      setFocusedKey(null);
+    }
+  }, [focusedKey, navigableItems]);
+
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
+      if (document.querySelector('[data-slot="dialog-content"]')) return;
+
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "a") {
+        if (visibleFiles.length === 0) return;
+        event.preventDefault();
+        onToggleAll(true, visibleFiles.map((file) => file.key));
+        return;
+      }
+
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (navigableItems.length === 0) return;
+
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        const currentIdx = focusedKey
+          ? navigableItems.findIndex((item) => item.id === focusedKey)
+          : -1;
+        const nextIdx =
+          event.key === "ArrowDown"
+            ? Math.min(navigableItems.length - 1, currentIdx + 1)
+            : currentIdx <= 0
+              ? 0
+              : currentIdx - 1;
+        const nextItem = navigableItems[nextIdx];
+        if (nextItem) {
+          setFocusedKey(nextItem.id);
+          rowRefs.current.get(nextItem.id)?.scrollIntoView({ block: "nearest" });
+        }
+        return;
+      }
+
+      if (event.key === "Escape" && focusedKey) {
+        setFocusedKey(null);
+        return;
+      }
+
+      const activeItem = focusedKey
+        ? navigableItems.find((item) => item.id === focusedKey)
+        : undefined;
+
+      if (event.key === " ") {
+        if (activeItem?.kind === "file") {
+          event.preventDefault();
+          onPreview(activeItem.file);
+          return;
+        }
+        if (selected.size === 1) {
+          const singleKey = [...selected][0];
+          const singleFile = visibleFiles.find((file) => file.key === singleKey);
+          if (singleFile) {
+            event.preventDefault();
+            onPreview(singleFile);
+          }
+        }
+        return;
+      }
+
+      if (event.key === "Enter" && activeItem) {
+        event.preventDefault();
+        if (activeItem.kind === "folder") onOpenFolder(activeItem.folder.prefix);
+        else onPreview(activeItem.file);
+        return;
+      }
+
+      if ((event.key === "Backspace" || event.key === "Delete") && activeItem) {
+        event.preventDefault();
+        if (activeItem.kind === "folder") onDeleteFolder(activeItem.folder);
+        else onDelete(activeItem.file);
+      }
+    }
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [
+    focusedKey,
+    navigableItems,
+    onDelete,
+    onDeleteFolder,
+    onOpenFolder,
+    onPreview,
+    onToggleAll,
+    selected,
+    visibleFiles,
+  ]);
+
   if (folders.length + files.length === 0 && visibleUploads.length === 0) {
     return (
       <Empty className="bg-card/70">
@@ -304,7 +418,7 @@ export function ObjectsTable({
             <FolderIcon size={20} />
           </EmptyMedia>
           <EmptyTitle>{t(hasPrefix ? "这里没有文件" : "这个桶是空的")}</EmptyTitle>
-          <EmptyDescription>{t("拖入文件，或从上面的按钮上传。")}</EmptyDescription>
+          <EmptyDescription>{t("拖入文件、按 ⌘V 粘贴上传，或点右上角上传。")}</EmptyDescription>
         </EmptyHeader>
       </Empty>
     );
@@ -330,29 +444,25 @@ export function ObjectsTable({
     visibleFiles.length > 0 && visibleFiles.every((file) => selected.has(file.key));
   const someSelected = visibleFiles.some((file) => selected.has(file.key));
 
-  useEffect(() => {
-    function handleKeyDown(event: KeyboardEvent) {
-      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "a") return;
-      const target = event.target as HTMLElement | null;
-      if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
-      if (document.querySelector('[data-slot="dialog-content"]')) return;
-      if (visibleFiles.length === 0) return;
-      event.preventDefault();
-      onToggleAll(true, visibleFiles.map((file) => file.key));
-    }
-
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onToggleAll, visibleFiles]);
-
-  const renderFileRow = (file: FileEntry) => (
+  const renderFileRow = (file: FileEntry) => {
+    const rowId = `file:${file.key}`;
+    const isFocused = focusedKey === rowId;
+    return (
             <ContextMenu key={file.key}>
               <ContextMenuTrigger asChild>
                 <TableRow
-                  className="border-b border-border/40 last:border-0"
+                  ref={(el) => {
+                    if (el) rowRefs.current.set(rowId, el);
+                    else rowRefs.current.delete(rowId);
+                  }}
+                  onClick={() => setFocusedKey(rowId)}
+                  className={cn(
+                    "group/row border-b border-border/45 transition-colors last:border-0 hover:bg-muted/35 data-[state=selected]:bg-[var(--brand-soft)]/55",
+                    isFocused && "bg-muted/45",
+                  )}
                   data-state={selected.has(file.key) ? "selected" : undefined}
                 >
-              <TableCell>
+              <TableCell className="pl-3.5">
                 <Checkbox
                   checked={selected.has(file.key)}
                   onCheckedChange={(value) => onToggle(file.key, value === true)}
@@ -362,8 +472,12 @@ export function ObjectsTable({
               <TableCell>
                 <button
                   type="button"
-                  className="flex w-full min-w-0 items-center gap-2 text-left"
-                  onClick={() => onPreview(file)}
+                  className="flex w-full min-w-0 cursor-pointer items-center gap-2.5 text-left"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setFocusedKey(rowId);
+                    onPreview(file);
+                  }}
                 >
                   <KindIcon name={file.name} />
                   <span className="truncate text-sm">{file.name}</span>
@@ -375,41 +489,83 @@ export function ObjectsTable({
               <TableCell className="hidden text-xs text-muted-foreground tabular-nums sm:table-cell">
                 {formatDate(file.lastModified)}
               </TableCell>
-              <TableCell>
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button variant="ghost" size="icon-sm" aria-label={t("操作 {name}", { name: file.name })}>
-                      <MoreHorizontal />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-56 whitespace-nowrap">
-                    <DropdownMenuItem onSelect={() => onDetails(file)}>
-                      <Info /> {t("详情")}
-                    </DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => onPreview(file)}>
-                      <Eye /> {t("预览")}
-                    </DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => onMove(file)}>
-                      <Pencil /> {t("重命名 / 移动")}
-                    </DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => onCopy(file)}>
-                      <Copy /> {t("复制到")}
-                    </DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => onCopyLink(file)}>
-                      <Link2 /> {t("分享链接")}
-                    </DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => onCopyMarkdown(file)}>
-                      <FileText /> {t("复制 Markdown")}
-                    </DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => onDownload(file)}>
-                      <Download /> {t("下载")}
-                    </DropdownMenuItem>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem variant="destructive" onSelect={() => onDelete(file)}>
-                      <Trash2 /> {t("删除")}
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
+              <TableCell className="pr-3">
+                <div
+                  className={cn(
+                    "flex items-center justify-end gap-0.5 transition-opacity duration-150",
+                    isFocused
+                      ? "opacity-100"
+                      : "opacity-0 group-hover/row:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100",
+                  )}
+                >
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    className="hidden text-muted-foreground hover:text-foreground sm:inline-flex"
+                    aria-label={t("分享链接")}
+                    title={t("分享链接")}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onCopyLink(file);
+                    }}
+                  >
+                    <Link2 />
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    className="hidden text-muted-foreground hover:text-foreground sm:inline-flex"
+                    aria-label={t("下载")}
+                    title={t("下载")}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onDownload(file);
+                    }}
+                  >
+                    <Download />
+                  </Button>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="icon-xs"
+                        className="text-muted-foreground hover:text-foreground"
+                        aria-label={t("操作 {name}", { name: file.name })}
+                      >
+                        <MoreHorizontal />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-56 whitespace-nowrap">
+                      <DropdownMenuItem onSelect={() => onDetails(file)}>
+                        <Info /> {t("详情")}
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => onPreview(file)}>
+                        <Eye /> {t("预览")}
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => onMove(file)}>
+                        <Pencil /> {t("重命名 / 移动")}
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => onCopy(file)}>
+                        <Copy /> {t("复制到")}
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => onCopyLink(file)}>
+                        <Link2 /> {t("分享链接")}
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => onCopyMarkdown(file)}>
+                        <FileText /> {t("复制 Markdown")}
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => onDownload(file)}>
+                        <Download /> {t("下载")}
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem variant="destructive" onSelect={() => onDelete(file)}>
+                        <Trash2 /> {t("删除")}
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </div>
               </TableCell>
                 </TableRow>
               </ContextMenuTrigger>
@@ -419,6 +575,7 @@ export function ObjectsTable({
                 </ContextMenuItem>
                 <ContextMenuItem onSelect={() => onPreview(file)}>
                   <Eye /> {t("预览")}
+                  <ContextMenuShortcut>Space</ContextMenuShortcut>
                 </ContextMenuItem>
                 <ContextMenuItem onSelect={() => onMove(file)}>
                   <Pencil /> {t("重命名 / 移动")}
@@ -443,14 +600,15 @@ export function ObjectsTable({
                 </ContextMenuItem>
               </ContextMenuContent>
             </ContextMenu>
-  );
+    );
+  };
 
   return (
-    <div className="overflow-x-auto rounded-xl border border-border bg-card p-2">
+    <div className="overflow-x-auto rounded-xl border border-border/80 bg-card">
       <Table>
         <TableHeader>
-          <TableRow className="border-b border-border/50 bg-muted/20 hover:bg-muted/20">
-            <TableHead className="w-10 text-xs font-medium text-muted-foreground">
+          <TableRow className="border-b border-border/60 bg-muted/25 hover:bg-muted/25">
+            <TableHead className="w-11 pl-3.5 text-xs font-medium text-muted-foreground">
               <Checkbox
                 checked={allSelected ? true : someSelected ? "indeterminate" : false}
                 onCheckedChange={(value) =>
@@ -462,48 +620,78 @@ export function ObjectsTable({
             <TableHead className="text-xs font-medium text-muted-foreground">{t("名称")}</TableHead>
             <TableHead className="w-20 text-right text-xs font-medium text-muted-foreground sm:w-24">{t("大小")}</TableHead>
             <TableHead className="hidden w-32 text-xs font-medium text-muted-foreground sm:table-cell">{t("修改时间")}</TableHead>
-            <TableHead className="w-12" />
+            <TableHead className="w-24 pr-3" />
           </TableRow>
         </TableHeader>
 
         <TableBody>
-          {visibleFolders.map((folder) => (
+          {visibleFolders.map((folder) => {
+            const rowId = `folder:${folder.prefix}`;
+            const isFocused = focusedKey === rowId;
+            return (
             <ContextMenu key={folder.prefix}>
               <ContextMenuTrigger asChild>
-                <TableRow className="border-b border-border/40 last:border-0">
-              <TableCell />
+                <TableRow
+                  ref={(el) => {
+                    if (el) rowRefs.current.set(rowId, el);
+                    else rowRefs.current.delete(rowId);
+                  }}
+                  onClick={() => setFocusedKey(rowId)}
+                  className={cn(
+                    "group/row border-b border-border/45 transition-colors last:border-0 hover:bg-muted/35",
+                    isFocused && "bg-muted/45",
+                  )}
+                >
+              <TableCell className="pl-3.5" />
               <TableCell>
                 <button
                   type="button"
-                  className="flex w-full min-w-0 items-center gap-2 text-left"
-                  onClick={() => onOpenFolder(folder.prefix)}
+                  className="flex w-full min-w-0 cursor-pointer items-center gap-2.5 text-left"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onOpenFolder(folder.prefix);
+                  }}
                 >
                   <FolderIcon size={16} className="shrink-0 text-muted-foreground" />
-                  <span className="truncate text-sm">{folder.name}</span>
+                  <span className="truncate text-sm font-medium">{folder.name}</span>
                 </button>
               </TableCell>
               <TableCell className="text-right text-xs text-muted-foreground">—</TableCell>
               <TableCell className="hidden text-xs text-muted-foreground sm:table-cell">—</TableCell>
-              <TableCell>
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button variant="ghost" size="icon-sm" aria-label={t("操作 {name}", { name: folder.name })}>
-                      <MoreHorizontal />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-56 whitespace-nowrap">
-                    <DropdownMenuItem onSelect={() => onOpenFolder(folder.prefix)}>
-                      <FolderOpen /> {t("打开")}
-                    </DropdownMenuItem>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      variant="destructive"
-                      onSelect={() => onDeleteFolder(folder)}
-                    >
-                      <Trash2 /> {t("删除文件夹")}
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
+              <TableCell className="pr-3">
+                <div
+                  className={cn(
+                    "flex items-center justify-end transition-opacity duration-150",
+                    isFocused
+                      ? "opacity-100"
+                      : "opacity-0 group-hover/row:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100",
+                  )}
+                >
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="icon-xs"
+                        className="text-muted-foreground hover:text-foreground"
+                        aria-label={t("操作 {name}", { name: folder.name })}
+                      >
+                        <MoreHorizontal />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-56 whitespace-nowrap">
+                      <DropdownMenuItem onSelect={() => onOpenFolder(folder.prefix)}>
+                        <FolderOpen /> {t("打开")}
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        variant="destructive"
+                        onSelect={() => onDeleteFolder(folder)}
+                      >
+                        <Trash2 /> {t("删除文件夹")}
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </div>
               </TableCell>
                 </TableRow>
               </ContextMenuTrigger>
@@ -520,7 +708,8 @@ export function ObjectsTable({
                 </ContextMenuItem>
               </ContextMenuContent>
             </ContextMenu>
-          ))}
+            );
+          })}
 
           {fileRows.map((row) =>
             row.kind === "upload" ? (

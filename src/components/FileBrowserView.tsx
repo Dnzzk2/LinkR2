@@ -1,4 +1,4 @@
-import { type RefObject } from "react";
+import { useEffect, type RefObject } from "react";
 import {
   AlertCircle,
   FolderOpen,
@@ -103,6 +103,7 @@ export function FileBrowserView({
     fileInput,
     folderInput,
     zipInput,
+    uploadFiles,
     handleFileInput,
     handleFolderInput,
     handleZipInput,
@@ -110,6 +111,55 @@ export function FileBrowserView({
     retryUpload,
     setUploads,
   } = uploads;
+
+  useEffect(() => {
+    function handlePaste(event: ClipboardEvent) {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
+      if (document.querySelector('[data-slot="dialog-content"]')) return;
+      const items = event.clipboardData?.items;
+      if (!items || items.length === 0) return;
+
+      const stamp = new Date()
+        .toISOString()
+        .replace(/[-:]/g, "")
+        .replace("T", "-")
+        .slice(0, 15);
+      const candidates: Array<{ file: File; path: string }> = [];
+      let index = 0;
+
+      for (const item of Array.from(items)) {
+        if (item.kind !== "file") continue;
+        const rawFile = item.getAsFile();
+        if (!rawFile) continue;
+        index += 1;
+        const isGeneric =
+          !rawFile.name || /^image\.(png|jpe?g|webp|gif)$/i.test(rawFile.name);
+        const ext =
+          rawFile.type.split("/")[1]?.replace("jpeg", "jpg") ||
+          rawFile.name.split(".").pop() ||
+          "bin";
+        const name = isGeneric
+          ? `pasted-${stamp}${index > 1 ? `-${index}` : ""}.${ext}`
+          : rawFile.name;
+        const file = isGeneric
+          ? new File([rawFile], name, { type: rawFile.type || "application/octet-stream" })
+          : rawFile;
+        candidates.push({ file, path: name });
+      }
+
+      if (candidates.length === 0) return;
+      event.preventDefault();
+      notify(
+        t("正在上传剪贴板中的 {count} 个文件", { count: candidates.length }),
+        "info",
+      );
+      void uploadFiles(candidates);
+    }
+
+    window.addEventListener("paste", handlePaste);
+    return () => window.removeEventListener("paste", handlePaste);
+  }, [uploadFiles, t]);
   const {
     openMove,
     openCopy,
@@ -232,25 +282,31 @@ export function FileBrowserView({
               />
           </PageHeader>
 
-          <div
-            className={cn(
-              "mt-4 flex w-full items-center gap-3 rounded-xl border border-muted-foreground/25 bg-transparent px-4 py-3 text-left shadow-xs transition-colors",
-              dragging && "border-foreground/40 bg-muted/40 dark:border-foreground/40 dark:bg-muted/30",
-            )}
-          >
-            <span className="flex size-8 items-center justify-center rounded-full border border-border bg-background text-muted-foreground">
-              <Upload className="size-4" />
-            </span>
-            <span className="min-w-0 flex-1 text-sm">
-              {t("拖入文件或文件夹到这里")}
-            </span>
-            <span className="hidden shrink-0 text-xs text-muted-foreground sm:block">
-              {t("或使用右上角上传")}
-            </span>
-          </div>
+          {dragging ? (
+            <div
+              aria-live="polite"
+              className="pointer-events-none fixed inset-0 z-40 flex items-center justify-center bg-background/75 p-6 backdrop-blur-md animate-in fade-in-0 duration-150 motion-reduce:animate-none"
+            >
+              <div className="flex max-w-sm flex-col items-center gap-3 rounded-2xl border-2 border-dashed border-[var(--brand)]/60 bg-card/95 px-10 py-8 text-center shadow-xl animate-in zoom-in-[0.97] duration-200 ease-[var(--ease-out-strong)] motion-reduce:animate-none">
+                <span className="flex size-12 items-center justify-center rounded-2xl bg-[var(--brand-soft)] text-[var(--brand)]">
+                  <Upload className="size-5" />
+                </span>
+                <div>
+                  <p className="text-sm font-medium text-foreground">
+                    {t("松手即可上传到 {target}", {
+                      target: prefix ? prefix.replace(/\/$/, "") : t("根目录"),
+                    })}
+                  </p>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {t("支持多文件与整个文件夹直接拖入")}
+                  </p>
+                </div>
+              </div>
+            </div>
+          ) : null}
 
           {resumableCount > 0 ? (
-            <p className="mt-2 text-xs text-muted-foreground">
+            <p className="mt-3 text-xs text-muted-foreground">
               {t("有 {count} 个未完成的上传。重新选择同一个文件继续。", { count: resumableCount })}
             </p>
           ) : null}

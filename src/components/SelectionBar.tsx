@@ -47,19 +47,21 @@ export function SelectionBar({
       role="status"
       aria-hidden={!shown}
       className={cn(
-        "fixed bottom-6 left-1/2 z-40 flex -translate-x-1/2 translate-y-0 items-center gap-0.5 rounded-full border border-border bg-background/95 p-1 pl-4 text-foreground shadow-lg backdrop-blur-sm transition-[opacity,translate] duration-200 ease-[var(--ease-out)] motion-reduce:transition-none",
-        shown ? "opacity-100" : "pointer-events-none translate-y-3 opacity-0",
+        "fixed bottom-6 left-1/2 z-40 flex -translate-x-1/2 items-center gap-0.5 rounded-full bg-foreground p-1.5 pl-4 text-background shadow-xl ring-1 ring-black/10 transition-[opacity,transform] duration-250 ease-[var(--ease-out-strong)] motion-reduce:transition-none dark:bg-card/95 dark:text-foreground dark:ring-border/90 dark:backdrop-blur-md",
+        shown
+          ? "translate-y-0 scale-100 opacity-100"
+          : "pointer-events-none translate-y-3 scale-[0.96] opacity-0",
       )}
     >
-      <span className="pr-2 text-sm font-medium tabular-nums">
+      <span className="pr-2 text-xs font-medium tabular-nums">
         {t("已选 {count}", { count: count || lastCount })}
       </span>
-      <span className="mx-1 h-4 w-px bg-border" aria-hidden="true" />
+      <span className="mx-1 h-4 w-px bg-current opacity-15" aria-hidden="true" />
       <Button
         type="button"
         variant="ghost"
         size="sm"
-        className="selection-action hover:text-foreground/70"
+        className="selection-action text-current hover:opacity-75"
         onClick={onDownload}
       >
         <Download /> <span className="hidden sm:inline">{t("下载")}</span>
@@ -68,7 +70,7 @@ export function SelectionBar({
         type="button"
         variant="ghost"
         size="sm"
-        className="selection-action hover:text-foreground/70"
+        className="selection-action text-current hover:opacity-75"
         onClick={onShare}
       >
         <Link2 /> <span className="hidden sm:inline">{t("分享")}</span>
@@ -77,7 +79,7 @@ export function SelectionBar({
         type="button"
         variant="ghost"
         size="sm"
-        className="selection-action hover:text-foreground/70"
+        className="selection-action text-current hover:opacity-75"
         onClick={onMove}
       >
         <FolderInput /> <span className="hidden sm:inline">{t("移动")}</span>
@@ -86,7 +88,7 @@ export function SelectionBar({
         type="button"
         variant="ghost"
         size="sm"
-        className="selection-action hover:text-foreground/70"
+        className="selection-action text-current hover:opacity-75"
         onClick={onCopy}
       >
         <Copy /> <span className="hidden sm:inline">{t("复制")}</span>
@@ -95,7 +97,7 @@ export function SelectionBar({
         type="button"
         variant="ghost"
         size="sm"
-        className="selection-action text-destructive hover:text-destructive/70"
+        className="selection-action text-red-400 hover:text-red-300 dark:text-destructive dark:hover:text-destructive/80"
         onClick={onDelete}
       >
         <Trash2 /> <span className="hidden sm:inline">{t("删除")}</span>
@@ -104,7 +106,7 @@ export function SelectionBar({
         type="button"
         variant="ghost"
         size="sm"
-        className="selection-action text-muted-foreground hover:text-foreground"
+        className="selection-action opacity-70 hover:opacity-100"
         onClick={onClear}
       >
         <X /> <span className="hidden sm:inline">{t("取消")}</span>

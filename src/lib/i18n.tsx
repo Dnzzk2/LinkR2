@@ -1141,4 +1141,9 @@ Object.assign(EN, {
   "将在 Cloudflare 自动添加 DNS 记录并签发 HTTPS 证书。":
     "Cloudflare will automatically create the DNS record and SSL certificate.",
   "手动指定公开直链": "Manual public URL override",
+  "正在上传剪贴板中的 {count} 个文件": "Uploading {count} pasted file(s)",
+  "松手即可上传到 {target}": "Drop to upload to {target}",
+  "支持多文件与整个文件夹直接拖入": "Supports multiple files and entire folders",
+  "根目录": "root folder",
+  "拖入文件、按 ⌘V 粘贴上传，或点右上角上传。": "Drop files, press ⌘V to paste, or use Upload above.",
 });
