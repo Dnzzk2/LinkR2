@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/dialog";
 import { useI18n } from "@/lib/i18n";
 import { maskAccount } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import type { ConnectionInfo } from "@/types";
 import { BucketIcon } from "./Icons";
 
@@ -165,7 +166,7 @@ export function CommandPalette({
       >
         <DialogTitle className="sr-only">{t("搜索")}</DialogTitle>
 
-        <div className="flex items-center gap-2.5 border-b border-border px-3.5">
+        <div className="flex items-center gap-2.5 border-b border-border/70 px-3.5">
           <Search className="size-4 shrink-0 text-muted-foreground" />
           <input
             autoFocus
@@ -187,8 +188,11 @@ export function CommandPalette({
             }}
             placeholder={t("搜索连接、存储桶或页面")}
             aria-label={t("搜索")}
-            className="h-11 w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+            className="h-12 w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground"
           />
+          <kbd className="shrink-0 rounded border border-border/60 bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground">
+            Esc
+          </kbd>
         </div>
 
         <div ref={listRef} className="app-scroll max-h-80 overflow-y-auto p-1.5">
@@ -200,26 +204,39 @@ export function CommandPalette({
             visible.map((item, index) => {
               const previous = visible[index - 1];
               const showGroup = !previous || previous.group !== item.group;
+              const isSelected = index === active;
               return (
                 <div key={item.id}>
                   {showGroup ? (
-                    <p className="px-2 pt-2 pb-1 text-[10px] font-medium tracking-wide text-muted-foreground uppercase">
+                    <p className="px-2.5 pt-2.5 pb-1 text-[11px] font-medium text-muted-foreground">
                       {item.group}
                     </p>
                   ) : null}
                   <button
                     type="button"
-                    data-active={index === active}
+                    data-active={isSelected}
                     onPointerEnter={() => setActive(index)}
                     onClick={() => commit(index)}
-                    className={`flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left text-sm transition-colors ${
-                      index === active ? "bg-[var(--brand-soft)] text-[var(--brand)]" : "hover:bg-muted/60"
-                    }`}
+                    className={cn(
+                      "flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm transition-colors duration-100",
+                      isSelected
+                        ? "bg-muted/75 text-foreground"
+                        : "text-foreground/85 hover:bg-muted/40",
+                    )}
                   >
-                    <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-[var(--brand-soft)] text-[var(--brand)]">
+                    <span
+                      className={cn(
+                        "flex size-6 shrink-0 items-center justify-center rounded-md transition-colors duration-100",
+                        isSelected
+                          ? "bg-[var(--brand-soft)] text-[var(--brand)]"
+                          : "bg-muted/60 text-muted-foreground",
+                      )}
+                    >
                       {item.icon}
                     </span>
-                    <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                    <span className="min-w-0 flex-1 truncate font-medium">
+                      {item.label}
+                    </span>
                     {item.hint ? (
                       <span className="max-w-[45%] shrink-0 truncate text-[11px] text-muted-foreground">
                         {item.hint}
@@ -232,9 +249,28 @@ export function CommandPalette({
           )}
         </div>
 
-        <div className="flex items-center justify-between border-t border-border px-3.5 py-2 text-[10px] text-muted-foreground">
-          <span>{t("↑↓ 选择 · ↵ 打开 · Esc 关闭")}</span>
-          <span>{visible.length}</span>
+        <div className="flex items-center justify-between border-t border-border/70 px-3.5 py-2 text-[10px] text-muted-foreground">
+          <div className="flex items-center gap-3">
+            <span className="inline-flex items-center gap-1">
+              <kbd className="rounded border border-border/60 bg-muted/40 px-1 py-0.5 font-mono leading-none">
+                ↑↓
+              </kbd>
+              <span>{t("选择")}</span>
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <kbd className="rounded border border-border/60 bg-muted/40 px-1 py-0.5 font-mono leading-none">
+                ↵
+              </kbd>
+              <span>{t("打开")}</span>
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <kbd className="rounded border border-border/60 bg-muted/40 px-1 py-0.5 font-mono leading-none">
+                Esc
+              </kbd>
+              <span>{t("关闭")}</span>
+            </span>
+          </div>
+          <span className="tabular-nums">{visible.length}</span>
         </div>
       </DialogContent>
     </DialogPrimitive>

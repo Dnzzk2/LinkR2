@@ -1,4 +1,4 @@
-import { useEffect, type RefObject } from "react";
+import { useEffect, useState, type RefObject } from "react";
 import {
   AlertCircle,
   FolderOpen,
@@ -18,8 +18,10 @@ import {
 import { Input } from "@/components/ui/input";
 import { FileListSkeleton } from "@/components/FileListSkeleton";
 import { GlobalSearchResults } from "@/components/GlobalSearchResults";
+import { ObjectsGrid } from "@/components/ObjectsGrid";
 import { ObjectsTable } from "@/components/ObjectsTable";
 import { PageHeader } from "@/components/PageHeader";
+import { SegmentedControl } from "@/components/SegmentedControl";
 import { useI18n } from "@/lib/i18n";
 import { notify } from "@/lib/notify";
 import { prefersReducedMotion, supportsViewTransition } from "@/lib/motion";
@@ -70,7 +72,25 @@ export function FileBrowserView({
   onDownloadMany,
 }: FileBrowserViewProps) {
   const { t } = useI18n();
+  const [viewMode, setViewMode] = useState<"list" | "grid">(() => {
+    try {
+      return localStorage.getItem("linkr2:file-view") === "grid" ? "grid" : "list";
+    } catch {
+      return "list";
+    }
+  });
+
+  function changeViewMode(next: "list" | "grid") {
+    setViewMode(next);
+    try {
+      localStorage.setItem("linkr2:file-view", next);
+    } catch {
+      // Ignore storage failures
+    }
+  }
+
   const {
+    bucket,
     prefix,
     query,
     setQuery,
@@ -195,6 +215,15 @@ export function FileBrowserView({
                   : t("读取中…")
             }
           >
+              <SegmentedControl
+                value={viewMode}
+                options={[
+                  { value: "list", label: t("列表") },
+                  { value: "grid", label: t("网格") },
+                ]}
+                onChange={changeViewMode}
+                ariaLabel={t("视图切换")}
+              />
               <div className="relative">
                 <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
                 <Input
@@ -344,7 +373,7 @@ export function FileBrowserView({
             </div>
           ) : listing && listing.prefix === prefix ? (
             <div
-              key={loadId}
+              key={`${loadId}:${viewMode}`}
               aria-busy={loading}
               className={cn(
                 "file-list mt-4 min-h-[320px]",
@@ -352,35 +381,66 @@ export function FileBrowserView({
                   "animate-list-enter",
               )}
             >
-              <ObjectsTable
-                folders={listing.folders}
-                files={listing.files}
-                query={query}
-                hasPrefix={prefix.length > 0}
-                selected={selected}
-                onToggle={toggleSelected}
-                onToggleAll={toggleAllSelected}
-                onOpenFolder={openFolder}
-                onDeleteFolder={setPendingFolderDelete}
-                onDetails={setDetailsFile}
-                onPreview={setPreview}
-                onMove={openMove}
-                onCopy={openCopy}
-                onDownload={(file) => void downloadFile(file)}
-                onCopyLink={(file) => openShare([file])}
-                onCopyMarkdown={(file) => void copyMarkdown(file, publicBaseUrl)}
-                onDelete={setPendingDelete}
-                onClearQuery={() => setQuery("")}
-                uploads={visibleUploads}
-                onCancelUpload={cancelUpload}
-                onRetryUpload={(upload) => void retryUpload(upload)}
-                onDismissUpload={(id) =>
-                  setUploads((current) => current.filter((item) => item.id !== id))
-                }
-              />
+              {viewMode === "grid" ? (
+                <ObjectsGrid
+                  bucket={bucket}
+                  publicBaseUrl={publicBaseUrl}
+                  folders={listing.folders}
+                  files={listing.files}
+                  query={query}
+                  hasPrefix={prefix.length > 0}
+                  selected={selected}
+                  onToggle={toggleSelected}
+                  onToggleAll={toggleAllSelected}
+                  onOpenFolder={openFolder}
+                  onDeleteFolder={setPendingFolderDelete}
+                  onDetails={setDetailsFile}
+                  onPreview={setPreview}
+                  onMove={openMove}
+                  onCopy={openCopy}
+                  onDownload={(file) => void downloadFile(file)}
+                  onCopyLink={(file) => openShare([file])}
+                  onCopyMarkdown={(file) => void copyMarkdown(file, publicBaseUrl)}
+                  onDelete={setPendingDelete}
+                  onClearQuery={() => setQuery("")}
+                  uploads={visibleUploads}
+                  onCancelUpload={cancelUpload}
+                  onRetryUpload={(upload) => void retryUpload(upload)}
+                  onDismissUpload={(id) =>
+                    setUploads((current) => current.filter((item) => item.id !== id))
+                  }
+                />
+              ) : (
+                <ObjectsTable
+                  folders={listing.folders}
+                  files={listing.files}
+                  query={query}
+                  hasPrefix={prefix.length > 0}
+                  selected={selected}
+                  onToggle={toggleSelected}
+                  onToggleAll={toggleAllSelected}
+                  onOpenFolder={openFolder}
+                  onDeleteFolder={setPendingFolderDelete}
+                  onDetails={setDetailsFile}
+                  onPreview={setPreview}
+                  onMove={openMove}
+                  onCopy={openCopy}
+                  onDownload={(file) => void downloadFile(file)}
+                  onCopyLink={(file) => openShare([file])}
+                  onCopyMarkdown={(file) => void copyMarkdown(file, publicBaseUrl)}
+                  onDelete={setPendingDelete}
+                  onClearQuery={() => setQuery("")}
+                  uploads={visibleUploads}
+                  onCancelUpload={cancelUpload}
+                  onRetryUpload={(upload) => void retryUpload(upload)}
+                  onDismissUpload={(id) =>
+                    setUploads((current) => current.filter((item) => item.id !== id))
+                  }
+                />
+              )}
             </div>
           ) : loading ? (
-            <FileListSkeleton rows={showFileSkeleton ? 6 : 0} />
+            <FileListSkeleton rows={showFileSkeleton ? 6 : 0} viewMode={viewMode} />
           ) : null}
 
           {listing?.nextToken ? (

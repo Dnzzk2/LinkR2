@@ -31,6 +31,7 @@ import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 import { messageOf } from "@/lib/format";
 import { settleSpinner } from "@/lib/timing";
+import { cn } from "@/lib/utils";
 import type { QuotaPolicy } from "@/types";
 
 const DEFAULT_POLICY: QuotaPolicy = {
@@ -99,7 +100,7 @@ function CheckField({
   return (
     <label
       htmlFor={id}
-      className="flex cursor-pointer items-start gap-3 rounded-lg border border-border p-3 transition-colors hover:bg-muted/40"
+      className="flex cursor-pointer items-start gap-3 rounded-lg border border-border/75 p-3 transition-colors hover:bg-muted/35"
     >
       <Checkbox
         id={id}
@@ -108,8 +109,10 @@ function CheckField({
         className="mt-0.5"
       />
       <span className="min-w-0">
-        <span className="block text-sm font-medium">{label}</span>
-        <span className="mt-0.5 block text-xs text-muted-foreground">{description}</span>
+        <span className="block text-sm font-medium leading-5">{label}</span>
+        <span className="mt-0.5 block text-xs leading-relaxed text-muted-foreground">
+          {description}
+        </span>
       </span>
     </label>
   );
@@ -199,34 +202,37 @@ export function PreferencesPanel({
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-6">
-          <div className="grid gap-2 sm:grid-cols-3">
+          <div className="grid gap-2.5 sm:grid-cols-3">
             {(
               [
                 ["observe", "只观察", "不阻止任何操作，只显示警告。"],
                 ["balanced", "均衡", "阻止上传和复制；浏览、下载、删除保持可用。"],
                 ["strict", "严格", "达到上限后阻止上传、复制、下载和浏览；删除仍可用。"],
               ] as const
-            ).map(([name, title, description]) => (
-              <button
-                key={name}
-                type="button"
-                onClick={() => applyPreset(name)}
-                className={
-                  "relative rounded-lg border p-3 text-left transition-colors " +
-                  (activePreset === name
-                    ? "border-foreground/30 bg-secondary"
-                    : "border-border hover:bg-muted/40")
-                }
-              >
-                <span className="flex items-center gap-2 text-sm font-medium">
-                  {activePreset === name ? <Check className="size-3.5" /> : null}
-                  {t(title)}
-                </span>
-                <span className="mt-1 block text-xs text-muted-foreground">
-                  {t(description)}
-                </span>
-              </button>
-            ))}
+            ).map(([name, title, description]) => {
+              const isActive = activePreset === name;
+              return (
+                <button
+                  key={name}
+                  type="button"
+                  onClick={() => applyPreset(name)}
+                  className={cn(
+                    "relative cursor-pointer rounded-xl border p-3.5 text-left transition-[border-color,background-color,box-shadow,transform] duration-150 active:scale-[0.99]",
+                    isActive
+                      ? "border-foreground/30 bg-muted/50 shadow-xs"
+                      : "border-border/75 hover:border-border hover:bg-muted/30",
+                  )}
+                >
+                  <span className="flex items-center justify-between gap-2 text-sm font-medium">
+                    <span>{t(title)}</span>
+                    {isActive ? <Check className="size-3.5 text-foreground" /> : null}
+                  </span>
+                  <span className="mt-1 block text-xs leading-relaxed text-muted-foreground">
+                    {t(description)}
+                  </span>
+                </button>
+              );
+            })}
           </div>
 
           <div className="space-y-2">
@@ -293,60 +299,122 @@ export function PreferencesPanel({
             </div>
           </div>
 
-          <FieldGroup className="grid gap-4 sm:grid-cols-2">
-            <Field>
-              <FieldLabel htmlFor="warning-percent">{t("警告阈值（%）")}</FieldLabel>
-              <Input
-                id="warning-percent"
-                type="number"
-                min={1}
-                max={100}
-                value={form.warningPercent}
-                onChange={(event) =>
-                  update({ warningPercent: Number(event.target.value) || 1 })
-                }
-              />
-              <FieldDescription>
-                {t("达到这个比例后在用量中心显示注意；基于账号额度，例如 10 GB 的 80% 是 8 GB。")}
-              </FieldDescription>
-            </Field>
-            <Field>
-              <div className="flex items-center justify-between gap-3">
-                <FieldLabel htmlFor="early-block">{t("提前阻止")}</FieldLabel>
-                <Checkbox
-                  id="early-block"
-                  checked={form.hardPercent < 100}
-                  onCheckedChange={(checked) =>
-                    update({ hardPercent: checked ? 90 : 100 })
-                  }
-                />
-              </div>
-              <FieldDescription>
-                {t("默认关闭：达到额度 100% 才阻止。开启后可提前止损。")}
-              </FieldDescription>
-              {form.hardPercent < 100 ? (
-                <div className="mt-2 flex items-baseline gap-2">
-                  <span className="text-xs text-muted-foreground">{t("阻止于")}</span>
-                  <Input
-                    type="number"
-                    min={form.warningPercent}
-                    max={100}
-                    value={form.hardPercent}
-                    onChange={(event) =>
-                      update({
-                        hardPercent: Math.max(
-                          form.warningPercent,
-                          Math.min(100, Number(event.target.value) || 100),
-                        ),
-                      })
-                    }
-                    className="h-8 w-24"
-                  />
-                  <span className="text-xs text-muted-foreground">%</span>
-                </div>
-              ) : null}
-            </Field>
-          </FieldGroup>
+          <div className="space-y-4 border-y border-border/60 py-5">
+            {(() => {
+              const warnPct = Math.min(100, Math.max(1, Number(form.warningPercent) || 80));
+              const hardPct = Math.min(100, Math.max(warnPct, Number(form.hardPercent) || 100));
+              const earlyEnabled = hardPct < 100;
+              return (
+                <>
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-medium text-foreground">{t("保护规则")}</span>
+                      <span className="tabular-nums text-muted-foreground">
+                        {warnPct}% {t("预警")} · {hardPct}% {t("阻止")}
+                      </span>
+                    </div>
+                    <div
+                      aria-hidden="true"
+                      className="flex h-1.5 w-full overflow-hidden rounded-full bg-muted"
+                    >
+                      <div
+                        className="h-full bg-foreground/20 transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                        style={{ width: `${warnPct}%` }}
+                      />
+                      <div
+                        className="h-full bg-amber-500/80 transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                        style={{ width: `${Math.max(0, hardPct - warnPct)}%` }}
+                      />
+                      <div
+                        className="h-full bg-destructive/80 transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                        style={{ width: `${Math.max(0, 100 - hardPct)}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  <FieldGroup className="grid gap-4 sm:grid-cols-2">
+                    <Field>
+                      <FieldLabel htmlFor="warning-percent">{t("警告阈值（%）")}</FieldLabel>
+                      <div className="relative">
+                        <Input
+                          id="warning-percent"
+                          type="number"
+                          min={1}
+                          max={100}
+                          value={form.warningPercent}
+                          onChange={(event) =>
+                            update({ warningPercent: Number(event.target.value) || 1 })
+                          }
+                          className="pr-8 tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                        />
+                        <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-xs text-muted-foreground">
+                          %
+                        </span>
+                      </div>
+                      <FieldDescription>
+                        {t("达到这个比例后在用量中心显示注意；基于账号额度，例如 10 GB 的 80% 是 8 GB。")}
+                      </FieldDescription>
+                    </Field>
+                    <Field>
+                      <div className="flex items-center justify-between gap-3">
+                        <label
+                          htmlFor="early-block"
+                          className="cursor-pointer text-sm font-medium select-none"
+                        >
+                          {t("提前阻止")}
+                        </label>
+                        <Checkbox
+                          id="early-block"
+                          checked={earlyEnabled}
+                          onCheckedChange={(checked) =>
+                            update({ hardPercent: checked ? 90 : 100 })
+                          }
+                        />
+                      </div>
+                      <FieldDescription>
+                        {t("默认关闭：达到额度 100% 才阻止。开启后可提前止损。")}
+                      </FieldDescription>
+                      <div
+                        className={cn(
+                          "grid transition-[grid-template-rows,opacity] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]",
+                          earlyEnabled
+                            ? "grid-rows-[1fr] opacity-100"
+                            : "grid-rows-[0fr] opacity-0",
+                        )}
+                      >
+                        <div className="overflow-hidden">
+                          <div className="mt-2 flex items-center gap-2">
+                            <span className="text-xs text-muted-foreground">{t("阻止于")}</span>
+                            <div className="relative w-24">
+                              <Input
+                                type="number"
+                                min={form.warningPercent}
+                                max={100}
+                                value={form.hardPercent}
+                                disabled={!earlyEnabled}
+                                onChange={(event) =>
+                                  update({
+                                    hardPercent: Math.max(
+                                      form.warningPercent,
+                                      Math.min(100, Number(event.target.value) || 100),
+                                    ),
+                                  })
+                                }
+                                className="h-8 pr-7 tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                              />
+                              <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-xs text-muted-foreground">
+                                %
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </Field>
+                  </FieldGroup>
+                </>
+              );
+            })()}
+          </div>
 
           <Field>
             <FieldLabel>{t("无法确认用量时")}</FieldLabel>
@@ -371,7 +439,7 @@ export function PreferencesPanel({
 
           {error ? <p className="text-sm text-destructive">{error}</p> : null}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-4">
             <p className="text-xs text-muted-foreground">
               {t("Cloudflare 不提供 R2 硬性 spend cap；这些规则只约束本应用发起的请求。")}
             </p>
@@ -388,16 +456,14 @@ export function PreferencesPanel({
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>{t("Cloudflare 侧边界")}</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-2 text-xs text-muted-foreground">
-          <p>{t("R2 免费额度按 Cloudflare 账号统计：10 GB 存储、100 万 Class A、1000 万 Class B / 月。")}</p>
-          <p>{t("下载会产生 Class B；删除和恢复数据优先，不参与阻止规则。")}</p>
-          <p>{t("其他 S3 客户端、Cloudflare 控制台和已签发的 presigned URL 不受这些偏好约束。")}</p>
-        </CardContent>
-      </Card>
+      <section className="rounded-xl border border-border/60 bg-muted/20 px-5 py-4">
+        <h2 className="text-sm font-medium text-foreground">{t("Cloudflare 侧边界")}</h2>
+        <ul className="mt-2 space-y-1.5 text-xs leading-relaxed text-muted-foreground">
+          <li>{t("R2 免费额度按 Cloudflare 账号统计：10 GB 存储、100 万 Class A、1000 万 Class B / 月。")}</li>
+          <li>{t("下载会产生 Class B；删除和恢复数据优先，不参与阻止规则。")}</li>
+          <li>{t("其他 S3 客户端、Cloudflare 控制台和已签发的 presigned URL 不受这些偏好约束。")}</li>
+        </ul>
+      </section>
     </div>
   );
 }

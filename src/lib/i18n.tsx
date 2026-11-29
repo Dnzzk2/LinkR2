@@ -1146,4 +1146,9 @@ Object.assign(EN, {
   "支持多文件与整个文件夹直接拖入": "Supports multiple files and entire folders",
   "根目录": "root folder",
   "拖入文件、按 ⌘V 粘贴上传，或点右上角上传。": "Drop files, press ⌘V to paste, or use Upload above.",
+  "列表": "List",
+  "网格": "Grid",
+  "文件夹": "Folder",
+  "视图切换": "View mode",
+  "选择": "Select",
 });
