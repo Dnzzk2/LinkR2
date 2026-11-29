@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { ChevronRight, CircleHelp, ExternalLink, KeyRound, ShieldCheck } from "lucide-react";
+import { ChevronRight, ExternalLink, KeyRound, ShieldCheck } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -444,8 +444,7 @@ export function ConnectionDialog({
                 onClick={() => setHelpOpen((v) => !v)}
                 className="flex w-full cursor-pointer items-center justify-between gap-2 text-left text-xs text-muted-foreground transition-colors hover:text-foreground"
               >
-                <span className="inline-flex items-center gap-1.5 font-medium">
-                  <CircleHelp className="size-3.5" />
+                <span className="font-medium">
                   {t("如何获取密钥与 API Token？")}
                 </span>
                 <ChevronRight

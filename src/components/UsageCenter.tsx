@@ -180,8 +180,8 @@ function UsageDetail({
       </div>
 
       <Card>
-        <CardContent className="p-4">
-          <div className="grid gap-4 sm:grid-cols-3">
+        <CardContent className="p-5">
+          <div className="grid gap-5 sm:grid-cols-3 sm:gap-6">
             <CompactMeter
               label={usage?.source === "cloudflare" ? t("平均存储") : t("存储")}
               used={storageUsed}
@@ -343,7 +343,7 @@ function CompactMeter({
           )}
         </span>
       </div>
-      <div className="relative mt-2 h-2.5 overflow-hidden rounded-full bg-muted">
+      <div className="relative mt-2 h-1.5 overflow-hidden rounded-full bg-muted/85">
         <span
           className={cn(
             "absolute inset-y-0 left-0 block rounded-full transition-[width] duration-700 ease-[cubic-bezier(0.65,0,0.2,1)]",
@@ -351,47 +351,40 @@ function CompactMeter({
               ? "bg-destructive"
               : percent >= warningPercent
                 ? "bg-amber-500"
-                : "bg-foreground/75",
+                : "bg-[var(--brand)]",
           )}
           style={{ width: `${loading ? 0 : Math.min(100, filled)}%` }}
         />
         <Tooltip>
           <TooltipTrigger asChild>
             <span
-              className="absolute inset-y-0 z-10 w-1.5 -translate-x-1/2"
-              style={{ left: `clamp(5px, ${Math.min(100, Math.max(0, warningPercent))}%, calc(100% - 5px))` }}
+              className="absolute inset-y-0 z-10 w-2 -translate-x-1/2"
+              style={{ left: `clamp(4px, ${Math.min(100, Math.max(0, warningPercent))}%, calc(100% - 4px))` }}
               aria-label={t("预警线 {percent}%", { percent: warningPercent })}
             >
-              <span className="mx-auto block h-full w-0.5 rounded-r-full bg-amber-500" />
+              <span className="mx-auto block h-full w-px bg-amber-500/55" />
             </span>
           </TooltipTrigger>
           <TooltipContent>
             {t("预警线 {percent}%", { percent: warningPercent })}
           </TooltipContent>
         </Tooltip>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            {hardPercent >= 99.5 ? (
+        {hardPercent < 99.5 ? (
+          <Tooltip>
+            <TooltipTrigger asChild>
               <span
-                className="absolute inset-y-0 right-0 z-10 w-1.5"
+                className="absolute inset-y-0 z-10 w-2 -translate-x-1/2"
+                style={{ left: `clamp(4px, ${Math.min(100, Math.max(0, hardPercent))}%, calc(100% - 4px))` }}
                 aria-label={t("额度上限 {percent}%", { percent: hardPercent })}
               >
-                <span className="ml-auto block h-full w-1.5 rounded-r-full bg-destructive" />
+                <span className="mx-auto block h-full w-px bg-destructive/75" />
               </span>
-            ) : (
-              <span
-                className="absolute inset-y-0 z-10 w-1.5 -translate-x-1/2"
-                style={{ left: `clamp(5px, ${Math.min(100, Math.max(0, hardPercent))}%, calc(100% - 5px))` }}
-                aria-label={t("额度上限 {percent}%", { percent: hardPercent })}
-              >
-                <span className="mx-auto block h-full w-0.5 rounded-r-full bg-destructive" />
-              </span>
-            )}
-          </TooltipTrigger>
-          <TooltipContent>
-            {t("额度上限 {percent}%", { percent: hardPercent })}
-          </TooltipContent>
-        </Tooltip>
+            </TooltipTrigger>
+            <TooltipContent>
+              {t("额度上限 {percent}%", { percent: hardPercent })}
+            </TooltipContent>
+          </Tooltip>
+        ) : null}
       </div>
     </div>
   );
@@ -404,6 +397,7 @@ function AccountCard({
   warningPercent,
   hardPercent,
   recommended,
+  single = false,
   onView,
   onSettings,
   onUse,
@@ -414,6 +408,7 @@ function AccountCard({
   warningPercent: number;
   hardPercent: number;
   recommended: boolean;
+  single?: boolean;
   onView: () => void;
   onSettings: (connection: ConnectionInfo) => void;
   onUse: (connection: ConnectionInfo) => void;
@@ -498,15 +493,20 @@ function AccountCard({
   }
 
   return (
-    <Card className="flex flex-col overflow-hidden py-0">
-      <CardContent className="flex flex-1 flex-col p-4">
-        {/* Account identity + status share one row; the id gets its own row so a
-            wider status block can never squeeze (and overlap) it. */}
+    <Card className="group flex flex-col overflow-hidden border-border/80 py-0 transition-colors hover:border-foreground/20">
+      <CardContent className="flex flex-1 flex-col p-5">
+        {/* Account identity + status share one row; clicking the title opens details. */}
         <div className="flex items-center justify-between gap-x-4">
           <div className="flex min-w-0 items-center gap-2">
-            <CardTitle className="truncate text-xl">
-              {accountTitle(group, t)}
-            </CardTitle>
+            <button
+              type="button"
+              onClick={onView}
+              className="min-w-0 cursor-pointer text-left outline-none focus-visible:underline"
+            >
+              <CardTitle className="truncate text-lg font-medium tracking-tight transition-colors group-hover:text-[var(--brand)]">
+                {accountTitle(group, t)}
+              </CardTitle>
+            </button>
             {recommended ? (
               <Badge variant="secondary" className="shrink-0">
                 {t("推荐")}
@@ -520,7 +520,7 @@ function AccountCard({
             ) : (
               <span
                 className={cn(
-                  "inline-flex animate-in fade-in-0 items-center gap-1.5 text-[13px] duration-300",
+                  "inline-flex animate-in fade-in-0 items-center gap-1.5 text-xs duration-300",
                   statusClass,
                 )}
               >
@@ -531,7 +531,7 @@ function AccountCard({
           </div>
         </div>
 
-        <div className="mt-1.5 flex min-w-0 items-center gap-1.5 overflow-hidden text-[13px] text-muted-foreground">
+        <div className="mt-1.5 flex min-w-0 items-center gap-1.5 overflow-hidden text-xs text-muted-foreground">
           <span className="min-w-0 whitespace-nowrap font-mono">{maskAccount(group.key)}</span>
           <Tooltip>
             <TooltipTrigger asChild>
@@ -550,7 +550,12 @@ function AccountCard({
           <SourceLabel usage={usage} className="ml-auto shrink-0 whitespace-nowrap" />
         </div>
 
-        <div className="mt-5 grid gap-3.5">
+        <div
+          className={cn(
+            "mt-6 grid gap-4",
+            single && "sm:grid-cols-3 sm:gap-6",
+          )}
+        >
           <CompactMeter
             label={usage?.source === "cloudflare" ? t("平均存储") : t("存储")}
             used={storageUsed}
@@ -582,13 +587,11 @@ function AccountCard({
           />
         </div>
 
-        {/* Always reserve the note line: without it the card shrinks the
-            moment usage arrives and the page jumps. */}
         {usageNote ? (
-          <p className="mt-3 text-xs text-muted-foreground">{usageNote}</p>
+          <p className="mt-4 text-xs text-muted-foreground">{usageNote}</p>
         ) : null}
 
-        <div className="mt-auto flex items-center justify-between gap-2 pt-5">
+        <div className="mt-6 flex items-center justify-between gap-2 border-t border-border/60 pt-4">
           <Button
             type="button"
             variant="outline"
@@ -601,7 +604,7 @@ function AccountCard({
           </Button>
           <div className="flex items-center gap-1.5">
             {activeConnection ? (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-border/70 px-2.5 py-1 text-xs text-muted-foreground">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-muted/30 px-2.5 py-1 text-xs text-muted-foreground">
                 <span className="size-1.5 rounded-full bg-emerald-500" />
                 {t("当前使用")}
               </span>
@@ -795,9 +798,15 @@ export function UsageCenter({
         </div>
       ) : null}
 
-      <div className="grid gap-4 lg:grid-cols-2 2xl:grid-cols-3">
+      <div
+        className={cn(
+          "grid gap-4",
+          groups.length > 1 && "lg:grid-cols-2 2xl:grid-cols-3",
+        )}
+      >
         {groups.map((group) => (
           <AccountCard
+            single={groups.length === 1}
             key={group.key}
             group={group}
             activeConnectionId={activeConnectionId}
