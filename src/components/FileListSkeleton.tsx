@@ -18,26 +18,20 @@ export function FileListSkeleton({
         aria-busy="true"
       >
         {rows > 0 ? (
-          <>
-            <div className="flex items-center justify-between px-0.5">
-              <Skeleton className="h-3.5 w-20" />
-              <Skeleton className="h-3.5 w-16" />
-            </div>
-            <div className="loading-enter grid grid-cols-2 gap-x-4 gap-y-5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
-              {Array.from({ length: Math.max(rows, 10) }, (_, index) => (
-                <div key={index} className="flex flex-col items-center px-2 pt-2.5 pb-2">
-                  <div className="aspect-[1.18/1] w-full max-w-[168px] animate-pulse rounded-2xl bg-muted/55" />
-                  <div className="mt-2.5 flex w-full flex-col items-center gap-1.5">
-                    <Skeleton
-                      className="h-3"
-                      style={{ width: `${50 + ((index * 13) % 34)}%` }}
-                    />
-                    <Skeleton className="h-2.5 w-12" />
-                  </div>
+          <div className="loading-enter grid grid-cols-2 gap-x-5 gap-y-6 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+            {Array.from({ length: Math.max(rows, 10) }, (_, index) => (
+              <div key={index} className="flex flex-col items-center">
+                <div className="aspect-[1.2/1] w-full animate-pulse rounded-[14px] bg-muted/55" />
+                <div className="mt-2 flex w-full flex-col items-center gap-1.5">
+                  <Skeleton
+                    className="h-3"
+                    style={{ width: `${50 + ((index * 13) % 34)}%` }}
+                  />
+                  <Skeleton className="h-2.5 w-12" />
                 </div>
-              ))}
-            </div>
-          </>
+              </div>
+            ))}
+          </div>
         ) : (
           <div className="min-h-[320px]" aria-hidden="true" />
         )}

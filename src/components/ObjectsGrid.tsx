@@ -25,7 +25,6 @@ import {
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -210,22 +209,19 @@ function extensionBadge(name: string): string {
   return ext ? ext.toUpperCase().slice(0, 5) : "FILE";
 }
 
-function extensionInkColor(name: string): string {
+function extensionAccentDot(name: string): string {
   const kind = fileKind(name);
-  if (kind === "pdf") return "#e11d48";
-  if (kind === "csv" || kind === "xlsx") return "#059669";
+  if (kind === "pdf") return "#dc2626";
+  if (kind === "csv" || kind === "xlsx") return "#16a34a";
   if (kind === "archive" || kind === "zip") return "#d97706";
   if (kind === "audio") return "#7c3aed";
-  if (kind === "code" || kind === "json" || kind === "html" || kind === "markdown") {
-    return "#2563eb";
-  }
-  return "#475569";
+  return "#52525b";
 }
 
-/** Unified calm frosted sky-blue macOS folder silhouette (consistent across all folders). */
+/** Sculpted frosted sky-blue macOS folder silhouette. */
 function UnifiedFolderArt() {
   return (
-    <div className="relative h-[86%] w-[86%] drop-shadow-[0_6px_14px_rgba(15,23,42,0.14)] dark:drop-shadow-[0_8px_18px_rgba(0,0,0,0.42)]">
+    <div className="relative h-[88%] w-[88%] drop-shadow-[0_6px_14px_rgba(15,23,42,0.12)] dark:drop-shadow-[0_8px_18px_rgba(0,0,0,0.4)]">
       {/* Back folder plate */}
       <div
         aria-hidden="true"
@@ -270,55 +266,60 @@ function UnifiedFolderArt() {
   );
 }
 
-/** Authentic macOS Finder folded-corner crisp white paper sheet SVG. */
+/** Refined LinkR2-native folded-corner paper sheet SVG (quiet monochrome ink + subtle accent dot). */
 function FoldedPaperIcon({ name }: { name: string }) {
   const badge = extensionBadge(name);
-  const ink = extensionInkColor(name);
-  const fontSize = badge.length >= 5 ? 14 : badge.length === 4 ? 16 : 19;
+  const accent = extensionAccentDot(name);
+  const fontSize = badge.length >= 5 ? 12.5 : badge.length === 4 ? 14 : 16;
 
   return (
-    <svg
-      viewBox="0 0 88 108"
-      aria-hidden="true"
-      className="h-[92%] w-auto drop-shadow-[0_5px_12px_rgba(15,23,42,0.14)] transition-transform duration-200 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-0.5 motion-reduce:transition-none dark:drop-shadow-[0_8px_16px_rgba(0,0,0,0.45)]"
-    >
-      {/* Crisp white sheet body with true 45° dog-ear cut */}
-      <path
-        d="M 10 2 L 58 2 L 86 30 L 86 98 Q 86 106 78 106 L 10 106 Q 2 106 2 98 L 2 10 Q 2 2 10 2 Z"
-        fill="#fafafa"
-        stroke="rgba(15,23,42,0.12)"
-        strokeWidth="1.2"
-      />
-      {/* Subtle underside shadow beneath folded flap */}
-      <path d="M 58 30 L 86 30 L 86 36 L 60 30 Z" fill="rgba(15,23,42,0.08)" />
-      {/* Folded dog-ear corner */}
-      <path
-        d="M 58 2 L 58 22 Q 58 30 66 30 L 86 30 Z"
-        fill="#e5e7eb"
-        stroke="rgba(15,23,42,0.08)"
-        strokeWidth="1"
-      />
-      {/* Clean centered typographic extension mark */}
-      <text
-        x="44"
-        y="64"
-        textAnchor="middle"
-        fill={ink}
-        fontSize={fontSize}
-        fontWeight="700"
-        fontFamily="ui-sans-serif, -apple-system, BlinkMacSystemFont, sans-serif"
-        letterSpacing="0.02em"
+    <div className="absolute inset-0 flex items-center justify-center">
+      <svg
+        viewBox="0 0 88 108"
+        aria-hidden="true"
+        className="h-[92%] w-auto drop-shadow-[0_4px_10px_rgba(15,23,42,0.08)] transition-transform duration-200 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-0.5 motion-reduce:transition-none dark:drop-shadow-[0_8px_16px_rgba(0,0,0,0.45)]"
       >
-        {badge}
-      </text>
-      {/* Subtle whisper document lines near bottom */}
-      <rect x="20" y="78" width="48" height="2.4" rx="1.2" fill="rgba(100,116,139,0.24)" />
-      <rect x="28" y="85" width="32" height="2.4" rx="1.2" fill="rgba(100,116,139,0.18)" />
-    </svg>
+        {/* Crisp white sheet with true 45° dog-ear cut */}
+        <path
+          d="M 10 2 L 58 2 L 86 30 L 86 98 Q 86 106 78 106 L 10 106 Q 2 106 2 98 L 2 10 Q 2 2 10 2 Z"
+          fill="#ffffff"
+          stroke="rgba(24,24,27,0.13)"
+          strokeWidth="1.2"
+        />
+        {/* Subtle underside shadow beneath folded flap */}
+        <path d="M 58 30 L 86 30 L 86 35 L 60 30 Z" fill="rgba(24,24,27,0.06)" />
+        {/* Folded dog-ear corner */}
+        <path
+          d="M 58 2 L 58 22 Q 58 30 66 30 L 86 30 Z"
+          fill="#f1f5f9"
+          stroke="rgba(24,24,27,0.1)"
+          strokeWidth="1"
+        />
+        {/* Subtle top-left editorial accent dot */}
+        <circle cx="16" cy="18" r="2.8" fill={accent} opacity="0.85" />
+        {/* Editorial document micro-lines */}
+        <rect x="14" y="34" width="34" height="2.4" rx="1.2" fill="rgba(24,24,27,0.14)" />
+        <rect x="14" y="42" width="56" height="2.2" rx="1.1" fill="rgba(24,24,27,0.09)" />
+        <rect x="14" y="49" width="46" height="2.2" rx="1.1" fill="rgba(24,24,27,0.09)" />
+        {/* Crisp monochrome charcoal extension label at lower-left */}
+        <text
+          x="14"
+          y="89"
+          textAnchor="start"
+          fill="#18181b"
+          fontSize={fontSize}
+          fontWeight="700"
+          fontFamily="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace"
+          letterSpacing="0.03em"
+        >
+          {badge}
+        </text>
+      </svg>
+    </div>
   );
 }
 
-/** Clean, restrained file/media art aligned with LinkR2's monochrome + Finder aesthetic. */
+/** Clean, restrained file & media art harmonized with LinkR2's monochrome aesthetic. */
 function FinderFileArt({
   file,
   thumbUrl,
@@ -343,9 +344,9 @@ function FinderFileArt({
       return <FoldedPaperIcon name={file.name} />;
     }
     return (
-      <div className="relative h-[88%] w-[90%] overflow-hidden rounded-[9px] bg-muted/40 shadow-[0_5px_14px_rgba(15,23,42,0.14)] ring-1 ring-black/[0.1] transition-transform duration-200 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-0.5 motion-reduce:transition-none dark:shadow-[0_8px_18px_rgba(0,0,0,0.45)] dark:ring-white/[0.14]">
+      <div className="relative h-full w-full overflow-hidden rounded-[12px] border border-border/75 bg-muted/25 shadow-[0_2px_8px_rgba(15,23,42,0.05)] transition-transform duration-200 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-0.5 motion-reduce:transition-none dark:shadow-[0_6px_16px_rgba(0,0,0,0.4)]">
         {!imgLoaded ? (
-          <div className="absolute inset-0 animate-pulse bg-muted/70" />
+          <div className="absolute inset-0 animate-pulse bg-muted/65" />
         ) : null}
         <img
           src={thumbUrl!}
@@ -365,11 +366,11 @@ function FinderFileArt({
 
   if (kind === "video") {
     return (
-      <div className="relative flex h-[88%] w-[90%] items-center justify-center overflow-hidden rounded-[9px] bg-zinc-900 shadow-[0_5px_14px_rgba(15,23,42,0.22)] ring-1 ring-black/20 transition-transform duration-200 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-0.5 motion-reduce:transition-none dark:ring-white/[0.14]">
+      <div className="relative flex h-full w-full items-center justify-center overflow-hidden rounded-[12px] border border-border/75 bg-zinc-900 shadow-[0_4px_12px_rgba(15,23,42,0.14)] transition-transform duration-200 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-0.5 motion-reduce:transition-none dark:border-white/12">
         <span className="flex size-9 items-center justify-center rounded-full bg-white/16 text-white ring-1 ring-white/25">
           <Play className="size-3.5 fill-current pl-0.5" />
         </span>
-        <span className="pointer-events-none absolute bottom-1.5 left-2 rounded bg-black/55 px-1.5 py-0.5 font-mono text-[9px] font-medium tracking-wider text-white/90">
+        <span className="pointer-events-none absolute bottom-2 left-2 rounded bg-black/60 px-1.5 py-0.5 font-mono text-[9.5px] font-medium tracking-wider text-white/90">
           {badge}
         </span>
       </div>
@@ -430,7 +431,12 @@ function FileDropdownMenuItems({
 }) {
   const { t } = useI18n();
   return (
-    <DropdownMenuContent align="end" className="w-56 whitespace-nowrap">
+    <DropdownMenuContent
+      align="start"
+      side="bottom"
+      sideOffset={6}
+      className="w-56 whitespace-nowrap"
+    >
       <DropdownMenuItem onSelect={() => actions.onDetails(file)}>
         <Info /> {t("详情")}
       </DropdownMenuItem>
@@ -499,18 +505,13 @@ function FolderGridTile({
               onOpenFolder(folder.prefix);
             }
           }}
-          className="group/item relative flex cursor-default flex-col items-center rounded-xl px-1.5 pt-2 pb-2 text-center outline-none select-none"
+          className="group/item relative flex cursor-default flex-col items-center text-center outline-none select-none"
         >
-          {/* Quiet hover ••• menu */}
+          {/* Hover-only ••• menu */}
           <div
             onClick={(event) => event.stopPropagation()}
             onDoubleClick={(event) => event.stopPropagation()}
-            className={cn(
-              "absolute top-2.5 right-2.5 z-20 transition-opacity duration-150",
-              isFocused
-                ? "opacity-100"
-                : "opacity-0 group-hover/item:opacity-100 group-focus-within/item:opacity-100 has-[[data-state=open]]:opacity-100",
-            )}
+            className="absolute top-2 right-2 z-20 opacity-0 transition-opacity duration-150 group-hover/item:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100"
           >
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -519,12 +520,17 @@ function FolderGridTile({
                   variant="ghost"
                   size="icon-xs"
                   aria-label={t("操作 {name}", { name: folder.name })}
-                  className="size-6 rounded-full bg-background/85 text-muted-foreground shadow-xs ring-1 ring-border/60 hover:text-foreground"
+                  className="size-6 rounded-full bg-background/90 text-muted-foreground shadow-xs ring-1 ring-border/70 hover:text-foreground"
                 >
                   <MoreHorizontal />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-48 whitespace-nowrap">
+              <DropdownMenuContent
+                align="start"
+                side="bottom"
+                sideOffset={6}
+                className="w-48 whitespace-nowrap"
+              >
                 <DropdownMenuItem onSelect={() => onOpenFolder(folder.prefix)}>
                   <FolderOpen /> {t("打开")}
                 </DropdownMenuItem>
@@ -539,25 +545,25 @@ function FolderGridTile({
             </DropdownMenu>
           </div>
 
-          {/* macOS Finder icon stage with subtle selection backdrop */}
+          {/* Flush-aligned icon stage */}
           <div
             className={cn(
-              "relative mx-auto flex aspect-[1.2/1] w-full max-w-[144px] items-center justify-center rounded-xl transition-colors duration-150",
+              "relative flex aspect-[1.2/1] w-full items-center justify-center rounded-[14px] transition-colors duration-150",
               isFocused
-                ? "bg-black/[0.06] ring-1 ring-black/[0.08] dark:bg-white/[0.08] dark:ring-white/[0.14]"
-                : "group-hover/item:bg-muted/45",
+                ? "bg-muted/85 ring-1 ring-foreground/15"
+                : "group-hover/item:bg-muted/50",
             )}
           >
             <UnifiedFolderArt />
           </div>
 
-          {/* macOS Finder centered label + highlight pill when selected */}
-          <div className="mt-1.5 flex w-full min-w-0 flex-col items-center px-0.5">
+          {/* Centered label + LinkR2 monochrome active pill */}
+          <div className="mt-2 flex w-full min-w-0 flex-col items-center px-0.5">
             <span
               className={cn(
-                "max-w-full truncate rounded-[5px] px-1.5 py-[1px] text-[12.5px] font-medium leading-snug transition-colors",
+                "max-w-full truncate rounded-md px-2 py-[1px] text-[12.5px] font-medium leading-snug transition-colors",
                 isFocused
-                  ? "bg-[var(--brand)] text-white"
+                  ? "bg-foreground text-background"
                   : "text-foreground/95",
               )}
             >
@@ -589,10 +595,8 @@ function FileGridTile({
   file,
   isSelected,
   isFocused,
-  selectionActive,
   itemRef,
   onSelectFile,
-  onToggle,
   actions,
 }: {
   bucket: string;
@@ -600,10 +604,8 @@ function FileGridTile({
   file: FileEntry;
   isSelected: boolean;
   isFocused: boolean;
-  selectionActive: boolean;
   itemRef: (el: HTMLDivElement | null) => void;
   onSelectFile: (event: MouseEvent<HTMLDivElement>) => void;
-  onToggle: (key: string, selected: boolean) => void;
   actions: FileActionCallbacks;
 }) {
   const { t } = useI18n();
@@ -618,6 +620,7 @@ function FileGridTile({
   }, [thumbUrl]);
 
   const active = isSelected || isFocused;
+  const isMedia = fileKind(file.name) === "image" || fileKind(file.name) === "video";
 
   return (
     <ContextMenu>
@@ -646,36 +649,13 @@ function FileGridTile({
               actions.onPreview(file);
             }
           }}
-          className="group/item relative flex cursor-default flex-col items-center rounded-xl px-1.5 pt-2 pb-2 text-center outline-none select-none"
+          className="group/item relative flex cursor-default flex-col items-center text-center outline-none select-none"
         >
-          {/* Checkbox: visible on hover or whenever multi-select is active */}
+          {/* Hover-only ••• menu (never cluttered across all selected items) */}
           <div
             onClick={(event) => event.stopPropagation()}
             onDoubleClick={(event) => event.stopPropagation()}
-            className={cn(
-              "absolute top-2.5 left-2.5 z-20 flex size-5 items-center justify-center rounded-md bg-background/90 shadow-xs ring-1 ring-border/60 transition-opacity duration-150",
-              isSelected || selectionActive
-                ? "opacity-100"
-                : "opacity-0 group-hover/item:opacity-100 group-focus-within/item:opacity-100",
-            )}
-          >
-            <Checkbox
-              checked={isSelected}
-              onCheckedChange={(value) => onToggle(file.key, value === true)}
-              aria-label={t("选择 {name}", { name: file.name })}
-            />
-          </div>
-
-          {/* Single quiet ••• menu on hover */}
-          <div
-            onClick={(event) => event.stopPropagation()}
-            onDoubleClick={(event) => event.stopPropagation()}
-            className={cn(
-              "absolute top-2.5 right-2.5 z-20 transition-opacity duration-150",
-              active
-                ? "opacity-100"
-                : "opacity-0 group-hover/item:opacity-100 group-focus-within/item:opacity-100 has-[[data-state=open]]:opacity-100",
-            )}
+            className="absolute top-2 right-2 z-20 opacity-0 transition-opacity duration-150 group-hover/item:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100"
           >
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -683,7 +663,7 @@ function FileGridTile({
                   type="button"
                   variant="ghost"
                   size="icon-xs"
-                  className="size-6 rounded-full bg-background/85 text-muted-foreground shadow-xs ring-1 ring-border/60 hover:text-foreground"
+                  className="size-6 rounded-full bg-background/90 text-muted-foreground shadow-xs ring-1 ring-border/70 hover:text-foreground"
                   aria-label={t("操作 {name}", { name: file.name })}
                 >
                   <MoreHorizontal />
@@ -693,13 +673,17 @@ function FileGridTile({
             </DropdownMenu>
           </div>
 
-          {/* macOS Finder icon stage with subtle selection backdrop */}
+          {/* Flush-aligned icon/thumbnail stage (zero corner checkbox clutter) */}
           <div
             className={cn(
-              "relative mx-auto flex aspect-[1.2/1] w-full max-w-[144px] items-center justify-center rounded-xl transition-colors duration-150",
-              active
-                ? "bg-black/[0.06] ring-1 ring-black/[0.08] dark:bg-white/[0.08] dark:ring-white/[0.14]"
-                : "group-hover/item:bg-muted/45",
+              "relative flex aspect-[1.2/1] w-full items-center justify-center rounded-[14px] transition-all duration-150",
+              isMedia
+                ? active
+                  ? "ring-2 ring-foreground ring-offset-2 ring-offset-background"
+                  : ""
+                : active
+                  ? "bg-muted/85 ring-1 ring-foreground/15"
+                  : "group-hover/item:bg-muted/50",
             )}
           >
             <FinderFileArt
@@ -712,19 +696,19 @@ function FileGridTile({
             />
           </div>
 
-          {/* macOS Finder centered filename pill + quiet size */}
-          <div className="mt-1.5 flex w-full min-w-0 flex-col items-center px-0.5">
+          {/* Centered filename pill + quiet size */}
+          <div className="mt-2 flex w-full min-w-0 flex-col items-center px-0.5">
             <span
               className={cn(
-                "max-w-full truncate rounded-[5px] px-1.5 py-[1px] text-[12.5px] font-medium leading-snug transition-colors",
+                "max-w-full truncate rounded-md px-2 py-[1px] text-[12.5px] font-medium leading-snug transition-colors",
                 active
-                  ? "bg-[var(--brand)] text-white"
+                  ? "bg-foreground text-background"
                   : "text-foreground/95",
               )}
             >
               {file.name}
             </span>
-            <span className="mt-0.5 truncate text-[11px] tabular-nums text-muted-foreground/70">
+            <span className="mt-0.5 truncate text-[11px] tabular-nums text-muted-foreground/75">
               {formatBytes(file.size)}
             </span>
           </div>
@@ -775,7 +759,7 @@ function UploadProgressGlyph({
         pathLength="100"
         strokeDasharray={`${percent} 100`}
         strokeLinecap="round"
-        className="text-[var(--brand)] transition-[stroke-dasharray] duration-[var(--duration-sm)] ease-[var(--ease-out)]"
+        className="text-foreground transition-[stroke-dasharray] duration-[var(--duration-sm)] ease-[var(--ease-out)]"
       />
     </svg>
   );
@@ -806,9 +790,9 @@ function UploadGridTile({
     <div
       aria-busy={upload.status === "uploading"}
       title={upload.error}
-      className="relative flex flex-col items-center rounded-xl px-1.5 pt-2 pb-2 text-center"
+      className="relative flex flex-col items-center text-center"
     >
-      <div className="absolute top-2.5 right-2.5 z-20 flex items-center gap-0.5">
+      <div className="absolute top-2 right-2 z-20 flex items-center gap-0.5">
         {upload.status === "uploading" && onCancel ? (
           <Button
             type="button"
@@ -849,7 +833,7 @@ function UploadGridTile({
 
       <div
         className={cn(
-          "relative mx-auto flex aspect-[1.2/1] w-full max-w-[144px] flex-col items-center justify-center gap-1.5 rounded-xl bg-muted/45 ring-1 ring-border/70",
+          "relative flex aspect-[1.2/1] w-full flex-col items-center justify-center gap-1.5 rounded-[14px] bg-muted/45 ring-1 ring-border/70",
           upload.status === "error" && "bg-destructive/5 ring-destructive/40",
           upload.status === "done" && "bg-emerald-500/5 ring-emerald-500/35",
         )}
@@ -860,11 +844,11 @@ function UploadGridTile({
         </span>
       </div>
 
-      <div className="mt-1.5 w-full min-w-0 px-0.5">
+      <div className="mt-2 w-full min-w-0 px-0.5">
         <p className="truncate text-[12.5px] font-medium text-foreground/95">
           {upload.name}
         </p>
-        <p className="mt-0.5 truncate text-[11px] tabular-nums text-muted-foreground/70">
+        <p className="mt-0.5 truncate text-[11px] tabular-nums text-muted-foreground/75">
           {typeof upload.size === "number" ? formatBytes(upload.size) : "—"} · {statusText}
         </p>
       </div>
@@ -973,34 +957,20 @@ export function ObjectsGrid({
     const rowId = `file:${file.key}`;
     setFocusedKey(rowId);
 
-    const isMeta = event.metaKey || event.ctrlKey;
     if (event.shiftKey && anchorFileKey.current) {
       const startIdx = sortedFiles.findIndex((f) => f.key === anchorFileKey.current);
       const endIdx = sortedFiles.findIndex((f) => f.key === file.key);
       if (startIdx >= 0 && endIdx >= 0) {
         const [lo, hi] = startIdx <= endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
         const rangeKeys = sortedFiles.slice(lo, hi + 1).map((f) => f.key);
-        if (!isMeta) {
-          const rangeSet = new Set(rangeKeys);
-          const toRemove = [...selected].filter((k) => !rangeSet.has(k));
-          if (toRemove.length > 0) onToggleAll(false, toRemove);
-        }
         onToggleAll(true, rangeKeys);
         return;
       }
     }
 
-    if (isMeta) {
-      anchorFileKey.current = file.key;
-      onToggle(file.key, !selected.has(file.key));
-      return;
-    }
-
-    // Standard macOS Finder single-click: select only this file.
+    // Single-click toggles selection effortlessly for multi-select; double-click previews.
     anchorFileKey.current = file.key;
-    const toRemove = [...selected].filter((k) => k !== file.key);
-    if (toRemove.length > 0) onToggleAll(false, toRemove);
-    if (!selected.has(file.key)) onToggle(file.key, true);
+    onToggle(file.key, !selected.has(file.key));
   }
 
   useEffect(() => {
@@ -1049,11 +1019,6 @@ export function ObjectsGrid({
       setFocusedKey(item.id);
       if (item.kind === "file") {
         anchorFileKey.current = item.file.key;
-        const toRemove = [...selected].filter((k) => k !== item.file.key);
-        if (toRemove.length > 0) onToggleAll(false, toRemove);
-        if (!selected.has(item.file.key)) onToggle(item.file.key, true);
-      } else if (selected.size > 0) {
-        onToggleAll(false, [...selected]);
       }
       itemRefs.current.get(item.id)?.scrollIntoView({ block: "nearest" });
     }
@@ -1159,7 +1124,6 @@ export function ObjectsGrid({
     onDeleteFolder,
     onOpenFolder,
     onPreview,
-    onToggle,
     onToggleAll,
     selected,
     visibleFiles,
@@ -1197,10 +1161,6 @@ export function ObjectsGrid({
     );
   }
 
-  const allSelected =
-    visibleFiles.length > 0 && visibleFiles.every((file) => selected.has(file.key));
-  const someSelected = visibleFiles.some((file) => selected.has(file.key));
-
   const fileActions: FileActionCallbacks = {
     onDetails,
     onPreview,
@@ -1214,7 +1174,7 @@ export function ObjectsGrid({
 
   return (
     <div
-      className="min-h-[320px] space-y-3"
+      className="min-h-[320px]"
       onClick={() => {
         setFocusedKey(null);
         clearFileSelection();
@@ -1237,44 +1197,8 @@ export function ObjectsGrid({
         </defs>
       </svg>
 
-      {/* Subtle grid toolbar: select-all + counts */}
-      <div
-        className="flex items-center justify-between px-1 text-xs text-muted-foreground"
-        onClick={(event) => event.stopPropagation()}
-      >
-        {visibleFiles.length > 0 ? (
-          <label className="inline-flex cursor-pointer items-center gap-2 rounded-md py-0.5 transition-colors hover:text-foreground">
-            <Checkbox
-              checked={allSelected ? true : someSelected ? "indeterminate" : false}
-              onCheckedChange={(value) =>
-                onToggleAll(
-                  value === true,
-                  visibleFiles.map((file) => file.key),
-                )
-              }
-              aria-label={t("全选")}
-            />
-            <span>{t("全选")}</span>
-          </label>
-        ) : (
-          <span />
-        )}
-        <span className="tabular-nums">
-          {visibleFolders.length > 0
-            ? `${t(visibleFolders.length === 1 ? "{count} folder" : "{count} folders", {
-                count: visibleFolders.length,
-              })}${visibleFiles.length > 0 ? " · " : ""}`
-            : ""}
-          {visibleFiles.length > 0
-            ? t(visibleFiles.length === 1 ? "{count} file" : "{count} files", {
-                count: visibleFiles.length,
-              })
-            : ""}
-        </span>
-      </div>
-
-      {/* Single unified macOS Finder–style grid */}
-      <div className="grid grid-cols-2 gap-x-3 gap-y-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+      {/* Flush edge-to-edge unified grid aligned directly with PageHeader */}
+      <div className="grid grid-cols-2 gap-x-5 gap-y-6 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
         {visibleFolders.map((folder) => {
           const rowId = `folder:${folder.prefix}`;
           return (
@@ -1310,14 +1234,12 @@ export function ObjectsGrid({
               file={row.file}
               isSelected={selected.has(row.file.key)}
               isFocused={focusedKey === `file:${row.file.key}`}
-              selectionActive={selected.size > 0}
               itemRef={(el) => {
                 const rowId = `file:${row.file.key}`;
                 if (el) itemRefs.current.set(rowId, el);
                 else itemRefs.current.delete(rowId);
               }}
               onSelectFile={(event) => handleSelectFile(row.file, event)}
-              onToggle={onToggle}
               actions={fileActions}
             />
           ),
