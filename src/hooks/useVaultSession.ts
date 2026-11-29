@@ -7,6 +7,7 @@ import { ONBOARDING_KEY, readSavedLocation } from "@/lib/location";
 import { prefersReducedMotion, supportsViewTransition } from "@/lib/motion";
 import { notify } from "@/lib/notify";
 import { clearPreviewCache } from "@/lib/previewCache";
+import { clearOverviewCache, prewarmOverview } from "@/components/OverviewPage";
 import type {
   AppView,
   ConnectionHealth,
@@ -155,6 +156,7 @@ export function useVaultSession({
       resetUsage();
       setUsageSettings(null);
       clearPreviewCache();
+      clearOverviewCache();
       setView("objects");
     };
 
@@ -190,7 +192,9 @@ export function useVaultSession({
     setConnections(result.connections);
     setConnectionHealth({});
     setBootError(null);
-    if (result.connections.length === 0 && !localStorage.getItem(ONBOARDING_KEY)) {
+    const willOnboard =
+      result.connections.length === 0 && !localStorage.getItem(ONBOARDING_KEY);
+    if (willOnboard) {
       setOnboardingActive(true);
     }
 
@@ -208,12 +212,20 @@ export function useVaultSession({
       result.connections[0];
     if (initial) {
       try {
-        await activateConnection(
-          initial,
-          true,
-          saved?.bucket,
-          saved?.prefix ?? "",
-        );
+        await Promise.all([
+          activateConnection(
+            initial,
+            true,
+            saved?.bucket,
+            saved?.prefix ?? "",
+          ),
+          // Pre-warm Overview in parallel (capped at 450ms) so entering Overview
+          // after login never flashes a skeleton or empty frame.
+          Promise.race([
+            prewarmOverview(),
+            new Promise<void>((resolve) => window.setTimeout(resolve, 450)),
+          ]),
+        ]);
       } catch (cause) {
         notify(messageOf(cause), "error");
       }
@@ -232,7 +244,9 @@ export function useVaultSession({
         finished: Promise<unknown>;
       };
     };
-    if (supportsViewTransition && !prefersReducedMotion) {
+    // Vault setup -> Onboarding shares the persistent GateSplitLayout canvas,
+    // so skip full-document ViewTransition to avoid cross-fading the video.
+    if (!willOnboard && supportsViewTransition && !prefersReducedMotion) {
       document.documentElement.classList.add("auth-transition");
       try {
         const transition = doc.startViewTransition?.(applyUnlock);

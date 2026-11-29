@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { CircleHelp, ExternalLink, KeyRound, ShieldCheck } from "lucide-react";
+import { ChevronRight, CircleHelp, ExternalLink, KeyRound, ShieldCheck } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -54,6 +54,8 @@ export function ConnectionDialog({
   const [clearToken, setClearToken] = useState(false);
   const [editingS3Keys, setEditingS3Keys] = useState(false);
   const [editingCfToken, setEditingCfToken] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { t } = useI18n();
   const [busy, setBusy] = useState(false);
@@ -70,12 +72,13 @@ export function ConnectionDialog({
     setClearToken(false);
     setEditingS3Keys(!connection);
     setEditingCfToken(!connection);
+    setHelpOpen(false);
+    setAdvancedOpen(Boolean(connection?.bucket));
     setError(null);
     setDisplayConnection(connection ?? null);
+    if (connection) return;
     const frame = requestAnimationFrame(() => {
       endpointRef.current?.focus();
-      const length = endpointRef.current?.value.length ?? 0;
-      endpointRef.current?.setSelectionRange(length, length);
     });
     return () => cancelAnimationFrame(frame);
   }, [open, connection]);
@@ -155,6 +158,7 @@ export function ConnectionDialog({
     <Dialog
       open={open}
       title={t(editing ? "编辑连接" : "添加连接")}
+      initialFocus={!editing}
       onClose={() => {
         if (busy) return;
         onClose();
@@ -431,49 +435,99 @@ export function ConnectionDialog({
             </div>
           ) : null}
 
-          <details className="rounded-lg border border-border/70 px-3 py-2 sm:col-span-2">
-            <summary className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-foreground">
-              <CircleHelp className="size-3.5 text-muted-foreground" />
-              {t("如何获取密钥与 API Token？")}
-            </summary>
-            <ol className="mt-2 list-decimal space-y-1.5 pl-4 text-[11px] leading-relaxed text-muted-foreground">
-              <li>
-                <span className="font-medium text-foreground/85">{t("R2 S3 密钥")}：</span>
-                {t("前往 R2 → Manage R2 API Tokens，推荐选 Admin Read & Write，复制 Access Key ID 与 Secret。")}
-              </li>
-              <li>
-                <span className="font-medium text-foreground/85">Cloudflare API Token：</span>
-                {t("点击上方「一键前往 Cloudflare 生成」，所需权限已预选好，点 Continue → Create Token 即可。")}
-              </li>
-            </ol>
-          </details>
-
-          <details
-            open={Boolean(shownConnection?.bucket)}
-            className="rounded-lg border border-border/70 px-3 py-2 sm:col-span-2"
-          >
-            <summary className="cursor-pointer text-xs font-medium text-muted-foreground hover:text-foreground">
-              {t("高级选项：仅限单个存储桶")}
-            </summary>
-            <div className="mt-2.5">
-              <Field>
-                <FieldLabel htmlFor="connection-bucket">{t("Bucket（可选）")}</FieldLabel>
-                <Input
-                  id="connection-bucket"
-                  value={bucket}
-                  onChange={(event) => setBucket(event.target.value)}
-                  placeholder={t("可选，例如 my-bucket")}
-                  spellCheck={false}
-                  disabled={busy}
-                />
-                <p className="text-[11px] leading-relaxed text-muted-foreground text-pretty">
-                  {t(
-                    "填了它，连接就只访问这个桶，也不需要 ListBuckets 权限。Token 只授权了一个桶时，这是最省事的选择。",
+          <div className="divide-y divide-border/60 border-t border-border/60 sm:col-span-2">
+            {/* Help disclosure */}
+            <div className="py-2.5">
+              <button
+                type="button"
+                aria-expanded={helpOpen}
+                onClick={() => setHelpOpen((v) => !v)}
+                className="flex w-full cursor-pointer items-center justify-between gap-2 text-left text-xs text-muted-foreground transition-colors hover:text-foreground"
+              >
+                <span className="inline-flex items-center gap-1.5 font-medium">
+                  <CircleHelp className="size-3.5" />
+                  {t("如何获取密钥与 API Token？")}
+                </span>
+                <ChevronRight
+                  className={cn(
+                    "size-3.5 transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]",
+                    helpOpen && "rotate-90",
                   )}
-                </p>
-              </Field>
+                />
+              </button>
+              <div
+                className={cn(
+                  "grid transition-[grid-template-rows,opacity] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]",
+                  helpOpen ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
+                )}
+              >
+                <div className="overflow-hidden">
+                  <ol className="mt-2.5 list-decimal space-y-1.5 pl-4 text-[11px] leading-relaxed text-muted-foreground">
+                    <li>
+                      <span className="font-medium text-foreground/85">{t("R2 S3 密钥")}：</span>
+                      {t("前往 R2 → Manage R2 API Tokens，推荐选 Admin Read & Write，复制 Access Key ID 与 Secret。")}
+                    </li>
+                    <li>
+                      <span className="font-medium text-foreground/85">Cloudflare API Token：</span>
+                      {t("点击上方「一键前往 Cloudflare 生成」，所需权限已预选好，点 Continue → Create Token 即可。")}
+                    </li>
+                  </ol>
+                </div>
+              </div>
             </div>
-          </details>
+
+            {/* Advanced disclosure: single bucket pin */}
+            <div className="pt-2.5">
+              <button
+                type="button"
+                aria-expanded={advancedOpen}
+                onClick={() => setAdvancedOpen((v) => !v)}
+                className="flex w-full cursor-pointer items-center justify-between gap-2 text-left text-xs text-muted-foreground transition-colors hover:text-foreground"
+              >
+                <span className="font-medium">
+                  {t("高级选项：仅限单个存储桶")}
+                  {bucket.trim() ? (
+                    <span className="ml-1.5 font-normal text-foreground/75">
+                      · {bucket.trim()}
+                    </span>
+                  ) : null}
+                </span>
+                <ChevronRight
+                  className={cn(
+                    "size-3.5 transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]",
+                    advancedOpen && "rotate-90",
+                  )}
+                />
+              </button>
+              <div
+                className={cn(
+                  "grid transition-[grid-template-rows,opacity] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]",
+                  advancedOpen ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
+                )}
+              >
+                <div className="overflow-hidden">
+                  <div className="pt-3">
+                    <Field>
+                      <FieldLabel htmlFor="connection-bucket">{t("Bucket（可选）")}</FieldLabel>
+                      <Input
+                        id="connection-bucket"
+                        value={bucket}
+                        onChange={(event) => setBucket(event.target.value)}
+                        placeholder={t("可选，例如 my-bucket")}
+                        spellCheck={false}
+                        disabled={busy || !advancedOpen}
+                      />
+                      <p className="text-[11px] leading-relaxed text-muted-foreground text-pretty">
+                        {t(
+                          "填了它，连接就只访问这个桶，也不需要 ListBuckets 权限。Token 只授权了一个桶时，这是最省事的选择。",
+                        )}
+                      </p>
+                    </Field>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
         </FieldGroup>
       </form>
     </Dialog>

@@ -795,7 +795,6 @@ html.auth-transition::view-transition-new(root) {
   }
 }
 :root {
-  --brand: #2f5f9e;
   --brand-soft: #edf3fc;
   --brand-muted: #7ca6e8;
   --heat-1: #edf3fc;
@@ -806,7 +805,6 @@ html.auth-transition::view-transition-new(root) {
 }
 
 .dark {
-  --brand: #a9c7f2;
   --brand-soft: #1b2534;
   --brand-muted: #7ca6e8;
   --heat-1: #1b2534;
