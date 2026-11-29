@@ -16,7 +16,10 @@ export function useLastInputWasPointer() {
     const markPointer = () => {
       pointer.current = true;
     };
-    const markKeyboard = () => {
+    const markKeyboard = (event: KeyboardEvent) => {
+      // Dismissing a pointer-opened menu with Escape should not paint a stray
+      // focus ring back onto the trigger button.
+      if (event.key === "Escape") return;
       pointer.current = false;
     };
 

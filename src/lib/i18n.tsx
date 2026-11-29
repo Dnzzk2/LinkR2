@@ -1129,4 +1129,16 @@ Object.assign(EN, {
   "清除": "Clear",
   "当前存储": "Current storage",
   "本月计费均值 {avg}": "Monthly billing avg {avg}",
+  "已开启 r2.dev": "r2.dev enabled",
+  "已关闭 r2.dev": "r2.dev disabled",
+  "当前直链": "Active",
+  "设为直链": "Use",
+  "绑定域名": "Add domain",
+  "绑定": "Bind",
+  "解绑": "Remove",
+  "已绑定域名 {domain}": "Bound {domain}",
+  "已解绑域名 {domain}": "Removed {domain}",
+  "将在 Cloudflare 自动添加 DNS 记录并签发 HTTPS 证书。":
+    "Cloudflare will automatically create the DNS record and SSL certificate.",
+  "手动指定公开直链": "Manual public URL override",
 });

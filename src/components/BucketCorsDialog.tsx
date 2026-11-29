@@ -3,6 +3,7 @@ import { Plus, Shield, Sparkles, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { AsyncButton } from "@/components/AsyncButton";
+import { SegmentedControl } from "@/components/SegmentedControl";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api, type CorsRule } from "@/lib/api";
@@ -276,6 +277,7 @@ export function BucketCorsDialog({
     <Dialog
       open={open}
       title={t("CORS 策略 · {bucket}", { bucket })}
+      initialFocus={false}
       onClose={onClose}
       className="sm:max-w-2xl"
       footer={
@@ -368,34 +370,14 @@ export function BucketCorsDialog({
                   {t("公开只读")}
                 </Button>
               </div>
-              <div className="flex rounded-md border border-border/70 bg-muted/30 p-0.5">
-                <button
-                  type="button"
-                  aria-pressed={mode === "visual"}
-                  className={
-                    "rounded px-2.5 py-1 text-xs transition-colors " +
-                    (mode === "visual"
-                      ? "bg-background text-foreground shadow-sm"
-                      : "text-muted-foreground hover:text-foreground")
-                  }
-                  onClick={() => switchMode("visual")}
-                >
-                  {t("可视化")}
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={mode === "json"}
-                  className={
-                    "rounded px-2.5 py-1 text-xs transition-colors " +
-                    (mode === "json"
-                      ? "bg-background text-foreground shadow-sm"
-                      : "text-muted-foreground hover:text-foreground")
-                  }
-                  onClick={() => switchMode("json")}
-                >
-                  JSON
-                </button>
-              </div>
+              <SegmentedControl
+                value={mode}
+                options={[
+                  { value: "visual", label: t("可视化") },
+                  { value: "json", label: "JSON" },
+                ]}
+                onChange={switchMode}
+              />
             </div>
 
             {error ? (
@@ -547,7 +529,7 @@ export function BucketCorsDialog({
                                       });
                                     }}
                                     placeholder="3600"
-                                    className="h-8 font-mono text-xs"
+                                    className="h-8 font-mono text-xs tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                                   />
                                 </div>
                               </div>

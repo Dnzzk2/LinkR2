@@ -98,6 +98,94 @@ pub async fn public_access(connection_id: &str, bucket: &str) -> Result<Value, S
     }))
 }
 
+/// Enable or disable the Cloudflare-managed `r2.dev` public domain for a bucket.
+pub async fn set_managed_domain(
+    connection_id: &str,
+    bucket: &str,
+    enabled: bool,
+) -> Result<Value, String> {
+    let (account_id, token) = vault::analytics_target(connection_id)
+        .ok_or_else(|| "这个连接没有配置 Cloudflare API Token。".to_string())?;
+    let path = format!("/accounts/{account_id}/r2/buckets/{bucket}/domains/managed");
+    let body = json!({ "enabled": enabled });
+    let payload = request(reqwest::Method::PUT, &token, &path, Some(&body)).await?;
+    let result = payload.get("result");
+    Ok(json!({
+        "enabled": result
+            .and_then(|v| v.get("enabled"))
+            .and_then(Value::as_bool)
+            .unwrap_or(enabled),
+        "domain": result
+            .and_then(|v| v.get("domain"))
+            .and_then(Value::as_str),
+    }))
+}
+
+/// List active Cloudflare zones in the same account for binding custom R2 domains.
+pub async fn list_zones(connection_id: &str) -> Result<Value, String> {
+    let (account_id, token) = vault::analytics_target(connection_id)
+        .ok_or_else(|| "这个连接没有配置 Cloudflare API Token。".to_string())?;
+    let path = format!("/zones?account.id={account_id}&status=active&per_page=50");
+    let payload = get(&token, &path).await?;
+    let zones: Vec<Value> = payload
+        .get("result")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|zone| {
+                    let id = zone.get("id").and_then(Value::as_str)?;
+                    let name = zone.get("name").and_then(Value::as_str)?;
+                    Some(json!({ "id": id, "name": name }))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(json!({ "zones": zones }))
+}
+
+/// Bind a custom domain (from a Cloudflare zone in the same account) to an R2 bucket.
+pub async fn add_custom_domain(
+    connection_id: &str,
+    bucket: &str,
+    domain: &str,
+    zone_id: &str,
+) -> Result<Value, String> {
+    let (account_id, token) = vault::analytics_target(connection_id)
+        .ok_or_else(|| "这个连接没有配置 Cloudflare API Token。".to_string())?;
+    let path = format!("/accounts/{account_id}/r2/buckets/{bucket}/domains/custom");
+    let body = json!({
+        "domain": domain,
+        "zoneId": zone_id,
+        "enabled": true,
+    });
+    let payload = request(reqwest::Method::POST, &token, &path, Some(&body)).await?;
+    let result = payload.get("result");
+    Ok(json!({
+        "domain": result
+            .and_then(|v| v.get("domain"))
+            .and_then(Value::as_str)
+            .unwrap_or(domain),
+        "enabled": result
+            .and_then(|v| v.get("enabled"))
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
+    }))
+}
+
+/// Detach a custom domain from an R2 bucket in Cloudflare.
+pub async fn remove_custom_domain(
+    connection_id: &str,
+    bucket: &str,
+    domain: &str,
+) -> Result<(), String> {
+    let (account_id, token) = vault::analytics_target(connection_id)
+        .ok_or_else(|| "这个连接没有配置 Cloudflare API Token。".to_string())?;
+    let path = format!("/accounts/{account_id}/r2/buckets/{bucket}/domains/custom/{domain}");
+    request(reqwest::Method::DELETE, &token, &path, None).await?;
+    Ok(())
+}
+
 fn str_list(value: Option<&Value>) -> Vec<String> {
     value
         .and_then(Value::as_array)

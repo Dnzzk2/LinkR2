@@ -112,6 +112,19 @@ pub fn router() -> Router {
         .route("/api/buckets/{bucket}/object", axum::routing::delete(delete_object))
         .route("/api/buckets/{bucket}/public-access", get(public_access))
         .route(
+            "/api/buckets/{bucket}/public-access/managed",
+            axum::routing::put(set_public_access_managed),
+        )
+        .route(
+            "/api/buckets/{bucket}/public-access/custom",
+            post(add_public_access_custom),
+        )
+        .route(
+            "/api/buckets/{bucket}/public-access/custom/{domain}",
+            axum::routing::delete(remove_public_access_custom),
+        )
+        .route("/api/cloudflare/zones", get(cloudflare_zones))
+        .route(
             "/api/buckets/{bucket}/cors",
             get(get_bucket_cors)
                 .put(put_bucket_cors)
@@ -624,6 +637,85 @@ async fn public_access(Path(bucket): Path<String>, headers: HeaderMap) -> Respon
     let _ = target;
     match cloudflare::public_access(&connection, &bucket).await {
         Ok(payload) => Json(payload).into_response(),
+        Err(cause) => error(StatusCode::BAD_GATEWAY, &cause),
+    }
+}
+
+async fn set_public_access_managed(
+    Path(bucket): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    if let Err(response) = target_for(&headers) {
+        return response;
+    }
+    let Some(connection) = connection_id(&headers) else {
+        return error(StatusCode::BAD_REQUEST, "缺少连接。");
+    };
+    let Some(enabled) = body.get("enabled").and_then(Value::as_bool) else {
+        return error(StatusCode::BAD_REQUEST, "缺少 enabled 参数。");
+    };
+    match cloudflare::set_managed_domain(&connection, &bucket, enabled).await {
+        Ok(payload) => Json(payload).into_response(),
+        Err(cause) => error(StatusCode::BAD_GATEWAY, &cause),
+    }
+}
+
+async fn cloudflare_zones(headers: HeaderMap) -> Response {
+    if let Err(response) = target_for(&headers) {
+        return response;
+    }
+    let Some(connection) = connection_id(&headers) else {
+        return error(StatusCode::BAD_REQUEST, "缺少连接。");
+    };
+    match cloudflare::list_zones(&connection).await {
+        Ok(payload) => Json(payload).into_response(),
+        Err(cause) => error(StatusCode::BAD_GATEWAY, &cause),
+    }
+}
+
+async fn add_public_access_custom(
+    Path(bucket): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    if let Err(response) = target_for(&headers) {
+        return response;
+    }
+    let Some(connection) = connection_id(&headers) else {
+        return error(StatusCode::BAD_REQUEST, "缺少连接。");
+    };
+    let domain = body
+        .get("domain")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    let zone_id = body
+        .get("zoneId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    if domain.is_empty() || zone_id.is_empty() {
+        return error(StatusCode::BAD_REQUEST, "请填写域名并选择所属 Zone。");
+    }
+    match cloudflare::add_custom_domain(&connection, &bucket, domain, zone_id).await {
+        Ok(payload) => Json(payload).into_response(),
+        Err(cause) => error(StatusCode::BAD_GATEWAY, &cause),
+    }
+}
+
+async fn remove_public_access_custom(
+    Path((bucket, domain)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(response) = target_for(&headers) {
+        return response;
+    }
+    let Some(connection) = connection_id(&headers) else {
+        return error(StatusCode::BAD_REQUEST, "缺少连接。");
+    };
+    match cloudflare::remove_custom_domain(&connection, &bucket, &domain).await {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
         Err(cause) => error(StatusCode::BAD_GATEWAY, &cause),
     }
 }

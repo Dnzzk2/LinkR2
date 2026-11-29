@@ -177,6 +177,39 @@ export const api = {
       connectionId,
     ),
 
+  setManagedPublicAccess: (bucket: string, enabled: boolean, connectionId?: string) =>
+    request<{ enabled: boolean; domain?: string | null }>(
+      `/api/buckets/${encodeURIComponent(bucket)}/public-access/managed`,
+      { method: "PUT", body: JSON.stringify({ enabled }) },
+      connectionId,
+    ),
+
+  cloudflareZones: (connectionId?: string) =>
+    request<{ zones: Array<{ id: string; name: string }> }>(
+      "/api/cloudflare/zones",
+      undefined,
+      connectionId,
+    ),
+
+  addCustomDomain: (
+    bucket: string,
+    domain: string,
+    zoneId: string,
+    connectionId?: string,
+  ) =>
+    request<{ domain: string; enabled: boolean }>(
+      `/api/buckets/${encodeURIComponent(bucket)}/public-access/custom`,
+      { method: "POST", body: JSON.stringify({ domain, zoneId }) },
+      connectionId,
+    ),
+
+  removeCustomDomain: (bucket: string, domain: string, connectionId?: string) =>
+    request<{ ok: true }>(
+      `/api/buckets/${encodeURIComponent(bucket)}/public-access/custom/${encodeURIComponent(domain)}`,
+      { method: "DELETE" },
+      connectionId,
+    ),
+
   getBucketCors: (bucket: string, connectionId?: string) =>
     request<{ rules: CorsRule[] }>(
       `/api/buckets/${encodeURIComponent(bucket)}/cors`,

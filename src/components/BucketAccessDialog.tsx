@@ -1,19 +1,27 @@
 import { useEffect, useState } from "react";
-import { Globe } from "lucide-react";
+import { Check, ChevronRight, Copy, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { AsyncButton } from "@/components/AsyncButton";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { api } from "@/lib/api";
 import { messageOf } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 import { resolvePublicBaseUrl } from "@/lib/paths";
+import { cn } from "@/lib/utils";
 import type { ConnectionInfo } from "@/types";
 import { Dialog } from "./Dialog";
 
 type Access = Awaited<ReturnType<typeof api.publicAccess>>;
+type Zone = { id: string; name: string };
 
 type BucketAccessDialogProps = {
   open: boolean;
@@ -24,8 +32,8 @@ type BucketAccessDialogProps = {
 };
 
 /**
- * Per-bucket public domain settings plus read-only Cloudflare discovery of
- * r2.dev and custom domains attached to this bucket.
+ * Per-bucket public access management: live Cloudflare r2.dev toggle, custom
+ * domain binding/unbinding, and local active public-URL selection.
  */
 export function BucketAccessDialog({
   open,
@@ -36,61 +44,183 @@ export function BucketAccessDialog({
 }: BucketAccessDialogProps) {
   const { t } = useI18n();
   const [access, setAccess] = useState<Access | null>(null);
+  const [zones, setZones] = useState<Zone[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [customUrl, setCustomUrl] = useState("");
+  const [savingUrl, setSavingUrl] = useState(false);
+  const [togglingManaged, setTogglingManaged] = useState(false);
+  const [bindingDomain, setBindingDomain] = useState(false);
+  const [removingDomain, setRemovingDomain] = useState<string | null>(null);
+
+  const [bindOpen, setBindOpen] = useState(false);
+  const [newDomain, setNewDomain] = useState("");
+  const [selectedZoneId, setSelectedZoneId] = useState("");
+  const [manualOpen, setManualOpen] = useState(false);
+  const [manualUrl, setManualUrl] = useState("");
 
   useEffect(() => {
     if (!open || !connection || !bucket) return;
-    setCustomUrl(resolvePublicBaseUrl(connection, bucket) ?? "");
+    const saved = resolvePublicBaseUrl(connection, bucket) ?? "";
+    setManualUrl(saved);
+    setBindOpen(false);
+    setManualOpen(false);
+    setNewDomain("");
     let cancelled = false;
     setLoading(true);
     setError(null);
     setAccess(null);
-    void api
-      .publicAccess(bucket, connection.id)
-      .then((value) => {
-        if (!cancelled) setAccess(value);
+
+    void Promise.all([
+      api.publicAccess(bucket, connection.id),
+      api.cloudflareZones(connection.id).catch(() => ({ zones: [] as Zone[] })),
+    ])
+      .then(([accessValue, zoneResult]) => {
+        if (cancelled) return;
+        setAccess(accessValue);
+        setZones(zoneResult.zones);
+        if (zoneResult.zones.length > 0) {
+          setSelectedZoneId((prev) =>
+            zoneResult.zones.some((z) => z.id === prev) ? prev : zoneResult.zones[0].id,
+          );
+        }
       })
       .catch((cause) => {
-        if (!cancelled) setError(messageOf(cause));
+        if (!cancelled) {
+          setError(messageOf(cause));
+          setManualOpen(true);
+        }
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
       });
+
     return () => {
       cancelled = true;
     };
   }, [open, connection, bucket]);
 
+  async function refreshAccess() {
+    if (!connection || !bucket) return;
+    const fresh = await api.publicAccess(bucket, connection.id);
+    setAccess(fresh);
+  }
+
   async function saveBucketUrl(rawUrl: string) {
     if (!connection || !bucket) return;
     const normalized = rawUrl.trim().replace(/\/+$/, "");
-    setSaving(true);
+    setSavingUrl(true);
     try {
       const result = await api.updateConnection(connection.id, {
         publicBaseUrls: { [bucket]: normalized },
       });
       onConnectionChange(result.connection);
-      setCustomUrl(normalized);
+      setManualUrl(normalized);
       toast.success(
         normalized ? t("已保存该桶的公开域名") : t("已清除该桶的公开域名"),
       );
     } catch (cause) {
       toast.error(messageOf(cause));
     } finally {
-      setSaving(false);
+      setSavingUrl(false);
+    }
+  }
+
+  async function toggleManaged() {
+    if (!connection || !bucket || !access || togglingManaged) return;
+    const nextEnabled = !access.managed.enabled;
+    setTogglingManaged(true);
+    try {
+      const result = await api.setManagedPublicAccess(bucket, nextEnabled, connection.id);
+      setAccess((current) =>
+        current
+          ? {
+              ...current,
+              managed: {
+                ...current.managed,
+                enabled: result.enabled,
+                domain: result.domain ?? current.managed.domain,
+              },
+            }
+          : current,
+      );
+      toast.success(nextEnabled ? t("已开启 r2.dev") : t("已关闭 r2.dev"));
+      if (nextEnabled && result.domain && !resolvePublicBaseUrl(connection, bucket)) {
+        await saveBucketUrl(`https://${result.domain}`);
+      }
+    } catch (cause) {
+      toast.error(messageOf(cause));
+    } finally {
+      setTogglingManaged(false);
+    }
+  }
+
+  async function bindCustomDomain() {
+    if (!connection || !bucket || bindingDomain) return;
+    const zone = zones.find((item) => item.id === selectedZoneId);
+    const raw = newDomain.trim().replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+    if (!raw || !zone) return;
+    const fqdn = raw.includes(".") ? raw : `${raw}.${zone.name}`;
+    setBindingDomain(true);
+    try {
+      await api.addCustomDomain(bucket, fqdn, zone.id, connection.id);
+      await refreshAccess();
+      setNewDomain("");
+      setBindOpen(false);
+      toast.success(t("已绑定域名 {domain}", { domain: fqdn }));
+      if (!resolvePublicBaseUrl(connection, bucket)) {
+        await saveBucketUrl(`https://${fqdn}`);
+      }
+    } catch (cause) {
+      toast.error(messageOf(cause));
+    } finally {
+      setBindingDomain(false);
+    }
+  }
+
+  async function unbindCustomDomain(domain: string) {
+    if (!connection || !bucket || removingDomain) return;
+    setRemovingDomain(domain);
+    try {
+      await api.removeCustomDomain(bucket, domain, connection.id);
+      setAccess((current) =>
+        current
+          ? {
+              ...current,
+              customDomains: current.customDomains.filter((d) => d.domain !== domain),
+            }
+          : current,
+      );
+      if (resolvePublicBaseUrl(connection, bucket) === `https://${domain}`) {
+        await saveBucketUrl("");
+      }
+      toast.success(t("已解绑域名 {domain}", { domain }));
+    } catch (cause) {
+      toast.error(messageOf(cause));
+    } finally {
+      setRemovingDomain(null);
+    }
+  }
+
+  async function copyUrl(url: string) {
+    try {
+      await navigator.clipboard.writeText(url);
+      toast.success(t("已复制"));
+    } catch {
+      toast.error(t("复制失败，请手动选择。"));
     }
   }
 
   const domains = access?.customDomains ?? [];
   const currentBucketUrl = resolvePublicBaseUrl(connection, bucket) ?? "";
+  const managedUrl = access?.managed.domain ? `https://${access.managed.domain}` : "";
+  const isManagedActive = Boolean(managedUrl && currentBucketUrl === managedUrl);
+  const selectedZone = zones.find((z) => z.id === selectedZoneId);
 
   return (
     <Dialog
       open={open}
       title={t("公开访问 · {bucket}", { bucket })}
+      initialFocus={false}
       onClose={onClose}
       footer={
         <Button type="button" variant="outline" onClick={onClose}>
@@ -98,137 +228,333 @@ export function BucketAccessDialog({
         </Button>
       }
     >
-      <div className="space-y-4">
-        <section className="space-y-2 rounded-lg border border-border/70 bg-muted/20 p-3">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="text-xs font-medium">{t("当前桶公开域名")}</h3>
-            {currentBucketUrl ? (
-              <button
-                type="button"
-                disabled={saving}
-                className="text-[11px] text-muted-foreground underline underline-offset-2 hover:text-destructive"
-                onClick={() => void saveBucketUrl("")}
-              >
-                {t("清除")}
-              </button>
-            ) : null}
-          </div>
-          <div className="flex items-center gap-2">
-            <Input
-              value={customUrl}
-              onChange={(event) => setCustomUrl(event.target.value)}
-              placeholder="https://cdn.example.com"
-              spellCheck={false}
-              disabled={saving}
-              className="h-8 text-xs"
-            />
-            <AsyncButton
-              type="button"
-              size="sm"
-              busy={saving}
-              disabled={customUrl.trim().replace(/\/+$/, "") === currentBucketUrl}
-              onClick={() => void saveBucketUrl(customUrl)}
-            >
-              {t("保存")}
-            </AsyncButton>
-          </div>
-          <p className="text-[11px] leading-relaxed text-muted-foreground">
-            {t("仅作用于当前桶，分享链接、预览和复制 Markdown 时会使用该域名生成永久直链。")}
-          </p>
-        </section>
-
+      <div className="divide-y divide-border/60">
         {loading ? (
-          <div className="space-y-4" aria-label={t("读取 Cloudflare 域名状态…")}>
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <div className="h-4 w-14 animate-pulse rounded bg-muted-foreground/15" />
-                <div className="h-5 w-12 animate-pulse rounded-full bg-muted-foreground/15" />
+          <div className="space-y-5 py-1" aria-label={t("读取 Cloudflare 域名状态…")}>
+            <div className="flex items-center justify-between gap-4">
+              <div className="space-y-1.5">
+                <div className="h-4 w-16 animate-pulse rounded bg-muted" />
+                <div className="h-3 w-48 animate-pulse rounded bg-muted/70" />
               </div>
-              <div className="flex items-center justify-between gap-2 rounded-md border border-border/60 px-3 py-2">
-                <div className="h-4 w-48 animate-pulse rounded bg-muted-foreground/12" />
-                <div className="h-6 w-16 animate-pulse rounded bg-muted-foreground/15" />
-              </div>
+              <div className="h-5 w-9 animate-pulse rounded-full bg-muted" />
             </div>
-            <div className="space-y-2">
-              <div className="h-4 w-20 animate-pulse rounded bg-muted-foreground/15" />
-              <div className="flex items-center justify-between gap-2 rounded-md border border-border/60 px-3 py-2">
-                <div className="h-4 w-40 animate-pulse rounded bg-muted-foreground/12" />
-                <div className="h-6 w-16 animate-pulse rounded bg-muted-foreground/15" />
+            <div className="space-y-2.5 border-t border-border/60 pt-4">
+              <div className="flex items-center justify-between">
+                <div className="h-4 w-24 animate-pulse rounded bg-muted" />
+                <div className="h-6 w-18 animate-pulse rounded bg-muted" />
+              </div>
+              <div className="flex items-center justify-between py-1">
+                <div className="h-4 w-44 animate-pulse rounded bg-muted/80" />
+                <div className="h-6 w-16 animate-pulse rounded bg-muted" />
               </div>
             </div>
           </div>
         ) : error ? (
-          <div className="rounded-md border border-border/70 px-3 py-2 text-xs text-muted-foreground animate-in fade-in-0 duration-200">
-            <p>{t("未自动检测到 Cloudflare 域名（仍可在上方手动填写）：")}</p>
-            <p className="mt-1 text-[11px] opacity-80">{error}</p>
+          <div className="pb-4 text-xs text-muted-foreground">
+            <p>{t("未自动检测到 Cloudflare 域名（仍可在下方手动填写）：")}</p>
+            <p className="mt-1 text-[11px] opacity-75">{error}</p>
           </div>
         ) : access ? (
-          <div className="space-y-4 animate-in fade-in-0 duration-200">
-            <section className="space-y-2">
-              <header className="flex items-center justify-between">
-                <h3 className="text-sm font-medium">r2.dev</h3>
-                <Badge variant={access.managed.enabled ? "secondary" : "outline"}>
-                  {access.managed.enabled ? t("已开启") : t("未开启")}
-                </Badge>
-              </header>
-              {access.managed.domain ? (
-                <div className="flex items-center justify-between gap-2 rounded-md border border-border px-3 py-2">
-                  <span className="min-w-0 truncate text-sm">{access.managed.domain}</span>
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="outline"
-                    disabled={saving}
-                    onClick={() => void saveBucketUrl(`https://${access.managed.domain!}`)}
-                  >
-                    {t("用这个域名")}
-                  </Button>
+          <>
+            {/* Section 1: r2.dev managed domain */}
+            <section className="pb-4">
+              <div className="flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <h3 className="text-sm font-medium text-foreground">r2.dev</h3>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    {t("r2.dev 是开发用域名，有速率限制，不建议生产使用。")}
+                  </p>
                 </div>
-              ) : (
-                <p className="text-xs text-muted-foreground">
-                  {t("r2.dev 是开发用域名，有速率限制，不建议生产使用。")}
-                </p>
-              )}
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={access.managed.enabled}
+                  aria-label="r2.dev"
+                  disabled={togglingManaged}
+                  onClick={() => void toggleManaged()}
+                  className={cn(
+                    "relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition-colors duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] disabled:opacity-50",
+                    access.managed.enabled ? "bg-foreground" : "bg-muted-foreground/30",
+                  )}
+                >
+                  <span
+                    className={cn(
+                      "pointer-events-none block size-4 rounded-full bg-background shadow-xs transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]",
+                      access.managed.enabled ? "translate-x-[18px]" : "translate-x-[2px]",
+                    )}
+                  />
+                </button>
+              </div>
+
+              <div
+                className={cn(
+                  "grid transition-[grid-template-rows,opacity] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]",
+                  access.managed.enabled && managedUrl
+                    ? "grid-rows-[1fr] opacity-100"
+                    : "grid-rows-[0fr] opacity-0",
+                )}
+              >
+                <div className="overflow-hidden">
+                  <div className="mt-3 flex items-center justify-between gap-2 rounded-lg bg-muted/40 px-3 py-2">
+                    <span className="min-w-0 truncate font-mono text-xs text-foreground">
+                      {access.managed.domain}
+                    </span>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <Button
+                        type="button"
+                        size="icon-xs"
+                        variant="ghost"
+                        className="text-muted-foreground hover:text-foreground"
+                        aria-label={t("复制")}
+                        onClick={() => void copyUrl(managedUrl)}
+                      >
+                        <Copy />
+                      </Button>
+                      {isManagedActive ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-foreground/8 px-2 py-0.5 text-[11px] font-medium text-foreground">
+                          <Check className="size-3" />
+                          {t("当前直链")}
+                        </span>
+                      ) : (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          disabled={savingUrl}
+                          onClick={() => void saveBucketUrl(managedUrl)}
+                        >
+                          {t("设为直链")}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
             </section>
 
-            <section className="space-y-2">
-              <h3 className="text-sm font-medium">{t("自定义域名")}</h3>
+            {/* Section 2: Custom domains */}
+            <section className="py-4">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-medium text-foreground">{t("自定义域名")}</h3>
+                {zones.length > 0 ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    className="gap-1 text-xs text-muted-foreground hover:text-foreground"
+                    onClick={() => setBindOpen((v) => !v)}
+                  >
+                    <Plus className="size-3.5" />
+                    {bindOpen ? t("取消") : t("绑定域名")}
+                  </Button>
+                ) : null}
+              </div>
+
+              <div
+                className={cn(
+                  "grid transition-[grid-template-rows,opacity] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]",
+                  bindOpen ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
+                )}
+              >
+                <div className="overflow-hidden">
+                  <div className="mt-3 space-y-2 rounded-lg bg-muted/35 p-3">
+                    <div className="flex flex-col gap-2 sm:flex-row">
+                      <Input
+                        value={newDomain}
+                        onChange={(event) => setNewDomain(event.target.value)}
+                        placeholder={
+                          selectedZone ? `cdn.${selectedZone.name}` : "cdn.example.com"
+                        }
+                        spellCheck={false}
+                        disabled={bindingDomain || !bindOpen}
+                        className="h-8 flex-1 text-xs"
+                      />
+                      {zones.length > 1 ? (
+                        <Select
+                          value={selectedZoneId}
+                          onValueChange={setSelectedZoneId}
+                          disabled={bindingDomain}
+                        >
+                          <SelectTrigger size="sm" className="h-8 w-full text-xs sm:w-40">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {zones.map((zone) => (
+                              <SelectItem key={zone.id} value={zone.id}>
+                                {zone.name}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      ) : null}
+                      <AsyncButton
+                        type="button"
+                        size="sm"
+                        className="h-8 shrink-0"
+                        busy={bindingDomain}
+                        disabled={!newDomain.trim() || !selectedZoneId}
+                        onClick={() => void bindCustomDomain()}
+                      >
+                        {t("绑定")}
+                      </AsyncButton>
+                    </div>
+                    <p className="text-[11px] text-muted-foreground">
+                      {t("将在 Cloudflare 自动添加 DNS 记录并签发 HTTPS 证书。")}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
               {domains.length === 0 ? (
-                <p className="text-xs text-muted-foreground">
+                <p className="mt-2 text-xs text-muted-foreground">
                   {t("这个桶还没有绑定自定义域名。")}
                 </p>
               ) : (
-                domains.map((item) => (
-                  <div
-                    key={item.domain}
-                    className="flex items-center justify-between gap-2 rounded-md border border-border px-3 py-2"
-                  >
-                    <span className="min-w-0 truncate text-sm">
-                      {item.domain}
-                      {item.enabled ? null : (
-                        <span className="ml-2 text-xs text-muted-foreground">{t("未生效")}</span>
-                      )}
-                    </span>
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="outline"
-                      disabled={saving}
-                      onClick={() => void saveBucketUrl(`https://${item.domain}`)}
-                    >
-                      {t("用这个域名")}
-                    </Button>
-                  </div>
-                ))
+                <ul className="mt-2.5 divide-y divide-border/50">
+                  {domains.map((item) => {
+                    const url = `https://${item.domain}`;
+                    const isActive = currentBucketUrl === url;
+                    const busy = removingDomain === item.domain;
+                    return (
+                      <li
+                        key={item.domain}
+                        className="flex items-center justify-between gap-2 py-2 first:pt-0 last:pb-0"
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span
+                            className={cn(
+                              "size-1.5 shrink-0 rounded-full",
+                              item.enabled ? "bg-emerald-500" : "bg-amber-500",
+                            )}
+                          />
+                          <span className="truncate font-mono text-xs text-foreground">
+                            {item.domain}
+                          </span>
+                          {!item.enabled ? (
+                            <span className="shrink-0 text-[11px] text-muted-foreground">
+                              {t("未生效")}
+                            </span>
+                          ) : null}
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <Button
+                            type="button"
+                            size="icon-xs"
+                            variant="ghost"
+                            className="text-muted-foreground hover:text-foreground"
+                            aria-label={t("复制")}
+                            onClick={() => void copyUrl(url)}
+                          >
+                            <Copy />
+                          </Button>
+                          {isActive ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-foreground/8 px-2 py-0.5 text-[11px] font-medium text-foreground">
+                              <Check className="size-3" />
+                              {t("当前直链")}
+                            </span>
+                          ) : (
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="outline"
+                              disabled={savingUrl || busy}
+                              onClick={() => void saveBucketUrl(url)}
+                            >
+                              {t("设为直链")}
+                            </Button>
+                          )}
+                          <Button
+                            type="button"
+                            size="icon-xs"
+                            variant="ghost"
+                            disabled={busy}
+                            aria-label={t("解绑")}
+                            className="text-muted-foreground hover:text-destructive"
+                            onClick={() => void unbindCustomDomain(item.domain)}
+                          >
+                            <Trash2 />
+                          </Button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
               )}
             </section>
-
-            <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
-              <Globe className="mt-0.5 size-3.5 shrink-0" />
-              {t("上方状态从 Cloudflare 只读同步，选用后仅保存在本机，不会改动 Cloudflare 配置。")}
-            </p>
-          </div>
+          </>
         ) : null}
+
+        {/* Section 3: Collapsible manual override */}
+        <section className="pt-3.5">
+          <button
+            type="button"
+            aria-expanded={manualOpen}
+            onClick={() => setManualOpen((v) => !v)}
+            className="flex w-full cursor-pointer items-center justify-between gap-2 text-left text-xs text-muted-foreground transition-colors hover:text-foreground"
+          >
+            <span className="min-w-0 truncate font-medium">
+              {t("手动指定公开直链")}
+              {currentBucketUrl && !manualOpen ? (
+                <span className="ml-1.5 font-mono font-normal text-foreground/75">
+                  · {currentBucketUrl.replace(/^https?:\/\//, "")}
+                </span>
+              ) : null}
+            </span>
+            <ChevronRight
+              className={cn(
+                "size-3.5 shrink-0 transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]",
+                manualOpen && "rotate-90",
+              )}
+            />
+          </button>
+
+          <div
+            className={cn(
+              "grid transition-[grid-template-rows,opacity] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]",
+              manualOpen ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
+            )}
+          >
+            <div className="overflow-hidden">
+              <div className="mt-3 space-y-2">
+                <div className="flex items-center gap-2">
+                  <Input
+                    value={manualUrl}
+                    onChange={(event) => setManualUrl(event.target.value)}
+                    placeholder="https://cdn.example.com"
+                    spellCheck={false}
+                    disabled={savingUrl || !manualOpen}
+                    className="h-8 text-xs"
+                  />
+                  {currentBucketUrl ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-8 px-2 text-xs text-muted-foreground hover:text-destructive"
+                      disabled={savingUrl}
+                      onClick={() => void saveBucketUrl("")}
+                    >
+                      {t("清除")}
+                    </Button>
+                  ) : null}
+                  <AsyncButton
+                    type="button"
+                    size="sm"
+                    className="h-8"
+                    busy={savingUrl}
+                    disabled={manualUrl.trim().replace(/\/+$/, "") === currentBucketUrl}
+                    onClick={() => void saveBucketUrl(manualUrl)}
+                  >
+                    {t("保存")}
+                  </AsyncButton>
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  {t("仅作用于当前桶，分享链接、预览和复制 Markdown 时会使用该域名生成永久直链。")}
+                </p>
+              </div>
+            </div>
+          </div>
+        </section>
       </div>
     </Dialog>
   );
