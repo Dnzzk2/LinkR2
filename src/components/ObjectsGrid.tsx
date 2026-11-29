@@ -569,16 +569,20 @@ function TactileFileArt({
       <div className="relative flex h-full w-full items-center justify-center transition-transform duration-250 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-1 motion-reduce:transition-none">
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-[18%] -bottom-1 h-4 rounded-full bg-sky-500/16 blur-md dark:bg-sky-400/10"
+          className="pointer-events-none absolute inset-x-[18%] -bottom-1 h-4 rounded-full bg-sky-500/18 blur-md dark:bg-sky-300/14"
         />
-        <div className="relative flex h-[92%] w-[74%] flex-col justify-between overflow-hidden rounded-[12px] bg-gradient-to-b from-zinc-800 via-zinc-900 to-zinc-950 p-3 shadow-[0_8px_18px_-6px_rgba(15,23,42,0.42),inset_0_1px_0_rgba(255,255,255,0.2)] ring-1 ring-black/25 dark:from-zinc-800/95 dark:via-zinc-900 dark:to-zinc-950 dark:ring-white/14">
-          <div className="flex flex-col gap-1.5" aria-hidden="true">
-            <span className="h-[3px] w-4/5 rounded-full bg-sky-400/90" />
-            <span className="ml-2 h-[3px] w-3/5 rounded-full bg-amber-300/85" />
-            <span className="ml-2 h-[3px] w-2/3 rounded-full bg-emerald-400/85" />
-            <span className="h-[3px] w-1/2 rounded-full bg-zinc-500/75" />
+        <div className="relative flex h-[92%] w-[72%] flex-col justify-between overflow-hidden rounded-[12px] bg-gradient-to-b from-white to-slate-100/95 p-2.5 shadow-[0_8px_18px_-6px_rgba(15,23,42,0.2),inset_0_1px_0_rgba(255,255,255,0.95)] ring-1 ring-black/[0.08] dark:from-[#f8fafc] dark:to-[#e6edf6] dark:shadow-[0_10px_22px_-8px_rgba(0,0,0,0.5)] dark:ring-white/30">
+          <span
+            aria-hidden="true"
+            className="absolute top-0 right-0 size-4 rounded-bl-[6px] border-b border-l border-slate-300/70 bg-slate-200/80"
+          />
+          <div className="mt-1 flex flex-col gap-1.5 pr-3" aria-hidden="true">
+            <span className="h-[3px] w-4/5 rounded-full bg-sky-500" />
+            <span className="ml-2 h-[3px] w-3/5 rounded-full bg-amber-500/90" />
+            <span className="ml-2 h-[3px] w-2/3 rounded-full bg-emerald-500/90" />
+            <span className="h-[3px] w-1/2 rounded-full bg-slate-300" />
           </div>
-          <span className="self-start rounded-md bg-white/10 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold tracking-wider text-zinc-200">
+          <span className="self-start rounded-md bg-slate-900/8 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold tracking-wider text-slate-700">
             {badge}
           </span>
         </div>
@@ -591,18 +595,18 @@ function TactileFileArt({
       <div className="relative flex h-full w-full items-center justify-center transition-transform duration-250 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-1 motion-reduce:transition-none">
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-[18%] -bottom-1 h-4 rounded-full bg-rose-500/20 blur-md dark:bg-rose-400/12"
+          className="pointer-events-none absolute inset-x-[18%] -bottom-1 h-4 rounded-full bg-rose-500/20 blur-md dark:bg-rose-400/14"
         />
-        <div className="relative flex h-[92%] w-[72%] flex-col overflow-hidden rounded-[12px] bg-gradient-to-b from-white to-rose-50/75 shadow-[0_8px_18px_-6px_rgba(225,29,72,0.22),inset_0_1px_0_rgba(255,255,255,0.95)] ring-1 ring-black/[0.08] dark:from-zinc-800 dark:to-zinc-900 dark:ring-white/14">
+        <div className="relative flex h-[92%] w-[72%] flex-col overflow-hidden rounded-[12px] bg-gradient-to-b from-white to-rose-50/85 shadow-[0_8px_18px_-6px_rgba(225,29,72,0.22),inset_0_1px_0_rgba(255,255,255,0.95)] ring-1 ring-black/[0.08] dark:from-[#fffafa] dark:to-[#f6e8ec] dark:shadow-[0_10px_22px_-8px_rgba(0,0,0,0.5)] dark:ring-white/30">
           <div className="flex h-[26px] items-center justify-between bg-gradient-to-r from-rose-500 to-rose-400 px-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.35)]">
             <span className="font-mono text-[10px] font-bold tracking-wider text-white">
               PDF
             </span>
           </div>
           <div className="flex flex-1 flex-col justify-center gap-1.5 px-2.5" aria-hidden="true">
-            <span className="h-[3px] w-full rounded-full bg-slate-300/85 dark:bg-zinc-600" />
-            <span className="h-[3px] w-4/5 rounded-full bg-slate-300/70 dark:bg-zinc-600/80" />
-            <span className="h-[3px] w-3/5 rounded-full bg-slate-200 dark:bg-zinc-700" />
+            <span className="h-[3px] w-full rounded-full bg-slate-300/90" />
+            <span className="h-[3px] w-4/5 rounded-full bg-slate-300/75" />
+            <span className="h-[3px] w-3/5 rounded-full bg-slate-200" />
           </div>
         </div>
       </div>
@@ -614,9 +618,9 @@ function TactileFileArt({
       <div className="relative flex h-full w-full items-center justify-center transition-transform duration-250 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-1 motion-reduce:transition-none">
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-[18%] -bottom-1 h-4 rounded-full bg-emerald-500/20 blur-md dark:bg-emerald-400/12"
+          className="pointer-events-none absolute inset-x-[18%] -bottom-1 h-4 rounded-full bg-emerald-500/20 blur-md dark:bg-emerald-400/14"
         />
-        <div className="relative flex h-[92%] w-[72%] flex-col overflow-hidden rounded-[12px] bg-gradient-to-b from-white to-emerald-50/70 shadow-[0_8px_18px_-6px_rgba(16,185,129,0.22),inset_0_1px_0_rgba(255,255,255,0.95)] ring-1 ring-black/[0.08] dark:from-zinc-800 dark:to-zinc-900 dark:ring-white/14">
+        <div className="relative flex h-[92%] w-[72%] flex-col overflow-hidden rounded-[12px] bg-gradient-to-b from-white to-emerald-50/80 shadow-[0_8px_18px_-6px_rgba(16,185,129,0.22),inset_0_1px_0_rgba(255,255,255,0.95)] ring-1 ring-black/[0.08] dark:from-[#f8fcfa] dark:to-[#e5f2ec] dark:shadow-[0_10px_22px_-8px_rgba(0,0,0,0.5)] dark:ring-white/30">
           <div className="flex h-[24px] items-center bg-gradient-to-r from-emerald-600 to-emerald-500 px-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.3)]">
             <span className="font-mono text-[9.5px] font-bold tracking-wider text-white">
               {badge}
@@ -624,11 +628,11 @@ function TactileFileArt({
           </div>
           <div className="grid flex-1 grid-cols-2 gap-1 p-2.5" aria-hidden="true">
             <span className="rounded-[2px] bg-emerald-500/25" />
-            <span className="rounded-[2px] bg-slate-200/90 dark:bg-zinc-700" />
-            <span className="rounded-[2px] bg-slate-200/90 dark:bg-zinc-700" />
+            <span className="rounded-[2px] bg-slate-200/95" />
+            <span className="rounded-[2px] bg-slate-200/95" />
             <span className="rounded-[2px] bg-emerald-500/25" />
-            <span className="rounded-[2px] bg-slate-200/80 dark:bg-zinc-700/80" />
-            <span className="rounded-[2px] bg-slate-200/80 dark:bg-zinc-700/80" />
+            <span className="rounded-[2px] bg-slate-200/85" />
+            <span className="rounded-[2px] bg-slate-200/85" />
           </div>
         </div>
       </div>
@@ -643,29 +647,27 @@ function TactileFileArt({
         className={cn(
           "pointer-events-none absolute inset-x-[18%] -bottom-1 h-4 rounded-full blur-md",
           isEditorial
-            ? "bg-sky-500/18 dark:bg-sky-400/12"
-            : "bg-slate-400/18 dark:bg-slate-400/10",
+            ? "bg-sky-500/18 dark:bg-sky-300/14"
+            : "bg-slate-400/18 dark:bg-slate-300/12",
         )}
       />
-      <div className="relative flex h-[92%] w-[72%] flex-col justify-between overflow-hidden rounded-[12px] bg-gradient-to-b from-white to-slate-50/90 p-2.5 shadow-[0_8px_18px_-6px_rgba(15,23,42,0.18),inset_0_1px_0_rgba(255,255,255,0.95)] ring-1 ring-black/[0.08] dark:from-zinc-800 dark:to-zinc-900 dark:ring-white/14">
+      <div className="relative flex h-[92%] w-[72%] flex-col justify-between overflow-hidden rounded-[12px] bg-gradient-to-b from-white to-slate-100/95 p-2.5 shadow-[0_8px_18px_-6px_rgba(15,23,42,0.18),inset_0_1px_0_rgba(255,255,255,0.95)] ring-1 ring-black/[0.08] dark:from-[#f8fafc] dark:to-[#e7edf5] dark:shadow-[0_10px_22px_-8px_rgba(0,0,0,0.5)] dark:ring-white/30">
         <span
           aria-hidden="true"
-          className="absolute top-0 right-0 size-4 rounded-bl-[6px] border-b border-l border-black/[0.08] bg-slate-100/90 dark:border-white/10 dark:bg-zinc-700/70"
+          className="absolute top-0 right-0 size-4 rounded-bl-[6px] border-b border-l border-slate-300/70 bg-slate-200/80"
         />
         <div className="mt-1 flex flex-col gap-1.5 pr-3" aria-hidden="true">
           <span
             className={cn(
               "h-[3.5px] w-4/5 rounded-full",
-              isEditorial
-                ? "bg-sky-500/85 dark:bg-sky-400/85"
-                : "bg-slate-400/80 dark:bg-zinc-500",
+              isEditorial ? "bg-sky-500/90" : "bg-slate-400/85",
             )}
           />
-          <span className="h-[2.5px] w-full rounded-full bg-slate-300/85 dark:bg-zinc-600" />
-          <span className="h-[2.5px] w-3/4 rounded-full bg-slate-300/70 dark:bg-zinc-600/80" />
-          <span className="h-[2.5px] w-2/3 rounded-full bg-slate-200 dark:bg-zinc-700" />
+          <span className="h-[2.5px] w-full rounded-full bg-slate-300/90" />
+          <span className="h-[2.5px] w-3/4 rounded-full bg-slate-300/75" />
+          <span className="h-[2.5px] w-2/3 rounded-full bg-slate-200" />
         </div>
-        <span className="self-start rounded-md bg-muted/90 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold tracking-wider text-muted-foreground">
+        <span className="self-start rounded-md bg-slate-900/8 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold tracking-wider text-slate-700">
           {badge}
         </span>
       </div>
