@@ -17,7 +17,7 @@ import { Brand } from "./Brand";
 import { ASCII_SETTINGS, ButterflyEffect } from "./ButterflyEffect";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { useAnimatedHeight } from "@/hooks/useAnimatedHeight";
 import { api } from "@/lib/api";
@@ -66,8 +66,12 @@ export function Onboarding({
     setStep(next);
   }
 
+  const prevConnectionCount = useRef(connections.length);
+
   useEffect(() => {
-    if (step === "connection" && connections.length > 0) {
+    const prev = prevConnectionCount.current;
+    prevConnectionCount.current = connections.length;
+    if (step === "connection" && prev === 0 && connections.length > 0) {
       setDirection(1);
       setStep("quota");
     }
@@ -517,7 +521,7 @@ export function Onboarding({
                             max="10"
                             value={storageGB}
                             onChange={(event) => setStorageGB(event.target.value)}
-                            className="h-11 pr-11 tabular-nums"
+                            className="h-11 pr-10 tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                           />
                           <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-xs text-muted-foreground">
                             GB
@@ -534,7 +538,7 @@ export function Onboarding({
                             max="100"
                             value={classAWan}
                             onChange={(event) => setClassAWan(event.target.value)}
-                            className="h-11 pr-12 tabular-nums"
+                            className="h-11 pr-11 tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                           />
                           <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-xs text-muted-foreground">
                             {t("万次")}
@@ -551,7 +555,7 @@ export function Onboarding({
                             max="1000"
                             value={classBWan}
                             onChange={(event) => setClassBWan(event.target.value)}
-                            className="h-11 pr-12 tabular-nums"
+                            className="h-11 pr-11 tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                           />
                           <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-xs text-muted-foreground">
                             {t("万次")}
@@ -559,14 +563,9 @@ export function Onboarding({
                         </div>
                       </Field>
                     </FieldGroup>
-                    <FieldDescription className="mt-2">
-                      {t(
-                        "默认使用 Cloudflare 免费额度：10 GB、100 万 Class A、1000 万 Class B。",
-                      )}
-                    </FieldDescription>
 
                     <div
-                      className="onboarding-stagger mt-6 border-y border-border/60 py-5"
+                      className="onboarding-stagger mt-7 border-y border-border/60 py-5"
                       style={{ animationDelay: "50ms" }}
                     >
                       <div className="flex items-center justify-between gap-2 text-xs">
@@ -600,67 +599,49 @@ export function Onboarding({
                         />
                       </div>
 
-                      <div className="mt-5 flex items-start gap-3">
-                        <Checkbox
-                          id="onboarding-early-block"
-                          checked={earlyBlock}
-                          onCheckedChange={(checked) => setEarlyBlock(checked === true)}
-                          className="mt-0.5"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <label
-                            htmlFor="onboarding-early-block"
-                            className="cursor-pointer text-sm font-medium text-foreground"
-                          >
+                      <div className="mt-5 flex min-h-8 items-center justify-between gap-4">
+                        <label
+                          htmlFor="onboarding-early-block"
+                          className="inline-flex cursor-pointer items-center gap-2.5 select-none"
+                        >
+                          <Checkbox
+                            id="onboarding-early-block"
+                            checked={earlyBlock}
+                            onCheckedChange={(checked) => setEarlyBlock(checked === true)}
+                          />
+                          <span className="text-sm font-medium leading-none text-foreground">
                             {t("提前阻止")}
-                          </label>
-                          <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-                            {t(
-                              "额度用完前停止可能产生费用的操作。默认关闭，100% 才阻止。",
-                            )}
-                          </p>
+                          </span>
+                        </label>
 
-                          <div
-                            className={cn(
-                              "grid transition-[grid-template-rows,opacity] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]",
-                              earlyBlock
-                                ? "grid-rows-[1fr] opacity-100"
-                                : "grid-rows-[0fr] opacity-0",
-                            )}
-                          >
-                            <div className="overflow-hidden">
-                              <div className="mt-3 flex items-center gap-2.5">
-                                <span className="text-xs text-muted-foreground">
-                                  {t("阻止于")}
-                                </span>
-                                <div className="relative w-24">
-                                  <Input
-                                    type="number"
-                                    min="80"
-                                    max="100"
-                                    value={hardPercent}
-                                    onChange={(event) =>
-                                      setHardPercent(event.target.value)
-                                    }
-                                    disabled={!earlyBlock}
-                                    className="h-8 pr-7 tabular-nums"
-                                  />
-                                  <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-xs text-muted-foreground">
-                                    %
-                                  </span>
-                                </div>
-                              </div>
-                            </div>
+                        <div
+                          className={cn(
+                            "flex items-center gap-2 transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]",
+                            earlyBlock
+                              ? "translate-x-0 opacity-100"
+                              : "pointer-events-none translate-x-2 opacity-0",
+                          )}
+                        >
+                          <span className="text-xs text-muted-foreground">
+                            {t("阻止于")}
+                          </span>
+                          <div className="relative w-20">
+                            <Input
+                              type="number"
+                              min="80"
+                              max="100"
+                              value={hardPercent}
+                              onChange={(event) => setHardPercent(event.target.value)}
+                              disabled={!earlyBlock}
+                              className="h-8 pr-6 tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                            />
+                            <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-xs text-muted-foreground">
+                              %
+                            </span>
                           </div>
                         </div>
                       </div>
                     </div>
-
-                    <p className="mt-4 text-xs leading-relaxed text-muted-foreground">
-                      {t(
-                        "这些规则只作用于 LinkR2 发起的请求，不会阻止 Cloudflare 计费或其他客户端。",
-                      )}
-                    </p>
 
                     {error ? (
                       <p className="mt-3 text-sm text-destructive">{error}</p>
