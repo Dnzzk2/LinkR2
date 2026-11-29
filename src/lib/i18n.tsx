@@ -891,6 +891,7 @@ Object.assign(EN, {
   "这些规则只作用于 LinkR2 发起的请求，不会阻止 Cloudflare 计费或其他客户端。":
     "These rules only apply to requests made by LinkR2. They do not stop Cloudflare billing or other clients.",
   "以后再说": "Later",
+  "跳过引导": "Skip",
   "完成设置": "Finish setup",
   "设置步骤": "Setup steps",
   "了解 LinkR2": "Overview",

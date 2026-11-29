@@ -951,4 +951,97 @@ html[data-tauri] .app-drag-region {
   app-region: drag;
 }
 
+/* Onboarding choreography: directional transitions, editorial hero reveal, and subtle stagger */
+@keyframes onboarding-step-forward {
+  from {
+    opacity: 0;
+    transform: translateX(18px);
+    filter: blur(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+    filter: blur(0);
+  }
+}
+
+@keyframes onboarding-step-backward {
+  from {
+    opacity: 0;
+    transform: translateX(-18px);
+    filter: blur(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+    filter: blur(0);
+  }
+}
+
+@keyframes onboarding-hero-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+    filter: blur(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0);
+  }
+}
+
+@keyframes onboarding-stagger-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes onboarding-cta-swap {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.onboarding-step-forward {
+  animation: onboarding-step-forward 320ms var(--ease-out-strong) both;
+}
+
+.onboarding-step-backward {
+  animation: onboarding-step-backward 320ms var(--ease-out-strong) both;
+}
+
+.onboarding-hero-reveal {
+  animation: onboarding-hero-reveal 400ms var(--ease-out-strong) both;
+}
+
+.onboarding-stagger {
+  animation: onboarding-stagger-in 320ms var(--ease-out-strong) both;
+}
+
+.onboarding-cta-swap {
+  animation: onboarding-cta-swap 220ms var(--ease-out-strong) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .onboarding-step-forward,
+  .onboarding-step-backward,
+  .onboarding-hero-reveal,
+  .onboarding-stagger,
+  .onboarding-cta-swap {
+    animation: none;
+  }
+}
+
+
 
