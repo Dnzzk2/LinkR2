@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Maximize2, RefreshCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -53,6 +53,8 @@ function MetricChart({
   expanded?: boolean;
 }) {
   const { locale, t } = useI18n();
+  // Inline and fullscreen charts mount together, so gradient ids must not clash.
+  const gradientId = useRef(`metric-chart-${Math.random().toString(36).slice(2, 9)}`).current;
   const [hover, setHover] = useState<number | null>(null);
   const [cursor, setCursor] = useState<{ left: number; top: number } | null>(null);
   const width = 800;
@@ -101,6 +103,21 @@ function MetricChart({
           });
         }}
       >
+        <defs>
+          {series.map((item, index) => (
+            <linearGradient
+              key={item.label}
+              id={`${gradientId}-${index}`}
+              x1="0"
+              y1="0"
+              x2="0"
+              y2="1"
+            >
+              <stop offset="0%" stopColor={item.color} stopOpacity="0.22" />
+              <stop offset="100%" stopColor={item.color} stopOpacity="0" />
+            </linearGradient>
+          ))}
+        </defs>
         {[0.25, 0.5, 0.75, 1].map((ratio) => (
           <g key={ratio}>
             <line
@@ -140,25 +157,33 @@ function MetricChart({
           </g>
         ) : null}
         {kind === "line"
-          ? series.map((item) => {
+          ? series.map((item, seriesIndex) => {
               const path = points
                 .map((point, index) => {
                   const value = chartValue(item.value(point), Boolean(rate));
                   return `${index === 0 ? "M" : "L"} ${x(index)} ${y(value)}`;
                 })
                 .join(" ");
+              const area = `${path} L${x(points.length - 1)},${top + plotHeight} L${x(0)},${top + plotHeight} Z`;
               return (
-                <path
-                  key={item.label}
-                  d={path}
-                  pathLength={1}
-                  className="chart-line"
-                  fill="none"
-                  stroke={item.color}
-                  strokeWidth="2"
-                  strokeLinejoin="round"
-                  strokeLinecap="round"
-                />
+                <g key={item.label}>
+                  <path
+                    d={area}
+                    className="chart-area"
+                    fill={`url(#${gradientId}-${seriesIndex})`}
+                  />
+                  <path
+                    d={path}
+                    pathLength={1}
+                    className="chart-line"
+                    fill="none"
+                    stroke={item.color}
+                    strokeWidth="2"
+                    vectorEffect="non-scaling-stroke"
+                    strokeLinejoin="round"
+                    strokeLinecap="round"
+                  />
+                </g>
               );
             })
           : points.map((point, index) => {
@@ -205,10 +230,23 @@ function MetricChart({
             x2={x(hover)}
             y1={top}
             y2={top + plotHeight}
-            stroke="var(--foreground)"
-            strokeOpacity="0.25"
+            stroke="var(--chart-series-1)"
+            strokeOpacity="0.35"
           />
         ) : null}
+        {hover !== null && points[hover]
+          ? series.map((item) => (
+              <circle
+                key={`dot-${item.label}`}
+                cx={x(hover)}
+                cy={y(chartValue(item.value(points[hover]), Boolean(rate)))}
+                r={3.5}
+                fill={item.color}
+                stroke="var(--card)"
+                strokeWidth="2"
+              />
+            ))
+          : null}
       </svg>
       {hover !== null && cursor && points[hover] ? (
         <div
