@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import Papa from "papaparse";
 
 import { useI18n } from "@/lib/i18n";
 
@@ -18,15 +17,24 @@ export function CsvPreview({
   const [truncated, setTruncated] = useState(false);
 
   useEffect(() => {
-    const parsed = Papa.parse<string[]>(text, {
-      delimiter,
-      skipEmptyLines: true,
+    let cancelled = false;
+    // Parsed on demand: a CSV preview is rare enough that it should not pull
+    // papaparse into the preview chunk for every other file type.
+    void import("papaparse").then(({ default: Papa }) => {
+      if (cancelled) return;
+      const parsed = Papa.parse<string[]>(text, {
+        delimiter,
+        skipEmptyLines: true,
+      });
+      const data = (parsed.data ?? []).map((row) =>
+        row.slice(0, MAX_COLUMNS).map((cell) => String(cell ?? "")),
+      );
+      setTruncated(data.length > MAX_ROWS);
+      setRows(data.slice(0, MAX_ROWS));
     });
-    const data = (parsed.data ?? []).map((row) =>
-      row.slice(0, MAX_COLUMNS).map((cell) => String(cell ?? "")),
-    );
-    setTruncated(data.length > MAX_ROWS);
-    setRows(data.slice(0, MAX_ROWS));
+    return () => {
+      cancelled = true;
+    };
   }, [text, delimiter]);
 
   if (rows.length === 0) {

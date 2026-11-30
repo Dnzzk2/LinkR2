@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { FileListSkeleton } from "@/components/FileListSkeleton";
+import { preloadPreview } from "@/lib/preload";
 import { GlobalSearchResults } from "@/components/GlobalSearchResults";
 import { ObjectsGrid } from "@/components/ObjectsGrid";
 import { ObjectsTable } from "@/components/ObjectsTable";
@@ -408,6 +409,7 @@ export function FileBrowserView({
             <div
               key={`${connectionId}:${bucket}:${prefix}`}
               aria-busy={loading}
+              onPointerEnter={preloadPreview}
               className={cn(
                 "file-list mt-4 min-h-[320px]",
                 (!supportsViewTransition || prefersReducedMotion) &&

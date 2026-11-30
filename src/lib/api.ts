@@ -28,6 +28,15 @@ export function setActiveConnection(id: string) {
   activeConnectionId = id;
 }
 
+type ApiFailure = Error & { code?: string; status?: number };
+
+function failure(message: string, status: number, code?: string): ApiFailure {
+  const error = new Error(message) as ApiFailure;
+  error.status = status;
+  if (code) error.code = code;
+  return error;
+}
+
 async function request<T>(
   path: string,
   init?: RequestInit,
@@ -38,8 +47,23 @@ async function request<T>(
   const targetConnection = connectionId ?? activeConnectionId;
   if (targetConnection) headers.set("x-r2-connection", targetConnection);
 
-  const response = await fetch(path, { credentials: "same-origin", ...init, headers });
-  const payload: unknown = await response.json().catch(() => null);
+  let response: Response;
+  try {
+    response = await fetch(path, { credentials: "same-origin", ...init, headers });
+  } catch (cause) {
+    // Callers rely on messageOf/errorCodeOf, so network failures must look like
+    // API errors too instead of a bare TypeError from fetch.
+    if (cause instanceof DOMException && cause.name === "AbortError") throw cause;
+    throw failure("无法连接到本地服务，请确认应用仍在运行。", 0);
+  }
+
+  const raw = await response.text();
+  let payload: unknown;
+  try {
+    payload = raw.trim() === "" ? undefined : JSON.parse(raw);
+  } catch {
+    payload = undefined;
+  }
 
   if (!response.ok) {
     const body = typeof payload === "object" && payload !== null ? payload : null;
@@ -47,11 +71,14 @@ async function request<T>(
       body && "error" in body
         ? String((body as { error: unknown }).error)
         : `请求失败（HTTP ${response.status}）`;
-    const failure = new Error(message) as Error & { code?: string; status?: number };
     const code = body && "code" in body ? (body as { code?: unknown }).code : undefined;
-    if (typeof code === "string") failure.code = code;
-    failure.status = response.status;
-    throw failure;
+    throw failure(message, response.status, typeof code === "string" ? code : undefined);
+  }
+
+  if (payload === undefined) {
+    // Every endpoint answers JSON; an empty or unparseable 200 means the
+    // response is not what the caller's type claims it is.
+    throw failure(`服务返回了无法解析的响应（HTTP ${response.status}）`, response.status);
   }
 
   return payload as T;

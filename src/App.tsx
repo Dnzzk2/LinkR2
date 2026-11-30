@@ -38,7 +38,6 @@ import { BucketAccessDialog } from "./components/BucketAccessDialog";
 import { BucketAliasDialog } from "./components/BucketAliasDialog";
 import { BucketCorsDialog } from "./components/BucketCorsDialog";
 import { bucketDisplayName, resolvePublicBaseUrl } from "./lib/paths";
-import { prewarmHighlighter } from "./lib/shiki";
 import { ConnectionFixDialog } from "./components/ConnectionFixDialog";
 import { AppHeader } from "./components/AppHeader";
 import { AppSidebar } from "./components/AppSidebar";
@@ -293,14 +292,6 @@ export default function App() {
   }, [clearSearchCache]);
 
   const searchInput = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      void import("./components/PreviewDialog");
-      prewarmHighlighter();
-    }, 1200);
-    return () => window.clearTimeout(timer);
-  }, []);
 
   useEffect(() => {
     function handleShortcut(event: KeyboardEvent) {

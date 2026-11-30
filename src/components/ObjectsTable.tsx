@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { useVirtualRows } from "@/hooks/useVirtualRows";
+
 import { useI18n } from "@/lib/i18n";
 import {
   AlertCircle,
@@ -294,6 +296,14 @@ export function ObjectsTable({
     const leftName = left.kind === "file" ? left.file.name : left.upload.name;
     const rightName = right.kind === "file" ? right.file.name : right.upload.name;
     return leftName.localeCompare(rightName);
+  });
+
+  // Upload rows are taller than the 40px file rows, so the list is only
+  // windowed while no upload is in flight; otherwise every row is rendered.
+  const windowed = visibleUploads.length === 0;
+  const virtual = useVirtualRows<HTMLTableSectionElement>({
+    count: windowed ? fileRows.length : 0,
+    rowHeight: 40,
   });
 
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
@@ -710,19 +720,39 @@ export function ObjectsTable({
             </ContextMenu>
             );
           })}
+        </TableBody>
 
-          {fileRows.map((row) =>
-            row.kind === "upload" ? (
-              <UploadRow
-                key={`upload-${row.upload.id}`}
-                upload={row.upload}
-                onCancel={onCancelUpload}
-                onRetry={onRetryUpload}
-                onDismiss={onDismissUpload}
-              />
-            ) : (
-              renderFileRow(row.file)
-            ),
+        <TableBody ref={virtual.ref}>
+          {windowed ? (
+            <>
+              {virtual.paddingTop > 0 ? (
+                <tr aria-hidden="true" className="border-0">
+                  <td colSpan={5} className="p-0" style={{ height: virtual.paddingTop }} />
+                </tr>
+              ) : null}
+              {fileRows
+                .slice(virtual.start, virtual.end)
+                .map((row) => (row.kind === "file" ? renderFileRow(row.file) : null))}
+              {virtual.paddingBottom > 0 ? (
+                <tr aria-hidden="true" className="border-0">
+                  <td colSpan={5} className="p-0" style={{ height: virtual.paddingBottom }} />
+                </tr>
+              ) : null}
+            </>
+          ) : (
+            fileRows.map((row) =>
+              row.kind === "upload" ? (
+                <UploadRow
+                  key={`upload-${row.upload.id}`}
+                  upload={row.upload}
+                  onCancel={onCancelUpload}
+                  onRetry={onRetryUpload}
+                  onDismiss={onDismissUpload}
+                />
+              ) : (
+                renderFileRow(row.file)
+              ),
+            )
           )}
         </TableBody>
       </Table>

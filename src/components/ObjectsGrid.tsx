@@ -837,6 +837,9 @@ function UploadGridTile({
   );
 }
 
+/** Tiles rendered before the sentinel pulls in the next batch. */
+const GRID_BATCH = 180;
+
 export function ObjectsGrid({
   connectionId,
   bucket,
@@ -902,6 +905,29 @@ export function ObjectsGrid({
         .map((row) => row.file),
     [fileRows],
   );
+
+  // The grid cannot be windowed by index: image tiles take their natural
+  // aspect ratio, so row heights vary. Instead the first paint is capped and a
+  // sentinel pulls in the rest as the user scrolls. Navigating to another
+  // folder remounts this component (see FileBrowserView's keyed container),
+  // which resets the cap.
+  const [renderLimit, setRenderLimit] = useState(GRID_BATCH);
+  const batchSentinelRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const node = batchSentinelRef.current;
+    if (!node) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setRenderLimit((current) => (current >= fileRows.length ? current : current + GRID_BATCH));
+        }
+      },
+      { rootMargin: "800px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [fileRows.length, renderLimit]);
 
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
   const [marqueePortalHost, setMarqueePortalHost] = useState<HTMLElement | null>(null);
@@ -1568,7 +1594,7 @@ export function ObjectsGrid({
           );
         })}
 
-        {fileRows.map((row) =>
+        {fileRows.slice(0, renderLimit).map((row) =>
           row.kind === "upload" ? (
             <UploadGridTile
               key={`upload-${row.upload.id}`}
@@ -1599,6 +1625,10 @@ export function ObjectsGrid({
           ),
         )}
       </div>
+
+      {renderLimit < fileRows.length ? (
+        <div ref={batchSentinelRef} aria-hidden="true" className="h-px w-full" />
+      ) : null}
 
       {marqueeBox && marqueePortalHost
         ? createPortal(
