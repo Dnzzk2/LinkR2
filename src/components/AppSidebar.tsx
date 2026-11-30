@@ -18,9 +18,10 @@ import {
 import { Brand } from "@/components/Brand";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Globe, PanelLeftClose } from "lucide-react";
+import { GITHUB_REPO_URL, openExternalUrl } from "@/lib/platform";
 import { THEME_MODE_LABEL, ThemeModeIcon } from "@/components/ThemeModeMenu";
 import { ConnectionStatusDot } from "@/components/ConnectionStatusDot";
-import { BucketIcon } from "@/components/Icons";
+import { BucketIcon, GitHubIcon } from "@/components/Icons";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -438,6 +439,17 @@ export function AppSidebar({
           >
             <Languages />
             {locale === "zh" ? "EN" : "中文"}
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="w-full justify-start gap-2 text-muted-foreground"
+            onClick={() => void openExternalUrl(GITHUB_REPO_URL)}
+            aria-label={t("在浏览器中打开项目仓库")}
+          >
+            <GitHubIcon />
+            {t("GitHub 仓库")}
           </Button>
           <Button
             type="button"

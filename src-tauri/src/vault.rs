@@ -322,11 +322,56 @@ fn setup_at(path: &Path, password: &str) -> Result<[u8; KEY_BYTES], VaultError> 
         "version": 1,
         "kdf": { "name": "scrypt", "salt": B64.encode(salt), "N": 32768, "r": 8, "p": 1 },
         "verifier": seal(&key, VERIFIER_PLAINTEXT.as_bytes(), b"verifier"),
-        "connections": Vec::<Value>::new(),
+        "connections": seed_connections(&key),
     });
     let body = serde_json::to_string_pretty(&file).map_err(|_| VaultError::Corrupt)?;
     write_raw_0600(path, &body)?;
     Ok(key)
+}
+
+/// Build the first connection from the `R2_*` environment variables, matching
+/// what the retired Node sidecar did. Absent variables yield an empty list,
+/// which is the normal path when the connection is added in the UI instead.
+fn seed_connections(key: &[u8; KEY_BYTES]) -> Vec<StoredConnection> {
+    let read = |name: &str| {
+        std::env::var(name)
+            .ok()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+    };
+    let (Some(access), Some(secret)) = (read("R2_ACCESS_KEY_ID"), read("R2_SECRET_ACCESS_KEY"))
+    else {
+        return Vec::new();
+    };
+    let account = read("R2_ACCOUNT_ID").unwrap_or_default();
+    let Some(endpoint) = read("R2_ENDPOINT").or_else(|| {
+        (!account.is_empty()).then(|| format!("https://{account}.r2.cloudflarestorage.com"))
+    }) else {
+        return Vec::new();
+    };
+
+    let endpoint = endpoint.trim_end_matches('/').to_string();
+    let bucket = read("R2_BUCKET");
+    let id = uuid::Uuid::new_v4().to_string();
+    vec![StoredConnection {
+        id: id.clone(),
+        name: bucket.clone().unwrap_or_else(|| "Default connection".to_string()),
+        account_id: (!account.is_empty())
+            .then_some(account)
+            .or_else(|| infer_account_id(&endpoint)),
+        account_label: None,
+        endpoint,
+        region: read("R2_REGION").unwrap_or_else(|| "auto".to_string()),
+        bucket,
+        quota: None,
+        public_base_url: None,
+        public_base_urls: BTreeMap::new(),
+        bucket_aliases: BTreeMap::new(),
+        analytics_token: None,
+        access_key_id: seal(key, access.as_bytes(), format!("conn:{id}:access").as_bytes()),
+        secret_access_key: seal(key, secret.as_bytes(), format!("conn:{id}:secret").as_bytes()),
+        created_at: crate::sigv4::now_iso(),
+    }]
 }
 
 /// Create a fresh vault once; refuses to overwrite an existing vault file (409).

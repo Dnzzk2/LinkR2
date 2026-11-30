@@ -34,6 +34,8 @@ const EN: Record<string, string> = {
   "浅色模式": "Light mode",
   "深色模式": "Dark mode",
   "锁定": "Lock",
+  "GitHub 仓库": "GitHub repository",
+  "在浏览器中打开项目仓库": "Open the project repository in your browser",
   "文件": "Files",
   "刷新": "Refresh",
   "刷新文件": "Refresh files",

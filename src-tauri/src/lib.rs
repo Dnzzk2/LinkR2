@@ -2,6 +2,7 @@ pub mod activity;
 pub mod api;
 pub mod archive;
 pub mod cloudflare;
+pub mod env_file;
 pub mod ledger;
 pub mod metrics;
 pub mod overview;
@@ -83,6 +84,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
 /// loads the loopback URL rather than a `tauri://` asset URL so the session
 /// cookie stays same-origin and the existing auth model keeps working.
 pub fn run() {
+    env_file::load();
     let port = api::spawn();
 
     let app = tauri::Builder::default()

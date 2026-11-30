@@ -25,6 +25,9 @@ export const CF_API_TOKEN_TEMPLATE_URL = `https://dash.cloudflare.com/profile/ap
   ]),
 )}&accountId=*&zoneId=all&name=LinkR2`;
 
+/** The project repository, linked from the sidebar. */
+export const GITHUB_REPO_URL = "https://github.com/Dnzzk2/LinkR2";
+
 /**
  * Open an external http/https URL in the user's system browser.
  * In Tauri desktop mode, delegates to `/api/desktop/open-external` because
