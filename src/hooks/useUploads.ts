@@ -77,6 +77,10 @@ export function useUploads({
   const dragDepth = useRef(0);
   const controllers = useRef<Map<string, AbortController>>(new Map());
   const activeKeys = useRef<Set<string>>(new Set());
+  // Bumped whenever the queue is reset (lock/logout). A running batch compares
+  // against it so it stops instead of starting the next file with a new
+  // controller after the queue was cleared.
+  const uploadRuns = useRef(0);
   const uploadRefreshTimer = useRef<number | null>(null);
 
   const scheduleUploadRefresh = useCallback(() => {
@@ -108,6 +112,7 @@ export function useUploads({
       const { target, targetPrefix } = pending;
       const targetBucket = target.bucket;
       const resolved: UploadCandidate[] = [];
+      const run = uploadRuns.current;
 
       for (const candidate of pending.candidates) {
         const dir = parentOf(candidate.path);
@@ -149,6 +154,8 @@ export function useUploads({
       let firstError = "";
 
       for (const candidate of resolved) {
+        // Vault locked or queue reset while the previous file was in flight.
+        if (run !== uploadRuns.current) return;
         const key = `${targetPrefix}${candidate.path}`;
         const activeKey = `${target.connection.id}:${targetBucket}:${key}`;
         if (activeKeys.current.has(activeKey)) {
@@ -275,6 +282,8 @@ export function useUploads({
           activeKeys.current.delete(activeKey);
         }
       }
+
+      if (run !== uploadRuns.current) return;
 
       if (failedCount === 1) {
         notify(t("上传失败：{message}", { message: firstError }), "error");
@@ -649,6 +658,9 @@ export function useUploads({
 
   /** Abort in-flight uploads and drop the queue (used when locking the vault). */
   const resetUploads = useCallback(() => {
+    // Invalidate running batches first: aborting only the current controller
+    // would let the loop start the next candidate with a fresh one.
+    uploadRuns.current += 1;
     for (const controller of controllers.current.values()) controller.abort();
     controllers.current.clear();
     activeKeys.current.clear();

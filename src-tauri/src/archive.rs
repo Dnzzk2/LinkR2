@@ -122,6 +122,18 @@ impl ZipBuilder {
     }
 }
 
+/// Drop a Windows drive prefix (`C:`) from one segment, so a key such as
+/// `C:/evil.txt` cannot address a path outside the extraction directory.
+fn strip_drive(part: &str) -> &str {
+    let bytes = part.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        // Both leading bytes are ASCII, so index 2 is a char boundary.
+        &part[2..]
+    } else {
+        part
+    }
+}
+
 /// Sanitize and deduplicate a relative path inside the ZIP archive, matching
 /// the Node sidecar's naming behavior.
 pub fn deduplicate_name(key: &str, prefix: &str, seen: &mut HashSet<String>) -> String {
@@ -131,8 +143,13 @@ pub fn deduplicate_name(key: &str, prefix: &str, seen: &mut HashSet<String>) -> 
         key
     };
     let source = if relative.is_empty() { key } else { relative };
-    let cleaned = source
+    // S3 keys are '/'-separated, but a key copied from a Windows path can carry
+    // '\' — normalizing first stops `..\..\evil.txt` from surviving as one
+    // opaque segment that Windows extractors split back into a traversal.
+    let normalized = source.replace('\\', "/");
+    let cleaned = normalized
         .split('/')
+        .map(strip_drive)
         .filter(|part| !part.is_empty() && *part != "." && *part != "..")
         .collect::<Vec<_>>()
         .join("/");
@@ -208,5 +225,19 @@ mod tests {
         assert_eq!(deduplicate_name("../etc/passwd", "", &mut seen), "etc/passwd");
         assert_eq!(archive_filename("media", "2026/photos/"), "media-photos.zip");
         assert_eq!(archive_filename("media", ""), "media.zip");
+    }
+
+    #[test]
+    fn neutralizes_windows_separators_and_drive_prefixes() {
+        let mut seen = HashSet::new();
+        // Backslash traversal must not survive as a single opaque segment.
+        assert_eq!(deduplicate_name("..\\..\\evil.txt", "", &mut seen), "evil.txt");
+        assert_eq!(deduplicate_name("dir\\sub\\file.txt", "", &mut seen), "dir/sub/file.txt");
+        // Drive letters and UNC prefixes must not produce an absolute path.
+        assert_eq!(deduplicate_name("C:/Windows/evil.dll", "", &mut seen), "Windows/evil.dll");
+        assert_eq!(deduplicate_name("\\\\server\\share\\x.txt", "", &mut seen), "server/share/x.txt");
+        assert_eq!(deduplicate_name("/etc/passwd", "", &mut seen), "etc/passwd");
+        // Nothing usable left: still yields a bounded relative name.
+        assert_eq!(deduplicate_name("..\\..", "", &mut seen), "file");
     }
 }

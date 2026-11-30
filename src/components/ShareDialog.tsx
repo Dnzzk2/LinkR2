@@ -19,7 +19,7 @@ import { Dialog } from "./Dialog";
 
 const HISTORY_KEY = "linkr2:share-links";
 const MAX_HISTORY = 12;
-const EXPIRY_OPTIONS = ["900", "3600", "86400", "604800"] as const;
+const EXPIRY_OPTIONS = ["900", "3600", "86400"] as const;
 
 export type ShareLink = {
   id: string;
@@ -259,13 +259,7 @@ export function ShareDialog({
                 {EXPIRY_OPTIONS.map((value) => (
                   <SelectItem key={value} value={value}>
                     {t(
-                      value === "900"
-                        ? "15 分钟"
-                        : value === "3600"
-                          ? "1 小时"
-                          : value === "86400"
-                            ? "24 小时"
-                            : "7 天",
+                      value === "900" ? "15 分钟" : value === "3600" ? "1 小时" : "24 小时",
                     )}
                   </SelectItem>
                 ))}

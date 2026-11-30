@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use axum::extract::{Path, Query, RawQuery, Request};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
@@ -17,6 +18,52 @@ use crate::{activity, archive, cloudflare, metrics, overview, s3, session, sigv4
 /// not collide.
 pub const API_PORT: u16 = 8788;
 const PORT_ATTEMPTS: u16 = 8;
+
+/// Master-password attempts allowed per sliding window before the unlock route
+/// throttles, matching the Node sidecar's 8 attempts / 5 minutes.
+const UNLOCK_WINDOW: Duration = Duration::from_secs(5 * 60);
+const MAX_UNLOCK_ATTEMPTS: usize = 8;
+
+/// Sliding-window limiter for master-password attempts. Only failures consume
+/// budget; a successful unlock clears it.
+struct AttemptWindow {
+    window: Duration,
+    max: usize,
+    attempts: Vec<Instant>,
+}
+
+impl AttemptWindow {
+    const fn new(window: Duration, max: usize) -> Self {
+        Self {
+            window,
+            max,
+            attempts: Vec::new(),
+        }
+    }
+
+    fn prune(&mut self, now: Instant) {
+        self.attempts
+            .retain(|at| now.saturating_duration_since(*at) < self.window);
+    }
+
+    /// True while the caller still has attempts left in the current window.
+    fn allow(&mut self, now: Instant) -> bool {
+        self.prune(now);
+        self.attempts.len() < self.max
+    }
+
+    fn record_failure(&mut self, now: Instant) {
+        self.prune(now);
+        self.attempts.push(now);
+    }
+
+    fn reset(&mut self) {
+        self.attempts.clear();
+    }
+}
+
+static UNLOCK_ATTEMPTS: Mutex<AttemptWindow> =
+    Mutex::new(AttemptWindow::new(UNLOCK_WINDOW, MAX_UNLOCK_ATTEMPTS));
 
 struct Config {
     session_secret: String,
@@ -358,8 +405,20 @@ async fn vault_unlock(Json(body): Json<Value>) -> Response {
         return error(StatusCode::BAD_REQUEST, "主密码过长。");
     }
 
+    // Throttle before touching scrypt so a local script cannot grind the
+    // master password for free.
+    let now = Instant::now();
+    if !UNLOCK_ATTEMPTS
+        .lock()
+        .expect("unlock window")
+        .allow(now)
+    {
+        return error(StatusCode::TOO_MANY_REQUESTS, "尝试太多，请 5 分钟后再试。");
+    }
+
     match vault::unlock(password) {
         Ok(connections) => {
+            UNLOCK_ATTEMPTS.lock().expect("unlock window").reset();
             let valid_ids: HashSet<String> = connections
                 .iter()
                 .filter_map(|conn| conn.get("id").and_then(Value::as_str).map(str::to_string))
@@ -371,7 +430,15 @@ async fn vault_unlock(Json(body): Json<Value>) -> Response {
                 "connections": connections,
             }))
         }
-        Err(cause) => vault_error(cause),
+        Err(cause) => {
+            if matches!(&cause, vault::VaultError::Unauthorized) {
+                UNLOCK_ATTEMPTS
+                    .lock()
+                    .expect("unlock window")
+                    .record_failure(Instant::now());
+            }
+            vault_error(cause)
+        }
     }
 }
 
@@ -619,7 +686,7 @@ async fn presign_download(
         .and_then(|value| value.parse::<i64>().ok())
         .filter(|value| *value > 0);
     let expires_in = requested
-        .map(|value| value.clamp(60, 604_800) as u64)
+        .map(|value| value.clamp(60, 86_400) as u64)
         .unwrap_or(if download { 300 } else { 3600 });
 
     let filename = params.get("filename").filter(|value| !value.is_empty());
@@ -2233,7 +2300,34 @@ pub fn session_from_headers(headers: &HeaderMap) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_allowed_origin, is_loopback_host, parent_prefix_of, resolve_connection_id};
+    use super::{
+        is_allowed_origin, is_loopback_host, parent_prefix_of, resolve_connection_id,
+        AttemptWindow,
+    };
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn unlock_window_throttles_failures_and_drains_over_time() {
+        let mut window = AttemptWindow::new(Duration::from_secs(300), 3);
+        let start = Instant::now();
+
+        for offset in 0..3 {
+            let at = start + Duration::from_secs(offset);
+            assert!(window.allow(at), "attempt {offset} should be allowed");
+            window.record_failure(at);
+        }
+
+        // Budget exhausted: the fourth attempt is rejected without consuming
+        // more budget (a rejected call must not extend the lockout).
+        assert!(!window.allow(start + Duration::from_secs(4)));
+
+        // Oldest attempts age out of the sliding window one by one.
+        assert!(window.allow(start + Duration::from_secs(301)));
+
+        // A successful unlock clears the budget entirely.
+        window.reset();
+        assert!(window.allow(start + Duration::from_secs(302)));
+    }
 
     #[test]
     fn resolves_parent_prefix_for_files_and_folders() {

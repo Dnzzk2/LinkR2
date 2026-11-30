@@ -24,7 +24,37 @@ const DEFAULT_STORAGE_GB: f64 = 10.0;
 const DEFAULT_CLASS_A: f64 = 1_000_000.0;
 const DEFAULT_CLASS_B: f64 = 10_000_000.0;
 
-static UNLOCKED: Mutex<Option<[u8; KEY_BYTES]>> = Mutex::new(None);
+/// The unlocked vault key. Zeroizes its bytes on drop, so locking the vault
+/// actually erases the key instead of only forgetting a copy of it.
+pub struct VaultKey([u8; KEY_BYTES]);
+
+impl VaultKey {
+    fn new(bytes: [u8; KEY_BYTES]) -> Self {
+        Self(bytes)
+    }
+}
+
+impl Clone for VaultKey {
+    fn clone(&self) -> Self {
+        Self(self.0)
+    }
+}
+
+impl std::ops::Deref for VaultKey {
+    type Target = [u8; KEY_BYTES];
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl Drop for VaultKey {
+    fn drop(&mut self) {
+        self.0.fill(0);
+    }
+}
+
+static UNLOCKED: Mutex<Option<VaultKey>> = Mutex::new(None);
 
 #[derive(Debug)]
 pub enum VaultError {
@@ -303,8 +333,9 @@ fn setup_at(path: &Path, password: &str) -> Result<[u8; KEY_BYTES], VaultError> 
 pub fn setup(password: &str) -> Result<(), VaultError> {
     let mut unlocked = UNLOCKED.lock().expect("vault lock");
     let path = vault_path();
-    let key = setup_at(&path, password)?;
-    *unlocked = Some(key);
+    let mut key = setup_at(&path, password)?;
+    *unlocked = Some(VaultKey::new(key));
+    key.fill(0);
     Ok(())
 }
 
@@ -322,13 +353,15 @@ fn verify_at(path: &Path, password: &str) -> Result<([u8; KEY_BYTES], VaultFile)
 }
 
 pub fn unlock(password: &str) -> Result<Vec<Value>, VaultError> {
-    let (key, file) = verify_at(&vault_path(), password)?;
-    *UNLOCKED.lock().expect("vault lock") = Some(key);
+    let (mut key, file) = verify_at(&vault_path(), password)?;
+    *UNLOCKED.lock().expect("vault lock") = Some(VaultKey::new(key));
+    key.fill(0);
     Ok(file.connections.iter().map(public_connection).collect())
 }
 
 pub fn lock() {
-    *UNLOCKED.lock().expect("vault lock") = None;
+    // Dropping the stored VaultKey zeroizes the key bytes.
+    drop(UNLOCKED.lock().expect("vault lock").take());
 }
 
 pub fn is_unlocked() -> bool {
@@ -350,13 +383,13 @@ pub struct Target {
 }
 
 /// Active vault encryption key while unlocked, used to seal sensitive local caches.
-pub fn active_key() -> Option<[u8; KEY_BYTES]> {
-    *UNLOCKED.lock().ok()?
+pub fn active_key() -> Option<VaultKey> {
+    UNLOCKED.lock().ok()?.clone()
 }
 
 /// The endpoint and S3 keys for a connection, decrypted with the unlocked key.
 pub fn target(connection_id: Option<&str>) -> Option<Target> {
-    let key = (*UNLOCKED.lock().ok()?)?;
+    let key = UNLOCKED.lock().ok()?.clone()?;
     let file = read_vault().ok()?;
     let connection = match connection_id {
         Some(id) => file.connections.iter().find(|item| item.id == id)?,
@@ -386,7 +419,7 @@ pub fn target(connection_id: Option<&str>) -> Option<Target> {
 /// Falls back to any other connection sharing the same Cloudflare account key,
 /// matching the Node sidecar's `getAccountAnalytics`.
 pub fn analytics_target(connection_id: &str) -> Option<(String, String)> {
-    let key = (*UNLOCKED.lock().ok()?)?;
+    let key = UNLOCKED.lock().ok()?.clone()?;
     let file = read_vault().ok()?;
     let connection = file.connections.iter().find(|item| item.id == connection_id)?;
     let target_key = account_key_of(&connection.endpoint, connection.account_id.as_deref());
@@ -544,11 +577,11 @@ const MAX_QUOTA: Quota = Quota {
     class_b: DEFAULT_CLASS_B,
 };
 
-fn require_key() -> Result<[u8; KEY_BYTES], VaultError> {
+fn require_key() -> Result<VaultKey, VaultError> {
     UNLOCKED
         .lock()
         .ok()
-        .and_then(|guard| *guard)
+        .and_then(|guard| guard.clone())
         .ok_or(VaultError::Unauthorized)
 }
 
