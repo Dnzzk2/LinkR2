@@ -491,7 +491,7 @@ function FolderGridTile({
   folder: FolderEntry;
   isFocused: boolean;
   itemRef: (el: HTMLDivElement | null) => void;
-  onSelectFolder: () => void;
+  onSelectFolder: (detail?: number) => void;
   onOpenFolder: (prefix: string) => void;
   onDeleteFolder: (folder: FolderEntry) => void;
 }) {
@@ -506,7 +506,7 @@ function FolderGridTile({
           tabIndex={0}
           onClick={(event) => {
             event.stopPropagation();
-            onSelectFolder();
+            onSelectFolder(event.detail);
           }}
           onDoubleClick={(event) => {
             event.stopPropagation();
@@ -867,7 +867,17 @@ export function ObjectsGrid({
 
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
   const anchorFileKey = useRef<string | null>(null);
+  const clickTimerRef = useRef<number | null>(null);
   const itemRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+
+  function cancelPendingClick() {
+    if (clickTimerRef.current !== null) {
+      window.clearTimeout(clickTimerRef.current);
+      clickTimerRef.current = null;
+    }
+  }
+
+  useEffect(() => cancelPendingClick, []);
 
   const navigableItems = useMemo(
     () => [
@@ -897,17 +907,35 @@ export function ObjectsGrid({
     }
   }
 
-  function handleSelectFolder(folder: FolderEntry) {
-    const rowId = `folder:${folder.prefix}`;
-    clearFileSelection();
-    anchorFileKey.current = null;
-    setFocusedKey((current) => (current === rowId ? null : rowId));
+  function handleSelectFolder(folder: FolderEntry, detail = 1) {
+    if (detail > 1) return;
+    cancelPendingClick();
+    clickTimerRef.current = window.setTimeout(() => {
+      clickTimerRef.current = null;
+      const rowId = `folder:${folder.prefix}`;
+      clearFileSelection();
+      anchorFileKey.current = null;
+      setFocusedKey((current) => (current === rowId ? null : rowId));
+    }, 180);
+  }
+
+  function handleOpenFolderNow(prefix: string) {
+    cancelPendingClick();
+    onOpenFolder(prefix);
+  }
+
+  function handlePreviewNow(file: FileEntry) {
+    cancelPendingClick();
+    onPreview(file);
   }
 
   function handleSelectFile(file: FileEntry, event: MouseEvent<HTMLDivElement>) {
+    if (event.detail > 1) return;
     const rowId = `file:${file.key}`;
+    const isShift = event.shiftKey;
 
-    if (event.shiftKey && anchorFileKey.current) {
+    if (isShift && anchorFileKey.current) {
+      cancelPendingClick();
       const startIdx = sortedFiles.findIndex((f) => f.key === anchorFileKey.current);
       const endIdx = sortedFiles.findIndex((f) => f.key === file.key);
       if (startIdx >= 0 && endIdx >= 0) {
@@ -919,11 +947,15 @@ export function ObjectsGrid({
       }
     }
 
-    // Single-click toggles selection cleanly; clicking again immediately deselects.
-    const nextSelected = !selected.has(file.key);
-    onToggle(file.key, nextSelected);
-    anchorFileKey.current = nextSelected ? file.key : null;
-    setFocusedKey(nextSelected ? rowId : null);
+    // Defer plain single-click briefly so double-click opens cleanly without toggling selection.
+    cancelPendingClick();
+    clickTimerRef.current = window.setTimeout(() => {
+      clickTimerRef.current = null;
+      const nextSelected = !selected.has(file.key);
+      onToggle(file.key, nextSelected);
+      anchorFileKey.current = nextSelected ? file.key : null;
+      setFocusedKey(nextSelected ? rowId : null);
+    }, 180);
   }
 
   useEffect(() => {
@@ -1116,7 +1148,7 @@ export function ObjectsGrid({
 
   const fileActions: FileActionCallbacks = {
     onDetails,
-    onPreview,
+    onPreview: handlePreviewNow,
     onMove,
     onCopy,
     onDownload,
@@ -1129,6 +1161,7 @@ export function ObjectsGrid({
     <div
       className="min-h-[320px]"
       onClick={() => {
+        cancelPendingClick();
         setFocusedKey(null);
         clearFileSelection();
       }}
@@ -1163,8 +1196,8 @@ export function ObjectsGrid({
                 if (el) itemRefs.current.set(rowId, el);
                 else itemRefs.current.delete(rowId);
               }}
-              onSelectFolder={() => handleSelectFolder(folder)}
-              onOpenFolder={onOpenFolder}
+              onSelectFolder={(detail) => handleSelectFolder(folder, detail)}
+              onOpenFolder={handleOpenFolderNow}
               onDeleteFolder={onDeleteFolder}
             />
           );
