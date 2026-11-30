@@ -12,7 +12,10 @@ use axum::{Json, Router};
 use serde_json::{json, Value};
 use tower_http::services::{ServeDir, ServeFile};
 
-use crate::{activity, archive, cloudflare, metrics, overview, s3, session, sigv4, thumbnails, usage, vault};
+use crate::{
+    activity, archive, cloudflare, desktop_native, metrics, overview, quick_upload, s3, session,
+    sigv4, thumbnails, usage, vault,
+};
 
 /// Loopback port for the desktop API. The dev sidecar uses 8787, so these do
 /// not collide.
@@ -129,6 +132,19 @@ pub fn router() -> Router {
         .route("/api/vault/status", get(vault_status))
         .route("/api/vault/setup", post(vault_setup))
         .route("/api/vault/unlock", post(vault_unlock))
+        .route("/api/vault/unlock/biometrics", post(vault_unlock_biometrics))
+        .route("/api/vault/password", post(vault_change_password))
+        .route("/api/vault/backup", get(vault_export_backup))
+        .route("/api/vault/backup/verify", post(vault_verify_backup))
+        .route("/api/vault/backup/restore", post(vault_restore_backup))
+        .route("/api/vault/biometrics/enable", post(vault_enable_biometrics))
+        .route("/api/vault/biometrics/disable", post(vault_disable_biometrics))
+        .route(
+            "/api/quick-upload/config",
+            get(quick_upload_config).patch(update_quick_upload_config),
+        )
+        .route("/api/quick-upload/clipboard", post(quick_upload_clipboard))
+        .route("/api/quick-upload/history", get(quick_upload_history))
         .route("/api/vault/lock", post(vault_lock))
         .route("/api/overview", get(overview_page))
         .route("/api/preferences", get(preferences).patch(update_preferences))
@@ -440,6 +456,368 @@ async fn vault_unlock(Json(body): Json<Value>) -> Response {
             vault_error(cause)
         }
     }
+}
+
+async fn vault_change_password(headers: HeaderMap, Json(body): Json<Value>) -> Response {
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
+    }
+    let current_password = body
+        .get("currentPassword")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let new_password = body
+        .get("newPassword")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if current_password.is_empty() {
+        return error(StatusCode::BAD_REQUEST, "请输入当前主密码。");
+    }
+
+    let now = Instant::now();
+    if !UNLOCK_ATTEMPTS.lock().expect("unlock window").allow(now) {
+        return error(StatusCode::TOO_MANY_REQUESTS, "尝试太多，请 5 分钟后再试。");
+    }
+
+    match vault::change_password(current_password, new_password) {
+        Ok(new_key) => {
+            UNLOCK_ATTEMPTS.lock().expect("unlock window").reset();
+            thumbnails::clear_all();
+            let account = vault::vault_keychain_account();
+            if desktop_native::biometrics_status(&account).enabled
+                && desktop_native::keychain_store_vault_key(&account, &new_key).is_err()
+            {
+                desktop_native::keychain_clear_vault_key(&account);
+            }
+            Json(json!({
+                "ok": true,
+                "biometrics": desktop_native::biometrics_status(&account),
+            }))
+            .into_response()
+        }
+        Err(cause) => {
+            if matches!(&cause, vault::VaultError::Unauthorized) {
+                UNLOCK_ATTEMPTS
+                    .lock()
+                    .expect("unlock window")
+                    .record_failure(Instant::now());
+            }
+            vault_error(cause)
+        }
+    }
+}
+
+async fn vault_export_backup(headers: HeaderMap) -> Response {
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
+    }
+    match vault::export_backup() {
+        Ok(json_body) => {
+            let mut response = (StatusCode::OK, json_body).into_response();
+            response.headers_mut().insert(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("application/json; charset=utf-8"),
+            );
+            response.headers_mut().insert(
+                header::CONTENT_DISPOSITION,
+                HeaderValue::from_static("attachment; filename=\"linkr2-vault-backup.json\""),
+            );
+            response
+        }
+        Err(cause) => vault_error(cause),
+    }
+}
+
+async fn vault_verify_backup(headers: HeaderMap, Json(body): Json<Value>) -> Response {
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
+    }
+    let backup = body.get("backup").and_then(Value::as_str).unwrap_or("");
+    let password = body.get("password").and_then(Value::as_str).unwrap_or("");
+    if password.is_empty() {
+        return error(StatusCode::BAD_REQUEST, "请输入该备份文件对应的主密码。");
+    }
+
+    let now = Instant::now();
+    if !UNLOCK_ATTEMPTS.lock().expect("unlock window").allow(now) {
+        return error(StatusCode::TOO_MANY_REQUESTS, "尝试太多，请 5 分钟后再试。");
+    }
+
+    match vault::verify_backup(backup, password) {
+        Ok(info) => {
+            UNLOCK_ATTEMPTS.lock().expect("unlock window").reset();
+            Json(json!({
+                "ok": true,
+                "connectionCount": info.connection_count,
+                "format": info.format,
+                "exportedAt": info.exported_at,
+            }))
+            .into_response()
+        }
+        Err(cause) => {
+            if matches!(&cause, vault::VaultError::Unauthorized) {
+                UNLOCK_ATTEMPTS
+                    .lock()
+                    .expect("unlock window")
+                    .record_failure(Instant::now());
+            }
+            vault_error(cause)
+        }
+    }
+}
+
+async fn vault_restore_backup(headers: HeaderMap, Json(body): Json<Value>) -> Response {
+    let backup = body.get("backup").and_then(Value::as_str).unwrap_or("");
+    let password = body.get("password").and_then(Value::as_str).unwrap_or("");
+    let current_password = body
+        .get("currentPassword")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if password.is_empty() {
+        return error(StatusCode::BAD_REQUEST, "请输入该备份文件对应的主密码。");
+    }
+
+    let initialized = vault::status()["initialized"].as_bool().unwrap_or(false);
+    if initialized && !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
+    }
+    if initialized && current_password.is_empty() {
+        return error(StatusCode::BAD_REQUEST, "恢复备份前请输入当前主密码。");
+    }
+
+    let now = Instant::now();
+    if !UNLOCK_ATTEMPTS.lock().expect("unlock window").allow(now) {
+        return error(StatusCode::TOO_MANY_REQUESTS, "尝试太多，请 5 分钟后再试。");
+    }
+
+    let outcome = if initialized {
+        vault::restore_backup_authenticated(current_password, backup, password)
+    } else {
+        vault::restore_backup_uninitialized(backup, password)
+    };
+
+    match outcome {
+        Ok(connections) => {
+            UNLOCK_ATTEMPTS.lock().expect("unlock window").reset();
+            thumbnails::clear_all();
+            quick_upload::clear_history();
+            usage::clear_cache();
+            let account = vault::vault_keychain_account();
+            desktop_native::keychain_clear_vault_key(&account);
+            let cfg = vault::quick_upload_config_typed();
+            desktop_native::sync_hotkey(cfg.enabled && cfg.shortcut_enabled, &cfg.shortcut);
+            let payload = json!({
+                "ok": true,
+                "vault": vault::status(),
+                "connections": connections,
+            });
+            if initialized {
+                Json(payload).into_response()
+            } else {
+                session_response(payload)
+            }
+        }
+        Err(cause) => {
+            if matches!(&cause, vault::VaultError::Unauthorized) {
+                UNLOCK_ATTEMPTS
+                    .lock()
+                    .expect("unlock window")
+                    .record_failure(Instant::now());
+            }
+            vault_error(cause)
+        }
+    }
+}
+
+async fn vault_enable_biometrics(headers: HeaderMap, Json(body): Json<Value>) -> Response {
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
+    }
+    let password = body.get("password").and_then(Value::as_str).unwrap_or("");
+    if password.is_empty() {
+        return error(StatusCode::BAD_REQUEST, "开启 Touch ID 解锁需要先验证当前主密码。");
+    }
+
+    let now = Instant::now();
+    if !UNLOCK_ATTEMPTS.lock().expect("unlock window").allow(now) {
+        return error(StatusCode::TOO_MANY_REQUESTS, "尝试太多，请 5 分钟后再试。");
+    }
+
+    let vk = match vault::verify_current_password(password) {
+        Ok(vk) => {
+            UNLOCK_ATTEMPTS.lock().expect("unlock window").reset();
+            vk
+        }
+        Err(cause) => {
+            if matches!(&cause, vault::VaultError::Unauthorized) {
+                UNLOCK_ATTEMPTS
+                    .lock()
+                    .expect("unlock window")
+                    .record_failure(Instant::now());
+            }
+            return vault_error(cause);
+        }
+    };
+
+    let account = vault::vault_keychain_account();
+    if !desktop_native::biometrics_status(&account).supported {
+        return error(StatusCode::BAD_REQUEST, "当前设备不支持 Touch ID。");
+    }
+
+    let auth_res = tokio::task::spawn_blocking(|| {
+        desktop_native::authenticate_biometrics("启用 Touch ID 解锁 LinkR2 保险库")
+    })
+    .await;
+
+    match auth_res {
+        Ok(Ok(())) => {
+            if let Err(msg) = desktop_native::keychain_store_vault_key(&account, &vk) {
+                return error(StatusCode::INTERNAL_SERVER_ERROR, &msg);
+            }
+            Json(json!({
+                "ok": true,
+                "biometrics": desktop_native::biometrics_status(&account),
+            }))
+            .into_response()
+        }
+        Ok(Err(desktop_native::BiometricAuthError::Canceled)) => {
+            error(StatusCode::BAD_REQUEST, "已取消 Touch ID 验证。")
+        }
+        Ok(Err(desktop_native::BiometricAuthError::Failed(msg))) => {
+            error(StatusCode::UNAUTHORIZED, &msg)
+        }
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "生物识别任务执行失败。"),
+    }
+}
+
+async fn vault_disable_biometrics(headers: HeaderMap) -> Response {
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
+    }
+    let account = vault::vault_keychain_account();
+    desktop_native::keychain_clear_vault_key(&account);
+    Json(json!({
+        "ok": true,
+        "biometrics": desktop_native::biometrics_status(&account),
+    }))
+    .into_response()
+}
+
+async fn vault_unlock_biometrics() -> Response {
+    if !vault::status()["initialized"].as_bool().unwrap_or(false) {
+        return (
+            StatusCode::PRECONDITION_REQUIRED,
+            Json(json!({ "error": "先创建主密码。", "code": "VAULT_SETUP_REQUIRED" })),
+        )
+            .into_response();
+    }
+
+    let now = Instant::now();
+    if !UNLOCK_ATTEMPTS.lock().expect("unlock window").allow(now) {
+        return error(StatusCode::TOO_MANY_REQUESTS, "尝试太多，请 5 分钟后再试。");
+    }
+
+    let account = vault::vault_keychain_account();
+    let bio = desktop_native::biometrics_status(&account);
+    if !bio.supported || !bio.enabled {
+        return error(StatusCode::BAD_REQUEST, "当前未启用 Touch ID 解锁，请使用主密码。");
+    }
+
+    let auth_res = tokio::task::spawn_blocking(|| {
+        desktop_native::authenticate_biometrics("解锁 LinkR2 加密保险库")
+    })
+    .await;
+
+    match auth_res {
+        Ok(Ok(())) => {}
+        Ok(Err(desktop_native::BiometricAuthError::Canceled)) => {
+            return error(StatusCode::BAD_REQUEST, "已取消 Touch ID 验证。");
+        }
+        Ok(Err(desktop_native::BiometricAuthError::Failed(msg))) => {
+            UNLOCK_ATTEMPTS
+                .lock()
+                .expect("unlock window")
+                .record_failure(Instant::now());
+            return error(StatusCode::UNAUTHORIZED, &msg);
+        }
+        Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "生物识别验证失败。"),
+    }
+
+    let raw_key = match desktop_native::keychain_load_vault_key(&account) {
+        Ok(key) => key,
+        Err(_) => {
+            UNLOCK_ATTEMPTS
+                .lock()
+                .expect("unlock window")
+                .record_failure(Instant::now());
+            return error(StatusCode::UNAUTHORIZED, "未能从钥匙串读取密钥，请使用主密码解锁。");
+        }
+    };
+
+    match vault::unlock_with_raw_key(raw_key) {
+        Ok(connections) => {
+            UNLOCK_ATTEMPTS.lock().expect("unlock window").reset();
+            let valid_ids: HashSet<String> = connections
+                .iter()
+                .filter_map(|conn| conn.get("id").and_then(Value::as_str).map(str::to_string))
+                .collect();
+            thumbnails::prune_unknown_connections(&valid_ids);
+            let cfg = vault::quick_upload_config_typed();
+            desktop_native::sync_hotkey(cfg.enabled && cfg.shortcut_enabled, &cfg.shortcut);
+            session_response(json!({
+                "ok": true,
+                "vault": vault::status(),
+                "connections": connections,
+            }))
+        }
+        Err(cause) => {
+            if matches!(&cause, vault::VaultError::Unauthorized) {
+                desktop_native::keychain_clear_vault_key(&account);
+                UNLOCK_ATTEMPTS
+                    .lock()
+                    .expect("unlock window")
+                    .record_failure(Instant::now());
+            }
+            vault_error(cause)
+        }
+    }
+}
+
+async fn quick_upload_config(headers: HeaderMap) -> Response {
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
+    }
+    Json(json!({ "config": vault::quick_upload_config() })).into_response()
+}
+
+async fn update_quick_upload_config(headers: HeaderMap, Json(body): Json<Value>) -> Response {
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
+    }
+    match vault::update_quick_upload_config(&body) {
+        Ok(cfg) => {
+            desktop_native::sync_hotkey(cfg.enabled && cfg.shortcut_enabled, &cfg.shortcut);
+            Json(json!({ "ok": true, "config": cfg })).into_response()
+        }
+        Err(cause) => vault_error(cause),
+    }
+}
+
+async fn quick_upload_clipboard(headers: HeaderMap) -> Response {
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
+    }
+    match quick_upload::upload_from_clipboard().await {
+        Ok(result) => Json(json!({ "ok": true, "result": result })).into_response(),
+        Err(msg) => error(StatusCode::BAD_REQUEST, &msg),
+    }
+}
+
+async fn quick_upload_history(headers: HeaderMap) -> Response {
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
+    }
+    Json(json!({ "items": quick_upload::history() })).into_response()
 }
 
 /// Protected routes need the signed session cookie, exactly like the Node gate.
@@ -2223,6 +2601,7 @@ async fn delete_bucket(Path(bucket): Path<String>, headers: HeaderMap) -> Respon
 async fn vault_lock() -> Response {
     vault::lock();
     usage::clear_cache();
+    quick_upload::clear_history();
     let mut response = Json(json!({ "ok": true })).into_response();
     if let Ok(value) = HeaderValue::from_str(&session::clear_cookie_header()) {
         response.headers_mut().insert(header::SET_COOKIE, value);
@@ -2253,6 +2632,17 @@ fn error(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({ "error": message }))).into_response()
 }
 
+static RUNTIME_HANDLE: OnceLock<tokio::runtime::Handle> = OnceLock::new();
+
+pub fn spawn_background<F>(fut: F)
+where
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
+    if let Some(handle) = RUNTIME_HANDLE.get() {
+        handle.spawn(fut);
+    }
+}
+
 /// Run the API on its own thread. The Tauri event loop owns the main thread.
 /// Binds the local API and returns the port it got. A second instance (or a
 /// leftover test server) must not crash the app, so the neighbouring ports are
@@ -2267,6 +2657,7 @@ pub fn spawn() -> u16 {
                 let _ = listener.set_nonblocking(true);
                 std::thread::spawn(move || {
                     let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+                    let _ = RUNTIME_HANDLE.set(runtime.handle().clone());
                     runtime.block_on(async {
                         let listener =
                             tokio::net::TcpListener::from_std(listener).expect("local API listener");

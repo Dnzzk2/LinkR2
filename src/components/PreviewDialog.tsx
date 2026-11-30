@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Braces,
+  ChevronLeft,
+  ChevronRight,
   Clipboard,
   Globe,
   Save,
@@ -11,14 +13,17 @@ import { AsyncButton } from "@/components/AsyncButton";
 import { Button } from "@/components/ui/button";
 import { logActivity } from "@/lib/activity";
 import { api, putFile } from "@/lib/api";
+import { adjacentFiles, findFileIndex, stepGalleryIndex } from "@/lib/gallery";
 import { useI18n } from "@/lib/i18n";
 import { buildPublicUrl, contentTypeForFilename } from "@/lib/paths";
 import { Dialog } from "./Dialog";
 import { extensionOf, fileKind, formatBytes, messageOf } from "@/lib/format";
 import {
   getCachedPreview,
+  getCachedPreviewUrl,
   previewCacheKey,
   setCachedPreview,
+  setCachedPreviewUrl,
 } from "@/lib/previewCache";
 import type { FileEntry } from "@/types";
 import { CodeBlock, CodeSkeleton } from "./preview/CodeBlock";
@@ -35,20 +40,24 @@ const BINARY_LIMIT = 25 * 1024 * 1024;
 
 type PreviewDialogProps = {
   file: FileEntry | null;
+  files?: FileEntry[];
   bucket: string;
   connectionId: string;
   publicBaseUrl?: string;
   onClose: () => void;
+  onNavigate?: (file: FileEntry) => void;
   onDownload: (file: FileEntry) => void;
   onSaved?: (file: FileEntry, updated: { size: number; lastModified: string }) => void;
 };
 
 export function PreviewDialog({
   file,
+  files = [],
   bucket,
   connectionId,
   publicBaseUrl,
   onClose,
+  onNavigate,
   onDownload,
   onSaved,
 }: PreviewDialogProps) {
@@ -63,7 +72,9 @@ export function PreviewDialog({
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [pendingNextFile, setPendingNextFile] = useState<FileEntry | null>(null);
   const [imageLoaded, setImageLoaded] = useState(false);
+  const [imageZoomed, setImageZoomed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [mode, setMode] = useState<"rich" | "source" | "edit">("rich");
   const lastFile = useRef<FileEntry | null>(null);
@@ -74,6 +85,8 @@ export function PreviewDialog({
     setMode(file && fileKind(file.name) === "html" ? "source" : "rich");
     setSaveError(null);
     setConfirmDiscard(false);
+    setPendingNextFile(null);
+    setImageZoomed(false);
   }, [file?.key]);
 
   useEffect(() => {
@@ -89,12 +102,12 @@ export function PreviewDialog({
     const kind = fileKind(file.name);
     const needsText = ["markdown", "csv", "json", "code", "text", "html"].includes(kind);
     const needsBuffer = ["xlsx", "docx", "zip"].includes(kind);
+    const itemCacheKey = previewCacheKey(connectionId, bucket, file);
     const textCacheKey =
-      needsText && file.size > 0 && file.size <= TEXT_LIMIT
-        ? previewCacheKey(connectionId, bucket, file)
-        : null;
+      needsText && file.size > 0 && file.size <= TEXT_LIMIT ? itemCacheKey : null;
+    const cachedUrl = getCachedPreviewUrl(itemCacheKey);
 
-    setUrl(null);
+    setUrl(cachedUrl);
     setText(null);
     setBuffer(null);
     setError(null);
@@ -111,6 +124,14 @@ export function PreviewDialog({
           controller.abort();
         };
       }
+    }
+
+    if (!needsText && !needsBuffer && cachedUrl) {
+      setLoading(false);
+      return () => {
+        cancelled = true;
+        controller.abort();
+      };
     }
 
     setLoading(true);
@@ -135,8 +156,14 @@ export function PreviewDialog({
       return proxy;
     }
 
-    api
-      .presignDownload(bucket, file.key, false)
+    const urlPromise = cachedUrl
+      ? Promise.resolve({ url: cachedUrl })
+      : api.presignDownload(bucket, file.key, false).then((res) => {
+          setCachedPreviewUrl(itemCacheKey, res.url);
+          return res;
+        });
+
+    urlPromise
       .then(async ({ url: signedUrl }) => {
         if (cancelled) return;
         setUrl(signedUrl);
@@ -200,20 +227,125 @@ export function PreviewDialog({
     return { lines, bytes };
   }, [editMode, draft]);
 
+  const currentIndex = findFileIndex(files, file);
+  const hasGallery = files.length > 1 && Boolean(onNavigate) && currentIndex >= 0;
+
+  useEffect(() => {
+    if (!file || loading || error || files.length <= 1) return;
+    const idx = findFileIndex(files, file);
+    const neighbors = adjacentFiles(files, idx);
+    if (neighbors.length === 0) return;
+
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      for (const next of neighbors) {
+        if (cancelled) return;
+        const urlKey = previewCacheKey(connectionId, bucket, next);
+        const existingUrl = getCachedPreviewUrl(urlKey);
+        const nextKind = fileKind(next.name);
+        const warmNeighbor = (signedUrl: string) => {
+          if (cancelled) return;
+          if (nextKind === "image") {
+            const img = new Image();
+            img.src = signedUrl;
+            return;
+          }
+          const isSmallText =
+            ["markdown", "csv", "json", "code", "text", "html"].includes(nextKind) &&
+            next.size > 0 &&
+            next.size <= 256 * 1024;
+          if (isSmallText && getCachedPreview(urlKey) === null) {
+            fetch(signedUrl)
+              .then((res) => (res.ok ? res.text() : null))
+              .then((body) => {
+                if (!cancelled && body !== null) setCachedPreview(urlKey, body);
+              })
+              .catch(() => {});
+          }
+        };
+
+        if (existingUrl) {
+          warmNeighbor(existingUrl);
+        } else {
+          api
+            .presignDownload(bucket, next.key, false)
+            .then(({ url: signedUrl }) => {
+              if (cancelled) return;
+              setCachedPreviewUrl(urlKey, signedUrl);
+              warmNeighbor(signedUrl);
+            })
+            .catch(() => {});
+        }
+      }
+    }, 120);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [file, files, bucket, connectionId, loading, error]);
+
   function requestClose() {
     if (saving) return;
     if (isDirty) {
+      setPendingNextFile(null);
       setConfirmDiscard(true);
       return;
     }
     onClose();
   }
 
+  function stepGallery(delta: -1 | 1) {
+    if (!hasGallery || saving) return;
+    const nextIdx = stepGalleryIndex(files.length, currentIndex, delta);
+    const nextFile = nextIdx >= 0 ? files[nextIdx] : undefined;
+    if (!nextFile) return;
+    if (isDirty) {
+      setPendingNextFile(nextFile);
+      setConfirmDiscard(true);
+      return;
+    }
+    onNavigate?.(nextFile);
+  }
+
   function discardAndClose() {
     setConfirmDiscard(false);
     if (text !== null) setDraft(text);
+    if (pendingNextFile) {
+      const next = pendingNextFile;
+      setPendingNextFile(null);
+      onNavigate?.(next);
+      return;
+    }
     onClose();
   }
+
+  useEffect(() => {
+    if (!file || editMode || confirmDiscard) return;
+    function onKeyDown(event: KeyboardEvent) {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
+
+      if (event.key === "ArrowLeft" && hasGallery) {
+        event.preventDefault();
+        stepGallery(-1);
+        return;
+      }
+      if (event.key === "ArrowRight" && hasGallery) {
+        event.preventDefault();
+        stepGallery(1);
+        return;
+      }
+      if (event.key === " ") {
+        if (target?.closest("button, a, video, audio, [role='button']")) return;
+        event.preventDefault();
+        requestClose();
+      }
+    }
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [file, editMode, confirmDiscard, hasGallery, currentIndex, files, saving, isDirty]);
 
   function formatJsonDraft() {
     setSaveError(null);
@@ -343,14 +475,24 @@ export function PreviewDialog({
     }
     if (kind === "image") {
       return (
-        <div className="flex h-[65vh] items-center justify-center">
+        <div
+          className={
+            imageZoomed
+              ? "flex min-h-full items-center justify-center p-4"
+              : "flex h-[65vh] items-center justify-center"
+          }
+        >
           <img
             className={
-              "max-h-full max-w-full object-contain transition-opacity duration-[var(--duration-sm)] ease-[var(--ease-out)] " +
+              (imageZoomed
+                ? "max-w-none cursor-zoom-out"
+                : "max-h-full max-w-full cursor-zoom-in object-contain") +
+              " transition-opacity duration-[var(--duration-sm)] ease-[var(--ease-out)] " +
               (imageLoaded ? "opacity-100" : "opacity-0")
             }
             src={url ?? undefined}
             alt={displayFile.name}
+            onClick={() => setImageZoomed((z) => !z)}
             onLoad={() => setImageLoaded(true)}
           />
         </div>
@@ -623,7 +765,37 @@ export function PreviewDialog({
               </div>
             ) : null}
 
-            <div className="ml-auto flex items-center gap-0.5">
+            <div className="ml-auto flex items-center gap-1">
+              {hasGallery ? (
+                <div className="mr-1 flex items-center rounded-md border border-border/70 bg-muted/30 p-0.5">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    className="size-6"
+                    aria-label={t("上一个文件")}
+                    title={t("上一个文件 (←)")}
+                    onClick={() => stepGallery(-1)}
+                  >
+                    <ChevronLeft className="size-3.5" />
+                  </Button>
+                  <span className="px-1.5 text-[11px] font-medium tabular-nums text-muted-foreground">
+                    {currentIndex + 1} / {files.length}
+                  </span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    className="size-6"
+                    aria-label={t("下一个文件")}
+                    title={t("下一个文件 (→)")}
+                    onClick={() => stepGallery(1)}
+                  >
+                    <ChevronRight className="size-3.5" />
+                  </Button>
+                </div>
+              ) : null}
+
               {publicBaseUrl ? (
                 <Button
                   type="button"
@@ -685,7 +857,31 @@ export function PreviewDialog({
           ) : null}
 
           <div className="flex flex-col gap-3 sm:flex-row">
-            <div className="h-[65vh] min-w-0 flex-1 overflow-auto rounded-lg bg-muted/40">
+            <div className="group/stage relative h-[65vh] min-w-0 flex-1 overflow-auto rounded-lg bg-muted/40">
+              {hasGallery && !editMode ? (
+                <>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="icon-sm"
+                    aria-label={t("上一个文件")}
+                    onClick={() => stepGallery(-1)}
+                    className="absolute top-1/2 left-2.5 z-10 -translate-y-1/2 rounded-full bg-background/80 opacity-0 shadow-sm backdrop-blur-sm transition-opacity group-hover/stage:opacity-100 focus-visible:opacity-100"
+                  >
+                    <ChevronLeft className="size-4" />
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="icon-sm"
+                    aria-label={t("下一个文件")}
+                    onClick={() => stepGallery(1)}
+                    className="absolute top-1/2 right-2.5 z-10 -translate-y-1/2 rounded-full bg-background/80 opacity-0 shadow-sm backdrop-blur-sm transition-opacity group-hover/stage:opacity-100 focus-visible:opacity-100"
+                  >
+                    <ChevronRight className="size-4" />
+                  </Button>
+                </>
+              ) : null}
               {loading ? renderLoadingSkeleton() : null}
 
               {!loading && error ? (

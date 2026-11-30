@@ -33,7 +33,15 @@ import { formatBytes, messageOf } from "@/lib/format";
 import { bumpThumbnailCacheEpoch } from "@/lib/thumbnailCache";
 import { settleSpinner } from "@/lib/timing";
 import { cn } from "@/lib/utils";
-import type { QuotaPolicy, ThumbnailCacheStats } from "@/types";
+import { QuickUploadCard } from "./preferences/QuickUploadCard";
+import { VaultSecurityCard } from "./preferences/VaultSecurityCard";
+import type {
+  ConnectionInfo,
+  QuickUploadItem,
+  QuotaPolicy,
+  ThumbnailCacheStats,
+  VaultStatus,
+} from "@/types";
 
 const DEFAULT_POLICY: QuotaPolicy = {
   blockUploads: true,
@@ -123,10 +131,22 @@ export function PreferencesPanel({
   policy,
   onSaved,
   onManageQuotas,
+  connections = [],
+  bucketsByConnection = {},
+  vaultStatus = null,
+  onVaultStatusChange = () => {},
+  onReloadWorkspace = () => {},
+  onQuickUploaded,
 }: {
   policy: QuotaPolicy;
   onSaved: (policy: QuotaPolicy) => void;
   onManageQuotas: () => void;
+  connections?: ConnectionInfo[];
+  bucketsByConnection?: Record<string, string[]>;
+  vaultStatus?: VaultStatus | null;
+  onVaultStatusChange?: (next: VaultStatus) => void;
+  onReloadWorkspace?: () => Promise<void> | void;
+  onQuickUploaded?: (items: QuickUploadItem[]) => void;
 }) {
   const { t } = useI18n();
   const [form, setForm] = useState<QuotaPolicy>(policy);
@@ -567,6 +587,18 @@ export function PreferencesPanel({
           </div>
         </CardContent>
       </Card>
+
+      <QuickUploadCard
+        connections={connections}
+        bucketsByConnection={bucketsByConnection}
+        onUploaded={onQuickUploaded}
+      />
+
+      <VaultSecurityCard
+        vaultStatus={vaultStatus}
+        onVaultStatusChange={onVaultStatusChange}
+        onReloadWorkspace={onReloadWorkspace}
+      />
 
       <section className="rounded-xl border border-border/60 bg-muted/20 px-5 py-4">
         <h2 className="text-sm font-medium text-foreground">{t("Cloudflare 侧边界")}</h2>

@@ -778,6 +778,19 @@ pub async fn create_folder(target: &Target, bucket: &str, key: &str) -> Result<(
     Ok(())
 }
 
+/// Upload bytes directly to R2 via signed S3 PUT (used by desktop clipboard / tray quick upload).
+pub async fn put_object(
+    target: &Target,
+    bucket: &str,
+    key: &str,
+    body: Vec<u8>,
+    content_type: &str,
+) -> Result<(), String> {
+    let extra = [("content-type".to_string(), content_type.to_string())];
+    send(target, "PUT", &object_path(bucket, key), &[], Some(body), &extra).await?;
+    Ok(())
+}
+
 pub async fn create_bucket(target: &Target, bucket: &str) -> Result<(), String> {
     send(target, "PUT", &format!("/{bucket}"), &[], Some(Vec::new()), &[]).await?;
     Ok(())

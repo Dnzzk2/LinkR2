@@ -1,5 +1,6 @@
 import type {
   AuthStatus,
+  BiometricsStatus,
   BucketInfo,
   DeleteObjectsResult,
   Listing,
@@ -7,9 +8,13 @@ import type {
   ConnectionInfo,
   ConnectionInput,
   FileEntry,
+  QuickUploadConfig,
+  QuickUploadItem,
+  QuickUploadResult,
   QuotaPolicy,
   ThumbnailCacheStats,
   Usage,
+  VaultBackupVerifyResult,
   VaultStatus,
 } from "../types";
 
@@ -109,6 +114,86 @@ export const api = {
       "/api/vault/unlock",
       { method: "POST", body: JSON.stringify({ password }) },
     ),
+
+  unlockVaultWithBiometrics: () =>
+    request<{ ok: boolean; vault: VaultStatus; connections: ConnectionInfo[] }>(
+      "/api/vault/unlock/biometrics",
+      { method: "POST" },
+    ),
+
+  changeVaultPassword: (currentPassword: string, newPassword: string) =>
+    request<{ ok: boolean; biometrics?: BiometricsStatus }>("/api/vault/password", {
+      method: "POST",
+      body: JSON.stringify({ currentPassword, newPassword }),
+    }),
+
+  enableBiometrics: (password: string) =>
+    request<{ ok: boolean; biometrics: BiometricsStatus }>("/api/vault/biometrics/enable", {
+      method: "POST",
+      body: JSON.stringify({ password }),
+    }),
+
+  disableBiometrics: () =>
+    request<{ ok: boolean; biometrics: BiometricsStatus }>("/api/vault/biometrics/disable", {
+      method: "POST",
+    }),
+
+  exportVaultBackup: async (): Promise<{ content: string; filename: string }> => {
+    const response = await fetch("/api/vault/backup", {
+      credentials: "same-origin",
+      headers: activeConnectionId ? { "x-r2-connection": activeConnectionId } : undefined,
+    });
+    if (!response.ok) {
+      const text = await response.text().catch(() => "");
+      let message = `请求失败（HTTP ${response.status}）`;
+      try {
+        const parsed = JSON.parse(text) as { error?: unknown };
+        if (parsed?.error) message = String(parsed.error);
+      } catch {
+        // Response body is not JSON; keep HTTP status fallback.
+      }
+      throw failure(message, response.status);
+    }
+    const content = await response.text();
+    const stamp = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
+    return { content, filename: `linkr2-vault-backup-${stamp}.json` };
+  },
+
+  verifyVaultBackup: (backup: string, password: string) =>
+    request<VaultBackupVerifyResult>("/api/vault/backup/verify", {
+      method: "POST",
+      body: JSON.stringify({ backup, password }),
+    }),
+
+  restoreVaultBackup: (backup: string, password: string, currentPassword?: string) =>
+    request<{ ok: boolean; vault: VaultStatus; connections: ConnectionInfo[] }>(
+      "/api/vault/backup/restore",
+      {
+        method: "POST",
+        body: JSON.stringify(
+          currentPassword !== undefined
+            ? { backup, password, currentPassword }
+            : { backup, password },
+        ),
+      },
+    ),
+
+  getQuickUploadConfig: () =>
+    request<{ config: QuickUploadConfig }>("/api/quick-upload/config"),
+
+  updateQuickUploadConfig: (input: Partial<QuickUploadConfig>) =>
+    request<{ ok: boolean; config: QuickUploadConfig }>("/api/quick-upload/config", {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    }),
+
+  triggerClipboardUpload: () =>
+    request<{ ok: boolean; result: QuickUploadResult }>("/api/quick-upload/clipboard", {
+      method: "POST",
+    }),
+
+  quickUploadHistory: () =>
+    request<{ items: QuickUploadItem[] }>("/api/quick-upload/history"),
 
   lockVault: () =>
     request<{ ok: boolean }>("/api/vault/lock", {

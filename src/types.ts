@@ -1,6 +1,13 @@
+export type BiometricsStatus = {
+  supported: boolean;
+  enabled: boolean;
+  biometryType: "touchId" | "faceId" | "opticId" | "none";
+};
+
 export type VaultStatus = {
   initialized: boolean;
   unlocked: boolean;
+  biometrics?: BiometricsStatus;
 };
 
 /** Top-level screens: the file browser doubles as the overview when no bucket is open. */
@@ -307,4 +314,45 @@ export type ThumbnailCacheStats = {
   maxBytes: number;
   maxEntries: number;
   maxAgeDays: number;
+};
+
+export type QuickUploadConfig = {
+  enabled: boolean;
+  connectionId: string;
+  bucket: string;
+  prefix: string;
+  pathTemplate: string;
+  outputFormat: "original" | "webp" | "jpeg";
+  quality: number;
+  maxWidth: number;
+  stripExif: boolean;
+  linkFormat: "url" | "markdown" | "html";
+  shortcutEnabled: boolean;
+  shortcut: string;
+};
+
+export type QuickUploadItem = {
+  id: string;
+  connectionId: string;
+  bucket: string;
+  key: string;
+  url: string;
+  formattedLink: string;
+  isPresigned: boolean;
+  size: number;
+  originalSize: number;
+  contentType: string;
+  uploadedAt: string;
+};
+
+export type QuickUploadResult = {
+  items: QuickUploadItem[];
+  clipboardText: string;
+};
+
+export type VaultBackupVerifyResult = {
+  ok: boolean;
+  connectionCount: number;
+  format: string;
+  exportedAt?: string | null;
 };

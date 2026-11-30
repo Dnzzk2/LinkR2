@@ -3061,6 +3061,7 @@ dependencies = [
  "aes-gcm",
  "axum",
  "base64 0.22.1",
+ "cc",
  "crc32fast",
  "flate2",
  "hmac",

@@ -51,7 +51,7 @@ type FileBrowserViewProps = {
   selection: SelectionApi;
   searchInput: RefObject<HTMLInputElement | null>;
   onOpenFolder: (prefix: string) => void;
-  onPreview: (file: FileEntry) => void;
+  onPreview: (file: FileEntry, list?: FileEntry[]) => void;
   onDetails: (file: FileEntry) => void;
   onDownload: (file: FileEntry) => void;
   onDownloadMany: (files: FileEntry[], zipPrefix: string) => void;

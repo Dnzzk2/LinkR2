@@ -5,6 +5,7 @@ import {
   LayoutDashboard,
   Search,
   Settings2,
+  Upload,
 } from "lucide-react";
 
 import {
@@ -38,6 +39,7 @@ export function CommandPalette({
   onNavigate,
   onSelectConnection,
   onSelectBucket,
+  onQuickUpload,
 }: {
   open: boolean;
   onClose: () => void;
@@ -47,6 +49,7 @@ export function CommandPalette({
   onNavigate: (page: PalettePage) => void;
   onSelectConnection: (connection: ConnectionInfo) => void;
   onSelectBucket: (connectionId: string, bucket: string) => void;
+  onQuickUpload?: () => void;
 }) {
   const { t } = useI18n();
   const [query, setQuery] = useState("");
@@ -118,7 +121,23 @@ export function CommandPalette({
       },
     }));
 
-    return [...pages, ...connectionItems, ...bucketItems];
+    const actions: Item[] = onQuickUpload
+      ? [
+          {
+            id: "action-quick-upload",
+            group: t("快捷操作"),
+            label: t("上传剪贴板（快捷图床）"),
+            hint: "Cmd+Shift+U",
+            icon: <Upload className="size-3.5" />,
+            run: () => {
+              onClose();
+              onQuickUpload();
+            },
+          },
+        ]
+      : [];
+
+    return [...actions, ...pages, ...connectionItems, ...bucketItems];
   }, [
     t,
     connections,
@@ -128,6 +147,7 @@ export function CommandPalette({
     onClose,
     onSelectConnection,
     onSelectBucket,
+    onQuickUpload,
   ]);
 
   const normalized = query.trim().toLowerCase();

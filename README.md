@@ -55,11 +55,17 @@ security model, quota design, preview matrix, and roadmap.
   metadata, right-click menus, and keyboard shortcuts
 - Encrypted local thumbnail cache scoped per vault with automatic LRU cleanup
   and bucket/prefix/object invalidation
+- Menu bar & global shortcut quick image host: upload clipboard images or copied
+  files (`Cmd+Shift+U`), optional EXIF stripping, resizing, and WebP/JPEG
+  transcoding, customizable path templates, and automatic Markdown/URL/HTML link copy
+- Master-password vault with Touch ID unlock (macOS Login Keychain), in-app
+  password rotation, and integrity-checked encrypted JSON backup/restore
 - Global search scans the whole bucket recursively with an explicit Class A
   cost warning, live page/object progress, and a stop button
 - Usage accounts: local display name for each Cloudflare account; the account
   ID remains the canonical key
-- Preview: Markdown, CSV/TSV, XLSX, JSON, code, DOCX, HTML, ZIP, PDF, image, video, audio
+- Gallery Quick Look preview (`Space` to open/close, `←`/`→` with background
+  preloading): Markdown, CSV/TSV, XLSX, JSON, code, DOCX, HTML, ZIP, PDF, image, video, audio
 - Account-grouped usage center: one card per Cloudflare account with compact
   animated bars, warning/hard threshold ticks, optional Analytics, local bucket
   scan + operation ledger, shared quotas, warnings, and headroom-first upload
@@ -204,6 +210,8 @@ src-tauri/         Tauri v2 desktop app & sole Rust backend (r2lab-api)
     usage.rs, ledger.rs, metrics.rs, cloudflare.rs  quotas, op ledger, analytics
     thumbnails.rs  encrypted on-disk thumbnail cache
     archive.rs     streamed ZIP archive downloads
+    quick_upload.rs  clipboard quick image host (EXIF strip, resize, WebP/JPEG)
+    desktop_native.rs + macos_native.m  Touch ID, Keychain, NSPasteboard, hotkey
 src/               React UI
   App.tsx          composition root: wires the hooks and lays out the shell
   hooks/           feature state

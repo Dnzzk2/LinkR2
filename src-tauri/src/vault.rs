@@ -54,6 +54,12 @@ impl Drop for VaultKey {
     }
 }
 
+impl std::fmt::Debug for VaultKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("VaultKey([REDACTED])")
+    }
+}
+
 static UNLOCKED: Mutex<Option<VaultKey>> = Mutex::new(None);
 
 #[derive(Debug)]
@@ -156,6 +162,42 @@ pub struct StoredConnection {
     pub created_at: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct QuickUploadConfig {
+    pub enabled: bool,
+    pub connection_id: String,
+    pub bucket: String,
+    pub prefix: String,
+    pub path_template: String,
+    pub output_format: String,
+    pub quality: u8,
+    pub max_width: u32,
+    pub strip_exif: bool,
+    pub link_format: String,
+    pub shortcut_enabled: bool,
+    pub shortcut: String,
+}
+
+impl Default for QuickUploadConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            connection_id: String::new(),
+            bucket: String::new(),
+            prefix: String::new(),
+            path_template: "{yyyy}/{mm}/{hash8}.{ext}".to_string(),
+            output_format: "original".to_string(),
+            quality: 82,
+            max_width: 0,
+            strip_exif: true,
+            link_format: "markdown".to_string(),
+            shortcut_enabled: true,
+            shortcut: "Cmd+Shift+U".to_string(),
+        }
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct VaultFile {
     pub version: u32,
@@ -164,6 +206,8 @@ pub struct VaultFile {
     pub connections: Vec<StoredConnection>,
     #[serde(default, rename = "quotaPolicy", skip_serializing_if = "Option::is_none")]
     pub quota_policy: Option<QuotaPolicy>,
+    #[serde(default, rename = "quickUpload", skip_serializing_if = "Option::is_none")]
+    pub quick_upload: Option<QuickUploadConfig>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -397,11 +441,37 @@ fn verify_at(path: &Path, password: &str) -> Result<([u8; KEY_BYTES], VaultFile)
     Ok((key, file))
 }
 
+pub fn vault_keychain_account() -> String {
+    let path = vault_path();
+    let canonical = fs::canonicalize(&path).unwrap_or(path);
+    let digest = crate::sigv4::sha256_hex(canonical.to_string_lossy().as_bytes());
+    format!("vault-{}", &digest[..16])
+}
+
 pub fn unlock(password: &str) -> Result<Vec<Value>, VaultError> {
     let (mut key, file) = verify_at(&vault_path(), password)?;
     *UNLOCKED.lock().expect("vault lock") = Some(VaultKey::new(key));
     key.fill(0);
     Ok(file.connections.iter().map(public_connection).collect())
+}
+
+pub fn unlock_with_raw_key(mut raw_key: [u8; KEY_BYTES]) -> Result<Vec<Value>, VaultError> {
+    let file = read_vault()?;
+    let verifier = open(&raw_key, &file.verifier, b"verifier");
+    if verifier.as_deref() != Some(VERIFIER_PLAINTEXT.as_bytes()) {
+        raw_key.fill(0);
+        return Err(VaultError::Unauthorized);
+    }
+    *UNLOCKED.lock().expect("vault lock") = Some(VaultKey::new(raw_key));
+    raw_key.fill(0);
+    Ok(file.connections.iter().map(public_connection).collect())
+}
+
+pub fn verify_current_password(password: &str) -> Result<VaultKey, VaultError> {
+    let (mut key, _) = verify_at(&vault_path(), password)?;
+    let vk = VaultKey::new(key);
+    key.fill(0);
+    Ok(vk)
 }
 
 pub fn lock() {
@@ -415,7 +485,12 @@ pub fn is_unlocked() -> bool {
 
 pub fn status() -> Value {
     let initialized = read_vault().is_ok();
-    json!({ "initialized": initialized, "unlocked": initialized && is_unlocked() })
+    let biometrics = crate::desktop_native::biometrics_status(&vault_keychain_account());
+    json!({
+        "initialized": initialized,
+        "unlocked": initialized && is_unlocked(),
+        "biometrics": biometrics,
+    })
 }
 
 pub struct Target {
@@ -939,6 +1014,402 @@ fn cleanup_bucket_metadata_at(path: &Path, connection_id: &str, bucket: &str) {
     }
 }
 
+pub fn connection_public_base_url(connection_id: &str, bucket: &str) -> Option<String> {
+    let file = read_vault().ok()?;
+    let conn = file.connections.iter().find(|item| item.id == connection_id)?;
+    conn.public_base_urls
+        .get(bucket)
+        .or(conn.public_base_url.as_ref())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn normalize_quick_upload_prefix(raw: &str) -> String {
+    let trimmed = raw.trim().trim_matches('/');
+    if trimmed.is_empty() {
+        String::new()
+    } else {
+        format!("{trimmed}/")
+    }
+}
+
+fn normalize_quick_upload(input: Option<&Value>, base: &QuickUploadConfig) -> QuickUploadConfig {
+    let boolean = |name: &str, fallback: bool| {
+        input
+            .and_then(|v| v.get(name))
+            .and_then(Value::as_bool)
+            .unwrap_or(fallback)
+    };
+    let text = |name: &str, fallback: &str| {
+        input
+            .and_then(|v| v.get(name))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .map(str::to_string)
+            .unwrap_or_else(|| fallback.to_string())
+    };
+
+    let output_format = match text("outputFormat", &base.output_format).as_str() {
+        "webp" => "webp".to_string(),
+        "jpeg" => "jpeg".to_string(),
+        _ => "original".to_string(),
+    };
+    let link_format = match text("linkFormat", &base.link_format).as_str() {
+        "url" => "url".to_string(),
+        "html" => "html".to_string(),
+        _ => "markdown".to_string(),
+    };
+    let quality = input
+        .and_then(|v| v.get("quality"))
+        .and_then(Value::as_u64)
+        .map(|v| v.clamp(50, 95) as u8)
+        .unwrap_or_else(|| base.quality.clamp(50, 95));
+    let max_width = input
+        .and_then(|v| v.get("maxWidth"))
+        .and_then(Value::as_u64)
+        .map(|v| v.min(8192) as u32)
+        .unwrap_or_else(|| base.max_width.min(8192));
+    let raw_tpl = text("pathTemplate", &base.path_template);
+    let path_template = if raw_tpl.is_empty() {
+        "{yyyy}/{mm}/{hash8}.{ext}".to_string()
+    } else {
+        raw_tpl.chars().take(160).collect()
+    };
+    let raw_shortcut = text("shortcut", &base.shortcut);
+    let shortcut = if raw_shortcut.is_empty() {
+        "Cmd+Shift+U".to_string()
+    } else {
+        raw_shortcut
+    };
+
+    QuickUploadConfig {
+        enabled: boolean("enabled", base.enabled),
+        connection_id: text("connectionId", &base.connection_id),
+        bucket: text("bucket", &base.bucket),
+        prefix: normalize_quick_upload_prefix(&text("prefix", &base.prefix)),
+        path_template,
+        output_format,
+        quality,
+        max_width,
+        strip_exif: boolean("stripExif", base.strip_exif),
+        link_format,
+        shortcut_enabled: boolean("shortcutEnabled", base.shortcut_enabled),
+        shortcut,
+    }
+}
+
+pub fn quick_upload_config_typed() -> QuickUploadConfig {
+    let file = read_vault().ok();
+    let base = file
+        .as_ref()
+        .and_then(|f| f.quick_upload.clone())
+        .unwrap_or_default();
+    normalize_quick_upload(None, &base)
+}
+
+pub fn quick_upload_config() -> Value {
+    serde_json::to_value(quick_upload_config_typed()).unwrap_or(Value::Null)
+}
+
+pub fn update_quick_upload_config(input: &Value) -> Result<QuickUploadConfig, VaultError> {
+    require_key()?;
+    let mut file = read_vault()?;
+    let base = file.quick_upload.clone().unwrap_or_default();
+    let next = normalize_quick_upload(Some(input), &base);
+    file.quick_upload = Some(next.clone());
+    write_vault(&file)?;
+    Ok(next)
+}
+
+fn validate_password_strength(password: &str, label: &str) -> Result<(), VaultError> {
+    if password.len() < 8 {
+        return Err(VaultError::BadRequest(format!("{label}至少 8 位。")));
+    }
+    if password.len() > 1024 {
+        return Err(VaultError::BadRequest(format!("{label}过长。")));
+    }
+    Ok(())
+}
+
+fn reencrypt_vault_file(
+    old_key: &[u8; KEY_BYTES],
+    new_key: &[u8; KEY_BYTES],
+    new_salt: &[u8; 16],
+    mut file: VaultFile,
+) -> Result<VaultFile, VaultError> {
+    file.kdf = Kdf {
+        name: "scrypt".to_string(),
+        salt: B64.encode(new_salt),
+        n: 32_768,
+        r: 8,
+        p: 1,
+    };
+    file.verifier = seal(new_key, VERIFIER_PLAINTEXT.as_bytes(), b"verifier");
+
+    for conn in &mut file.connections {
+        let access = open(
+            old_key,
+            &conn.access_key_id,
+            format!("conn:{}:access", conn.id).as_bytes(),
+        )
+        .ok_or(VaultError::Corrupt)?;
+        let secret = open(
+            old_key,
+            &conn.secret_access_key,
+            format!("conn:{}:secret", conn.id).as_bytes(),
+        )
+        .ok_or(VaultError::Corrupt)?;
+        let analytics = match &conn.analytics_token {
+            Some(sealed) => Some(
+                open(
+                    old_key,
+                    sealed,
+                    format!("conn:{}:analytics", conn.id).as_bytes(),
+                )
+                .ok_or(VaultError::Corrupt)?,
+            ),
+            None => None,
+        };
+
+        conn.access_key_id = seal(
+            new_key,
+            &access,
+            format!("conn:{}:access", conn.id).as_bytes(),
+        );
+        conn.secret_access_key = seal(
+            new_key,
+            &secret,
+            format!("conn:{}:secret", conn.id).as_bytes(),
+        );
+        conn.analytics_token = analytics.map(|bytes| {
+            seal(
+                new_key,
+                &bytes,
+                format!("conn:{}:analytics", conn.id).as_bytes(),
+            )
+        });
+    }
+
+    Ok(file)
+}
+
+fn change_password_at(
+    path: &Path,
+    current_password: &str,
+    new_password: &str,
+) -> Result<[u8; KEY_BYTES], VaultError> {
+    validate_password_strength(new_password, "新主密码")?;
+    let (mut old_key, file) = verify_at(path, current_password)?;
+    let mut salt = [0u8; 16];
+    rand::thread_rng().fill_bytes(&mut salt);
+    let new_key = derive_key(new_password, &salt, 32_768, 8, 1)?;
+    let next_file = reencrypt_vault_file(&old_key, &new_key, &salt, file)?;
+    old_key.fill(0);
+    write_vault_at(path, &next_file)?;
+    Ok(new_key)
+}
+
+pub fn change_password(
+    current_password: &str,
+    new_password: &str,
+) -> Result<VaultKey, VaultError> {
+    let mut unlocked = UNLOCKED.lock().expect("vault lock");
+    if unlocked.is_none() {
+        return Err(VaultError::Unauthorized);
+    }
+    let mut new_key = change_password_at(&vault_path(), current_password, new_password)?;
+    let returned = VaultKey::new(new_key);
+    *unlocked = Some(VaultKey::new(new_key));
+    new_key.fill(0);
+    Ok(returned)
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BackupEnvelope {
+    format: String,
+    version: u32,
+    #[serde(default)]
+    exported_at: Option<String>,
+    #[serde(default)]
+    sha256: Option<String>,
+    vault: VaultFile,
+}
+
+#[derive(Debug)]
+pub struct VerifiedBackup {
+    pub vault_file: VaultFile,
+    pub key: VaultKey,
+    pub connection_count: usize,
+    pub format: String,
+    pub exported_at: Option<String>,
+}
+
+fn export_backup_at(path: &Path) -> Result<String, VaultError> {
+    let file = read_vault_at(path)?;
+    let canonical = serde_json::to_vec(&file).map_err(|_| VaultError::Corrupt)?;
+    let digest = crate::sigv4::sha256_hex(&canonical);
+    let envelope = BackupEnvelope {
+        format: "linkr2-vault-backup".to_string(),
+        version: 1,
+        exported_at: Some(crate::sigv4::now_iso()),
+        sha256: Some(digest),
+        vault: file,
+    };
+    serde_json::to_string_pretty(&envelope).map_err(|_| VaultError::Corrupt)
+}
+
+pub fn export_backup() -> Result<String, VaultError> {
+    require_key()?;
+    export_backup_at(&vault_path())
+}
+
+pub fn verify_backup(backup_raw: &str, password: &str) -> Result<VerifiedBackup, VaultError> {
+    if backup_raw.len() > 2 * 1024 * 1024 {
+        return Err(VaultError::BadRequest("备份文件过大。".to_string()));
+    }
+    let trimmed = backup_raw.trim();
+    if trimmed.is_empty() {
+        return Err(VaultError::BadRequest("请选择备份文件。".to_string()));
+    }
+
+    let (vault_file, format, exported_at) =
+        if let Ok(env) = serde_json::from_str::<BackupEnvelope>(trimmed) {
+            if env.format != "linkr2-vault-backup" || env.version != 1 || env.vault.version != 1 {
+                return Err(VaultError::BadRequest("备份格式不受支持。".to_string()));
+            }
+            if let Some(expected) = env.sha256.as_deref() {
+                let canonical = serde_json::to_vec(&env.vault).map_err(|_| VaultError::Corrupt)?;
+                let actual = crate::sigv4::sha256_hex(&canonical);
+                if actual != expected {
+                    return Err(VaultError::BadRequest(
+                        "备份文件完整性校验失败，可能已被篡改或损坏。".to_string(),
+                    ));
+                }
+            }
+            (env.vault, "linkr2-vault-backup".to_string(), env.exported_at)
+        } else if let Ok(raw_vault) = serde_json::from_str::<VaultFile>(trimmed) {
+            if raw_vault.version != 1 {
+                return Err(VaultError::BadRequest("备份版本不受支持。".to_string()));
+            }
+            (raw_vault, "raw-vault-v1".to_string(), None)
+        } else {
+            return Err(VaultError::BadRequest("无法解析备份文件（非有效 JSON）。".to_string()));
+        };
+
+    let salt = B64
+        .decode(&vault_file.kdf.salt)
+        .map_err(|_| VaultError::Corrupt)?;
+    let mut key = derive_key(
+        password,
+        &salt,
+        vault_file.kdf.n,
+        vault_file.kdf.r,
+        vault_file.kdf.p,
+    )?;
+    let verifier = open(&key, &vault_file.verifier, b"verifier").ok_or_else(|| {
+        key.fill(0);
+        VaultError::Unauthorized
+    })?;
+    if verifier != VERIFIER_PLAINTEXT.as_bytes() {
+        key.fill(0);
+        return Err(VaultError::Unauthorized);
+    }
+
+    for conn in &vault_file.connections {
+        let ok_access = open(
+            &key,
+            &conn.access_key_id,
+            format!("conn:{}:access", conn.id).as_bytes(),
+        )
+        .is_some();
+        let ok_secret = open(
+            &key,
+            &conn.secret_access_key,
+            format!("conn:{}:secret", conn.id).as_bytes(),
+        )
+        .is_some();
+        let ok_analytics = match &conn.analytics_token {
+            Some(sealed) => open(
+                &key,
+                sealed,
+                format!("conn:{}:analytics", conn.id).as_bytes(),
+            )
+            .is_some(),
+            None => true,
+        };
+        if !ok_access || !ok_secret || !ok_analytics {
+            key.fill(0);
+            return Err(VaultError::Corrupt);
+        }
+    }
+
+    let connection_count = vault_file.connections.len();
+    let vk = VaultKey::new(key);
+    key.fill(0);
+
+    Ok(VerifiedBackup {
+        vault_file,
+        key: vk,
+        connection_count,
+        format,
+        exported_at,
+    })
+}
+
+fn restore_backup_at(
+    path: &Path,
+    backup_raw: &str,
+    backup_password: &str,
+    current_password: Option<&str>,
+) -> Result<(VaultKey, Vec<Value>), VaultError> {
+    if let Some(existing_pw) = current_password {
+        let _ = verify_at(path, existing_pw)?;
+        if let Ok(raw_existing) = fs::read_to_string(path) {
+            let _ = write_raw_0600(&path.with_extension("json.pre-restore.bak"), &raw_existing);
+        }
+    } else if path.exists() {
+        return Err(VaultError::AlreadyExists);
+    }
+
+    let verified = verify_backup(backup_raw, backup_password)?;
+    write_vault_at(path, &verified.vault_file)?;
+    let public = verified
+        .vault_file
+        .connections
+        .iter()
+        .map(public_connection)
+        .collect();
+    Ok((verified.key, public))
+}
+
+pub fn restore_backup_uninitialized(
+    backup_raw: &str,
+    password: &str,
+) -> Result<Vec<Value>, VaultError> {
+    let mut unlocked = UNLOCKED.lock().expect("vault lock");
+    let path = vault_path();
+    let (key, public) = restore_backup_at(&path, backup_raw, password, None)?;
+    *unlocked = Some(key);
+    Ok(public)
+}
+
+pub fn restore_backup_authenticated(
+    current_password: &str,
+    backup_raw: &str,
+    backup_password: &str,
+) -> Result<Vec<Value>, VaultError> {
+    let mut unlocked = UNLOCKED.lock().expect("vault lock");
+    if unlocked.is_none() {
+        return Err(VaultError::Unauthorized);
+    }
+    let path = vault_path();
+    let (key, public) =
+        restore_backup_at(&path, backup_raw, backup_password, Some(current_password))?;
+    *unlocked = Some(key);
+    Ok(public)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1024,5 +1495,120 @@ mod tests {
         );
 
         let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn change_password_reencrypts_secrets_and_rejects_wrong_password() {
+        let path = temp_vault_path("chpw");
+        let _ = fs::remove_file(&path);
+        let old_key = setup_at(&path, "old-master-pass").unwrap();
+        let mut file = read_vault_at(&path).unwrap();
+        file.connections.push(StoredConnection {
+            id: "c1".to_string(),
+            name: "Primary".to_string(),
+            account_id: Some("acct-1".to_string()),
+            account_label: None,
+            endpoint: "https://acct-1.r2.cloudflarestorage.com".to_string(),
+            region: "auto".to_string(),
+            bucket: Some("media".to_string()),
+            quota: None,
+            public_base_url: None,
+            public_base_urls: BTreeMap::new(),
+            bucket_aliases: BTreeMap::new(),
+            analytics_token: Some(seal(&old_key, b"CF-ANALYTICS", b"conn:c1:analytics")),
+            access_key_id: seal(&old_key, b"AKIA-123", b"conn:c1:access"),
+            secret_access_key: seal(&old_key, b"SECRET-456", b"conn:c1:secret"),
+            created_at: "2026-11-30T00:00:00Z".to_string(),
+        });
+        write_vault_at(&path, &file).unwrap();
+
+        assert!(matches!(
+            change_password_at(&path, "wrong-pass", "new-master-pass").unwrap_err(),
+            VaultError::Unauthorized
+        ));
+
+        let new_key = change_password_at(&path, "old-master-pass", "new-master-pass").unwrap();
+        assert_ne!(new_key, old_key);
+        assert!(matches!(
+            verify_at(&path, "old-master-pass").unwrap_err(),
+            VaultError::Unauthorized
+        ));
+
+        let (verified_key, updated) = verify_at(&path, "new-master-pass").unwrap();
+        assert_eq!(verified_key, new_key);
+        assert_eq!(
+            open(&new_key, &updated.connections[0].access_key_id, b"conn:c1:access").as_deref(),
+            Some(b"AKIA-123".as_slice())
+        );
+        assert_eq!(
+            open(&new_key, &updated.connections[0].secret_access_key, b"conn:c1:secret").as_deref(),
+            Some(b"SECRET-456".as_slice())
+        );
+        assert_eq!(
+            open(
+                &new_key,
+                updated.connections[0].analytics_token.as_ref().unwrap(),
+                b"conn:c1:analytics"
+            )
+            .as_deref(),
+            Some(b"CF-ANALYTICS".as_slice())
+        );
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn backup_export_verify_and_restore_detects_tampering() {
+        let src_path = temp_vault_path("backup-src");
+        let dst_path = temp_vault_path("backup-dst");
+        let _ = fs::remove_file(&src_path);
+        let _ = fs::remove_file(&dst_path);
+
+        let key = setup_at(&src_path, "backup-pass-1").unwrap();
+        let mut file = read_vault_at(&src_path).unwrap();
+        file.connections.push(StoredConnection {
+            id: "c2".to_string(),
+            name: "Assets".to_string(),
+            account_id: None,
+            account_label: None,
+            endpoint: "https://s3.example.com".to_string(),
+            region: "auto".to_string(),
+            bucket: None,
+            quota: None,
+            public_base_url: None,
+            public_base_urls: BTreeMap::new(),
+            bucket_aliases: BTreeMap::new(),
+            analytics_token: None,
+            access_key_id: seal(&key, b"ACCESS2", b"conn:c2:access"),
+            secret_access_key: seal(&key, b"SECRET2", b"conn:c2:secret"),
+            created_at: "2026-11-30T00:00:00Z".to_string(),
+        });
+        write_vault_at(&src_path, &file).unwrap();
+
+        let exported = export_backup_at(&src_path).unwrap();
+        let verified = verify_backup(&exported, "backup-pass-1").unwrap();
+        assert_eq!(verified.connection_count, 1);
+        assert_eq!(verified.format, "linkr2-vault-backup");
+
+        // Wrong password fails cleanly.
+        assert!(matches!(
+            verify_backup(&exported, "wrong-pw").unwrap_err(),
+            VaultError::Unauthorized
+        ));
+
+        // Tampering with connection metadata trips SHA-256 check.
+        let tampered = exported.replace("\"Assets\"", "\"Hijacked\"");
+        assert!(matches!(
+            verify_backup(&tampered, "backup-pass-1").unwrap_err(),
+            VaultError::BadRequest(_)
+        ));
+
+        let (_restored_key, conns) =
+            restore_backup_at(&dst_path, &exported, "backup-pass-1", None).unwrap();
+        assert_eq!(conns.len(), 1);
+        assert_eq!(conns[0]["name"], "Assets");
+
+        let _ = fs::remove_file(&src_path);
+        let _ = fs::remove_file(&dst_path);
     }
 }

@@ -77,7 +77,7 @@ type ObjectsTableProps = {
   onOpenFolder: (prefix: string) => void;
   onDeleteFolder: (folder: FolderEntry) => void;
   onDetails: (file: FileEntry) => void;
-  onPreview: (file: FileEntry) => void;
+  onPreview: (file: FileEntry, list?: FileEntry[]) => void;
   onMove: (file: FileEntry) => void;
   onCopy: (file: FileEntry) => void;
   onDownload: (file: FileEntry) => void;
@@ -378,7 +378,7 @@ export function ObjectsTable({
       if (event.key === " ") {
         if (activeItem?.kind === "file") {
           event.preventDefault();
-          onPreview(activeItem.file);
+          onPreview(activeItem.file, visibleFiles);
           return;
         }
         if (selected.size === 1) {
@@ -386,7 +386,7 @@ export function ObjectsTable({
           const singleFile = visibleFiles.find((file) => file.key === singleKey);
           if (singleFile) {
             event.preventDefault();
-            onPreview(singleFile);
+            onPreview(singleFile, visibleFiles);
           }
         }
         return;
@@ -395,7 +395,7 @@ export function ObjectsTable({
       if (event.key === "Enter" && activeItem) {
         event.preventDefault();
         if (activeItem.kind === "folder") onOpenFolder(activeItem.folder.prefix);
-        else onPreview(activeItem.file);
+        else onPreview(activeItem.file, visibleFiles);
         return;
       }
 
@@ -486,7 +486,7 @@ export function ObjectsTable({
                   onClick={(event) => {
                     event.stopPropagation();
                     setFocusedKey(rowId);
-                    onPreview(file);
+                    onPreview(file, visibleFiles);
                   }}
                 >
                   <KindIcon name={file.name} />
@@ -551,7 +551,7 @@ export function ObjectsTable({
                       <DropdownMenuItem onSelect={() => onDetails(file)}>
                         <Info /> {t("详情")}
                       </DropdownMenuItem>
-                      <DropdownMenuItem onSelect={() => onPreview(file)}>
+                      <DropdownMenuItem onSelect={() => onPreview(file, visibleFiles)}>
                         <Eye /> {t("预览")}
                       </DropdownMenuItem>
                       <DropdownMenuItem onSelect={() => onMove(file)}>
@@ -583,7 +583,7 @@ export function ObjectsTable({
                 <ContextMenuItem onSelect={() => onDetails(file)}>
                   <Info /> {t("详情")}
                 </ContextMenuItem>
-                <ContextMenuItem onSelect={() => onPreview(file)}>
+                <ContextMenuItem onSelect={() => onPreview(file, visibleFiles)}>
                   <Eye /> {t("预览")}
                   <ContextMenuShortcut>Space</ContextMenuShortcut>
                 </ContextMenuItem>

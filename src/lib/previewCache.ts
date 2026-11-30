@@ -1,9 +1,13 @@
-import type { FileEntry } from "@/types";
+import type { FileEntry } from "../types";
 
-// Preview text is cached in memory only: fast re-open, no plaintext on disk.
+// Preview text & presigned URLs are cached in memory only: fast re-open / Quick Look, no plaintext on disk.
 const MAX_ENTRIES = 20;
 const MAX_CHARS = 4_000_000;
+const URL_MAX_ENTRIES = 48;
+export const PREVIEW_URL_TTL_MS = 5 * 60_000;
+
 const cache = new Map<string, string>();
+const urlCache = new Map<string, { url: string; expiresAt: number }>();
 
 export function previewCacheKey(
   connectionId: string,
@@ -37,6 +41,34 @@ export function setCachedPreview(key: string, text: string): void {
   }
 }
 
+export function getCachedPreviewUrl(key: string, now = Date.now()): string | null {
+  const hit = urlCache.get(key);
+  if (!hit) return null;
+  if (now >= hit.expiresAt) {
+    urlCache.delete(key);
+    return null;
+  }
+  urlCache.delete(key);
+  urlCache.set(key, hit);
+  return hit.url;
+}
+
+export function setCachedPreviewUrl(
+  key: string,
+  url: string,
+  now = Date.now(),
+  ttlMs = PREVIEW_URL_TTL_MS,
+): void {
+  urlCache.delete(key);
+  urlCache.set(key, { url, expiresAt: now + ttlMs });
+  while (urlCache.size > URL_MAX_ENTRIES) {
+    const oldest = urlCache.keys().next().value;
+    if (!oldest) break;
+    urlCache.delete(oldest);
+  }
+}
+
 export function clearPreviewCache(): void {
   cache.clear();
+  urlCache.clear();
 }

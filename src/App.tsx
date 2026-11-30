@@ -28,7 +28,10 @@ const PreviewDialog = lazy(() =>
 import { UsageCenter } from "./components/UsageCenter";
 import { PreferencesPanel, DEFAULT_QUOTA_POLICY } from "./components/PreferencesPanel";
 import { countResumable } from "./lib/upload";
+import { api } from "./lib/api";
+import { messageOf } from "./lib/format";
 import { useI18n } from "./lib/i18n";
+import { notify } from "./lib/notify";
 import { ArchiveJobNotice } from "./components/ArchiveJobNotice";
 import { useDownloads } from "./hooks/useDownloads";
 import { useVaultSession } from "./hooks/useVaultSession";
@@ -55,6 +58,8 @@ import type {
   AppView,
   ConnectionInfo,
   FileEntry,
+  QuickUploadItem,
+  QuickUploadResult,
   QuotaPolicy,
 } from "./types";
 
@@ -103,6 +108,7 @@ export default function App() {
   const { selected, setSelected, toggleSelected, toggleAllSelected } = useSelection();
   const [usageSettings, setUsageSettings] = useState<ConnectionInfo | null>(null);
   const [preview, setPreview] = useState<FileEntry | null>(null);
+  const [previewList, setPreviewList] = useState<FileEntry[]>([]);
   const [detailsFile, setDetailsFile] = useState<FileEntry | null>(null);
 
   // `patchListing` must also invalidate cached search hits, but the search hook
@@ -132,6 +138,43 @@ export default function App() {
     resetListingState,
     clearListingCache,
   } = browser;
+
+  const openPreview = useCallback(
+    (file: FileEntry, list?: FileEntry[]) => {
+      setPreview(file);
+      setPreviewList(list && list.length > 0 ? list : listing?.files ?? [file]);
+    },
+    [listing?.files],
+  );
+
+  const handleQuickUploadItems = useCallback(
+    (items: QuickUploadItem[]) => {
+      clearListingCache();
+      if (
+        items.some(
+          (item) => item.connectionId === activeConnectionId && item.bucket === bucket,
+        )
+      ) {
+        refresh();
+      }
+    },
+    [activeConnectionId, bucket, clearListingCache, refresh],
+  );
+
+  const triggerPaletteQuickUpload = useCallback(async () => {
+    try {
+      const res = await api.triggerClipboardUpload();
+      handleQuickUploadItems(res.result.items);
+      notify(
+        res.result.items.length === 1
+          ? t("已上传 {key} 并复制链接", { key: res.result.items[0]!.key })
+          : t("已上传 {count} 个文件并复制链接", { count: res.result.items.length }),
+        "success",
+      );
+    } catch (cause) {
+      notify(messageOf(cause), "error");
+    }
+  }, [handleQuickUploadItems, t]);
 
   const search = useGlobalSearch({ activeConnectionId, bucket, prefix, query });
   const {
@@ -330,12 +373,48 @@ export default function App() {
       if (event.key === "/" && view === "objects" && bucket) {
         event.preventDefault();
         searchInput.current?.focus();
+        return;
+      }
+
+      if (event.key === " " && view === "objects" && !preview && selected.size === 1) {
+        const singleKey = [...selected][0];
+        const files = listing?.files ?? [];
+        const singleFile = files.find((item) => item.key === singleKey);
+        if (singleFile) {
+          event.preventDefault();
+          openPreview(singleFile, files);
+        }
       }
     }
 
     window.addEventListener("keydown", handleShortcut);
     return () => window.removeEventListener("keydown", handleShortcut);
-  }, [activeConnectionId, bucket, listing, prefix, selected, view]);
+  }, [activeConnectionId, bucket, listing, openPreview, prefix, preview, selected, view]);
+
+  useEffect(() => {
+    function onNavigateEvent(event: Event) {
+      const detail = (event as CustomEvent<string>).detail;
+      if (detail === "preferences" || detail === "usage" || detail === "objects") {
+        setView(detail);
+      }
+    }
+    function onQuickUploadDone(event: Event) {
+      const detail = (event as CustomEvent<QuickUploadResult | undefined>).detail;
+      if (detail?.items) {
+        handleQuickUploadItems(detail.items);
+      } else {
+        clearListingCache();
+        if (bucket) refresh();
+      }
+    }
+
+    window.addEventListener("linkr2:navigate", onNavigateEvent);
+    window.addEventListener("linkr2:quick-upload-done", onQuickUploadDone);
+    return () => {
+      window.removeEventListener("linkr2:navigate", onNavigateEvent);
+      window.removeEventListener("linkr2:quick-upload-done", onQuickUploadDone);
+    };
+  }, [bucket, clearListingCache, handleQuickUploadItems, refresh]);
 
   useEffect(() => {
     if (!activeConnectionId || suppressLocationSave.current) return;
@@ -428,6 +507,14 @@ export default function App() {
       }),
     [bucketsByConnection, connections],
   );
+
+  const bucketNamesByConnection = useMemo(() => {
+    const out: Record<string, string[]> = {};
+    for (const [cid, list] of Object.entries(bucketsByConnection)) {
+      out[cid] = list.map((b) => b.name);
+    }
+    return out;
+  }, [bucketsByConnection]);
 
   const activeIssue = connectionIssues[activeConnectionId] ?? null;
   const activeConnectionForIssue =
@@ -531,6 +618,12 @@ export default function App() {
               policy={preferences}
               onSaved={setPreferences}
               onManageQuotas={() => setView("usage")}
+              connections={connections}
+              bucketsByConnection={bucketNamesByConnection}
+              vaultStatus={session.vault}
+              onVaultStatusChange={session.setVault}
+              onReloadWorkspace={() => session.bootstrap()}
+              onQuickUploaded={handleQuickUploadItems}
             />
           ) : view === "usage" ? (
             <UsageCenter
@@ -559,7 +652,7 @@ export default function App() {
               selection={{ selected, setSelected, toggleSelected, toggleAllSelected }}
               searchInput={searchInput}
               onOpenFolder={openFolder}
-              onPreview={setPreview}
+              onPreview={openPreview}
               onDetails={setDetailsFile}
               onDownload={(file) => void downloadFile(file)}
               onDownloadMany={downloadFiles}
@@ -630,10 +723,20 @@ export default function App() {
       <Suspense fallback={null}>
         <PreviewDialog
           file={preview}
+          files={previewList}
           bucket={bucket}
           connectionId={activeConnectionId}
           publicBaseUrl={resolvePublicBaseUrl(activeConnectionForIssue, bucket)}
-          onClose={() => setPreview(null)}
+          onClose={() => {
+            setPreview(null);
+            setPreviewList([]);
+          }}
+          onNavigate={(next) => {
+            setPreview(next);
+            if (!search.state) {
+              setSelected(new Set([next.key]));
+            }
+          }}
           onDownload={(file) => void downloadFile(file)}
           onSaved={(savedFile, updated) => {
             const nextEntry = {
@@ -644,6 +747,9 @@ export default function App() {
             };
             setPreview((current) =>
               current && current.key === savedFile.key ? nextEntry : current,
+            );
+            setPreviewList((list) =>
+              list.map((item) => (item.key === savedFile.key ? nextEntry : item)),
             );
             patchListing((listing) => ({
               ...listing,
@@ -665,7 +771,7 @@ export default function App() {
         onClose={() => setDetailsFile(null)}
         onPreview={(file) => {
           setDetailsFile(null);
-          setPreview(file);
+          openPreview(file);
         }}
         onDownload={(file) => void downloadFile(file)}
       />
@@ -747,6 +853,7 @@ export default function App() {
           const connection = connections.find((item) => item.id === connectionId);
           if (connection) void openBucketEntry(connection, name);
         }}
+        onQuickUpload={() => void triggerPaletteQuickUpload()}
       />
 
       <BatchTransferDialog

@@ -63,7 +63,7 @@ export function GlobalSearchResults({
   state: GlobalSearchState;
   onStop: () => void;
   onExit: () => void;
-  onPreview: (file: FileEntry) => void;
+  onPreview: (file: FileEntry, list?: FileEntry[]) => void;
   onDownload: (file: FileEntry) => void;
   onDetails: (file: FileEntry) => void;
   onOpenFolder: (prefix: string) => void;
@@ -173,7 +173,7 @@ export function GlobalSearchResults({
                   <button
                     type="button"
                     className="block max-w-full truncate text-left text-sm hover:underline"
-                    onClick={() => onPreview(file)}
+                    onClick={() => onPreview(file, state.results)}
                   >
                     {name}
                   </button>

@@ -65,7 +65,7 @@ type ObjectsGridProps = {
   onOpenFolder: (prefix: string) => void;
   onDeleteFolder: (folder: FolderEntry) => void;
   onDetails: (file: FileEntry) => void;
-  onPreview: (file: FileEntry) => void;
+  onPreview: (file: FileEntry, list?: FileEntry[]) => void;
   onMove: (file: FileEntry) => void;
   onCopy: (file: FileEntry) => void;
   onDownload: (file: FileEntry) => void;
@@ -86,7 +86,7 @@ type ObjectsGridProps = {
 
 type FileActionCallbacks = {
   onDetails: (file: FileEntry) => void;
-  onPreview: (file: FileEntry) => void;
+  onPreview: (file: FileEntry, list?: FileEntry[]) => void;
   onMove: (file: FileEntry) => void;
   onCopy: (file: FileEntry) => void;
   onDownload: (file: FileEntry) => void;
@@ -1012,7 +1012,7 @@ export function ObjectsGrid({
 
   function handlePreviewNow(file: FileEntry) {
     cancelPendingClick();
-    onPreview(file);
+    onPreview(file, sortedFiles);
   }
 
   function handleContextFile(file: FileEntry) {
@@ -1449,7 +1449,7 @@ export function ObjectsGrid({
       if (event.key === " ") {
         if (activeItem?.kind === "file") {
           event.preventDefault();
-          onPreview(activeItem.file);
+          onPreview(activeItem.file, sortedFiles);
           return;
         }
         if (activeItem?.kind === "folder") {
@@ -1462,7 +1462,7 @@ export function ObjectsGrid({
           const singleFile = sortedFiles.find((file) => file.key === singleKey);
           if (singleFile) {
             event.preventDefault();
-            onPreview(singleFile);
+            onPreview(singleFile, sortedFiles);
           }
         }
         return;
@@ -1471,7 +1471,7 @@ export function ObjectsGrid({
       if (event.key === "Enter" && activeItem) {
         event.preventDefault();
         if (activeItem.kind === "folder") onOpenFolder(activeItem.folder.prefix);
-        else onPreview(activeItem.file);
+        else onPreview(activeItem.file, sortedFiles);
       }
     }
 
