@@ -156,34 +156,44 @@
     overscroll-behavior: none;
   }
 
-  /* Desktop-app text rules: chrome never selects, only the workspace content
-     and any surface that is meant to be copied from (dialogs, menus). */
+  /* Desktop-app text rules: chrome never selects, only inputs, code/preview blocks,
+     dialogs, and explicit `.select-text` regions remain copyable. */
   html,
   body {
     -webkit-user-select: none;
     user-select: none;
   }
 
-  .app-main,
   [role="dialog"],
   [role="alertdialog"],
-  [data-radix-popper-content-wrapper],
   [data-slot="dialog-content"],
-  [data-slot="dropdown-menu-content"],
-  [data-slot="popover-content"],
-  [data-slot="select-content"],
-  [data-slot="command"],
   input,
   textarea,
-  [contenteditable="true"] {
+  [contenteditable="true"],
+  pre,
+  code,
+  .select-text {
     -webkit-user-select: text;
     user-select: text;
   }
 
-  /* The header lives inside .app-main but is still chrome. */
-  .app-main > header {
+  /* App chrome and interactive controls never accidentally select during drag/marquee. */
+  .app-main > header,
+  [data-page-header="true"],
+  [data-selection-bar="true"],
+  button,
+  [role="button"],
+  [role="tab"],
+  [role="tablist"],
+  [role="menuitem"] {
     -webkit-user-select: none;
     user-select: none;
+  }
+
+  html.is-marquee-selecting,
+  html.is-marquee-selecting * {
+    -webkit-user-select: none !important;
+    user-select: none !important;
   }
 
   /* Media is never draggable out of the window. */

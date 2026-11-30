@@ -400,7 +400,7 @@ export function FileBrowserView({
           ) : error ? (
             <div className="mt-4 flex items-center gap-3 rounded-lg bg-destructive/10 p-3 text-sm text-destructive">
               <AlertCircle className="size-4 shrink-0" />
-              <span className="min-w-0 flex-1">{error}</span>
+              <span className="min-w-0 flex-1 select-text">{error}</span>
               <Button type="button" variant="ghost" size="sm" onClick={() => refresh()}>
                 {t("重试")}
               </Button>

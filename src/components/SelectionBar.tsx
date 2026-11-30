@@ -45,9 +45,10 @@ export function SelectionBar({
   return (
     <div
       role="status"
+      data-selection-bar="true"
       aria-hidden={!shown}
       className={cn(
-        "fixed bottom-6 left-1/2 z-40 flex -translate-x-1/2 translate-y-0 items-center gap-0.5 rounded-full border border-border bg-background/95 p-1 pl-4 text-foreground shadow-lg backdrop-blur-sm transition-[opacity,translate] duration-200 ease-[var(--ease-out)] motion-reduce:transition-none",
+        "fixed bottom-6 left-1/2 z-40 flex -translate-x-1/2 translate-y-0 select-none items-center gap-0.5 rounded-full border border-border bg-background/95 p-1 pl-4 text-foreground shadow-lg backdrop-blur-sm transition-[opacity,translate] duration-200 ease-[var(--ease-out)] motion-reduce:transition-none",
         shown ? "opacity-100" : "pointer-events-none translate-y-3 opacity-0",
       )}
     >

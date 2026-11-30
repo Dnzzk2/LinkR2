@@ -4,10 +4,10 @@ import {
   useRef,
   useState,
   type MouseEvent,
-  type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type RefObject,
 } from "react";
+import { createPortal } from "react-dom";
 import {
   AlertCircle,
   CheckCircle2,
@@ -904,6 +904,7 @@ export function ObjectsGrid({
   );
 
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
+  const [marqueePortalHost, setMarqueePortalHost] = useState<HTMLElement | null>(null);
   const [marqueeBox, setMarqueeBox] = useState<{
     left: number;
     top: number;
@@ -917,6 +918,10 @@ export function ObjectsGrid({
   const suppressNextClickRef = useRef(false);
   const latestSelectionRef = useRef({ selected, sortedFiles, onSelectSet });
   latestSelectionRef.current = { selected, sortedFiles, onSelectSet };
+
+  const hasGridCanvas =
+    folders.length + files.length + visibleUploads.length > 0 &&
+    visibleFolders.length + visibleFiles.length + visibleUploads.length > 0;
 
   function cancelPendingClick() {
     if (clickTimerRef.current !== null) {
@@ -1045,171 +1050,227 @@ export function ObjectsGrid({
     }, 180);
   }
 
-  function handleMarqueePointerDown(event: ReactPointerEvent<HTMLDivElement>) {
-    if (event.button !== 0) return;
-    const target = event.target as HTMLElement | null;
-    if (
-      target?.closest(
-        '[data-grid-item="true"], [data-grid-upload="true"], button, a, input, [role="menu"]',
-      )
-    ) {
+  useEffect(() => {
+    if (!hasGridCanvas) {
+      setMarqueePortalHost(null);
+      setMarqueeBox(null);
+      document.documentElement.classList.remove("is-marquee-selecting");
       return;
     }
-    const area = gridAreaRef.current;
-    if (!area) return;
 
-    cancelPendingClick();
-    const areaRect = area.getBoundingClientRect();
-    const startX = event.clientX - areaRect.left;
-    const startY = event.clientY - areaRect.top;
-    const scrollContainer = area.closest(".app-scroll") as HTMLElement | null;
-    const initialSelected = new Set(latestSelectionRef.current.selected);
-    const mode: "toggle" | "add" | "replace" =
-      event.metaKey || event.ctrlKey ? "toggle" : event.shiftKey ? "add" : "replace";
+    const scrollContainer =
+      (gridAreaRef.current?.closest(".app-scroll") as HTMLElement | null) ?? null;
+    if (!scrollContainer) return;
+    setMarqueePortalHost(scrollContainer);
 
-    let active = false;
-    let lastClientX = event.clientX;
-    let lastClientY = event.clientY;
-    let lastEmitted = new Set(initialSelected);
-    let rafId: number | null = null;
+    let cleanupDrag: (() => void) | null = null;
 
-    const updateMarquee = () => {
-      const currentArea = gridAreaRef.current;
-      if (!currentArea) return;
-      const rect = currentArea.getBoundingClientRect();
-      const rawCurX = lastClientX - rect.left;
-      const rawCurY = lastClientY - rect.top;
-      if (!active && Math.hypot(rawCurX - startX, rawCurY - startY) < 4) return;
-
-      if (!active) {
-        active = true;
-        setFocusedKey(null);
+    const handlePointerDown = (event: PointerEvent) => {
+      if (event.button !== 0) return;
+      const scRect = scrollContainer.getBoundingClientRect();
+      if (
+        event.clientX >= scRect.left + scrollContainer.clientWidth ||
+        event.clientY >= scRect.top + scrollContainer.clientHeight
+      ) {
+        return;
+      }
+      if (
+        document.querySelector(
+          '[data-slot="dialog-content"], [data-slot="context-menu-content"], [data-slot="dropdown-menu-content"], [data-slot="select-content"], [data-slot="popover-content"]',
+        )
+      ) {
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      if (
+        target?.closest(
+          '[data-grid-item="true"], [data-grid-upload="true"], button, a, input, textarea, select, label, [role="button"], [role="tab"], [role="tablist"], [role="menuitem"], [role="checkbox"], [data-selection-bar="true"]',
+        )
+      ) {
+        return;
       }
 
-      const curX = Math.max(-8, Math.min(rect.width + 8, rawCurX));
-      const curY = Math.max(0, Math.min(rect.height, rawCurY));
-      const left = Math.min(startX, curX);
-      const top = Math.min(startY, curY);
-      const right = Math.max(startX, curX);
-      const bottom = Math.max(startY, curY);
-      setMarqueeBox({
-        left,
-        top,
-        width: right - left,
-        height: bottom - top,
-      });
+      const activeEl = document.activeElement as HTMLElement | null;
+      if (
+        activeEl &&
+        (activeEl.tagName === "INPUT" ||
+          activeEl.tagName === "TEXTAREA" ||
+          activeEl.tagName === "SELECT")
+      ) {
+        activeEl.blur();
+      }
+      window.getSelection()?.removeAllRanges();
+      cancelPendingClick();
 
-      const viewLeft = rect.left + left;
-      const viewTop = rect.top + top;
-      const viewRight = rect.left + right;
-      const viewBottom = rect.top + bottom;
+      const startX = event.clientX - scRect.left + scrollContainer.scrollLeft;
+      const startY = event.clientY - scRect.top + scrollContainer.scrollTop;
+      const initialSelected = new Set(latestSelectionRef.current.selected);
+      const mode: "toggle" | "add" | "replace" =
+        event.metaKey || event.ctrlKey ? "toggle" : event.shiftKey ? "add" : "replace";
 
-      const { sortedFiles: liveFiles, onSelectSet: emitSelection } =
-        latestSelectionRef.current;
-      const hits: string[] = [];
-      for (const file of liveFiles) {
-        const el = itemRefs.current.get(`file:${file.key}`);
-        if (!el) continue;
-        const tile = el.getBoundingClientRect();
-        if (
-          tile.right >= viewLeft &&
-          tile.left <= viewRight &&
-          tile.bottom >= viewTop &&
-          tile.top <= viewBottom
-        ) {
-          hits.push(file.key);
+      let active = false;
+      let lastClientX = event.clientX;
+      let lastClientY = event.clientY;
+      let lastEmitted = new Set(initialSelected);
+      let rafId: number | null = null;
+
+      const updateMarquee = () => {
+        const rect = scrollContainer.getBoundingClientRect();
+        const rawCurX = lastClientX - rect.left + scrollContainer.scrollLeft;
+        const rawCurY = lastClientY - rect.top + scrollContainer.scrollTop;
+        if (!active && Math.hypot(rawCurX - startX, rawCurY - startY) < 4) return;
+
+        if (!active) {
+          active = true;
+          setFocusedKey(null);
+          document.documentElement.classList.add("is-marquee-selecting");
+          window.getSelection()?.removeAllRanges();
         }
-      }
 
-      let nextSelected: Set<string>;
-      if (mode === "replace") {
-        nextSelected = new Set(hits);
-      } else if (mode === "add") {
-        nextSelected = new Set(initialSelected);
-        for (const key of hits) nextSelected.add(key);
-      } else {
-        nextSelected = new Set(initialSelected);
-        for (const key of hits) {
-          if (initialSelected.has(key)) nextSelected.delete(key);
-          else nextSelected.add(key);
-        }
-      }
+        const maxX = Math.max(0, scrollContainer.clientWidth - 1);
+        const maxY = Math.max(0, scrollContainer.scrollHeight - 1);
+        const curX = Math.max(0, Math.min(maxX, rawCurX));
+        const curY = Math.max(0, Math.min(maxY, rawCurY));
+        const left = Math.min(startX, curX);
+        const top = Math.min(startY, curY);
+        const right = Math.max(startX, curX);
+        const bottom = Math.max(startY, curY);
+        setMarqueeBox({
+          left,
+          top,
+          width: right - left,
+          height: bottom - top,
+        });
 
-      if (!sameSet(lastEmitted, nextSelected)) {
-        lastEmitted = nextSelected;
-        emitSelection(nextSelected);
-      }
-      anchorFileKey.current = hits.length > 0 ? hits[hits.length - 1] : null;
-    };
+        const viewLeft = rect.left + left - scrollContainer.scrollLeft;
+        const viewTop = rect.top + top - scrollContainer.scrollTop;
+        const viewRight = rect.left + right - scrollContainer.scrollLeft;
+        const viewBottom = rect.top + bottom - scrollContainer.scrollTop;
 
-    const tickScroll = () => {
-      if (active && scrollContainer) {
-        const scRect = scrollContainer.getBoundingClientRect();
-        const edge = 48;
-        let delta = 0;
-        if (lastClientY < scRect.top + edge) {
-          delta = -Math.ceil(((scRect.top + edge - lastClientY) / edge) * 14);
-        } else if (lastClientY > scRect.bottom - edge) {
-          delta = Math.ceil(((lastClientY - (scRect.bottom - edge)) / edge) * 14);
-        }
-        if (delta !== 0) {
-          const prevTop = scrollContainer.scrollTop;
-          scrollContainer.scrollTop += delta;
-          if (scrollContainer.scrollTop !== prevTop) {
-            updateMarquee();
+        const { sortedFiles: liveFiles, onSelectSet: emitSelection } =
+          latestSelectionRef.current;
+        const hits: string[] = [];
+        for (const file of liveFiles) {
+          const el = itemRefs.current.get(`file:${file.key}`);
+          if (!el) continue;
+          const tile = el.getBoundingClientRect();
+          if (
+            tile.right >= viewLeft &&
+            tile.left <= viewRight &&
+            tile.bottom >= viewTop &&
+            tile.top <= viewBottom
+          ) {
+            hits.push(file.key);
           }
         }
-      }
-      rafId = window.requestAnimationFrame(tickScroll);
-    };
 
-    const onPointerMove = (moveEvent: PointerEvent) => {
-      lastClientX = moveEvent.clientX;
-      lastClientY = moveEvent.clientY;
-      updateMarquee();
-      if (active && rafId === null) {
+        let nextSelected: Set<string>;
+        if (mode === "replace") {
+          nextSelected = new Set(hits);
+        } else if (mode === "add") {
+          nextSelected = new Set(initialSelected);
+          for (const key of hits) nextSelected.add(key);
+        } else {
+          nextSelected = new Set(initialSelected);
+          for (const key of hits) {
+            if (initialSelected.has(key)) nextSelected.delete(key);
+            else nextSelected.add(key);
+          }
+        }
+
+        if (!sameSet(lastEmitted, nextSelected)) {
+          lastEmitted = nextSelected;
+          emitSelection(nextSelected);
+        }
+        anchorFileKey.current = hits.length > 0 ? hits[hits.length - 1] : null;
+      };
+
+      const tickScroll = () => {
+        if (active) {
+          const rect = scrollContainer.getBoundingClientRect();
+          const edge = 48;
+          let delta = 0;
+          if (lastClientY < rect.top + edge) {
+            delta = -Math.ceil(((rect.top + edge - lastClientY) / edge) * 14);
+          } else if (lastClientY > rect.bottom - edge) {
+            delta = Math.ceil(((lastClientY - (rect.bottom - edge)) / edge) * 14);
+          }
+          if (delta !== 0) {
+            const prevTop = scrollContainer.scrollTop;
+            scrollContainer.scrollTop += delta;
+            if (scrollContainer.scrollTop !== prevTop) {
+              updateMarquee();
+            }
+          }
+        }
         rafId = window.requestAnimationFrame(tickScroll);
-      }
-    };
+      };
 
-    const cleanup = () => {
-      if (rafId !== null) {
-        window.cancelAnimationFrame(rafId);
-        rafId = null;
-      }
-      window.removeEventListener("pointermove", onPointerMove);
-      window.removeEventListener("pointerup", onPointerEnd);
-      window.removeEventListener("pointercancel", onPointerEnd);
-      window.removeEventListener("keydown", onEscapeCancel);
-      setMarqueeBox(null);
-    };
+      const onPointerMove = (moveEvent: PointerEvent) => {
+        lastClientX = moveEvent.clientX;
+        lastClientY = moveEvent.clientY;
+        updateMarquee();
+        if (active && rafId === null) {
+          rafId = window.requestAnimationFrame(tickScroll);
+        }
+      };
 
-    const onPointerEnd = () => {
-      if (active) {
+      const cleanup = () => {
+        if (rafId !== null) {
+          window.cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+        window.removeEventListener("pointermove", onPointerMove);
+        window.removeEventListener("pointerup", onPointerEnd);
+        window.removeEventListener("pointercancel", onPointerEnd);
+        window.removeEventListener("keydown", onEscapeCancel);
+        scrollContainer.removeEventListener("scroll", updateMarquee);
+        document.documentElement.classList.remove("is-marquee-selecting");
+        setMarqueeBox(null);
+        if (cleanupDrag === cleanup) cleanupDrag = null;
+      };
+
+      const onPointerEnd = () => {
+        if (active) {
+          suppressNextClickRef.current = true;
+          window.setTimeout(() => {
+            suppressNextClickRef.current = false;
+          }, 60);
+        } else if (mode === "replace") {
+          setFocusedKey(null);
+          anchorFileKey.current = null;
+          if (latestSelectionRef.current.selected.size > 0) {
+            latestSelectionRef.current.onSelectSet(new Set());
+          }
+        }
+        cleanup();
+      };
+
+      const onEscapeCancel = (keyEvent: KeyboardEvent) => {
+        if (keyEvent.key !== "Escape" || !active) return;
+        keyEvent.preventDefault();
+        latestSelectionRef.current.onSelectSet(initialSelected);
         suppressNextClickRef.current = true;
         window.setTimeout(() => {
           suppressNextClickRef.current = false;
         }, 60);
-      }
-      cleanup();
+        cleanup();
+      };
+
+      cleanupDrag = cleanup;
+      window.addEventListener("pointermove", onPointerMove);
+      window.addEventListener("pointerup", onPointerEnd);
+      window.addEventListener("pointercancel", onPointerEnd);
+      window.addEventListener("keydown", onEscapeCancel);
+      scrollContainer.addEventListener("scroll", updateMarquee, { passive: true });
     };
 
-    const onEscapeCancel = (keyEvent: KeyboardEvent) => {
-      if (keyEvent.key !== "Escape" || !active) return;
-      keyEvent.preventDefault();
-      latestSelectionRef.current.onSelectSet(initialSelected);
-      suppressNextClickRef.current = true;
-      window.setTimeout(() => {
-        suppressNextClickRef.current = false;
-      }, 60);
-      cleanup();
+    scrollContainer.addEventListener("pointerdown", handlePointerDown);
+    return () => {
+      scrollContainer.removeEventListener("pointerdown", handlePointerDown);
+      cleanupDrag?.();
     };
-
-    window.addEventListener("pointermove", onPointerMove);
-    window.addEventListener("pointerup", onPointerEnd);
-    window.addEventListener("pointercancel", onPointerEnd);
-    window.addEventListener("keydown", onEscapeCancel);
-  }
+  }, [hasGridCanvas]);
 
   useEffect(() => {
     function findVerticalNeighbor(
@@ -1458,7 +1519,6 @@ export function ObjectsGrid({
     <div
       ref={gridAreaRef}
       className="relative min-h-[max(380px,calc(100dvh-210px))] pb-8 select-none"
-      onPointerDown={handleMarqueePointerDown}
       onClick={() => {
         if (suppressNextClickRef.current) {
           suppressNextClickRef.current = false;
@@ -1540,18 +1600,21 @@ export function ObjectsGrid({
         )}
       </div>
 
-      {marqueeBox ? (
-        <div
-          aria-hidden="true"
-          style={{
-            left: `${marqueeBox.left}px`,
-            top: `${marqueeBox.top}px`,
-            width: `${marqueeBox.width}px`,
-            height: `${marqueeBox.height}px`,
-          }}
-          className="pointer-events-none absolute z-30 rounded-[4px] border border-[#007AFF]/70 bg-[#007AFF]/[0.12] dark:border-[#3898FF]/75 dark:bg-[#3898FF]/[0.18]"
-        />
-      ) : null}
+      {marqueeBox && marqueePortalHost
+        ? createPortal(
+            <div
+              aria-hidden="true"
+              style={{
+                left: `${marqueeBox.left}px`,
+                top: `${marqueeBox.top}px`,
+                width: `${marqueeBox.width}px`,
+                height: `${marqueeBox.height}px`,
+              }}
+              className="pointer-events-none absolute z-30 rounded-[4px] border border-[#007AFF]/70 bg-[#007AFF]/[0.12] dark:border-[#3898FF]/75 dark:bg-[#3898FF]/[0.18]"
+            />,
+            marqueePortalHost,
+          )
+        : null}
     </div>
   );
 }

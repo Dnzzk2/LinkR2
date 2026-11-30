@@ -16,7 +16,10 @@ export function PageHeader({
   children?: ReactNode;
 }) {
   return (
-    <div className="flex flex-wrap items-end justify-between gap-3">
+    <div
+      data-page-header="true"
+      className="flex flex-wrap items-end justify-between gap-3 select-none"
+    >
       <div className="min-w-0">
         <div className="flex items-center gap-1.5">
           <h1 className="text-3xl leading-none tracking-tight">{title}</h1>
