@@ -16,6 +16,7 @@ import {
   Eye,
   FileText,
   FolderOpen,
+  Image as ImageIcon,
   Info,
   Link2,
   Pencil,
@@ -329,12 +330,13 @@ function CodeBadgeOverlay({ name }: { name: string }) {
   );
 }
 
-/** Spacedrive official Apache-2.0 3D webp Thumb + natural-aspect-ratio image thumbnail. */
+/** Minimalist image placeholder + Spacedrive 3D webp document/media icons + natural-aspect-ratio thumbnail. */
 function FinderFileArt({
   file,
   thumbUrl,
   imgLoaded,
   imgError,
+  imgRef,
   onLoad,
   onError,
 }: {
@@ -342,41 +344,54 @@ function FinderFileArt({
   thumbUrl: string | null;
   imgLoaded: boolean;
   imgError: boolean;
+  imgRef?: RefObject<HTMLImageElement | null>;
   onLoad: () => void;
   onError: () => void;
 }) {
   const isImage = fileKind(file.name) === "image";
   const showImage = isImage && Boolean(thumbUrl && !imgError);
-  const iconPair = resolveSpacedriveIcon(file.name);
+  const iconPair = isImage ? null : resolveSpacedriveIcon(file.name);
 
   return (
     <div className="relative flex h-[92px] w-[92px] items-center justify-center">
-      {/* Spacedrive official light/dark 3D webp icon (instant fallback, fades out once image loads) */}
-      <img
-        src={iconPair.light}
-        alt=""
-        draggable={false}
-        className={cn(
-          "h-[84px] w-[84px] object-contain transition-opacity duration-150 dark:hidden",
-          showImage && imgLoaded && "opacity-0",
-        )}
-      />
-      <img
-        src={iconPair.dark}
-        alt=""
-        draggable={false}
-        className={cn(
-          "hidden h-[84px] w-[84px] object-contain transition-opacity duration-150 dark:block",
-          showImage && imgLoaded && "opacity-0",
-        )}
-      />
+      {isImage ? (
+        <div
+          aria-hidden="true"
+          className={cn(
+            "flex h-[76px] w-[84px] flex-col items-center justify-center gap-1 rounded-[10px] border border-border/70 bg-muted/50 text-muted-foreground transition-opacity duration-150 dark:border-white/10 dark:bg-muted/35",
+            showImage && !imgLoaded && "animate-pulse bg-muted/65",
+            showImage && imgLoaded && "opacity-0",
+          )}
+        >
+          <ImageIcon className="size-5 stroke-[1.5] text-muted-foreground/55" />
+          {!showImage || imgError ? (
+            <span className="text-[9.5px] font-medium tracking-[0.08em] uppercase text-muted-foreground/65">
+              {extensionBadge(file.name)}
+            </span>
+          ) : null}
+        </div>
+      ) : iconPair ? (
+        <>
+          <img
+            src={iconPair.light}
+            alt=""
+            draggable={false}
+            className="h-[84px] w-[84px] object-contain dark:hidden"
+          />
+          <img
+            src={iconPair.dark}
+            alt=""
+            draggable={false}
+            className="hidden h-[84px] w-[84px] object-contain dark:block"
+          />
+          {iconPair.isGenericDoc ? <CodeBadgeOverlay name={file.name} /> : null}
+        </>
+      ) : null}
 
-      {/* Code / archive badge overlay on generic Document.webp */}
-      {iconPair.isGenericDoc ? <CodeBadgeOverlay name={file.name} /> : null}
-
-      {/* Natural-aspect-ratio image thumbnail (exact Spacedrive Thumb.tsx pattern) */}
+      {/* Natural-aspect-ratio image thumbnail */}
       {showImage ? (
         <img
+          ref={imgRef}
           src={thumbUrl!}
           alt={file.name}
           loading="lazy"
@@ -585,13 +600,24 @@ function FileGridTile({
   batchActions: BatchSelectionActions;
 }) {
   const cardRef = useRef<HTMLDivElement | null>(null);
+  const imgRef = useRef<HTMLImageElement | null>(null);
   const thumbUrl = useThumbnailUrl(connectionId, bucket, file, cardRef);
   const [imgLoaded, setImgLoaded] = useState(false);
   const [imgError, setImgError] = useState(false);
 
   useEffect(() => {
-    setImgLoaded(false);
+    if (!thumbUrl) {
+      setImgLoaded(false);
+      setImgError(false);
+      return;
+    }
     setImgError(false);
+    const el = imgRef.current;
+    if (el && el.complete && el.naturalWidth > 0) {
+      setImgLoaded(true);
+    } else {
+      setImgLoaded(false);
+    }
   }, [thumbUrl]);
 
   return (
@@ -638,6 +664,7 @@ function FileGridTile({
               thumbUrl={thumbUrl}
               imgLoaded={imgLoaded}
               imgError={imgError}
+              imgRef={imgRef}
               onLoad={() => setImgLoaded(true)}
               onError={() => setImgError(true)}
             />

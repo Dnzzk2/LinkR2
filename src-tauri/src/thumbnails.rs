@@ -26,8 +26,8 @@ use crate::{s3, sigv4, usage, vault};
 const INDEX_VERSION: u32 = 1;
 const THUMB_MAX_DIM: u32 = 256;
 pub const MAX_SOURCE_BYTES: u64 = 25 * 1024 * 1024;
-pub const MAX_SVG_BYTES: usize = 512 * 1024;
-const MAX_PASSTHROUGH_BYTES: usize = 512 * 1024;
+const MAX_SVG_BYTES: usize = 512 * 1024;
+const MAX_PASSTHROUGH_BYTES: usize = 2 * 1024 * 1024;
 const MAX_ENTRIES: usize = 1000;
 const MAX_TOTAL_BYTES: u64 = 50 * 1024 * 1024;
 const MAX_AGE_SECS: u64 = 14 * 24 * 3600;
@@ -719,8 +719,20 @@ pub fn build_thumbnail(key: &str, raw: Vec<u8>) -> Result<(Vec<u8>, String), Thu
         }
     }
 
-    if ext == "avif" && raw.len() <= MAX_PASSTHROUGH_BYTES {
-        return Ok((raw, "image/avif".to_string()));
+    if raw.len() <= MAX_PASSTHROUGH_BYTES {
+        let passthrough = match ext.as_str() {
+            "avif" => Some("image/avif"),
+            "webp" => Some("image/webp"),
+            "png" => Some("image/png"),
+            "jpg" | "jpeg" => Some("image/jpeg"),
+            "gif" => Some("image/gif"),
+            "bmp" => Some("image/bmp"),
+            "ico" => Some("image/x-icon"),
+            _ => None,
+        };
+        if let Some(mime) = passthrough {
+            return Ok((raw, mime.to_string()));
+        }
     }
 
     Err(ThumbFetchError {
