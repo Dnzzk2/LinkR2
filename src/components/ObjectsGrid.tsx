@@ -209,23 +209,27 @@ function extensionBadge(name: string): string {
   return ext ? ext.toUpperCase().slice(0, 5) : "FILE";
 }
 
-function docPillSpec(name: string): { label: string; bg: string } | null {
+function docPillSpec(name: string): { label: string; from: string; to: string } | null {
   const kind = fileKind(name);
   const ext = extensionOf(name);
-  if (kind === "pdf") return { label: "PDF", bg: "#ef4444" };
-  if (kind === "docx" || ext === "doc") return { label: "DOC", bg: "#3b82f6" };
-  if (kind === "xlsx") return { label: "XLS", bg: "#22c55e" };
-  if (kind === "csv") return { label: "CSV", bg: "#22c55e" };
+  if (kind === "pdf") return { label: "PDF", from: "#f87171", to: "#dc2626" };
+  if (kind === "docx" || ext === "doc") return { label: "DOC", from: "#60a5fa", to: "#2563eb" };
+  if (kind === "xlsx") return { label: "XLS", from: "#4ade80", to: "#16a34a" };
+  if (kind === "csv") return { label: "CSV", from: "#4ade80", to: "#16a34a" };
   if (kind === "archive" || kind === "zip") {
-    return { label: ext === "zip" ? "ZIP" : extensionBadge(name).slice(0, 3), bg: "#f59e0b" };
+    return {
+      label: ext === "zip" ? "ZIP" : extensionBadge(name).slice(0, 3),
+      from: "#fbbf24",
+      to: "#d97706",
+    };
   }
   return null;
 }
 
-/** Sculpted frosted sky-blue macOS folder silhouette. */
+/** Sculpted frosted sky-blue macOS folder silhouette inside the 92x92 jewel stage. */
 function UnifiedFolderArt() {
   return (
-    <div className="relative h-[88%] w-[88%] drop-shadow-[0_6px_14px_rgba(15,23,42,0.12)] dark:drop-shadow-[0_8px_18px_rgba(0,0,0,0.4)]">
+    <div className="relative h-[74px] w-[90px] drop-shadow-[0_4px_10px_rgba(15,23,42,0.12)] dark:drop-shadow-[0_6px_14px_rgba(0,0,0,0.42)]">
       {/* Back folder plate */}
       <div
         aria-hidden="true"
@@ -236,17 +240,17 @@ function UnifiedFolderArt() {
       {/* Crisp white peeking sheets */}
       <div
         aria-hidden="true"
-        className="absolute top-[11%] left-[12%] h-[50%] w-[44%] -rotate-[4deg] rounded-[5px] bg-white/95 shadow-[0_1px_4px_rgba(15,35,70,0.12)] transition-transform duration-200 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-1.5 group-hover/item:-rotate-[6deg] motion-reduce:transition-none"
+        className="absolute top-[11%] left-[12%] h-[50%] w-[44%] -rotate-[4deg] rounded-[4px] bg-white/95 shadow-[0_1px_3px_rgba(15,35,70,0.12)] transition-transform duration-200 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-1 group-hover/item:-rotate-[6deg] motion-reduce:transition-none"
       />
       <div
         aria-hidden="true"
-        className="absolute top-[13%] right-[11%] h-[48%] w-[44%] rotate-[2deg] rounded-[5px] bg-white shadow-[0_1px_4px_rgba(15,35,70,0.14)] transition-transform duration-200 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-1 group-hover/item:rotate-[4deg] motion-reduce:transition-none"
+        className="absolute top-[13%] right-[11%] h-[48%] w-[44%] rotate-[2deg] rounded-[4px] bg-white shadow-[0_1px_3px_rgba(15,35,70,0.14)] transition-transform duration-200 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-0.5 group-hover/item:rotate-[4deg] motion-reduce:transition-none"
       />
 
       {/* Sculpted S-curve frosted front pocket */}
       <div
         style={{ clipPath: "url(#linkr2-folder-front)" }}
-        className="origin-bottom absolute inset-x-0 bottom-0 top-[21%] flex flex-col justify-end bg-gradient-to-b from-[#82c8fb]/90 via-[#57aef6]/95 to-[#3d96ea] px-3 pb-2 transition-transform duration-200 ease-[var(--ease-out-strong)] group-hover/item:[transform:perspective(680px)_rotateX(-7deg)] motion-reduce:group-hover/item:transform-none dark:from-[#5eaef0]/92 dark:via-[#3e8fd9]/96 dark:to-[#2b74be]"
+        className="origin-bottom absolute inset-x-0 bottom-0 top-[21%] flex flex-col justify-end bg-gradient-to-b from-[#82c8fb]/90 via-[#57aef6]/95 to-[#3d96ea] px-2.5 pb-1.5 transition-transform duration-200 ease-[var(--ease-out-strong)] group-hover/item:[transform:perspective(680px)_rotateX(-7deg)] motion-reduce:group-hover/item:transform-none dark:from-[#5eaef0]/92 dark:via-[#3e8fd9]/96 dark:to-[#2b74be]"
       >
         <svg
           viewBox="0 0 248 168"
@@ -258,10 +262,10 @@ function UnifiedFolderArt() {
             d="M 0 18.5 Q 0 0 18.6 0 L 81.8 0 C 100.4 0 107.9 19.3 125.2 19.3 L 229.4 19.3 Q 248 19.3 248 37.8"
             fill="none"
             stroke="rgba(255,255,255,0.58)"
-            strokeWidth="1.5"
+            strokeWidth="1.8"
           />
         </svg>
-        <div className="space-y-[3px]" aria-hidden="true">
+        <div className="space-y-[2.5px]" aria-hidden="true">
           <div className="h-px bg-black/8 shadow-[0_1px_0_rgba(255,255,255,0.22)]" />
           <div className="h-px bg-black/8 shadow-[0_1px_0_rgba(255,255,255,0.22)]" />
         </div>
@@ -270,161 +274,161 @@ function UnifiedFolderArt() {
   );
 }
 
-/** Spacedrive-style cinema clapperboard icon for video files. */
+/** Spacedrive-style 3D shaded cinema clapperboard icon for video files. */
 function SpacedriveVideoIcon() {
   return (
-    <div className="absolute inset-0 flex items-center justify-center">
-      <svg
-        viewBox="0 0 104 104"
-        aria-hidden="true"
-        className="h-[88%] w-auto drop-shadow-[0_6px_14px_rgba(15,23,42,0.18)] transition-transform duration-200 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-0.5 motion-reduce:transition-none dark:drop-shadow-[0_8px_18px_rgba(0,0,0,0.5)]"
-      >
-        {/* Top angled clapper bar */}
-        <g transform="rotate(-11 18 32)">
-          <rect
-            x="12"
-            y="18"
-            width="80"
-            height="14"
-            rx="4"
-            className="fill-zinc-800 dark:fill-[#282c3a]"
-          />
-          <polygon points="22,18 33,18 26,32 15,32" fill="#e5e7eb" />
-          <polygon points="44,18 55,18 48,32 37,32" fill="#e5e7eb" />
-          <polygon points="66,18 77,18 70,32 59,32" fill="#e5e7eb" />
-        </g>
-        {/* Clapperboard slate body */}
+    <svg
+      viewBox="0 0 104 104"
+      aria-hidden="true"
+      className="h-[82px] w-[82px] drop-shadow-[0_5px_12px_rgba(15,23,42,0.18)] transition-transform duration-200 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-0.5 motion-reduce:transition-none dark:drop-shadow-[0_8px_16px_rgba(0,0,0,0.48)]"
+    >
+      <defs>
+        <linearGradient id="sd-clap-body" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#3b4052" />
+          <stop offset="55%" stopColor="#252936" />
+          <stop offset="100%" stopColor="#181b24" />
+        </linearGradient>
+        <linearGradient id="sd-clap-top" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#464c61" />
+          <stop offset="100%" stopColor="#262a38" />
+        </linearGradient>
+      </defs>
+      {/* Top angled clapper bar */}
+      <g transform="rotate(-11 18 32)">
+        <rect x="12" y="18" width="80" height="14" rx="4" fill="url(#sd-clap-top)" />
+        <polygon points="22,18 33,18 26,32 15,32" fill="#f4f4f5" />
+        <polygon points="44,18 55,18 48,32 37,32" fill="#f4f4f5" />
+        <polygon points="66,18 77,18 70,32 59,32" fill="#f4f4f5" />
         <rect
-          x="12"
-          y="36"
-          width="80"
-          height="52"
-          rx="9"
-          className="fill-zinc-900 stroke-black/15 dark:fill-[#222634] dark:stroke-white/10"
-          strokeWidth="1.2"
+          x="12.6"
+          y="18.6"
+          width="78.8"
+          height="12.8"
+          rx="3.4"
+          fill="none"
+          stroke="rgba(255,255,255,0.18)"
+          strokeWidth="1"
         />
-        {/* Top hinge stripe bar */}
-        <rect
-          x="12"
-          y="36"
-          width="80"
-          height="11"
-          rx="2"
-          className="fill-zinc-800 dark:fill-[#2d3242]"
-        />
-        <polygon points="22,36 33,36 40,47 29,47" fill="#d4d4d8" opacity="0.85" />
-        <polygon points="46,36 57,36 64,47 53,47" fill="#d4d4d8" opacity="0.85" />
-        <polygon points="70,36 81,36 88,47 77,47" fill="#d4d4d8" opacity="0.85" />
-      </svg>
-    </div>
+      </g>
+      {/* Clapperboard slate body */}
+      <rect x="12" y="36" width="80" height="52" rx="10" fill="url(#sd-clap-body)" />
+      <rect x="12" y="36" width="80" height="11" rx="2" fill="rgba(255,255,255,0.06)" />
+      <polygon points="22,36 33,36 40,47 29,47" fill="#e4e4e7" opacity="0.88" />
+      <polygon points="46,36 57,36 64,47 53,47" fill="#e4e4e7" opacity="0.88" />
+      <polygon points="70,36 81,36 88,47 77,47" fill="#e4e4e7" opacity="0.88" />
+      <rect
+        x="12.6"
+        y="36.6"
+        width="78.8"
+        height="50.8"
+        rx="9.4"
+        fill="none"
+        stroke="rgba(255,255,255,0.14)"
+        strokeWidth="1"
+      />
+    </svg>
   );
 }
 
-/** Spacedrive-style glossy vinyl disc with subtle center play glyph for audio files. */
+/** Spacedrive-style glossy 3D vinyl disc with translucent center play glyph. */
 function SpacedriveAudioIcon() {
   return (
-    <div className="absolute inset-0 flex items-center justify-center">
-      <svg
-        viewBox="0 0 104 104"
-        aria-hidden="true"
-        className="h-[88%] w-auto drop-shadow-[0_6px_14px_rgba(15,23,42,0.18)] transition-transform duration-200 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-0.5 motion-reduce:transition-none dark:drop-shadow-[0_8px_18px_rgba(0,0,0,0.5)]"
-      >
-        <defs>
-          <linearGradient id="linkr2-vinyl-sheen" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="rgba(255,255,255,0.22)" />
-            <stop offset="45%" stopColor="rgba(255,255,255,0.03)" />
-            <stop offset="100%" stopColor="rgba(255,255,255,0.14)" />
-          </linearGradient>
-        </defs>
-        <circle
-          cx="52"
-          cy="52"
-          r="42"
-          className="fill-zinc-900 stroke-black/15 dark:fill-[#1d202b] dark:stroke-white/12"
-          strokeWidth="1.4"
-        />
-        <circle cx="52" cy="52" r="41" fill="url(#linkr2-vinyl-sheen)" />
-        <circle cx="52" cy="52" r="33" fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="1" />
-        <circle cx="52" cy="52" r="26" fill="none" stroke="rgba(255,255,255,0.07)" strokeWidth="1" />
-        <circle cx="52" cy="52" r="19" className="fill-zinc-800/90 dark:fill-[#2b3042]" stroke="rgba(255,255,255,0.12)" strokeWidth="1" />
-        <polygon points="48,43 63,52 48,61" fill="rgba(255,255,255,0.72)" />
-      </svg>
-    </div>
+    <svg
+      viewBox="0 0 104 104"
+      aria-hidden="true"
+      className="h-[80px] w-[80px] drop-shadow-[0_5px_12px_rgba(15,23,42,0.18)] transition-transform duration-200 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-0.5 motion-reduce:transition-none dark:drop-shadow-[0_8px_16px_rgba(0,0,0,0.48)]"
+    >
+      <defs>
+        <radialGradient id="sd-vinyl-base" cx="38%" cy="32%" r="70%">
+          <stop offset="0%" stopColor="#3c4254" />
+          <stop offset="55%" stopColor="#222633" />
+          <stop offset="100%" stopColor="#141720" />
+        </radialGradient>
+        <linearGradient id="sd-vinyl-sheen" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="rgba(255,255,255,0.24)" />
+          <stop offset="48%" stopColor="rgba(255,255,255,0.02)" />
+          <stop offset="100%" stopColor="rgba(255,255,255,0.14)" />
+        </linearGradient>
+      </defs>
+      <circle cx="52" cy="52" r="42" fill="url(#sd-vinyl-base)" />
+      <circle cx="52" cy="52" r="41.4" fill="url(#sd-vinyl-sheen)" stroke="rgba(255,255,255,0.14)" strokeWidth="1.2" />
+      <circle cx="52" cy="52" r="34" fill="none" stroke="rgba(255,255,255,0.09)" strokeWidth="0.9" />
+      <circle cx="52" cy="52" r="28" fill="none" stroke="rgba(255,255,255,0.07)" strokeWidth="0.9" />
+      <circle cx="52" cy="52" r="22" fill="none" stroke="rgba(255,255,255,0.06)" strokeWidth="0.9" />
+      <circle cx="52" cy="52" r="17" fill="#2d3244" stroke="rgba(255,255,255,0.16)" strokeWidth="1" />
+      <polygon points="48.5,44.5 61.5,52 48.5,59.5" fill="rgba(255,255,255,0.82)" />
+    </svg>
   );
 }
 
 /** Spacedrive-style viewfinder framed mountain + stars placeholder for images before load/fallback. */
 function SpacedriveImagePlaceholder() {
   return (
-    <div className="absolute inset-0 flex items-center justify-center">
-      <svg
-        viewBox="0 0 112 88"
-        aria-hidden="true"
-        className="h-[82%] w-auto drop-shadow-[0_4px_10px_rgba(15,23,42,0.1)] transition-transform duration-200 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-0.5 motion-reduce:transition-none dark:drop-shadow-[0_8px_16px_rgba(0,0,0,0.45)]"
-      >
-        <rect
-          x="10"
-          y="10"
-          width="92"
-          height="68"
-          rx="12"
-          className="fill-slate-100 stroke-black/10 dark:fill-[#232735] dark:stroke-white/10"
-          strokeWidth="1.5"
-        />
-        {/* Corner viewfinder brackets */}
-        <path
-          d="M 10 26 L 10 18 Q 10 10 18 10 L 26 10 M 86 10 L 94 10 Q 102 10 102 18 L 102 26 M 102 62 L 102 70 Q 102 78 94 78 L 86 78 M 26 78 L 18 78 Q 10 78 10 70 L 10 62"
-          fill="none"
-          className="stroke-slate-400/80 dark:stroke-slate-500/70"
-          strokeWidth="3.2"
-          strokeLinecap="round"
-        />
-        {/* Mountain silhouette */}
-        <path
-          d="M 14 70 Q 34 40 52 54 T 98 62 L 98 70 Q 98 74 94 74 L 18 74 Q 14 74 14 70 Z"
-          className="fill-slate-300/80 dark:fill-[#33394c]"
-        />
-        {/* Subtle sparkle stars */}
-        <path
-          d="M 74 24 L 76 30 L 82 32 L 76 34 L 74 40 L 72 34 L 66 32 L 72 30 Z"
-          className="fill-slate-400/75 dark:fill-slate-500/75"
-        />
-        <path
-          d="M 86 38 L 87.3 41.5 L 91 42.8 L 87.3 44.1 L 86 47.6 L 84.7 44.1 L 81 42.8 L 84.7 41.5 Z"
-          className="fill-slate-400/65 dark:fill-slate-500/65"
-        />
-      </svg>
-    </div>
+    <svg
+      viewBox="0 0 112 88"
+      aria-hidden="true"
+      className="h-[68px] w-auto drop-shadow-[0_3px_8px_rgba(15,23,42,0.1)] dark:drop-shadow-[0_6px_12px_rgba(0,0,0,0.42)]"
+    >
+      <rect
+        x="10"
+        y="10"
+        width="92"
+        height="68"
+        rx="12"
+        className="fill-slate-100 stroke-black/10 dark:fill-[#252938] dark:stroke-white/10"
+        strokeWidth="1.5"
+      />
+      <path
+        d="M 10 26 L 10 18 Q 10 10 18 10 L 26 10 M 86 10 L 94 10 Q 102 10 102 18 L 102 26 M 102 62 L 102 70 Q 102 78 94 78 L 86 78 M 26 78 L 18 78 Q 10 78 10 70 L 10 62"
+        fill="none"
+        className="stroke-slate-400/80 dark:stroke-slate-500/70"
+        strokeWidth="3.2"
+        strokeLinecap="round"
+      />
+      <path
+        d="M 14 70 Q 34 40 52 54 T 98 62 L 98 70 Q 98 74 94 74 L 18 74 Q 14 74 14 70 Z"
+        className="fill-slate-300/80 dark:fill-[#343b50]"
+      />
+      <path
+        d="M 74 24 L 76 30 L 82 32 L 76 34 L 74 40 L 72 34 L 66 32 L 72 30 Z"
+        className="fill-slate-400/75 dark:fill-slate-500/75"
+      />
+      <path
+        d="M 86 38 L 87.3 41.5 L 91 42.8 L 87.3 44.1 L 86 47.6 L 84.7 44.1 L 81 42.8 L 84.7 41.5 Z"
+        className="fill-slate-400/65 dark:fill-slate-500/65"
+      />
+    </svg>
   );
 }
 
-/** Spacedrive-style theme-adaptive folded-corner document sheet with iconic marks & lower-right badge pills. */
+/** Spacedrive-style shaded 3D folded-corner document icon inside the compact 92x92 stage. */
 function SpacedriveDocIcon({ name }: { name: string }) {
   const ext = extensionOf(name);
   const lower = name.toLowerCase();
   const pill = docPillSpec(name);
+  const pillGradId = pill ? `sd-pill-${pill.label.toLowerCase()}` : undefined;
 
   let emblem: ReactNode = null;
   if (!pill) {
     if (ext === "tsx" || ext === "jsx") {
       emblem = (
-        <g transform="translate(45 40)" stroke="#38bdf8" strokeWidth="2.1" fill="none">
-          <ellipse rx="15" ry="6" />
-          <ellipse rx="15" ry="6" transform="rotate(60)" />
-          <ellipse rx="15" ry="6" transform="rotate(120)" />
-          <circle r="2.6" fill="#38bdf8" stroke="none" />
+        <g transform="translate(45 55)" stroke="#38bdf8" strokeWidth="2.1" fill="none">
+          <ellipse rx="14" ry="5.6" />
+          <ellipse rx="14" ry="5.6" transform="rotate(60)" />
+          <ellipse rx="14" ry="5.6" transform="rotate(120)" />
+          <circle r="2.4" fill="#38bdf8" stroke="none" />
         </g>
       );
     } else if (ext === "rs") {
       emblem = (
-        <g transform="translate(45 40)">
-          <circle r="13.5" fill="none" stroke="#f97316" strokeWidth="2.4" strokeDasharray="4 2.5" />
+        <g transform="translate(45 55)">
+          <circle r="13" fill="none" stroke="#f97316" strokeWidth="2.2" strokeDasharray="4 2.5" />
           <text
             x="0"
-            y="5.5"
+            y="5"
             textAnchor="middle"
             fill="#f97316"
-            fontSize="15"
+            fontSize="14"
             fontWeight="800"
             fontFamily="ui-serif, Georgia, serif"
           >
@@ -436,10 +440,10 @@ function SpacedriveDocIcon({ name }: { name: string }) {
       emblem = (
         <text
           x="45"
-          y="46"
+          y="61"
           textAnchor="middle"
           fill="#f97316"
-          fontSize="18"
+          fontSize="17"
           fontWeight="700"
           fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
         >
@@ -448,12 +452,12 @@ function SpacedriveDocIcon({ name }: { name: string }) {
       );
     } else if (ext === "css" || ext === "scss" || ext === "less") {
       emblem = (
-        <g transform="translate(45 40)">
+        <g transform="translate(45 56)">
           <path
-            d="M -11 -12 L 11 -12 L 9 8 L 0 13 L -9 8 Z"
+            d="M -10 -11 L 10 -11 L 8 7 L 0 12 L -8 7 Z"
             fill="none"
             stroke="#0ea5e9"
-            strokeWidth="2.4"
+            strokeWidth="2.2"
             strokeLinejoin="round"
           />
           <text
@@ -461,7 +465,7 @@ function SpacedriveDocIcon({ name }: { name: string }) {
             y="4"
             textAnchor="middle"
             fill="#0ea5e9"
-            fontSize="12"
+            fontSize="11.5"
             fontWeight="800"
             fontFamily="ui-sans-serif, -apple-system, sans-serif"
           >
@@ -471,7 +475,7 @@ function SpacedriveDocIcon({ name }: { name: string }) {
       );
     } else if (lower === "dockerfile") {
       emblem = (
-        <g transform="translate(45 42)" fill="#38bdf8">
+        <g transform="translate(45 57)" fill="#38bdf8">
           <rect x="-10" y="-10" width="5" height="4" rx="0.8" />
           <rect x="-4" y="-10" width="5" height="4" rx="0.8" />
           <rect x="2" y="-10" width="5" height="4" rx="0.8" />
@@ -484,10 +488,10 @@ function SpacedriveDocIcon({ name }: { name: string }) {
       emblem = (
         <text
           x="45"
-          y="47"
+          y="62"
           textAnchor="middle"
           fill={color}
-          fontSize="17"
+          fontSize="16"
           fontWeight="800"
           fontFamily="ui-sans-serif, -apple-system, sans-serif"
         >
@@ -498,10 +502,10 @@ function SpacedriveDocIcon({ name }: { name: string }) {
       emblem = (
         <text
           x="45"
-          y="46"
+          y="61"
           textAnchor="middle"
           fill="#f97316"
-          fontSize="15"
+          fontSize="14.5"
           fontWeight="700"
           fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
         >
@@ -512,10 +516,10 @@ function SpacedriveDocIcon({ name }: { name: string }) {
       emblem = (
         <text
           x="45"
-          y="47"
+          y="61"
           textAnchor="middle"
           className="fill-slate-500 dark:fill-slate-400"
-          fontSize="17"
+          fontSize="16"
           fontWeight="700"
           fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
         >
@@ -526,10 +530,10 @@ function SpacedriveDocIcon({ name }: { name: string }) {
       emblem = (
         <text
           x="45"
-          y="46"
+          y="61"
           textAnchor="middle"
           className="fill-slate-500 dark:fill-slate-400"
-          fontSize="14"
+          fontSize="13.5"
           fontWeight="700"
           fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
         >
@@ -540,59 +544,95 @@ function SpacedriveDocIcon({ name }: { name: string }) {
   }
 
   return (
-    <div className="absolute inset-0 flex items-center justify-center">
-      <svg
-        viewBox="0 0 100 108"
-        aria-hidden="true"
-        className="h-[90%] w-auto drop-shadow-[0_4px_10px_rgba(15,23,42,0.08)] transition-transform duration-200 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-0.5 motion-reduce:transition-none dark:drop-shadow-[0_8px_16px_rgba(0,0,0,0.45)]"
-      >
-        {/* Theme-adaptive folded-corner sheet (crisp alabaster in light mode, Spacedrive slate in dark mode) */}
-        <path
-          d="M 14 4 L 58 4 L 84 30 L 84 96 Q 84 104 76 104 L 14 104 Q 6 104 6 96 L 6 12 Q 6 4 14 4 Z"
-          className="fill-white stroke-black/[0.11] dark:fill-[#242836] dark:stroke-white/[0.08]"
-          strokeWidth="1.2"
-        />
-        {/* Folded dog-ear flap */}
-        <path
-          d="M 58 4 L 58 22 Q 58 30 66 30 L 84 30 Z"
-          className="fill-slate-200/85 stroke-black/[0.08] dark:fill-[#343a4d] dark:stroke-white/[0.06]"
-          strokeWidth="1"
-        />
-
-        {emblem}
-
-        {/* Overlapping lower-right colored pill for PDF / DOC / XLS / CSV / ZIP */}
-        {pill ? (
-          <g>
-            <rect
-              x="50"
-              y="66"
-              width="44"
-              height="20"
-              rx="6"
-              fill={pill.bg}
-              className="drop-shadow-[0_2px_4px_rgba(0,0,0,0.22)]"
-            />
-            <text
-              x="72"
-              y="80"
-              textAnchor="middle"
-              fill="#ffffff"
-              fontSize="11.5"
-              fontWeight="800"
-              fontFamily="ui-sans-serif, -apple-system, BlinkMacSystemFont, sans-serif"
-              letterSpacing="0.04em"
-            >
-              {pill.label}
-            </text>
-          </g>
+    <svg
+      viewBox="0 0 100 108"
+      aria-hidden="true"
+      className="h-[82px] w-auto drop-shadow-[0_4px_10px_rgba(15,23,42,0.1)] transition-transform duration-200 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-0.5 motion-reduce:transition-none dark:drop-shadow-[0_8px_16px_rgba(0,0,0,0.48)]"
+    >
+      <defs>
+        <linearGradient id="sd-doc-light" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#ffffff" />
+          <stop offset="65%" stopColor="#f5f6f9" />
+          <stop offset="100%" stopColor="#e8ebf2" />
+        </linearGradient>
+        <linearGradient id="sd-doc-dark" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#34394a" />
+          <stop offset="60%" stopColor="#262a37" />
+          <stop offset="100%" stopColor="#1d202b" />
+        </linearGradient>
+        <linearGradient id="sd-fold-shadow" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="rgba(15,23,42,0.14)" />
+          <stop offset="100%" stopColor="rgba(15,23,42,0)" />
+        </linearGradient>
+        {pill && pillGradId ? (
+          <linearGradient id={pillGradId} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={pill.from} />
+            <stop offset="100%" stopColor={pill.to} />
+          </linearGradient>
         ) : null}
-      </svg>
-    </div>
+      </defs>
+
+      {/* Shaded 3D document sheet (light + dark layers) */}
+      <path
+        d="M 14 4 L 58 4 L 84 30 L 84 96 Q 84 104 76 104 L 14 104 Q 6 104 6 96 L 6 12 Q 6 4 14 4 Z"
+        fill="url(#sd-doc-light)"
+        stroke="rgba(15,23,42,0.11)"
+        strokeWidth="1.2"
+        className="dark:hidden"
+      />
+      <path
+        d="M 14 4 L 58 4 L 84 30 L 84 96 Q 84 104 76 104 L 14 104 Q 6 104 6 96 L 6 12 Q 6 4 14 4 Z"
+        fill="url(#sd-doc-dark)"
+        stroke="rgba(255,255,255,0.10)"
+        strokeWidth="1.2"
+        className="hidden dark:block"
+      />
+
+      {/* Soft cast shadow directly beneath folded corner */}
+      <path d="M 58 30 L 84 30 L 84 40 L 62 30 Z" fill="url(#sd-fold-shadow)" />
+
+      {/* Folded dog-ear flap with beveled shading */}
+      <path
+        d="M 58 4 L 58 22 Q 58 30 66 30 L 84 30 Z"
+        className="fill-[#e5e8f0] stroke-black/[0.08] dark:fill-[#43495e] dark:stroke-white/[0.08]"
+        strokeWidth="1"
+      />
+
+      {emblem}
+
+      {/* Glossy beveled lower-right badge pill (PDF / DOC / XLS / CSV / ZIP) */}
+      {pill && pillGradId ? (
+        <g>
+          <rect
+            x="50"
+            y="66"
+            width="44"
+            height="20"
+            rx="6"
+            fill={`url(#${pillGradId})`}
+            stroke="rgba(255,255,255,0.28)"
+            strokeWidth="0.9"
+            className="drop-shadow-[0_3px_6px_rgba(0,0,0,0.22)]"
+          />
+          <text
+            x="72"
+            y="80"
+            textAnchor="middle"
+            fill="#ffffff"
+            fontSize="11"
+            fontWeight="800"
+            fontFamily="ui-sans-serif, -apple-system, BlinkMacSystemFont, sans-serif"
+            letterSpacing="0.04em"
+          >
+            {pill.label}
+          </text>
+        </g>
+      ) : null}
+    </svg>
   );
 }
 
-/** Spacedrive-inspired file & media art paired with real image thumbnails. */
+/** Spacedrive-style 92x92 Thumb: instant icon fallback + natural-aspect-ratio image thumbnail. */
 function FinderFileArt({
   file,
   thumbUrl,
@@ -612,37 +652,55 @@ function FinderFileArt({
 
   if (kind === "image") {
     const showImage = Boolean(thumbUrl && !imgError);
-    if (!showImage) {
-      return <SpacedriveImagePlaceholder />;
-    }
     return (
-      <div className="absolute inset-0 flex items-center justify-center p-1.5">
-        {!imgLoaded ? <SpacedriveImagePlaceholder /> : null}
-        <img
-          src={thumbUrl!}
-          alt={file.name}
-          loading="lazy"
-          decoding="async"
-          onLoad={onLoad}
-          onError={onError}
+      <div className="relative flex h-[92px] w-[92px] items-center justify-center">
+        <div
           className={cn(
-            "h-auto max-h-full w-auto max-w-full rounded-[8px] object-contain shadow-[0_4px_14px_rgba(15,23,42,0.12)] ring-1 ring-black/[0.08] transition-[opacity,transform] duration-200 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-0.5 motion-reduce:transition-none dark:shadow-[0_8px_20px_rgba(0,0,0,0.45)] dark:ring-white/[0.12]",
-            imgLoaded ? "opacity-100" : "opacity-0",
+            "transition-opacity duration-150",
+            showImage && imgLoaded && "opacity-0",
           )}
-        />
+        >
+          <SpacedriveImagePlaceholder />
+        </div>
+        {showImage ? (
+          <img
+            src={thumbUrl!}
+            alt={file.name}
+            loading="lazy"
+            decoding="async"
+            onLoad={onLoad}
+            onError={onError}
+            className={cn(
+              "absolute inset-0 m-auto max-h-full max-w-full rounded-[7px] border border-border/60 bg-muted/20 object-contain transition-[opacity,transform] duration-200 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-0.5 motion-reduce:transition-none",
+              imgLoaded ? "opacity-100" : "opacity-0",
+            )}
+          />
+        ) : null}
       </div>
     );
   }
 
   if (kind === "video") {
-    return <SpacedriveVideoIcon />;
+    return (
+      <div className="flex h-[92px] w-[92px] items-center justify-center">
+        <SpacedriveVideoIcon />
+      </div>
+    );
   }
 
   if (kind === "audio") {
-    return <SpacedriveAudioIcon />;
+    return (
+      <div className="flex h-[92px] w-[92px] items-center justify-center">
+        <SpacedriveAudioIcon />
+      </div>
+    );
   }
 
-  return <SpacedriveDocIcon name={file.name} />;
+  return (
+    <div className="flex h-[92px] w-[92px] items-center justify-center">
+      <SpacedriveDocIcon name={file.name} />
+    </div>
+  );
 }
 
 function FileContextMenuItems({
@@ -810,16 +868,18 @@ function FolderGridTile({
             </DropdownMenu>
           </div>
 
-          {/* Flush-aligned icon stage */}
+          {/* Spacedrive-style compact 92x92 icon box with tight p-2 selection halo */}
           <div
             className={cn(
-              "relative flex aspect-[1.2/1] w-full items-center justify-center rounded-[14px] transition-colors duration-150",
+              "relative flex items-center justify-center rounded-xl p-2 transition-colors duration-150",
               isFocused
                 ? "bg-muted/85 ring-1 ring-foreground/15"
-                : "group-hover/item:bg-muted/50",
+                : "group-hover/item:bg-muted/45",
             )}
           >
-            <UnifiedFolderArt />
+            <div className="flex h-[92px] w-[92px] items-center justify-center">
+              <UnifiedFolderArt />
+            </div>
           </div>
 
           {/* Centered label + LinkR2 monochrome active pill */}
@@ -935,15 +995,15 @@ function FileGridTile({
             </DropdownMenu>
           </div>
 
-          {/* Flush-aligned icon/thumbnail stage (unified selection halo for all types) */}
+          {/* Spacedrive-style compact 92x92 icon/thumb box with tight p-2 selection halo */}
           <div
             className={cn(
-              "relative flex aspect-[1.2/1] w-full items-center justify-center rounded-[14px] transition-all duration-150",
+              "relative flex items-center justify-center rounded-xl p-2 transition-colors duration-150",
               isSelected
                 ? "bg-muted/85 ring-1 ring-foreground/15"
                 : isFocused
                   ? "bg-muted/45 ring-1 ring-border"
-                  : "group-hover/item:bg-muted/50",
+                  : "group-hover/item:bg-muted/45",
             )}
           >
             <FinderFileArt
@@ -1460,8 +1520,8 @@ export function ObjectsGrid({
         </defs>
       </svg>
 
-      {/* Flush edge-to-edge unified grid aligned directly with PageHeader */}
-      <div className="grid grid-cols-2 gap-x-5 gap-y-6 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+      {/* Spacedrive-style auto-fill jewel grid aligned cleanly with PageHeader */}
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(132px,1fr))] gap-x-3 gap-y-5">
         {visibleFolders.map((folder) => {
           const rowId = `folder:${folder.prefix}`;
           return (
