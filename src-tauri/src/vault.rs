@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use aes_gcm::aead::{Aead, KeyInit, Payload};
@@ -29,6 +29,7 @@ static UNLOCKED: Mutex<Option<[u8; KEY_BYTES]>> = Mutex::new(None);
 #[derive(Debug)]
 pub enum VaultError {
     Missing,
+    AlreadyExists,
     Corrupt,
     Unauthorized,
     NotFound,
@@ -39,6 +40,7 @@ impl VaultError {
     pub fn status(&self) -> u16 {
         match self {
             Self::Missing => 428,
+            Self::AlreadyExists => 409,
             Self::Corrupt => 500,
             Self::Unauthorized => 401,
             Self::NotFound => 404,
@@ -49,6 +51,7 @@ impl VaultError {
     pub fn message(&self) -> String {
         match self {
             Self::Missing => "先创建主密码。".to_string(),
+            Self::AlreadyExists => "主密码已设置，不能重复初始化。".to_string(),
             Self::Corrupt => "Vault 文件损坏，无法读取。".to_string(),
             Self::Unauthorized => "主密码不正确。".to_string(),
             Self::NotFound => "连接不存在。".to_string(),
@@ -198,12 +201,27 @@ pub fn vault_path() -> PathBuf {
     PathBuf::from(".data/vault.json")
 }
 
-fn read_vault() -> Result<VaultFile, VaultError> {
-    let path = vault_path();
+fn write_raw_0600(path: &Path, body: &str) -> Result<(), VaultError> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|_| VaultError::Corrupt)?;
+    }
+    let temp = path.with_extension("json.tmp");
+    fs::write(&temp, body).map_err(|_| VaultError::Corrupt)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&temp, fs::Permissions::from_mode(0o600))
+            .map_err(|_| VaultError::Corrupt)?;
+    }
+    fs::rename(&temp, path).map_err(|_| VaultError::Corrupt)?;
+    Ok(())
+}
+
+fn read_vault_at(path: &Path) -> Result<VaultFile, VaultError> {
     if !path.exists() {
         return Err(VaultError::Missing);
     }
-    let raw = fs::read_to_string(&path).map_err(|_| VaultError::Corrupt)?;
+    let raw = fs::read_to_string(path).map_err(|_| VaultError::Corrupt)?;
     let file: VaultFile = serde_json::from_str(&raw).map_err(|_| VaultError::Corrupt)?;
     if file.version != 1 {
         return Err(VaultError::Corrupt);
@@ -211,20 +229,17 @@ fn read_vault() -> Result<VaultFile, VaultError> {
     Ok(file)
 }
 
-fn write_vault(file: &VaultFile) -> Result<(), VaultError> {
-    use std::os::unix::fs::PermissionsExt;
+fn read_vault() -> Result<VaultFile, VaultError> {
+    read_vault_at(&vault_path())
+}
 
-    let path = vault_path();
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|_| VaultError::Corrupt)?;
-    }
-    let temp = path.with_extension("json.tmp");
+fn write_vault_at(path: &Path, file: &VaultFile) -> Result<(), VaultError> {
     let body = serde_json::to_string_pretty(file).map_err(|_| VaultError::Corrupt)?;
-    fs::write(&temp, body).map_err(|_| VaultError::Corrupt)?;
-    fs::set_permissions(&temp, fs::Permissions::from_mode(0o600))
-        .map_err(|_| VaultError::Corrupt)?;
-    fs::rename(&temp, &path).map_err(|_| VaultError::Corrupt)?;
-    Ok(())
+    write_raw_0600(path, &body)
+}
+
+fn write_vault(file: &VaultFile) -> Result<(), VaultError> {
+    write_vault_at(&vault_path(), file)
 }
 
 fn derive_key(password: &str, salt: &[u8], n: u32, r: u32, p: u32) -> Result<[u8; KEY_BYTES], VaultError> {
@@ -266,9 +281,10 @@ fn open(key: &[u8; KEY_BYTES], secret: &SealedSecret, aad: &[u8]) -> Option<Vec<
         .ok()
 }
 
-/// Create a fresh vault. Kept for the setup flow and for testing compatibility.
-pub fn setup(password: &str) -> Result<(), VaultError> {
-    let path = vault_path();
+fn setup_at(path: &Path, password: &str) -> Result<[u8; KEY_BYTES], VaultError> {
+    if path.exists() {
+        return Err(VaultError::AlreadyExists);
+    }
     let mut salt = [0u8; 16];
     rand::thread_rng().fill_bytes(&mut salt);
     let key = derive_key(password, &salt, 32_768, 8, 1)?;
@@ -278,19 +294,22 @@ pub fn setup(password: &str) -> Result<(), VaultError> {
         "verifier": seal(&key, VERIFIER_PLAINTEXT.as_bytes(), b"verifier"),
         "connections": Vec::<Value>::new(),
     });
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|_| VaultError::Corrupt)?;
-    }
-    let temp = path.with_extension("json.tmp");
-    fs::write(&temp, serde_json::to_string_pretty(&file).map_err(|_| VaultError::Corrupt)?)
-        .map_err(|_| VaultError::Corrupt)?;
-    fs::rename(&temp, &path).map_err(|_| VaultError::Corrupt)?;
-    *UNLOCKED.lock().expect("vault lock") = Some(key);
+    let body = serde_json::to_string_pretty(&file).map_err(|_| VaultError::Corrupt)?;
+    write_raw_0600(path, &body)?;
+    Ok(key)
+}
+
+/// Create a fresh vault once; refuses to overwrite an existing vault file (409).
+pub fn setup(password: &str) -> Result<(), VaultError> {
+    let mut unlocked = UNLOCKED.lock().expect("vault lock");
+    let path = vault_path();
+    let key = setup_at(&path, password)?;
+    *unlocked = Some(key);
     Ok(())
 }
 
-pub fn unlock(password: &str) -> Result<Vec<Value>, VaultError> {
-    let file = read_vault()?;
+fn verify_at(path: &Path, password: &str) -> Result<([u8; KEY_BYTES], VaultFile), VaultError> {
+    let file = read_vault_at(path)?;
     let salt = B64.decode(&file.kdf.salt).map_err(|_| VaultError::Corrupt)?;
     let key = derive_key(password, &salt, file.kdf.n, file.kdf.r, file.kdf.p)?;
 
@@ -299,6 +318,11 @@ pub fn unlock(password: &str) -> Result<Vec<Value>, VaultError> {
         return Err(VaultError::Unauthorized);
     }
 
+    Ok((key, file))
+}
+
+pub fn unlock(password: &str) -> Result<Vec<Value>, VaultError> {
+    let (key, file) = verify_at(&vault_path(), password)?;
     *UNLOCKED.lock().expect("vault lock") = Some(key);
     Ok(file.connections.iter().map(public_connection).collect())
 }
@@ -820,7 +844,11 @@ pub fn cleanup_bucket_metadata(connection_id: &str, bucket: &str) {
     if require_key().is_err() {
         return;
     }
-    let Ok(mut file) = read_vault() else {
+    cleanup_bucket_metadata_at(&vault_path(), connection_id, bucket);
+}
+
+fn cleanup_bucket_metadata_at(path: &Path, connection_id: &str, bucket: &str) {
+    let Ok(mut file) = read_vault_at(path) else {
         return;
     };
     let Some(conn) = file.connections.iter_mut().find(|item| item.id == connection_id) else {
@@ -829,6 +857,94 @@ pub fn cleanup_bucket_metadata(connection_id: &str, bucket: &str) {
     let removed_alias = conn.bucket_aliases.remove(bucket).is_some();
     let removed_url = conn.public_base_urls.remove(bucket).is_some();
     if removed_alias || removed_url {
-        let _ = write_vault(&file);
+        let _ = write_vault_at(path, &file);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_vault_path(label: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "linkr2-vault-{label}-{}-{}.json",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ))
+    }
+
+    #[test]
+    fn setup_rejects_existing_vault_and_enforces_0600_permissions() {
+        let path = temp_vault_path("setup");
+        let _ = fs::remove_file(&path);
+
+        let key = setup_at(&path, "correct-horse-battery").expect("initial setup");
+        assert!(path.exists());
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+
+        // Second setup attempt must fail with AlreadyExists (409) without overwriting.
+        let err = setup_at(&path, "attacker-password").unwrap_err();
+        assert!(matches!(err, VaultError::AlreadyExists));
+        assert_eq!(err.status(), 409);
+
+        // Original password still unlocks and attacker password fails.
+        let (verified_key, _) = verify_at(&path, "correct-horse-battery").unwrap();
+        assert_eq!(verified_key, key);
+        assert!(matches!(
+            verify_at(&path, "attacker-password").unwrap_err(),
+            VaultError::Unauthorized
+        ));
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn bucket_aliases_persist_and_cleanup_removes_deleted_bucket() {
+        let path = temp_vault_path("alias");
+        let _ = fs::remove_file(&path);
+        let key = setup_at(&path, "master-password-123").unwrap();
+        let mut file = read_vault_at(&path).unwrap();
+
+        let mut aliases = BTreeMap::new();
+        aliases.insert("media-prod".to_string(), "媒体资源库".to_string());
+        aliases.insert("keep-me".to_string(), "保留".to_string());
+        let mut urls = BTreeMap::new();
+        urls.insert("media-prod".to_string(), "https://cdn.example.com".to_string());
+
+        file.connections.push(StoredConnection {
+            id: "conn-1".to_string(),
+            name: "Main".to_string(),
+            account_id: Some("acct".to_string()),
+            account_label: None,
+            endpoint: "https://acct.r2.cloudflarestorage.com".to_string(),
+            region: "auto".to_string(),
+            bucket: None,
+            quota: None,
+            public_base_url: None,
+            public_base_urls: urls,
+            bucket_aliases: aliases,
+            analytics_token: None,
+            access_key_id: seal(&key, b"AKIA", b"conn:conn-1:access"),
+            secret_access_key: seal(&key, b"SECRET", b"conn:conn-1:secret"),
+            created_at: "2026-11-30T00:00:00Z".to_string(),
+        });
+        write_vault_at(&path, &file).unwrap();
+
+        cleanup_bucket_metadata_at(&path, "conn-1", "media-prod");
+        let updated = read_vault_at(&path).unwrap();
+        assert!(!updated.connections[0].bucket_aliases.contains_key("media-prod"));
+        assert!(!updated.connections[0].public_base_urls.contains_key("media-prod"));
+        assert_eq!(
+            updated.connections[0].bucket_aliases.get("keep-me").map(String::as_str),
+            Some("保留")
+        );
+
+        let _ = fs::remove_file(&path);
     }
 }

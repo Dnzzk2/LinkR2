@@ -24,8 +24,7 @@ no cloud account of our own.
 - **Usage and quotas** are implemented: optional Cloudflare Analytics (account
   level), local current-bucket storage fallback, quota fields, warnings, and
   upload blocking when the quota is exceeded.
-- Next: desktop packaging.
-- Desktop packaging (Tauri + Node sidecar, Electron fallback) is planned.
+- **Tauri v2 desktop app + embedded Rust API (`r2lab-api`)**: single backend architecture with macOS `.app` / `.dmg` packaging via `npm run desktop:package`.
 
 Previews are rendered locally in the browser: Markdown is sanitized, HTML runs in a
 sandboxed iframe, and heavy renderers are loaded on demand.
@@ -42,13 +41,16 @@ security model, quota design, preview matrix, and roadmap.
 ## Features
 
 - Encrypted vault and multiple R2 connections: add, edit, test, delete, switch, lock/unlock
-- R2 connection: list buckets, prefix browsing, pagination
+- R2 connection: list buckets, assign local-only friendly bucket aliases, prefix browsing, pagination
 - Upload: files and folders with preserved paths; presigned PUT for small files;
   8 MiB multipart with 3-way concurrency, retry, resume after refresh, and
   cancel/abort; conflict handling for overwrite/skip/rename
-- File management: multi-select, batch download as a streamed ZIP, batch delete,
+- File management: Table and Grid views, Finder-style rubber-band marquee selection in Grid view,
+  multi-select, batch download as a streamed ZIP, batch delete,
   rename/move, copy, create folder, delete empty folder, object details,
   metadata, right-click menus, and keyboard shortcuts
+- Encrypted local thumbnail cache scoped per vault with automatic LRU cleanup
+  and bucket/prefix/object invalidation
 - Global search scans the whole bucket recursively with an explicit Class A
   cost warning, live page/object progress, and a stop button
 - Usage accounts: local display name for each Cloudflare account; the account
@@ -73,7 +75,7 @@ security model, quota design, preview matrix, and roadmap.
 
 ## Development
 
-Requirements: Node.js 20.19+ / 22.12+.
+Requirements: Node.js 20.19+ / 22.12+ and Rust (Cargo).
 
 ```bash
 npm install
@@ -97,8 +99,24 @@ Then:
 npm run dev
 ```
 
-Open <http://127.0.0.1:5173>. The API runs on `127.0.0.1:8787`; Vite proxies
-`/api` to it.
+Open <http://127.0.0.1:5173>. The Rust API runs on `127.0.0.1:8788`; Vite proxies
+`/api` to it. To run the full desktop shell with hot reload instead, use:
+
+```bash
+npm run desktop:dev
+```
+
+To build the macOS `.app` and `.dmg` bundles (and install `/Applications/LinkR2.app` when permitted):
+
+```bash
+npm run desktop:package
+```
+
+To run Rust and frontend unit tests:
+
+```bash
+npm test
+```
 
 First run:
 
@@ -106,14 +124,15 @@ First run:
 2. If `.env` has R2 credentials, the first connection is seeded from it.
    Otherwise add a connection in the sidebar. The form accepts a 32-character
    Account ID or a full S3 endpoint.
-3. The vault lives at `.data/vault.json` (mode `0600`). Back it up; there is
-   no password recovery.
+3. The vault lives at `.data/vault.json` (mode `0600`) in dev or inside the app
+   data directory when packaged. Back it up; there is no password recovery.
 
-Optional server settings:
+Optional backend settings:
 
 ```dotenv
 SESSION_SECRET=<openssl rand -hex 32>   # recommended; stable sessions
 # VAULT_PATH=/path/to/vault.json        # default .data/vault.json
+# R2LAB_API_PORT=8788                   # default API port
 # COOKIE_SECURE=1                       # when served over HTTPS
 # LAB_ORIGINS=http://127.0.0.1:5173
 ```
@@ -127,7 +146,7 @@ npm run local
 ```
 
 First run downloads SeaweedFS (~44 MB) to `.local-s3`, creates the `r2-lab`
-bucket, and starts the API + Vite with local credentials. Data stays in
+bucket, and starts the Rust API + Vite with local credentials. Data stays in
 `.local-s3/data`.
 
 ### R2 CORS
@@ -141,8 +160,9 @@ and expose `ETag` (required for multipart completion):
     "AllowedOrigins": [
       "http://127.0.0.1:5173",
       "http://localhost:5173",
-      "http://127.0.0.1:8787",
-      "http://localhost:8787"
+      "http://127.0.0.1:8788",
+      "http://localhost:8788",
+      "tauri://localhost"
     ],
     "AllowedMethods": ["GET", "PUT", "HEAD"],
     "AllowedHeaders": ["*"],
@@ -155,18 +175,28 @@ and expose `ETag` (required for multipart completion):
 ## Architecture
 
 ```text
-Browser/Desktop UI ── /api ──> Hono sidecar ── S3 API ──> R2
-       │                         (credentials)
-       └── presigned PUT/GET ───────────────────────────> R2
+Browser/Desktop UI ── /api ──> Rust API sidecar (r2lab-api) ── S3 API ──> R2
+       │                             (credentials + vault)
+       └── presigned PUT/GET ───────────────────────────────────────────> R2
 ```
 
-The sidecar holds the vault key and credentials, and signs requests; file bytes
-go from the UI directly to R2. The browser never receives an Access Key.
+The Rust backend holds the vault key and credentials, signs requests (binding
+`Content-Length` on upload URLs), encrypts cached image thumbnails inside the
+vault scope, and enforces local quota checks; file bytes go directly between
+the UI and R2.
 
 Current folders:
 
 ```text
-server/            Hono API, S3 wrapper, vault, session auth
+src-tauri/         Tauri v2 desktop app & sole Rust backend (r2lab-api)
+  src/
+    api.rs         Axum HTTP router, loopback/Origin/CSRF guards, S3 endpoints
+    vault.rs       scrypt + AES-256-GCM vault, connections, local bucket aliases
+    session.rs     HMAC-SHA256 session cookies (constant-time verify)
+    s3.rs, sigv4.rs S3 REST client and AWS Signature V4 presigning
+    usage.rs, ledger.rs, metrics.rs, cloudflare.rs  quotas, op ledger, analytics
+    thumbnails.rs  encrypted on-disk thumbnail cache
+    archive.rs     streamed ZIP archive downloads
 src/               React UI
   App.tsx          composition root: wires the hooks and lays out the shell
   hooks/           feature state
@@ -181,22 +211,25 @@ src/               React UI
     useArchive       pack progress
     useTheme, useSelection, useDocumentTitle
   components/      screens and dialogs (sidebar, header, file browser,
-                   gate, fix dialog, previews)
+                   grid Finder marquee selection, fix dialog, previews)
   components/ui/   shadcn components
-  lib/             API client, uploads, formatting, pure helpers
-scripts/           local SeaweedFS, SigV4 checks
+  lib/             API client, uploads, listing cache, formatting, pure helpers
+    __tests__/     TypeScript unit tests (`tsx --test`)
+scripts/           local SeaweedFS helper, macOS packaging, SigV4 checks
 docs/              product spec and screenshots
 public/fonts/      KingHwaOldSong.woff2
 ```
 
 ## Security notes
 
-- Bind to `127.0.0.1`; do not expose the current dev build.
+- Bind to `127.0.0.1`; the Rust API rejects non-loopback `Host` headers and
+  cross-origin/cross-site mutating requests.
 - The vault is encrypted with scrypt (`N=32768, r=8, p=1`) and AES-256-GCM;
-  the key lives in sidecar memory only and is wiped on lock.
+  the key lives in backend memory only and is wiped on lock.
 - `.env`, `.data`, and the vault file are gitignored. Back up the vault; a lost
   master password cannot be recovered.
-- Presigned URLs are bearer tokens. Keep expiries short.
+- Presigned URLs are bearer tokens with short expiries; upload presigns bind
+  `Content-Length` and enforce quotas before signing.
 - Quota enforcement follows the user's quota preferences. The balanced default
   blocks uploads/copies, leaves downloads/lists available, and never blocks
   deletes. Strict mode can also block downloads/lists. Quotas are shared by
@@ -206,12 +239,12 @@ public/fonts/      KingHwaOldSong.woff2
 ## Roadmap
 
 1. ~~shadcn neutral shell; remove old CSS/lab UI~~ (done).
-2. ~~Vault unlock, connections, onboarding~~ (done), including edit/test/delete.
+2. ~~Vault unlock, connections, onboarding~~ (done), including edit/test/delete and local bucket aliases.
 3. ~~Cloudflare Analytics usage sync + local quota enforcement~~ (v0 done),
    including account-grouped usage, shared quotas, local operation ledger, and
    headroom-first routing.
-4. ~~Rich previews (Markdown, XLSX, CSV, JSON, code, DOCX, HTML, ZIP)~~ (done).
-5. Tauri desktop packaging.
+4. ~~Rich previews (Markdown, XLSX, CSV, JSON, code, DOCX, HTML, ZIP) + Grid Finder marquee selection + encrypted thumbnail cache~~ (done).
+5. ~~Tauri desktop packaging~~ (done): macOS `.app` / `.dmg` via `npm run desktop:package`.
 6. Hosted user system (later).
 7. Obsidian plugin (later).
 

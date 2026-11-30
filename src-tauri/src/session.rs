@@ -34,11 +34,20 @@ pub fn create_token(secret: &str) -> String {
 }
 
 pub fn verify_token(secret: &str, token: &str) -> bool {
+    verify_token_at(secret, token, now_ms())
+}
+
+fn verify_token_at(secret: &str, token: &str, now: u64) -> bool {
     let mut parts = token.split('.');
     let (Some(payload), Some(signature), None) = (parts.next(), parts.next(), parts.next()) else {
         return false;
     };
-    if signature != sign(secret, payload) {
+    let Ok(sig_bytes) = B64URL.decode(signature) else {
+        return false;
+    };
+    let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).expect("hmac key");
+    mac.update(payload.as_bytes());
+    if mac.verify_slice(&sig_bytes).is_err() {
         return false;
     }
     let Ok(raw) = B64URL.decode(payload) else {
@@ -49,7 +58,7 @@ pub fn verify_token(secret: &str, token: &str) -> bool {
     };
     data.get("exp")
         .and_then(|value| value.as_u64())
-        .is_some_and(|exp| exp > now_ms())
+        .is_some_and(|exp| exp > now)
 }
 
 pub fn read_cookie(header: Option<&str>) -> Option<&str> {
@@ -77,4 +86,32 @@ pub fn clear_cookie_header() -> String {
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn verifies_valid_token_and_rejects_tampering_or_expiry() {
+        let secret = "super-secret-session-key";
+        let token = create_token(secret);
+        assert!(verify_token(secret, &token));
+        assert!(!verify_token("wrong-secret", &token));
+
+        let (payload, sig) = token.split_once('.').unwrap();
+        let mut altered_sig = sig.as_bytes().to_vec();
+        altered_sig[0] = if altered_sig[0] == b'A' { b'B' } else { b'A' };
+        let tampered_sig = format!("{payload}.{}", String::from_utf8(altered_sig).unwrap());
+        assert!(!verify_token(secret, &tampered_sig));
+
+        let mut altered_payload = payload.as_bytes().to_vec();
+        altered_payload[0] = if altered_payload[0] == b'e' { b'f' } else { b'e' };
+        let tampered_payload = format!("{}.{}", String::from_utf8(altered_payload).unwrap(), sig);
+        assert!(!verify_token(secret, &tampered_payload));
+
+        assert!(!verify_token(secret, "malformed"));
+        assert!(!verify_token(secret, "a.b.c"));
+        assert!(!verify_token_at(secret, &token, now_ms() + TTL_MS + 1000));
+    }
 }

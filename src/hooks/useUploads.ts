@@ -183,6 +183,8 @@ export function useUploads({
           ...current,
         ]);
 
+        let lastProgressAt = 0;
+        let lastProgressDetail: string | undefined;
         try {
           const result = await uploadFile({
             bucket: targetBucket,
@@ -192,6 +194,17 @@ export function useUploads({
             connectionId: target.connection.id,
             signal: controller.signal,
             onProgress: (progress, detail) => {
+              const now = performance.now();
+              if (
+                progress > 0 &&
+                progress < 1 &&
+                detail === lastProgressDetail &&
+                now - lastProgressAt < 80
+              ) {
+                return;
+              }
+              lastProgressAt = now;
+              lastProgressDetail = detail;
               setUploads((current) =>
                 current.map((item) =>
                   item.id === id ? { ...item, progress, detail } : item,

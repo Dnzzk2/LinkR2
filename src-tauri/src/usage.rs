@@ -451,13 +451,73 @@ async fn fetch_cloudflare_usage(account_id: &str, token: &str) -> Result<Value, 
     }))
 }
 
-/// Enforce the user's quota policy before an S3 action, mirroring `assertQuota`
-/// in `server/index.ts`. Returns `Err(message)` when blocked (HTTP 403).
+pub fn evaluate_quota(
+    policy: &vault::QuotaPolicy,
+    quota: &vault::Quota,
+    storage_bytes: f64,
+    class_a: Option<f64>,
+    class_b: Option<f64>,
+    action: QuotaAction,
+    expected_bytes: u64,
+) -> Result<(), String> {
+    if !action.blocked_by(policy) {
+        return Ok(());
+    }
+
+    let storage_limit = quota.storage_gb * 1_000_000_000.0;
+    let mut checks: Vec<(&str, f64)> = Vec::new();
+    if policy.block_on_storage && storage_limit > 0.0 {
+        checks.push((
+            "存储",
+            ((storage_bytes + expected_bytes as f64) / storage_limit) * 100.0,
+        ));
+    }
+    if policy.block_on_class_a && quota.class_a > 0.0 {
+        if let Some(value) = class_a {
+            checks.push(("Class A", (value / quota.class_a) * 100.0));
+        }
+    }
+    if policy.block_on_class_b && quota.class_b > 0.0 {
+        if let Some(value) = class_b {
+            checks.push(("Class B", (value / quota.class_b) * 100.0));
+        }
+    }
+
+    if let Some((label, percent)) = checks
+        .into_iter()
+        .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+    {
+        if percent >= policy.hard_percent as f64 {
+            return Err(format!(
+                "{}已被额度偏好阻止：{} {:.0}% 已达到 {}% 上限。",
+                action.label(),
+                label,
+                percent,
+                policy.hard_percent
+            ));
+        }
+    }
+
+    Ok(())
+}
+
+/// Enforce the user's quota policy before an S3 action.
+/// Returns `Err(message)` when blocked (HTTP 403).
 pub async fn assert_quota(
     connection_id: Option<&str>,
     bucket: &str,
     action: QuotaAction,
     expected_bytes: u64,
+) -> Result<(), String> {
+    assert_quota_with_options(connection_id, bucket, action, expected_bytes, true).await
+}
+
+pub async fn assert_quota_with_options(
+    connection_id: Option<&str>,
+    bucket: &str,
+    action: QuotaAction,
+    expected_bytes: u64,
+    reserve: bool,
 ) -> Result<(), String> {
     let Some(meta) = vault::connection_meta(connection_id) else {
         return Ok(());
@@ -487,41 +547,17 @@ pub async fn assert_quota(
     let class_a = usage.get("classA").and_then(Value::as_f64);
     let class_b = usage.get("classB").and_then(Value::as_f64);
 
-    let storage_limit = meta.quota.storage_gb * 1_000_000_000.0;
-    let mut checks: Vec<(&str, f64)> = Vec::new();
-    if policy.block_on_storage && storage_limit > 0.0 {
-        checks.push((
-            "存储",
-            ((storage_bytes + expected_bytes as f64) / storage_limit) * 100.0,
-        ));
-    }
-    if policy.block_on_class_a && meta.quota.class_a > 0.0 {
-        if let Some(value) = class_a {
-            checks.push(("Class A", (value / meta.quota.class_a) * 100.0));
-        }
-    }
-    if policy.block_on_class_b && meta.quota.class_b > 0.0 {
-        if let Some(value) = class_b {
-            checks.push(("Class B", (value / meta.quota.class_b) * 100.0));
-        }
-    }
+    evaluate_quota(
+        &policy,
+        &meta.quota,
+        storage_bytes,
+        class_a,
+        class_b,
+        action,
+        expected_bytes,
+    )?;
 
-    if let Some((label, percent)) = checks
-        .into_iter()
-        .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
-    {
-        if percent >= policy.hard_percent as f64 {
-            return Err(format!(
-                "{}已被额度偏好阻止：{} {:.0}% 已达到 {}% 上限。",
-                action.label(),
-                label,
-                percent,
-                policy.hard_percent
-            ));
-        }
-    }
-
-    if matches!(action, QuotaAction::Upload) && expected_bytes > 0 {
+    if reserve && matches!(action, QuotaAction::Upload) && expected_bytes > 0 {
         // Reserve projected upload bytes in cache so back-to-back uploads respect the cap.
         let analytics = vault::analytics_target(&meta.id).is_some();
         let resolved_bucket = if !bucket.is_empty() {
@@ -560,5 +596,80 @@ fn write_cache(key: &str, value: Value) {
     if let Ok(mut guard) = CACHE.lock() {
         let map = guard.get_or_insert_with(HashMap::new);
         map.insert(key.to_string(), (Instant::now(), value));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn evaluate_quota_enforces_presets_early_block_and_expected_bytes() {
+        let quota = vault::Quota {
+            storage_gb: 1.0,
+            class_a: 1000.0,
+            class_b: 10_000.0,
+        };
+        let balanced = vault::QuotaPolicy::default();
+
+        // Storage at 900 MB + 150 MB upload exceeds 1 GB (100% hard cap).
+        assert!(evaluate_quota(
+            &balanced,
+            &quota,
+            900_000_000.0,
+            Some(10.0),
+            Some(10.0),
+            QuotaAction::Upload,
+            150_000_000
+        )
+        .is_err());
+
+        // Same upload fits under 1 GB.
+        assert!(evaluate_quota(
+            &balanced,
+            &quota,
+            900_000_000.0,
+            Some(10.0),
+            Some(10.0),
+            QuotaAction::Upload,
+            50_000_000
+        )
+        .is_ok());
+
+        // Early stop at 90% blocks at 900 MB even with 0 expected_bytes.
+        let mut early = balanced.clone();
+        early.hard_percent = 90;
+        assert!(evaluate_quota(
+            &early,
+            &quota,
+            900_000_000.0,
+            Some(10.0),
+            Some(10.0),
+            QuotaAction::Upload,
+            0
+        )
+        .is_err());
+
+        // Class A & Class B hard limits under strict preset.
+        let mut strict = balanced.clone();
+        strict.block_downloads = true;
+        strict.block_lists = true;
+        assert!(evaluate_quota(&strict, &quota, 0.0, Some(1000.0), Some(0.0), QuotaAction::List, 0).is_err());
+        assert!(evaluate_quota(&strict, &quota, 0.0, Some(0.0), Some(10_000.0), QuotaAction::Download, 0).is_err());
+
+        // Observe preset never blocks.
+        let mut observe = balanced.clone();
+        observe.block_uploads = false;
+        observe.block_copies = false;
+        assert!(evaluate_quota(
+            &observe,
+            &quota,
+            2_000_000_000.0,
+            Some(5000.0),
+            Some(50_000.0),
+            QuotaAction::Upload,
+            500_000_000
+        )
+        .is_ok());
     }
 }

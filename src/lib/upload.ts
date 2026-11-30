@@ -41,6 +41,26 @@ type PartRange = {
   end: number;
 };
 
+export type UploadClientDeps = {
+  presignUpload: typeof api.presignUpload;
+  listParts: typeof api.listParts;
+  createMultipart: typeof api.createMultipart;
+  presignPart: typeof api.presignPart;
+  completeMultipart: typeof api.completeMultipart;
+  abortMultipart: typeof api.abortMultipart;
+  putFile: typeof putFile;
+};
+
+const defaultDeps: UploadClientDeps = {
+  presignUpload: api.presignUpload,
+  listParts: api.listParts,
+  createMultipart: api.createMultipart,
+  presignPart: api.presignPart,
+  completeMultipart: api.completeMultipart,
+  abortMultipart: api.abortMultipart,
+  putFile,
+};
+
 export type UploadFileOptions = {
   bucket: string;
   key: string;
@@ -49,6 +69,7 @@ export type UploadFileOptions = {
   connectionId?: string;
   signal: AbortSignal;
   onProgress: (progress: number, detail?: string) => void;
+  deps?: Partial<UploadClientDeps>;
 };
 
 export type UploadFileResult = {
@@ -75,32 +96,36 @@ export function countResumable(): number {
 }
 
 export async function uploadFile(options: UploadFileOptions): Promise<UploadFileResult> {
+  const client: UploadClientDeps = { ...defaultDeps, ...options.deps };
   if (!isMultipartFile(options.file)) {
-    const { url } = await api.presignUpload(
+    const { url } = await client.presignUpload(
       options.bucket,
       options.key,
       options.contentType,
       options.file.size,
       options.connectionId,
     );
-    await putFile(url, options.file, options.contentType, options.onProgress, {
+    await client.putFile(url, options.file, options.contentType, options.onProgress, {
       signal: options.signal,
     });
     return { mode: "single", parts: 1, resumedParts: 0 };
   }
 
-  return uploadMultipart(options);
+  return uploadMultipart(options, client);
 }
 
-async function uploadMultipart({
-  bucket,
-  key,
-  file,
-  contentType,
-  connectionId,
-  signal,
-  onProgress,
-}: UploadFileOptions): Promise<UploadFileResult> {
+async function uploadMultipart(
+  {
+    bucket,
+    key,
+    file,
+    contentType,
+    connectionId,
+    signal,
+    onProgress,
+  }: UploadFileOptions,
+  client: UploadClientDeps,
+): Promise<UploadFileResult> {
   const storageKey = storageKeyFor(bucket, key, file, connectionId);
   const saved = readSaved(storageKey);
   const partSize = saved?.partSize ?? choosePartSize(file.size);
@@ -116,7 +141,7 @@ async function uploadMultipart({
 
   if (uploadId) {
     try {
-      const { parts } = await api.listParts(bucket, key, uploadId, connectionId);
+      const { parts } = await client.listParts(bucket, key, uploadId, connectionId);
       for (const part of parts) {
         if (part.partNumber <= totalParts) {
           completed.set(part.partNumber, { etag: part.etag, size: part.size });
@@ -134,7 +159,7 @@ async function uploadMultipart({
   }
 
   if (!uploadId) {
-    const created = await api.createMultipart(bucket, key, contentType, file.size, connectionId);
+    const created = await client.createMultipart(bucket, key, contentType, file.size, connectionId);
     uploadId = created.uploadId;
     writeSaved(storageKey, {
       uploadId,
@@ -187,19 +212,22 @@ async function uploadMultipart({
           if (!part) break;
 
           try {
-            const result = await uploadPartWithRetry({
-              bucket,
-              key,
-              uploadId: currentUploadId,
-              file,
-              connectionId,
-              part,
-              signal,
-              onPartProgress: (bytes) => {
-                partProgress.set(part.partNumber, bytes);
-                report();
+            const result = await uploadPartWithRetry(
+              {
+                bucket,
+                key,
+                uploadId: currentUploadId,
+                file,
+                connectionId,
+                part,
+                signal,
+                onPartProgress: (bytes) => {
+                  partProgress.set(part.partNumber, bytes);
+                  report();
+                },
               },
-            });
+              client,
+            );
 
             completed.set(part.partNumber, result);
             partProgress.delete(part.partNumber);
@@ -226,7 +254,7 @@ async function uploadMultipart({
       throw new Error(`分片不完整：${parts.length}/${totalParts}。`);
     }
 
-    await api.completeMultipart(bucket, key, currentUploadId, parts, connectionId);
+    await client.completeMultipart(bucket, key, currentUploadId, parts, connectionId);
     clearSaved(storageKey);
     onProgress(
       1,
@@ -238,7 +266,7 @@ async function uploadMultipart({
     if (signal.aborted) {
       // Cancelling should not leave an unfinished multipart upload behind.
       try {
-        await api.abortMultipart(bucket, key, currentUploadId, connectionId);
+        await client.abortMultipart(bucket, key, currentUploadId, connectionId);
       } catch {
         // It may already be gone; nothing else to do.
       }
@@ -249,16 +277,19 @@ async function uploadMultipart({
   }
 }
 
-async function uploadPartWithRetry(options: {
-  bucket: string;
-  key: string;
-  uploadId: string;
-  file: File;
-  connectionId?: string;
-  part: PartRange;
-  signal: AbortSignal;
-  onPartProgress: (bytes: number) => void;
-}): Promise<CompletedPart> {
+async function uploadPartWithRetry(
+  options: {
+    bucket: string;
+    key: string;
+    uploadId: string;
+    file: File;
+    connectionId?: string;
+    part: PartRange;
+    signal: AbortSignal;
+    onPartProgress: (bytes: number) => void;
+  },
+  client: UploadClientDeps,
+): Promise<CompletedPart> {
   const { bucket, key, uploadId, file, connectionId, part, signal, onPartProgress } = options;
   const blob = file.slice(part.start, part.end);
   let lastError: unknown;
@@ -267,8 +298,15 @@ async function uploadPartWithRetry(options: {
     if (signal.aborted) throw new DOMException("上传已取消", "AbortError");
 
     try {
-      const { url } = await api.presignPart(bucket, key, uploadId, part.partNumber, connectionId);
-      const result = await putFile(
+      const { url } = await client.presignPart(
+        bucket,
+        key,
+        uploadId,
+        part.partNumber,
+        blob.size,
+        connectionId,
+      );
+      const result = await client.putFile(
         url,
         blob,
         "application/octet-stream",
@@ -289,7 +327,7 @@ async function uploadPartWithRetry(options: {
   throw lastError instanceof Error ? lastError : new Error("分片上传失败。");
 }
 
-function choosePartSize(size: number): number {
+export function choosePartSize(size: number): number {
   const needed = Math.ceil(size / MAX_PARTS);
   return Math.max(DEFAULT_PART_SIZE, Math.ceil(needed / MIN_PART_SIZE) * MIN_PART_SIZE);
 }

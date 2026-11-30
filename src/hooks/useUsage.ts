@@ -105,18 +105,6 @@ export function useUsage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view, connections.length]);
 
-  useEffect(() => {
-    localStorage.setItem("linkr2:routing", routingStrategy);
-  }, [routingStrategy]);
-
-  useEffect(() => {
-    if (view === "usage" && connections.length > 0) {
-      void syncAllUsage();
-    }
-    // Only re-run when entering the panel or the connection set changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, connections.length]);
-
   const chooseUploadTarget = useCallback(
     async (
       totalBytes: number,

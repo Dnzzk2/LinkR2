@@ -126,7 +126,6 @@ export function FileBrowserView({
     loading,
     loadingMore,
     error,
-    loadId,
     loadMore,
     loadMoreRef,
     showFileSkeleton,
@@ -407,7 +406,7 @@ export function FileBrowserView({
             </div>
           ) : listing && listing.prefix === prefix ? (
             <div
-              key={loadId}
+              key={`${connectionId}:${bucket}:${prefix}`}
               aria-busy={loading}
               className={cn(
                 "file-list mt-4 min-h-[320px]",

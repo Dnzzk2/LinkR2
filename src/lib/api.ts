@@ -297,11 +297,12 @@ export const api = {
     key: string,
     uploadId: string,
     partNumber: number,
+    size: number,
     connectionId?: string,
   ) =>
     request<{ url: string; partNumber: number; expiresIn: number }>(
       `/api/buckets/${encodeURIComponent(bucket)}/multipart/part-url`,
-      { method: "POST", body: JSON.stringify({ key, uploadId, partNumber }) },
+      { method: "POST", body: JSON.stringify({ key, uploadId, partNumber, size }) },
       connectionId,
     ),
 

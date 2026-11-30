@@ -32,7 +32,7 @@ const dataDir = join(localDir, "data");
 const logPath = join(localDir, "seaweedfs.log");
 
 const S3_PORT = 8333;
-const API_PORT = 8787;
+const API_PORT = 8788;
 const BUCKET = "r2-lab";
 const ACCESS_KEY = "r2lab";
 const SECRET_KEY = "r2labsecret";
@@ -40,8 +40,8 @@ const VERSION = process.env.SEAWEEDFS_VERSION || "4.54";
 const ORIGINS = [
   "http://127.0.0.1:5173",
   "http://localhost:5173",
-  "http://127.0.0.1:8787",
-  "http://localhost:8787",
+  "http://127.0.0.1:8788",
+  "http://localhost:8788",
 ].join(",");
 
 if (process.platform === "win32") {
@@ -138,8 +138,8 @@ function signalGroups(signal) {
   for (const child of children) {
     if (!child || child.exitCode !== null) continue;
     try {
-      // Each child gets its own process group, so this also stops tsx/vite's
-      // grandchildren instead of leaving ports 8787/5173 behind.
+      // Each child gets its own process group, so this also stops cargo/vite's
+      // grandchildren instead of leaving ports 8788/5173 behind.
       process.kill(-child.pid, signal);
     } catch {
       try {

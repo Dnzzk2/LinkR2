@@ -173,6 +173,7 @@ pub struct PresignRequest<'a> {
     pub access_key_id: &'a str,
     pub secret_access_key: &'a str,
     pub expires_in: u64,
+    pub content_length: Option<u64>,
     pub query: Vec<(String, String)>,
 }
 
@@ -183,6 +184,15 @@ pub fn presign(request: PresignRequest<'_>) -> String {
     let date = &timestamp[..8];
     let scope = format!("{date}/{}/{SERVICE}/aws4_request", request.region);
     let credential = format!("{}/{}", request.access_key_id, scope);
+    let signed_headers = if request.content_length.is_some() {
+        "content-length;host"
+    } else {
+        "host"
+    };
+    let canonical_headers = match request.content_length {
+        Some(len) => format!("content-length:{len}\nhost:{}\n", request.host),
+        None => format!("host:{}\n", request.host),
+    };
 
     let mut params: Vec<(String, String)> = vec![
         ("X-Amz-Algorithm".into(), ALGORITHM.into()),
@@ -190,7 +200,7 @@ pub fn presign(request: PresignRequest<'_>) -> String {
         ("X-Amz-Credential".into(), credential),
         ("X-Amz-Date".into(), timestamp.clone()),
         ("X-Amz-Expires".into(), request.expires_in.to_string()),
-        ("X-Amz-SignedHeaders".into(), "host".into()),
+        ("X-Amz-SignedHeaders".into(), signed_headers.into()),
     ];
     params.extend(request.query);
 
@@ -208,8 +218,13 @@ pub fn presign(request: PresignRequest<'_>) -> String {
 
     let canonical_path = uri_encode(request.path, false);
     let canonical_request = format!(
-        "{}\n{}\n{}\nhost:{}\n\nhost\n{}",
-        request.method, canonical_path, canonical_query, request.host, UNSIGNED_PAYLOAD
+        "{}\n{}\n{}\n{}\n{}\n{}",
+        request.method,
+        canonical_path,
+        canonical_query,
+        canonical_headers,
+        signed_headers,
+        UNSIGNED_PAYLOAD
     );
 
     let string_to_sign = format!(
@@ -303,5 +318,53 @@ mod tests {
     fn md5_base64_matches_rfc1321() {
         assert_eq!(md5_base64(b""), "1B2M2Y8AsgTpgAmY7PhCfg==");
         assert_eq!(md5_base64(b"abc"), "kAFQmDzST7DWlj99KOF/cg==");
+    }
+
+    #[test]
+    fn presign_binds_content_length_and_encodes_paths() {
+        let without_len = presign(PresignRequest {
+            method: "GET",
+            scheme: "https",
+            host: "acct.r2.cloudflarestorage.com",
+            path: "/bucket/hello world[1].txt",
+            region: "auto",
+            access_key_id: "AKIA",
+            secret_access_key: "SECRET",
+            expires_in: 300,
+            content_length: None,
+            query: Vec::new(),
+        });
+        assert!(without_len.contains("/bucket/hello%20world%5B1%5D.txt?"));
+        assert!(without_len.contains("X-Amz-SignedHeaders=host"));
+
+        let len_1024 = presign(PresignRequest {
+            method: "PUT",
+            scheme: "https",
+            host: "acct.r2.cloudflarestorage.com",
+            path: "/bucket/photo.png",
+            region: "auto",
+            access_key_id: "AKIA",
+            secret_access_key: "SECRET",
+            expires_in: 900,
+            content_length: Some(1024),
+            query: Vec::new(),
+        });
+        let len_2048 = presign(PresignRequest {
+            method: "PUT",
+            scheme: "https",
+            host: "acct.r2.cloudflarestorage.com",
+            path: "/bucket/photo.png",
+            region: "auto",
+            access_key_id: "AKIA",
+            secret_access_key: "SECRET",
+            expires_in: 900,
+            content_length: Some(2048),
+            query: Vec::new(),
+        });
+        assert!(len_1024.contains("X-Amz-SignedHeaders=content-length%3Bhost"));
+        assert_ne!(
+            len_1024.split("X-Amz-Signature=").nth(1),
+            len_2048.split("X-Amz-Signature=").nth(1)
+        );
     }
 }

@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { api } from "@/lib/api";
 import { messageOf } from "@/lib/format";
 import type { Translate } from "@/lib/i18n";
+import { GenerationTracker, ListingCache, listingCacheKey } from "@/lib/listingCache";
 import { notify } from "@/lib/notify";
 import { prefersReducedMotion, supportsViewTransition } from "@/lib/motion";
 import { useDelayedFlag } from "@/lib/useDelayedFlag";
@@ -35,9 +36,8 @@ export function useListing({ activeConnectionId, t, onMutate }: ListingInput) {
   const [query, setQuery] = useState("");
 
   const loadMoreRef = useRef<HTMLDivElement>(null);
-  const listingCache = useRef(
-    new Map<string, { listing: Listing; fetchedAt: number }>(),
-  );
+  const listingCache = useRef(new ListingCache());
+  const locationGenRef = useRef(new GenerationTracker());
   const forceListingRefresh = useRef(false);
   const manualRefresh = useRef(false);
   const lastCommittedLocation = useRef<{
@@ -68,12 +68,12 @@ export function useListing({ activeConnectionId, t, onMutate }: ListingInput) {
   const patchListing = useCallback(
     (mutate: (listing: Listing) => Listing) => {
       onMutate();
-      const cacheKey = `${activeConnectionId}:${bucket}:${prefix}`;
+      const cacheKey = listingCacheKey(activeConnectionId, bucket, prefix);
       setListing((current) => {
         if (!current) return current;
         const next = mutate(current);
         if (next === current) return current;
-        listingCache.current.set(cacheKey, { listing: next, fetchedAt: Date.now() });
+        listingCache.current.patch(cacheKey, next);
         return next;
       });
     },
@@ -149,16 +149,19 @@ export function useListing({ activeConnectionId, t, onMutate }: ListingInput) {
   }, []);
 
   useEffect(() => {
+    locationGenRef.current.bump();
+    setLoadingMore(false);
+
     if (!bucket) {
       setListing(null);
       return;
     }
 
     let cancelled = false;
-    const cacheKey = `${activeConnectionId}:${bucket}:${prefix}`;
+    const cacheKey = listingCacheKey(activeConnectionId, bucket, prefix);
     const cached = listingCache.current.get(cacheKey);
-    if (cached && Date.now() - cached.fetchedAt < 30_000) {
-      setListing(cached.listing);
+    if (cached) {
+      setListing(cached);
       setLoadId((value) => value + 1);
       setLoading(false);
       return () => {
@@ -175,10 +178,7 @@ export function useListing({ activeConnectionId, t, onMutate }: ListingInput) {
       .objects(bucket, prefix, undefined, activeConnectionId, force)
       .then((data) => {
         if (!cancelled) {
-          listingCache.current.set(cacheKey, {
-            listing: data,
-            fetchedAt: Date.now(),
-          });
+          listingCache.current.set(cacheKey, data);
           commitListing(data);
           if (manualRefresh.current) {
             manualRefresh.current = false;
@@ -219,27 +219,39 @@ export function useListing({ activeConnectionId, t, onMutate }: ListingInput) {
   async function loadMore() {
     if (!listing?.nextToken || loadingMore || !bucket) return;
 
+    const gen = locationGenRef.current.current();
+    const reqConn = activeConnectionId;
+    const reqBucket = bucket;
+    const reqPrefix = prefix;
     setLoadingMore(true);
     try {
       const next = await api.objects(
-        bucket,
-        prefix,
+        reqBucket,
+        reqPrefix,
         listing.nextToken,
-        activeConnectionId,
+        reqConn,
       );
-      setListing((current) =>
-        current
+      if (!locationGenRef.current.isCurrent(gen)) return;
+      const cacheKey = listingCacheKey(reqConn, reqBucket, reqPrefix);
+      setListing((current) => {
+        const merged = current
           ? {
               ...next,
               folders: [...current.folders, ...next.folders],
               files: [...current.files, ...next.files],
             }
-          : next,
-      );
+          : next;
+        listingCache.current.set(cacheKey, merged);
+        return merged;
+      });
     } catch (cause) {
-      notify(messageOf(cause), "error");
+      if (locationGenRef.current.isCurrent(gen)) {
+        notify(messageOf(cause), "error");
+      }
     } finally {
-      setLoadingMore(false);
+      if (locationGenRef.current.isCurrent(gen)) {
+        setLoadingMore(false);
+      }
     }
   }
 

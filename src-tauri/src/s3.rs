@@ -105,8 +105,7 @@ async fn send(
 
     let method = reqwest::Method::from_bytes(method.as_bytes()).map_err(|_| "方法无效。".to_string())?;
     let is_write = matches!(method, reqwest::Method::PUT | reqwest::Method::POST);
-    let client = reqwest::Client::new();
-    let mut request = client.request(method, &url);
+    let mut request = http_client().request(method, &url);
     for (name, value) in headers {
         request = request.header(name, value);
     }
@@ -578,6 +577,7 @@ pub fn presign_part(
     key: &str,
     upload_id: &str,
     part_number: u32,
+    content_length: Option<u64>,
 ) -> Result<String, String> {
     let host = host_of(&target.endpoint).ok_or_else(|| "Endpoint 无效。".to_string())?;
     Ok(sigv4::presign(sigv4::PresignRequest {
@@ -589,6 +589,7 @@ pub fn presign_part(
         access_key_id: &target.access_key_id,
         secret_access_key: &target.secret_access_key,
         expires_in: 3600,
+        content_length,
         query: vec![
             ("partNumber".to_string(), part_number.to_string()),
             ("uploadId".to_string(), upload_id.to_string()),
