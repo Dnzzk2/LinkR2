@@ -616,7 +616,7 @@ function FinderFileArt({
       return <SpacedriveImagePlaceholder />;
     }
     return (
-      <div className="relative h-full w-full overflow-hidden rounded-[12px] border border-border/75 bg-muted/25 shadow-[0_2px_8px_rgba(15,23,42,0.05)] transition-transform duration-200 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-0.5 motion-reduce:transition-none dark:shadow-[0_6px_16px_rgba(0,0,0,0.4)]">
+      <div className="absolute inset-0 flex items-center justify-center p-1.5">
         {!imgLoaded ? <SpacedriveImagePlaceholder /> : null}
         <img
           src={thumbUrl!}
@@ -626,7 +626,7 @@ function FinderFileArt({
           onLoad={onLoad}
           onError={onError}
           className={cn(
-            "h-full w-full object-cover transition-opacity duration-200",
+            "h-auto max-h-full w-auto max-w-full rounded-[8px] object-contain shadow-[0_4px_14px_rgba(15,23,42,0.12)] ring-1 ring-black/[0.08] transition-[opacity,transform] duration-200 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-0.5 motion-reduce:transition-none dark:shadow-[0_8px_20px_rgba(0,0,0,0.45)] dark:ring-white/[0.12]",
             imgLoaded ? "opacity-100" : "opacity-0",
           )}
         />
@@ -884,8 +884,6 @@ function FileGridTile({
     setImgError(false);
   }, [thumbUrl]);
 
-  const isImage = fileKind(file.name) === "image";
-
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>
@@ -937,21 +935,15 @@ function FileGridTile({
             </DropdownMenu>
           </div>
 
-          {/* Flush-aligned icon/thumbnail stage (isSelected vs subtle keyboard focus strictly separated) */}
+          {/* Flush-aligned icon/thumbnail stage (unified selection halo for all types) */}
           <div
             className={cn(
               "relative flex aspect-[1.2/1] w-full items-center justify-center rounded-[14px] transition-all duration-150",
-              isImage
-                ? isSelected
-                  ? "ring-2 ring-foreground ring-offset-2 ring-offset-background"
-                  : isFocused
-                    ? "ring-1 ring-border"
-                    : ""
-                : isSelected
-                  ? "bg-muted/85 ring-1 ring-foreground/15"
-                  : isFocused
-                    ? "bg-muted/45 ring-1 ring-border"
-                    : "group-hover/item:bg-muted/50",
+              isSelected
+                ? "bg-muted/85 ring-1 ring-foreground/15"
+                : isFocused
+                  ? "bg-muted/45 ring-1 ring-border"
+                  : "group-hover/item:bg-muted/50",
             )}
           >
             <FinderFileArt
