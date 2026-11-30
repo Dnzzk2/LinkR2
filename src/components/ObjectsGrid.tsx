@@ -409,7 +409,7 @@ function FinderFileArt({
         alt=""
         draggable={false}
         className={cn(
-          "h-[84px] w-[84px] object-contain transition-[opacity,transform] duration-200 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-0.5 motion-reduce:transition-none dark:hidden",
+          "h-[84px] w-[84px] object-contain transition-opacity duration-150 dark:hidden",
           showImage && imgLoaded && "opacity-0",
         )}
       />
@@ -418,7 +418,7 @@ function FinderFileArt({
         alt=""
         draggable={false}
         className={cn(
-          "hidden h-[84px] w-[84px] object-contain transition-[opacity,transform] duration-200 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-0.5 motion-reduce:transition-none dark:block",
+          "hidden h-[84px] w-[84px] object-contain transition-opacity duration-150 dark:block",
           showImage && imgLoaded && "opacity-0",
         )}
       />
@@ -437,7 +437,7 @@ function FinderFileArt({
           onLoad={onLoad}
           onError={onError}
           className={cn(
-            "absolute inset-0 m-auto max-h-full max-w-full rounded-[7px] border border-border/60 bg-muted/20 object-contain transition-[opacity,transform] duration-200 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-0.5 motion-reduce:transition-none",
+            "absolute inset-0 m-auto max-h-full max-w-full rounded-[7px] border border-border/60 bg-muted/20 object-contain transition-opacity duration-200",
             imgLoaded ? "opacity-100" : "opacity-0",
           )}
         />
@@ -485,50 +485,6 @@ function FileContextMenuItems({
         <ContextMenuShortcut>⌫</ContextMenuShortcut>
       </ContextMenuItem>
     </ContextMenuContent>
-  );
-}
-
-function FileDropdownMenuItems({
-  file,
-  actions,
-}: {
-  file: FileEntry;
-  actions: FileActionCallbacks;
-}) {
-  const { t } = useI18n();
-  return (
-    <DropdownMenuContent
-      align="start"
-      side="bottom"
-      sideOffset={6}
-      className="w-56 whitespace-nowrap"
-    >
-      <DropdownMenuItem onSelect={() => actions.onDetails(file)}>
-        <Info /> {t("详情")}
-      </DropdownMenuItem>
-      <DropdownMenuItem onSelect={() => actions.onPreview(file)}>
-        <Eye /> {t("预览")}
-      </DropdownMenuItem>
-      <DropdownMenuItem onSelect={() => actions.onMove(file)}>
-        <Pencil /> {t("重命名 / 移动")}
-      </DropdownMenuItem>
-      <DropdownMenuItem onSelect={() => actions.onCopy(file)}>
-        <Copy /> {t("复制到")}
-      </DropdownMenuItem>
-      <DropdownMenuItem onSelect={() => actions.onCopyLink(file)}>
-        <Link2 /> {t("分享链接")}
-      </DropdownMenuItem>
-      <DropdownMenuItem onSelect={() => actions.onCopyMarkdown(file)}>
-        <FileText /> {t("复制 Markdown")}
-      </DropdownMenuItem>
-      <DropdownMenuItem onSelect={() => actions.onDownload(file)}>
-        <Download /> {t("下载")}
-      </DropdownMenuItem>
-      <DropdownMenuSeparator />
-      <DropdownMenuItem variant="destructive" onSelect={() => actions.onDelete(file)}>
-        <Trash2 /> {t("删除")}
-      </DropdownMenuItem>
-    </DropdownMenuContent>
   );
 }
 
@@ -676,7 +632,6 @@ function FileGridTile({
   onSelectFile: (event: MouseEvent<HTMLDivElement>) => void;
   actions: FileActionCallbacks;
 }) {
-  const { t } = useI18n();
   const cardRef = useRef<HTMLDivElement | null>(null);
   const thumbUrl = useThumbnailUrl(bucket, file, publicBaseUrl, cardRef);
   const [imgLoaded, setImgLoaded] = useState(false);
@@ -716,28 +671,6 @@ function FileGridTile({
           }}
           className="group/item relative flex cursor-default flex-col items-center text-center outline-none select-none"
         >
-          {/* Hover-only ••• menu (never cluttered across all selected items) */}
-          <div
-            onClick={(event) => event.stopPropagation()}
-            onDoubleClick={(event) => event.stopPropagation()}
-            className="absolute top-2 right-2 z-20 opacity-0 transition-opacity duration-150 group-hover/item:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100"
-          >
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  className="size-6 rounded-full bg-background/90 text-muted-foreground shadow-xs ring-1 ring-border/70 hover:text-foreground"
-                  aria-label={t("操作 {name}", { name: file.name })}
-                >
-                  <MoreHorizontal />
-                </Button>
-              </DropdownMenuTrigger>
-              <FileDropdownMenuItems file={file} actions={actions} />
-            </DropdownMenu>
-          </div>
-
           {/* Spacedrive-style compact 92x92 icon/thumb box with tight p-2 selection halo */}
           <div
             className={cn(
@@ -1263,8 +1196,8 @@ export function ObjectsGrid({
         </defs>
       </svg>
 
-      {/* Spacedrive-style auto-fill jewel grid aligned cleanly with PageHeader */}
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(132px,1fr))] gap-x-3 gap-y-5">
+      {/* Spacedrive-style jewel grid: -mx-2 aligns column 1 icon left edge strictly with PageHeader */}
+      <div className="-mx-2 grid grid-cols-[repeat(auto-fill,108px)] justify-between gap-x-4 gap-y-5">
         {visibleFolders.map((folder) => {
           const rowId = `folder:${folder.prefix}`;
           return (

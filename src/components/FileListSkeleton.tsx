@@ -18,7 +18,7 @@ export function FileListSkeleton({
         aria-busy="true"
       >
         {rows > 0 ? (
-          <div className="loading-enter grid grid-cols-[repeat(auto-fill,minmax(132px,1fr))] gap-x-3 gap-y-5">
+          <div className="loading-enter -mx-2 grid grid-cols-[repeat(auto-fill,108px)] justify-between gap-x-4 gap-y-5">
             {Array.from({ length: Math.max(rows, 10) }, (_, index) => (
               <div key={index} className="flex flex-col items-center">
                 <div className="rounded-xl p-2">
