@@ -17,7 +17,6 @@ import {
   FolderOpen,
   Info,
   Link2,
-  MoreHorizontal,
   Pencil,
   RotateCcw,
   Trash2,
@@ -33,13 +32,6 @@ import {
   ContextMenuShortcut,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import {
   Empty,
   EmptyContent,
@@ -529,44 +521,6 @@ function FolderGridTile({
           }}
           className="group/item relative flex cursor-default flex-col items-center text-center outline-none select-none"
         >
-          {/* Hover-only ••• menu */}
-          <div
-            onClick={(event) => event.stopPropagation()}
-            onDoubleClick={(event) => event.stopPropagation()}
-            className="absolute top-2 right-2 z-20 opacity-0 transition-opacity duration-150 group-hover/item:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100"
-          >
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  aria-label={t("操作 {name}", { name: folder.name })}
-                  className="size-6 rounded-full bg-background/90 text-muted-foreground shadow-xs ring-1 ring-border/70 hover:text-foreground"
-                >
-                  <MoreHorizontal />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent
-                align="start"
-                side="bottom"
-                sideOffset={6}
-                className="w-48 whitespace-nowrap"
-              >
-                <DropdownMenuItem onSelect={() => onOpenFolder(folder.prefix)}>
-                  <FolderOpen /> {t("打开")}
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  variant="destructive"
-                  onSelect={() => onDeleteFolder(folder)}
-                >
-                  <Trash2 /> {t("删除文件夹")}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-
           {/* Spacedrive-style compact 92x92 icon box with tight p-2 selection halo */}
           <div
             className={cn(
