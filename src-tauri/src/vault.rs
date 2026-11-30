@@ -114,6 +114,8 @@ pub struct StoredConnection {
     pub public_base_url: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub public_base_urls: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub bucket_aliases: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub analytics_token: Option<SealedSecret>,
     pub access_key_id: SealedSecret,
@@ -501,6 +503,9 @@ fn public_connection(connection: &StoredConnection) -> Value {
     if !connection.public_base_urls.is_empty() {
         map.insert("publicBaseUrls".into(), json!(connection.public_base_urls));
     }
+    if !connection.bucket_aliases.is_empty() {
+        map.insert("bucketAliases".into(), json!(connection.bucket_aliases));
+    }
     map.insert("createdAt".into(), json!(connection.created_at));
     Value::Object(map)
 }
@@ -674,6 +679,7 @@ pub fn add_connection(input: &Value) -> Result<Value, VaultError> {
         quota: Some(quota),
         public_base_url: text_field(input, "publicBaseUrl"),
         public_base_urls: BTreeMap::new(),
+        bucket_aliases: BTreeMap::new(),
         analytics_token: analytics
             .map(|token| seal(&key, token.as_bytes(), format!("conn:{id}:analytics").as_bytes())),
         access_key_id: seal(&key, access_key_id.as_bytes(), format!("conn:{id}:access").as_bytes()),
@@ -732,6 +738,28 @@ pub fn update_connection(id: &str, input: &Value) -> Result<Value, VaultError> {
             }
         }
     }
+    if let Some(obj) = input.get("bucketAliases").and_then(Value::as_object) {
+        for (bucket_name, raw_alias) in obj {
+            let bucket_key = bucket_name.trim();
+            if bucket_key.is_empty() {
+                continue;
+            }
+            let alias: String = raw_alias
+                .as_str()
+                .map(str::trim)
+                .unwrap_or("")
+                .chars()
+                .take(64)
+                .collect();
+            if alias.is_empty() {
+                file.connections[index].bucket_aliases.remove(bucket_key);
+            } else {
+                file.connections[index]
+                    .bucket_aliases
+                    .insert(bucket_key.to_string(), alias);
+            }
+        }
+    }
 
     let account_key = account_key_of(&file.connections[index].endpoint, file.connections[index].account_id.as_deref());
     if let Some(value) = input.get("accountLabel") {
@@ -785,4 +813,22 @@ pub fn delete_connection(id: &str) -> Result<(), VaultError> {
     }
     write_vault(&file)?;
     Ok(())
+}
+
+/// Drop deleted bucket metadata (aliases and per-bucket URLs) from the vault.
+pub fn cleanup_bucket_metadata(connection_id: &str, bucket: &str) {
+    if require_key().is_err() {
+        return;
+    }
+    let Ok(mut file) = read_vault() else {
+        return;
+    };
+    let Some(conn) = file.connections.iter_mut().find(|item| item.id == connection_id) else {
+        return;
+    };
+    let removed_alias = conn.bucket_aliases.remove(bucket).is_some();
+    let removed_url = conn.public_base_urls.remove(bucket).is_some();
+    if removed_alias || removed_url {
+        let _ = write_vault(&file);
+    }
 }

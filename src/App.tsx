@@ -35,8 +35,9 @@ import { useVaultSession } from "./hooks/useVaultSession";
 import { ConnectionIssueCard } from "./components/ConnectionIssueCard";
 import { AppGate } from "./components/AppGate";
 import { BucketAccessDialog } from "./components/BucketAccessDialog";
+import { BucketAliasDialog } from "./components/BucketAliasDialog";
 import { BucketCorsDialog } from "./components/BucketCorsDialog";
-import { resolvePublicBaseUrl } from "./lib/paths";
+import { bucketDisplayName, resolvePublicBaseUrl } from "./lib/paths";
 import { prewarmHighlighter } from "./lib/shiki";
 import { ConnectionFixDialog } from "./components/ConnectionFixDialog";
 import { AppHeader } from "./components/AppHeader";
@@ -73,6 +74,10 @@ export default function App() {
     bucket: string;
   } | null>(null);
   const [bucketCorsTarget, setBucketCorsTarget] = useState<{
+    connection: ConnectionInfo;
+    bucket: string;
+  } | null>(null);
+  const [bucketAliasTarget, setBucketAliasTarget] = useState<{
     connection: ConnectionInfo;
     bucket: string;
   } | null>(null);
@@ -361,7 +366,10 @@ export default function App() {
       editingConnection: editingConnection !== null,
       previewOpen: preview !== null,
       view,
-      bucket,
+      bucket: bucketDisplayName(
+        connections.find((item) => item.id === activeConnectionId) ?? null,
+        bucket,
+      ),
       prefix,
       runningUploads: uploads.filter((item) => item.status === "uploading").length,
     },
@@ -422,6 +430,7 @@ export default function App() {
         const connection = connections.find((item) => item.id === connectionId);
         return list.map((bucket) => ({
           name: bucket.name,
+          alias: connection?.bucketAliases?.[bucket.name]?.trim() || undefined,
           connectionId,
           connectionName: connection?.name ?? connectionId,
         }));
@@ -491,6 +500,7 @@ export default function App() {
         onToggleSidebar={toggleSidebar}
         onBucketAccess={(connection, bucket) => setBucketAccessTarget({ connection, bucket })}
         onBucketCors={(connection, bucket) => setBucketCorsTarget({ connection, bucket })}
+        onBucketAlias={(connection, bucket) => setBucketAliasTarget({ connection, bucket })}
       />
       </div>
 
@@ -704,6 +714,18 @@ export default function App() {
         connection={bucketCorsTarget?.connection ?? null}
         bucket={bucketCorsTarget?.bucket ?? ""}
         onClose={() => setBucketCorsTarget(null)}
+      />
+
+      <BucketAliasDialog
+        open={bucketAliasTarget !== null}
+        connection={bucketAliasTarget?.connection ?? null}
+        bucket={bucketAliasTarget?.bucket ?? ""}
+        onClose={() => setBucketAliasTarget(null)}
+        onConnectionChange={(connection) =>
+          setConnections((list) =>
+            list.map((item) => (item.id === connection.id ? connection : item)),
+          )
+        }
       />
 
       <ConnectionFixDialog

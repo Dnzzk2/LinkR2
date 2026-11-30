@@ -42,7 +42,7 @@ export function CommandPalette({
   open: boolean;
   onClose: () => void;
   connections: ConnectionInfo[];
-  buckets: Array<{ name: string; connectionId: string; connectionName: string }>;
+  buckets: Array<{ name: string; alias?: string; connectionId: string; connectionName: string }>;
   activeConnection: ConnectionInfo | null;
   onNavigate: (page: PalettePage) => void;
   onSelectConnection: (connection: ConnectionInfo) => void;
@@ -109,8 +109,8 @@ export function CommandPalette({
     const bucketItems: Item[] = buckets.map((bucket) => ({
       id: `bucket-${bucket.connectionId}:${bucket.name}`,
       group: t("存储桶"),
-      label: bucket.name,
-      hint: bucket.connectionName,
+      label: bucket.alias || bucket.name,
+      hint: bucket.alias ? `${bucket.name} · ${bucket.connectionName}` : bucket.connectionName,
       icon: <BucketIcon className="size-3.5" />,
       run: () => {
         onSelectBucket(bucket.connectionId, bucket.name);

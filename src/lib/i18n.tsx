@@ -1166,4 +1166,13 @@ Object.assign(EN, {
   "已清理 {count} 张缩略图缓存（释放 {size}）":
     "Cleared {count} cached thumbnails ({size} freed)",
   "缩略图缓存已是空的": "Thumbnail cache is already empty",
+  "设置别名…": "Set alias…",
+  "设置桶别名": "Set bucket alias",
+  "真实桶名": "Bucket name",
+  "本地别名": "Local alias",
+  "仅用于本地界面展示，不会修改 R2 真实桶名、外链路径或访问权限。留空保存即可恢复原名。":
+    "Used only for local display; never changes your R2 bucket name, public links, or permissions. Leave blank to restore the original name.",
+  "恢复原名": "Reset",
+  "已设置桶别名": "Bucket alias saved",
+  "已恢复默认桶名": "Bucket alias cleared",
 });

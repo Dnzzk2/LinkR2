@@ -334,6 +334,20 @@ export function useConnections({
         ...current,
         [connection.id]: (current[connection.id] ?? []).filter((item) => item.name !== name),
       }));
+      setConnections((current) =>
+        current.map((item) => {
+          if (item.id !== connection.id) return item;
+          const nextAliases = item.bucketAliases ? { ...item.bucketAliases } : undefined;
+          if (nextAliases) delete nextAliases[name];
+          const nextUrls = item.publicBaseUrls ? { ...item.publicBaseUrls } : undefined;
+          if (nextUrls) delete nextUrls[name];
+          return {
+            ...item,
+            bucketAliases: nextAliases,
+            publicBaseUrls: nextUrls,
+          };
+        }),
+      );
       if (connection.id === activeConnectionId) {
         setBuckets((current) => current.filter((item) => item.name !== name));
         if (bucket === name) openOverview();

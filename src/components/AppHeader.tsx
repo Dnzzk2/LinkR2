@@ -31,6 +31,7 @@ import {
 } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useI18n } from "@/lib/i18n";
+import { bucketAliasOf, bucketDisplayName } from "@/lib/paths";
 import { COMMAND_KEYS } from "@/lib/platform";
 import { useLastInputWasPointer } from "@/hooks/useLastInputWasPointer";
 import { cn } from "@/lib/utils";
@@ -82,6 +83,10 @@ export function AppHeader({
 }: AppHeaderProps) {
   const { locale, t, toggleLocale } = useI18n();
   const lastInputWasPointer = useLastInputWasPointer();
+  const activeConnection =
+    connections.find((item) => item.id === activeConnectionId) ?? null;
+  const activeBucketAlias = bucketAliasOf(activeConnection, bucket);
+  const activeBucketLabel = bucketDisplayName(activeConnection, bucket);
 
   return (
         <header
@@ -117,10 +122,11 @@ export function AppHeader({
               <button
                 type="button"
                 className="inline-flex min-w-0 items-center gap-1.5 rounded-md px-2 py-1 font-medium hover:bg-muted"
+                title={activeBucketAlias ? `${activeBucketAlias} (${bucket})` : bucket}
                 onClick={() => goToCrumb(-1)}
               >
                 <BucketIcon size={15} className="shrink-0 text-muted-foreground" />
-                <span className="truncate">{bucket}</span>
+                <span className="truncate">{activeBucketLabel}</span>
               </button>
               {segments.map((segment, index) => (
                 <span key={`${segment}-${index}`} className="flex min-w-0 items-center gap-0.5">
@@ -197,7 +203,7 @@ export function AppHeader({
             <SelectContent>
               {buckets.map((item) => (
                 <SelectItem key={item.name} value={item.name}>
-                  {item.name}
+                  {bucketDisplayName(activeConnection, item.name)}
                 </SelectItem>
               ))}
             </SelectContent>

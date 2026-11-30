@@ -1959,6 +1959,7 @@ async fn delete_bucket(Path(bucket): Path<String>, headers: HeaderMap) -> Respon
     match s3::delete_bucket(&target, &bucket).await {
         Ok(()) => {
             thumbnails::remove_bucket(&target.connection_id, &bucket);
+            vault::cleanup_bucket_metadata(&target.connection_id, &bucket);
             Json(json!({ "ok": true })).into_response()
         }
         Err(cause) => {

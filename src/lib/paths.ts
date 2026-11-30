@@ -57,6 +57,24 @@ export function resolvePublicBaseUrl(
   return connection.publicBaseUrl || undefined;
 }
 
+/** Resolve the local-only display alias for a bucket, if one is set. */
+export function bucketAliasOf(
+  connection: { bucketAliases?: Record<string, string> } | null | undefined,
+  bucket: string,
+): string | undefined {
+  if (!connection || !bucket) return undefined;
+  const alias = connection.bucketAliases?.[bucket]?.trim();
+  return alias || undefined;
+}
+
+/** Return the local alias when set, otherwise the real bucket name. */
+export function bucketDisplayName(
+  connection: { bucketAliases?: Record<string, string> } | null | undefined,
+  bucket: string,
+): string {
+  return bucketAliasOf(connection, bucket) ?? bucket;
+}
+
 const MIME_BY_EXT: Record<string, string> = {
   md: "text/markdown; charset=utf-8",
   markdown: "text/markdown; charset=utf-8",

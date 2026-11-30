@@ -34,6 +34,7 @@ import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
 import { formatBytes, formatDate, messageOf } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
+import { bucketAliasOf, bucketDisplayName } from "@/lib/paths";
 import { useDelayedFlag } from "@/lib/useDelayedFlag";
 import { ConnectionStatusDot } from "@/components/ConnectionStatusDot";
 import type { ConnectionTone } from "@/lib/connectionStatus";
@@ -188,11 +189,17 @@ export function OverviewPage({
       .filter((bucket) =>
         connectionFilter === "all" ? true : bucket.connectionId === connectionFilter,
       )
-      .filter((bucket) =>
-        normalized ? bucket.name.toLowerCase().includes(normalized) : true,
-      )
+      .filter((bucket) => {
+        if (!normalized) return true;
+        const connection = connections.find((item) => item.id === bucket.connectionId);
+        const alias = bucketAliasOf(connection, bucket.name);
+        return (
+          bucket.name.toLowerCase().includes(normalized) ||
+          (alias ? alias.toLowerCase().includes(normalized) : false)
+        );
+      })
       .sort((left, right) => left.name.localeCompare(right.name));
-  }, [overview, query, connectionFilter]);
+  }, [overview, query, connectionFilter, connections]);
 
   const activity = useMemo(() => {
     const map = new Map(
@@ -455,10 +462,13 @@ export function OverviewPage({
                 <div className="grid gap-2 sm:grid-cols-2">
                   {buckets.slice(0, 12).map((bucket) => {
                     const connection = connections.find((item) => item.id === bucket.connectionId);
+                    const alias = bucketAliasOf(connection, bucket.name);
+                    const displayName = bucketDisplayName(connection, bucket.name);
                     return (
                       <button
                         key={`${bucket.connectionId}:${bucket.name}`}
                         type="button"
+                        title={alias ? `${alias} (${bucket.name})` : bucket.name}
                         className="group flex w-full items-center gap-3 rounded-xl border border-border/60 bg-background/60 p-3 text-left transition-[background-color,border-color,transform] duration-150 hover:border-border hover:bg-muted/40 active:scale-[0.99]"
                         onClick={() => connection && onOpenBucket(connection, bucket.name)}
                       >
@@ -466,9 +476,9 @@ export function OverviewPage({
                           <BucketIcon className="size-4" />
                         </span>
                         <span className="min-w-0 flex-1">
-                          <span className="block truncate text-sm font-medium">{bucket.name}</span>
+                          <span className="block truncate text-sm font-medium">{displayName}</span>
                           <span className="block truncate text-[11px] text-muted-foreground">
-                            {bucket.connectionName}
+                            {alias ? `${bucket.name} · ${bucket.connectionName}` : bucket.connectionName}
                           </span>
                         </span>
                         <span className="hidden text-right text-[11px] text-muted-foreground tabular-nums sm:block">
@@ -563,10 +573,14 @@ export function OverviewPage({
                     {storageBuckets.slice(0, 6).map((bucket) => {
                       const storage = bucket.storageBytes ?? 0;
                       const percent = totalBucketStorage > 0 ? (storage / totalBucketStorage) * 100 : 0;
+                      const connection = connections.find((item) => item.id === bucket.connectionId);
+                      const displayName = bucketDisplayName(connection, bucket.name);
                       return (
                         <div key={`${bucket.connectionId}:${bucket.name}`}>
                           <div className="flex items-baseline justify-between gap-2 text-xs">
-                            <span className="truncate font-medium">{bucket.name}</span>
+                            <span className="truncate font-medium" title={bucket.name}>
+                              {displayName}
+                            </span>
                             <span className="shrink-0 tabular-nums text-muted-foreground">{formatBytes(storage)}</span>
                           </div>
                           <div className="mt-0.5 flex items-baseline justify-between gap-2 text-[10px] text-muted-foreground tabular-nums">

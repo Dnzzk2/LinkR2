@@ -31,6 +31,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { maskAccount } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
+import { bucketAliasOf, bucketDisplayName } from "@/lib/paths";
 import { cn } from "@/lib/utils";
 import type { ThemeMode } from "@/hooks/useTheme";
 import type {
@@ -105,6 +106,7 @@ type AppSidebarProps = {
   onToggleSidebar: () => void;
   onBucketAccess: (connection: ConnectionInfo, bucket: string) => void;
   onBucketCors: (connection: ConnectionInfo, bucket: string) => void;
+  onBucketAlias: (connection: ConnectionInfo, bucket: string) => void;
 };
 
 /** Connection/bucket navigation, workspace pages and the utility footer. */
@@ -136,6 +138,7 @@ export function AppSidebar({
   onToggleSidebar,
   onBucketAccess,
   onBucketCors,
+  onBucketAlias,
 }: AppSidebarProps) {
   const { locale, t, toggleLocale } = useI18n();
 
@@ -297,7 +300,10 @@ export function AppSidebar({
                       <div className="mt-0.5 ml-4 space-y-0.5 border-l border-border/70 pl-2">
                         {connectionBuckets ? (
                           connectionBuckets.length > 0 ? (
-                            connectionBuckets.map((item) => (
+                            connectionBuckets.map((item) => {
+                              const alias = bucketAliasOf(connection, item.name);
+                              const displayName = bucketDisplayName(connection, item.name);
+                              return (
                               <div key={item.name} className="group relative">
                                 <Button
                                   type="button"
@@ -309,6 +315,7 @@ export function AppSidebar({
                                       ? "page"
                                       : undefined
                                   }
+                                  title={alias ? `${alias} (${item.name})` : item.name}
                                   className={cn(
                                     "h-8 w-full justify-start gap-2 px-2 pr-7",
                                     connection.id === activeConnectionId &&
@@ -322,7 +329,7 @@ export function AppSidebar({
                                   <span className="flex size-4 shrink-0 items-center justify-center">
                                     <BucketIcon size={15} />
                                   </span>
-                                  <span className="truncate">{item.name}</span>
+                                  <span className="truncate">{displayName}</span>
                                 </Button>
                                 <DropdownMenu>
                                   <DropdownMenuTrigger asChild>
@@ -331,12 +338,17 @@ export function AppSidebar({
                                       variant="ghost"
                                       size="icon-xs"
                                       className="absolute top-1/2 right-1 -translate-y-1/2 opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100"
-                                      aria-label={t("存储桶操作 {name}", { name: item.name })}
+                                      aria-label={t("存储桶操作 {name}", { name: displayName })}
                                     >
                                       <MoreHorizontal />
                                     </Button>
                                   </DropdownMenuTrigger>
                                   <DropdownMenuContent side="right" align="start" className="w-44">
+                                    <DropdownMenuItem
+                                      onSelect={() => onBucketAlias(connection, item.name)}
+                                    >
+                                      <Pencil /> {t("设置别名…")}
+                                    </DropdownMenuItem>
                                     <DropdownMenuItem
                                       onSelect={() => onBucketAccess(connection, item.name)}
                                     >
@@ -347,6 +359,7 @@ export function AppSidebar({
                                     >
                                       <Shield /> {t("CORS 策略…")}
                                     </DropdownMenuItem>
+                                    <DropdownMenuSeparator />
                                     <DropdownMenuItem
                                       variant="destructive"
                                       onSelect={() => {
@@ -359,7 +372,8 @@ export function AppSidebar({
                                   </DropdownMenuContent>
                                 </DropdownMenu>
                               </div>
-                            ))
+                              );
+                            })
                           ) : (
                             <div className="px-2 py-1.5">
                               <p className="text-xs text-muted-foreground">{t("没有桶")}</p>

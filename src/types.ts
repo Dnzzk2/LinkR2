@@ -75,6 +75,8 @@ export type ConnectionInfo = {
   publicBaseUrl?: string;
   /** Per-bucket public HTTP prefixes (takes precedence over legacy `publicBaseUrl`). */
   publicBaseUrls?: Record<string, string>;
+  /** Local-only friendly display aliases per bucket name. */
+  bucketAliases?: Record<string, string>;
   createdAt: string;
 };
 
@@ -91,6 +93,7 @@ export type ConnectionInput = {
   analyticsToken?: string;
   publicBaseUrl?: string;
   publicBaseUrls?: Record<string, string>;
+  bucketAliases?: Record<string, string>;
 };
 
 export type UsagePoint = {
