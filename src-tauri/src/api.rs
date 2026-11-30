@@ -1437,6 +1437,7 @@ async fn objects(
             let files: Vec<Value> = listing
                 .files
                 .iter()
+                .filter(|file| !file.key.is_empty() && file.key != prefix && !file.key.ends_with('/'))
                 .map(|file| {
                     let mut map = serde_json::Map::new();
                     map.insert("key".into(), json!(file.key));

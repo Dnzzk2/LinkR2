@@ -4,6 +4,7 @@ import {
   useRef,
   useState,
   type MouseEvent,
+  type ReactNode,
   type RefObject,
 } from "react";
 import {
@@ -18,7 +19,6 @@ import {
   Link2,
   MoreHorizontal,
   Pencil,
-  Play,
   RotateCcw,
   Trash2,
   X,
@@ -209,13 +209,17 @@ function extensionBadge(name: string): string {
   return ext ? ext.toUpperCase().slice(0, 5) : "FILE";
 }
 
-function extensionAccentDot(name: string): string {
+function docPillSpec(name: string): { label: string; bg: string } | null {
   const kind = fileKind(name);
-  if (kind === "pdf") return "#dc2626";
-  if (kind === "csv" || kind === "xlsx") return "#16a34a";
-  if (kind === "archive" || kind === "zip") return "#d97706";
-  if (kind === "audio") return "#7c3aed";
-  return "#52525b";
+  const ext = extensionOf(name);
+  if (kind === "pdf") return { label: "PDF", bg: "#ef4444" };
+  if (kind === "docx" || ext === "doc") return { label: "DOC", bg: "#3b82f6" };
+  if (kind === "xlsx") return { label: "XLS", bg: "#22c55e" };
+  if (kind === "csv") return { label: "CSV", bg: "#22c55e" };
+  if (kind === "archive" || kind === "zip") {
+    return { label: ext === "zip" ? "ZIP" : extensionBadge(name).slice(0, 3), bg: "#f59e0b" };
+  }
+  return null;
 }
 
 /** Sculpted frosted sky-blue macOS folder silhouette. */
@@ -266,60 +270,329 @@ function UnifiedFolderArt() {
   );
 }
 
-/** Refined LinkR2-native folded-corner paper sheet SVG (quiet monochrome ink + subtle accent dot). */
-function FoldedPaperIcon({ name }: { name: string }) {
-  const badge = extensionBadge(name);
-  const accent = extensionAccentDot(name);
-  const fontSize = badge.length >= 5 ? 12.5 : badge.length === 4 ? 14 : 16;
-
+/** Spacedrive-style cinema clapperboard icon for video files. */
+function SpacedriveVideoIcon() {
   return (
     <div className="absolute inset-0 flex items-center justify-center">
       <svg
-        viewBox="0 0 88 108"
+        viewBox="0 0 104 104"
         aria-hidden="true"
-        className="h-[92%] w-auto drop-shadow-[0_4px_10px_rgba(15,23,42,0.08)] transition-transform duration-200 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-0.5 motion-reduce:transition-none dark:drop-shadow-[0_8px_16px_rgba(0,0,0,0.45)]"
+        className="h-[88%] w-auto drop-shadow-[0_6px_14px_rgba(15,23,42,0.18)] transition-transform duration-200 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-0.5 motion-reduce:transition-none dark:drop-shadow-[0_8px_18px_rgba(0,0,0,0.5)]"
       >
-        {/* Crisp white sheet with true 45° dog-ear cut */}
-        <path
-          d="M 10 2 L 58 2 L 86 30 L 86 98 Q 86 106 78 106 L 10 106 Q 2 106 2 98 L 2 10 Q 2 2 10 2 Z"
-          fill="#ffffff"
-          stroke="rgba(24,24,27,0.13)"
+        {/* Top angled clapper bar */}
+        <g transform="rotate(-11 18 32)">
+          <rect
+            x="12"
+            y="18"
+            width="80"
+            height="14"
+            rx="4"
+            className="fill-zinc-800 dark:fill-[#282c3a]"
+          />
+          <polygon points="22,18 33,18 26,32 15,32" fill="#e5e7eb" />
+          <polygon points="44,18 55,18 48,32 37,32" fill="#e5e7eb" />
+          <polygon points="66,18 77,18 70,32 59,32" fill="#e5e7eb" />
+        </g>
+        {/* Clapperboard slate body */}
+        <rect
+          x="12"
+          y="36"
+          width="80"
+          height="52"
+          rx="9"
+          className="fill-zinc-900 stroke-black/15 dark:fill-[#222634] dark:stroke-white/10"
           strokeWidth="1.2"
         />
-        {/* Subtle underside shadow beneath folded flap */}
-        <path d="M 58 30 L 86 30 L 86 35 L 60 30 Z" fill="rgba(24,24,27,0.06)" />
-        {/* Folded dog-ear corner */}
-        <path
-          d="M 58 2 L 58 22 Q 58 30 66 30 L 86 30 Z"
-          fill="#f1f5f9"
-          stroke="rgba(24,24,27,0.1)"
-          strokeWidth="1"
+        {/* Top hinge stripe bar */}
+        <rect
+          x="12"
+          y="36"
+          width="80"
+          height="11"
+          rx="2"
+          className="fill-zinc-800 dark:fill-[#2d3242]"
         />
-        {/* Subtle top-left editorial accent dot */}
-        <circle cx="16" cy="18" r="2.8" fill={accent} opacity="0.85" />
-        {/* Editorial document micro-lines */}
-        <rect x="14" y="34" width="34" height="2.4" rx="1.2" fill="rgba(24,24,27,0.14)" />
-        <rect x="14" y="42" width="56" height="2.2" rx="1.1" fill="rgba(24,24,27,0.09)" />
-        <rect x="14" y="49" width="46" height="2.2" rx="1.1" fill="rgba(24,24,27,0.09)" />
-        {/* Crisp monochrome charcoal extension label at lower-left */}
-        <text
-          x="14"
-          y="89"
-          textAnchor="start"
-          fill="#18181b"
-          fontSize={fontSize}
-          fontWeight="700"
-          fontFamily="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace"
-          letterSpacing="0.03em"
-        >
-          {badge}
-        </text>
+        <polygon points="22,36 33,36 40,47 29,47" fill="#d4d4d8" opacity="0.85" />
+        <polygon points="46,36 57,36 64,47 53,47" fill="#d4d4d8" opacity="0.85" />
+        <polygon points="70,36 81,36 88,47 77,47" fill="#d4d4d8" opacity="0.85" />
       </svg>
     </div>
   );
 }
 
-/** Clean, restrained file & media art harmonized with LinkR2's monochrome aesthetic. */
+/** Spacedrive-style glossy vinyl disc with subtle center play glyph for audio files. */
+function SpacedriveAudioIcon() {
+  return (
+    <div className="absolute inset-0 flex items-center justify-center">
+      <svg
+        viewBox="0 0 104 104"
+        aria-hidden="true"
+        className="h-[88%] w-auto drop-shadow-[0_6px_14px_rgba(15,23,42,0.18)] transition-transform duration-200 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-0.5 motion-reduce:transition-none dark:drop-shadow-[0_8px_18px_rgba(0,0,0,0.5)]"
+      >
+        <defs>
+          <linearGradient id="linkr2-vinyl-sheen" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="rgba(255,255,255,0.22)" />
+            <stop offset="45%" stopColor="rgba(255,255,255,0.03)" />
+            <stop offset="100%" stopColor="rgba(255,255,255,0.14)" />
+          </linearGradient>
+        </defs>
+        <circle
+          cx="52"
+          cy="52"
+          r="42"
+          className="fill-zinc-900 stroke-black/15 dark:fill-[#1d202b] dark:stroke-white/12"
+          strokeWidth="1.4"
+        />
+        <circle cx="52" cy="52" r="41" fill="url(#linkr2-vinyl-sheen)" />
+        <circle cx="52" cy="52" r="33" fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="1" />
+        <circle cx="52" cy="52" r="26" fill="none" stroke="rgba(255,255,255,0.07)" strokeWidth="1" />
+        <circle cx="52" cy="52" r="19" className="fill-zinc-800/90 dark:fill-[#2b3042]" stroke="rgba(255,255,255,0.12)" strokeWidth="1" />
+        <polygon points="48,43 63,52 48,61" fill="rgba(255,255,255,0.72)" />
+      </svg>
+    </div>
+  );
+}
+
+/** Spacedrive-style viewfinder framed mountain + stars placeholder for images before load/fallback. */
+function SpacedriveImagePlaceholder() {
+  return (
+    <div className="absolute inset-0 flex items-center justify-center">
+      <svg
+        viewBox="0 0 112 88"
+        aria-hidden="true"
+        className="h-[82%] w-auto drop-shadow-[0_4px_10px_rgba(15,23,42,0.1)] transition-transform duration-200 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-0.5 motion-reduce:transition-none dark:drop-shadow-[0_8px_16px_rgba(0,0,0,0.45)]"
+      >
+        <rect
+          x="10"
+          y="10"
+          width="92"
+          height="68"
+          rx="12"
+          className="fill-slate-100 stroke-black/10 dark:fill-[#232735] dark:stroke-white/10"
+          strokeWidth="1.5"
+        />
+        {/* Corner viewfinder brackets */}
+        <path
+          d="M 10 26 L 10 18 Q 10 10 18 10 L 26 10 M 86 10 L 94 10 Q 102 10 102 18 L 102 26 M 102 62 L 102 70 Q 102 78 94 78 L 86 78 M 26 78 L 18 78 Q 10 78 10 70 L 10 62"
+          fill="none"
+          className="stroke-slate-400/80 dark:stroke-slate-500/70"
+          strokeWidth="3.2"
+          strokeLinecap="round"
+        />
+        {/* Mountain silhouette */}
+        <path
+          d="M 14 70 Q 34 40 52 54 T 98 62 L 98 70 Q 98 74 94 74 L 18 74 Q 14 74 14 70 Z"
+          className="fill-slate-300/80 dark:fill-[#33394c]"
+        />
+        {/* Subtle sparkle stars */}
+        <path
+          d="M 74 24 L 76 30 L 82 32 L 76 34 L 74 40 L 72 34 L 66 32 L 72 30 Z"
+          className="fill-slate-400/75 dark:fill-slate-500/75"
+        />
+        <path
+          d="M 86 38 L 87.3 41.5 L 91 42.8 L 87.3 44.1 L 86 47.6 L 84.7 44.1 L 81 42.8 L 84.7 41.5 Z"
+          className="fill-slate-400/65 dark:fill-slate-500/65"
+        />
+      </svg>
+    </div>
+  );
+}
+
+/** Spacedrive-style theme-adaptive folded-corner document sheet with iconic marks & lower-right badge pills. */
+function SpacedriveDocIcon({ name }: { name: string }) {
+  const ext = extensionOf(name);
+  const lower = name.toLowerCase();
+  const pill = docPillSpec(name);
+
+  let emblem: ReactNode = null;
+  if (!pill) {
+    if (ext === "tsx" || ext === "jsx") {
+      emblem = (
+        <g transform="translate(45 40)" stroke="#38bdf8" strokeWidth="2.1" fill="none">
+          <ellipse rx="15" ry="6" />
+          <ellipse rx="15" ry="6" transform="rotate(60)" />
+          <ellipse rx="15" ry="6" transform="rotate(120)" />
+          <circle r="2.6" fill="#38bdf8" stroke="none" />
+        </g>
+      );
+    } else if (ext === "rs") {
+      emblem = (
+        <g transform="translate(45 40)">
+          <circle r="13.5" fill="none" stroke="#f97316" strokeWidth="2.4" strokeDasharray="4 2.5" />
+          <text
+            x="0"
+            y="5.5"
+            textAnchor="middle"
+            fill="#f97316"
+            fontSize="15"
+            fontWeight="800"
+            fontFamily="ui-serif, Georgia, serif"
+          >
+            R
+          </text>
+        </g>
+      );
+    } else if (ext === "toml") {
+      emblem = (
+        <text
+          x="45"
+          y="46"
+          textAnchor="middle"
+          fill="#f97316"
+          fontSize="18"
+          fontWeight="700"
+          fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+        >
+          [T]
+        </text>
+      );
+    } else if (ext === "css" || ext === "scss" || ext === "less") {
+      emblem = (
+        <g transform="translate(45 40)">
+          <path
+            d="M -11 -12 L 11 -12 L 9 8 L 0 13 L -9 8 Z"
+            fill="none"
+            stroke="#0ea5e9"
+            strokeWidth="2.4"
+            strokeLinejoin="round"
+          />
+          <text
+            x="0"
+            y="4"
+            textAnchor="middle"
+            fill="#0ea5e9"
+            fontSize="12"
+            fontWeight="800"
+            fontFamily="ui-sans-serif, -apple-system, sans-serif"
+          >
+            3
+          </text>
+        </g>
+      );
+    } else if (lower === "dockerfile") {
+      emblem = (
+        <g transform="translate(45 42)" fill="#38bdf8">
+          <rect x="-10" y="-10" width="5" height="4" rx="0.8" />
+          <rect x="-4" y="-10" width="5" height="4" rx="0.8" />
+          <rect x="2" y="-10" width="5" height="4" rx="0.8" />
+          <rect x="-4" y="-15" width="5" height="4" rx="0.8" />
+          <path d="M -14 -4 L 11 -4 C 14 -4 16 -7 18 -9 C 19 -5 18 1 13 5 C 8 9 -4 9 -10 5 C -14 2 -15 -1 -14 -4 Z" />
+        </g>
+      );
+    } else if (ext === "ts" || ext === "js" || ext === "mjs" || ext === "cjs") {
+      const color = ext === "ts" ? "#3b82f6" : "#eab308";
+      emblem = (
+        <text
+          x="45"
+          y="47"
+          textAnchor="middle"
+          fill={color}
+          fontSize="17"
+          fontWeight="800"
+          fontFamily="ui-sans-serif, -apple-system, sans-serif"
+        >
+          {ext.toUpperCase().slice(0, 2)}
+        </text>
+      );
+    } else if (ext === "html" || ext === "htm") {
+      emblem = (
+        <text
+          x="45"
+          y="46"
+          textAnchor="middle"
+          fill="#f97316"
+          fontSize="15"
+          fontWeight="700"
+          fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+        >
+          {"</>"}
+        </text>
+      );
+    } else if (ext === "json") {
+      emblem = (
+        <text
+          x="45"
+          y="47"
+          textAnchor="middle"
+          className="fill-slate-500 dark:fill-slate-400"
+          fontSize="17"
+          fontWeight="700"
+          fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+        >
+          {"{ }"}
+        </text>
+      );
+    } else if (ext === "py" || ext === "go" || ext === "swift" || ext === "sh") {
+      emblem = (
+        <text
+          x="45"
+          y="46"
+          textAnchor="middle"
+          className="fill-slate-500 dark:fill-slate-400"
+          fontSize="14"
+          fontWeight="700"
+          fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+        >
+          {ext.toUpperCase()}
+        </text>
+      );
+    }
+  }
+
+  return (
+    <div className="absolute inset-0 flex items-center justify-center">
+      <svg
+        viewBox="0 0 100 108"
+        aria-hidden="true"
+        className="h-[90%] w-auto drop-shadow-[0_4px_10px_rgba(15,23,42,0.08)] transition-transform duration-200 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-0.5 motion-reduce:transition-none dark:drop-shadow-[0_8px_16px_rgba(0,0,0,0.45)]"
+      >
+        {/* Theme-adaptive folded-corner sheet (crisp alabaster in light mode, Spacedrive slate in dark mode) */}
+        <path
+          d="M 14 4 L 58 4 L 84 30 L 84 96 Q 84 104 76 104 L 14 104 Q 6 104 6 96 L 6 12 Q 6 4 14 4 Z"
+          className="fill-white stroke-black/[0.11] dark:fill-[#242836] dark:stroke-white/[0.08]"
+          strokeWidth="1.2"
+        />
+        {/* Folded dog-ear flap */}
+        <path
+          d="M 58 4 L 58 22 Q 58 30 66 30 L 84 30 Z"
+          className="fill-slate-200/85 stroke-black/[0.08] dark:fill-[#343a4d] dark:stroke-white/[0.06]"
+          strokeWidth="1"
+        />
+
+        {emblem}
+
+        {/* Overlapping lower-right colored pill for PDF / DOC / XLS / CSV / ZIP */}
+        {pill ? (
+          <g>
+            <rect
+              x="50"
+              y="66"
+              width="44"
+              height="20"
+              rx="6"
+              fill={pill.bg}
+              className="drop-shadow-[0_2px_4px_rgba(0,0,0,0.22)]"
+            />
+            <text
+              x="72"
+              y="80"
+              textAnchor="middle"
+              fill="#ffffff"
+              fontSize="11.5"
+              fontWeight="800"
+              fontFamily="ui-sans-serif, -apple-system, BlinkMacSystemFont, sans-serif"
+              letterSpacing="0.04em"
+            >
+              {pill.label}
+            </text>
+          </g>
+        ) : null}
+      </svg>
+    </div>
+  );
+}
+
+/** Spacedrive-inspired file & media art paired with real image thumbnails. */
 function FinderFileArt({
   file,
   thumbUrl,
@@ -336,18 +609,15 @@ function FinderFileArt({
   onError: () => void;
 }) {
   const kind = fileKind(file.name);
-  const badge = extensionBadge(file.name);
 
   if (kind === "image") {
     const showImage = Boolean(thumbUrl && !imgError);
     if (!showImage) {
-      return <FoldedPaperIcon name={file.name} />;
+      return <SpacedriveImagePlaceholder />;
     }
     return (
       <div className="relative h-full w-full overflow-hidden rounded-[12px] border border-border/75 bg-muted/25 shadow-[0_2px_8px_rgba(15,23,42,0.05)] transition-transform duration-200 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-0.5 motion-reduce:transition-none dark:shadow-[0_6px_16px_rgba(0,0,0,0.4)]">
-        {!imgLoaded ? (
-          <div className="absolute inset-0 animate-pulse bg-muted/65" />
-        ) : null}
+        {!imgLoaded ? <SpacedriveImagePlaceholder /> : null}
         <img
           src={thumbUrl!}
           alt={file.name}
@@ -365,19 +635,14 @@ function FinderFileArt({
   }
 
   if (kind === "video") {
-    return (
-      <div className="relative flex h-full w-full items-center justify-center overflow-hidden rounded-[12px] border border-border/75 bg-zinc-900 shadow-[0_4px_12px_rgba(15,23,42,0.14)] transition-transform duration-200 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-0.5 motion-reduce:transition-none dark:border-white/12">
-        <span className="flex size-9 items-center justify-center rounded-full bg-white/16 text-white ring-1 ring-white/25">
-          <Play className="size-3.5 fill-current pl-0.5" />
-        </span>
-        <span className="pointer-events-none absolute bottom-2 left-2 rounded bg-black/60 px-1.5 py-0.5 font-mono text-[9.5px] font-medium tracking-wider text-white/90">
-          {badge}
-        </span>
-      </div>
-    );
+    return <SpacedriveVideoIcon />;
   }
 
-  return <FoldedPaperIcon name={file.name} />;
+  if (kind === "audio") {
+    return <SpacedriveAudioIcon />;
+  }
+
+  return <SpacedriveDocIcon name={file.name} />;
 }
 
 function FileContextMenuItems({
@@ -619,8 +884,7 @@ function FileGridTile({
     setImgError(false);
   }, [thumbUrl]);
 
-  const active = isSelected || isFocused;
-  const isMedia = fileKind(file.name) === "image" || fileKind(file.name) === "video";
+  const isImage = fileKind(file.name) === "image";
 
   return (
     <ContextMenu>
@@ -673,17 +937,21 @@ function FileGridTile({
             </DropdownMenu>
           </div>
 
-          {/* Flush-aligned icon/thumbnail stage (zero corner checkbox clutter) */}
+          {/* Flush-aligned icon/thumbnail stage (isSelected vs subtle keyboard focus strictly separated) */}
           <div
             className={cn(
               "relative flex aspect-[1.2/1] w-full items-center justify-center rounded-[14px] transition-all duration-150",
-              isMedia
-                ? active
+              isImage
+                ? isSelected
                   ? "ring-2 ring-foreground ring-offset-2 ring-offset-background"
-                  : ""
-                : active
+                  : isFocused
+                    ? "ring-1 ring-border"
+                    : ""
+                : isSelected
                   ? "bg-muted/85 ring-1 ring-foreground/15"
-                  : "group-hover/item:bg-muted/50",
+                  : isFocused
+                    ? "bg-muted/45 ring-1 ring-border"
+                    : "group-hover/item:bg-muted/50",
             )}
           >
             <FinderFileArt
@@ -701,7 +969,7 @@ function FileGridTile({
             <span
               className={cn(
                 "max-w-full truncate rounded-md px-2 py-[1px] text-[12.5px] font-medium leading-snug transition-colors",
-                active
+                isSelected
                   ? "bg-foreground text-background"
                   : "text-foreground/95",
               )}
@@ -948,14 +1216,14 @@ export function ObjectsGrid({
   }
 
   function handleSelectFolder(folder: FolderEntry) {
+    const rowId = `folder:${folder.prefix}`;
     clearFileSelection();
     anchorFileKey.current = null;
-    setFocusedKey(`folder:${folder.prefix}`);
+    setFocusedKey((current) => (current === rowId ? null : rowId));
   }
 
   function handleSelectFile(file: FileEntry, event: MouseEvent<HTMLDivElement>) {
     const rowId = `file:${file.key}`;
-    setFocusedKey(rowId);
 
     if (event.shiftKey && anchorFileKey.current) {
       const startIdx = sortedFiles.findIndex((f) => f.key === anchorFileKey.current);
@@ -963,14 +1231,17 @@ export function ObjectsGrid({
       if (startIdx >= 0 && endIdx >= 0) {
         const [lo, hi] = startIdx <= endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
         const rangeKeys = sortedFiles.slice(lo, hi + 1).map((f) => f.key);
+        setFocusedKey(rowId);
         onToggleAll(true, rangeKeys);
         return;
       }
     }
 
-    // Single-click toggles selection effortlessly for multi-select; double-click previews.
-    anchorFileKey.current = file.key;
-    onToggle(file.key, !selected.has(file.key));
+    // Single-click toggles selection cleanly; clicking again immediately deselects.
+    const nextSelected = !selected.has(file.key);
+    onToggle(file.key, nextSelected);
+    anchorFileKey.current = nextSelected ? file.key : null;
+    setFocusedKey(nextSelected ? rowId : null);
   }
 
   useEffect(() => {
