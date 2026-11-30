@@ -429,7 +429,7 @@ function FinderFileArt({
           onLoad={onLoad}
           onError={onError}
           className={cn(
-            "absolute inset-0 m-auto max-h-full max-w-full rounded-[7px] border border-border/60 bg-muted/20 object-contain transition-opacity duration-200",
+            "absolute inset-0 m-auto max-h-full max-w-full rounded-[7px] object-contain drop-shadow-[0_2px_8px_rgba(15,23,42,0.10)] transition-opacity duration-200 dark:drop-shadow-[0_4px_12px_rgba(0,0,0,0.4)]",
             imgLoaded ? "opacity-100" : "opacity-0",
           )}
         />
