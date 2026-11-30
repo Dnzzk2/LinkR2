@@ -315,11 +315,17 @@ pub fn status() -> Value {
 }
 
 pub struct Target {
+    pub connection_id: String,
     pub endpoint: String,
     pub region: String,
     pub access_key_id: String,
     pub secret_access_key: String,
     pub bucket: Option<String>,
+}
+
+/// Active vault encryption key while unlocked, used to seal sensitive local caches.
+pub fn active_key() -> Option<[u8; KEY_BYTES]> {
+    *UNLOCKED.lock().ok()?
 }
 
 /// The endpoint and S3 keys for a connection, decrypted with the unlocked key.
@@ -341,6 +347,7 @@ pub fn target(connection_id: Option<&str>) -> Option<Target> {
         format!("conn:{}:secret", connection.id).as_bytes(),
     )?;
     Some(Target {
+        connection_id: connection.id.clone(),
         endpoint: connection.endpoint.clone(),
         region: connection.region.clone(),
         access_key_id: String::from_utf8(access).ok()?,

@@ -1,3 +1,4 @@
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
@@ -9,7 +10,7 @@ use axum::{Json, Router};
 use serde_json::{json, Value};
 use tower_http::services::{ServeDir, ServeFile};
 
-use crate::{activity, archive, cloudflare, metrics, overview, s3, session, sigv4, usage, vault};
+use crate::{activity, archive, cloudflare, metrics, overview, s3, session, sigv4, thumbnails, usage, vault};
 
 /// Loopback port for the desktop API. The dev sidecar uses 8787, so these do
 /// not collide.
@@ -139,6 +140,11 @@ pub fn router() -> Router {
         .route("/api/buckets/{bucket}/folder", post(create_folder))
         .route("/api/buckets/{bucket}/presign-upload", post(presign_upload))
         .route("/api/buckets/{bucket}/presign-download", get(presign_download))
+        .route("/api/buckets/{bucket}/thumbnail", get(object_thumbnail))
+        .route(
+            "/api/cache/thumbnails",
+            get(thumbnail_cache_stats).delete(clear_thumbnail_cache),
+        )
         .route("/api/buckets/{bucket}/archive", get(download_archive))
         .route(
             "/api/s3-put",
@@ -249,11 +255,14 @@ async fn vault_setup(Json(body): Json<Value>) -> Response {
         return error(StatusCode::BAD_REQUEST, "主密码过长。");
     }
     match vault::setup(password) {
-        Ok(()) => session_response(json!({
-            "ok": true,
-            "vault": vault::status(),
-            "connections": vault::list_connections(),
-        })),
+        Ok(()) => {
+            thumbnails::clear_all();
+            session_response(json!({
+                "ok": true,
+                "vault": vault::status(),
+                "connections": vault::list_connections(),
+            }))
+        }
         Err(cause) => vault_error(cause),
     }
 }
@@ -273,11 +282,18 @@ async fn vault_unlock(Json(body): Json<Value>) -> Response {
     }
 
     match vault::unlock(password) {
-        Ok(connections) => session_response(json!({
-            "ok": true,
-            "vault": vault::status(),
-            "connections": connections,
-        })),
+        Ok(connections) => {
+            let valid_ids: HashSet<String> = connections
+                .iter()
+                .filter_map(|conn| conn.get("id").and_then(Value::as_str).map(str::to_string))
+                .collect();
+            thumbnails::prune_unknown_connections(&valid_ids);
+            session_response(json!({
+                "ok": true,
+                "vault": vault::status(),
+                "connections": connections,
+            }))
+        }
         Err(cause) => vault_error(cause),
     }
 }
@@ -354,6 +370,7 @@ async fn presign_upload(
         expires_in,
         query: Vec::new(),
     });
+    thumbnails::remove_key(&target.connection_id, &bucket, key);
     usage::record_operation(conn.as_deref(), 'A', 1);
     presign_response(url, expires_in)
 }
@@ -987,6 +1004,107 @@ async fn search(
     }
 }
 
+async fn object_thumbnail(
+    Path(bucket): Path<String>,
+    headers: HeaderMap,
+    Query(params): Query<HashMap<String, String>>,
+) -> Response {
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
+    }
+    let Some(key) = params.get("key").filter(|value| !value.is_empty()) else {
+        return error(StatusCode::BAD_REQUEST, "缺少 key。");
+    };
+    let version = params.get("v").map(String::as_str).unwrap_or("");
+    let conn = params
+        .get("connection")
+        .map(String::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .or_else(|| connection_id(&headers));
+    let Some(target) = vault::target(conn.as_deref()) else {
+        return error(StatusCode::UNAUTHORIZED, "Vault 未解锁。");
+    };
+
+    match thumbnails::get_or_fetch(&target, &bucket, key, version).await {
+        Ok(outcome) => {
+            let mut response = (StatusCode::OK, outcome.bytes).into_response();
+            if let Ok(ct) = HeaderValue::from_str(&outcome.content_type) {
+                response.headers_mut().insert(header::CONTENT_TYPE, ct);
+            }
+            response.headers_mut().insert(
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("private, max-age=3600"),
+            );
+            response.headers_mut().insert(
+                "X-Thumb-Cache",
+                HeaderValue::from_static(if outcome.hit { "hit" } else { "miss" }),
+            );
+            if outcome.content_type == "image/svg+xml" {
+                response.headers_mut().insert(
+                    header::CONTENT_SECURITY_POLICY,
+                    HeaderValue::from_static("default-src 'none'; style-src 'unsafe-inline'"),
+                );
+            }
+            response
+        }
+        Err(cause) => error(cause.status, &cause.message),
+    }
+}
+
+async fn thumbnail_cache_stats(headers: HeaderMap) -> Response {
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
+    }
+    Json(thumbnails::stats()).into_response()
+}
+
+async fn clear_thumbnail_cache(headers: HeaderMap) -> Response {
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
+    }
+    let result = thumbnails::clear_all();
+    Json(json!({
+        "ok": true,
+        "removedCount": result.removed_count,
+        "freedBytes": result.freed_bytes,
+    }))
+    .into_response()
+}
+
+fn parent_prefix_of(key: &str) -> Option<String> {
+    let trimmed = key.strip_suffix('/').unwrap_or(key);
+    trimmed.rfind('/').map(|idx| trimmed[..=idx].to_string())
+}
+
+/// Deleting the last object under an implicit S3 prefix also removes that parent
+/// folder from ListObjectsV2. Preserve each parent directory with an empty marker
+/// unless that parent folder itself was deleted in the same batch.
+async fn preserve_parent_folders(target: &vault::Target, bucket: &str, deleted_keys: &[String]) {
+    if deleted_keys.is_empty() {
+        return;
+    }
+    let deleted_set: HashSet<&str> = deleted_keys.iter().map(String::as_str).collect();
+    let mut parents: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for key in deleted_keys {
+        if let Some(parent) = parent_prefix_of(key) {
+            if !deleted_set.contains(parent.as_str()) && seen.insert(parent.clone()) {
+                parents.push(parent);
+            }
+        }
+    }
+    for parent in parents {
+        if let Ok(has_any) = s3::prefix_has_objects(target, bucket, &parent).await {
+            usage::record_operation(Some(&target.connection_id), 'A', 1);
+            if !has_any && s3::create_folder(target, bucket, &parent).await.is_ok() {
+                usage::record_operation(Some(&target.connection_id), 'A', 1);
+            }
+        }
+    }
+}
+
 async fn batch_copy(
     Path(bucket): Path<String>,
     headers: HeaderMap,
@@ -1053,6 +1171,7 @@ async fn batch_copy(
         match s3::copy_object(&target, &bucket, &key, &target_bucket, &destination).await {
             Ok(()) => {
                 usage::record_operation(conn.as_deref(), 'A', 1);
+                thumbnails::remove_key(&target.connection_id, &target_bucket, &destination);
                 copied.push(json!({ "from": key, "to": destination }));
             }
             Err(cause) => failed.push(json!({ "key": key, "error": cause })),
@@ -1062,15 +1181,21 @@ async fn batch_copy(
     let mut deleted = 0usize;
     let mut delete_failed = 0usize;
     if moved {
+        let mut moved_deleted: Vec<String> = Vec::new();
         for item in &copied {
             let Some(from) = item.get("from").and_then(Value::as_str) else {
                 continue;
             };
             match s3::delete_object(&target, &bucket, from).await {
-                Ok(()) => deleted += 1,
+                Ok(()) => {
+                    deleted += 1;
+                    thumbnails::remove_key(&target.connection_id, &bucket, from);
+                    moved_deleted.push(from.to_string());
+                }
                 Err(_) => delete_failed += 1,
             }
         }
+        preserve_parent_folders(&target, &bucket, &moved_deleted).await;
     }
 
     Json(json!({
@@ -1115,13 +1240,23 @@ async fn batch_delete(
     }
 
     let mut deleted: Vec<Value> = Vec::new();
+    let mut deleted_keys: Vec<String> = Vec::new();
     let mut errors: Vec<Value> = Vec::new();
     for key in keys {
         match s3::delete_object(&target, &bucket, &key).await {
-            Ok(()) => deleted.push(json!(key)),
+            Ok(()) => {
+                if key.ends_with('/') {
+                    thumbnails::remove_prefix(&target.connection_id, &bucket, &key);
+                } else {
+                    thumbnails::remove_key(&target.connection_id, &bucket, &key);
+                }
+                deleted.push(json!(key));
+                deleted_keys.push(key);
+            }
             Err(cause) => errors.push(json!({ "key": key, "message": cause })),
         }
     }
+    preserve_parent_folders(&target, &bucket, &deleted_keys).await;
 
     Json(json!({ "deleted": deleted, "errors": errors })).into_response()
 }
@@ -1161,10 +1296,13 @@ async fn copy_object(
     match s3::copy_object(&target, &bucket, source_key, &target_bucket, destination_key).await {
         Ok(()) => {
             usage::record_operation(conn.as_deref(), 'A', 1);
+            thumbnails::remove_key(&target.connection_id, &target_bucket, destination_key);
             if moved {
                 if let Err(cause) = s3::delete_object(&target, &bucket, source_key).await {
                     return error(StatusCode::BAD_GATEWAY, &cause);
                 }
+                thumbnails::remove_key(&target.connection_id, &bucket, source_key);
+                preserve_parent_folders(&target, &bucket, &[source_key.to_string()]).await;
             }
             Json(json!({
                 "key": destination_key,
@@ -1342,6 +1480,9 @@ async fn update_connection(
     match vault::update_connection(&id, &body) {
         Ok(connection) => {
             usage::clear_cache();
+            if body.get("endpoint").is_some() {
+                thumbnails::remove_connection(&id);
+            }
             Json(json!({ "connection": connection })).into_response()
         }
         Err(cause) => vault_error(cause),
@@ -1355,6 +1496,7 @@ async fn delete_connection(Path(id): Path<String>, headers: HeaderMap) -> Respon
     match vault::delete_connection(&id) {
         Ok(()) => {
             usage::clear_cache();
+            thumbnails::remove_connection(&id);
             Json(json!({ "ok": true })).into_response()
         }
         Err(cause) => vault_error(cause),
@@ -1453,6 +1595,28 @@ async fn objects(
                     Value::Object(map)
                 })
                 .collect();
+            if token.is_none() && listing.next_token.is_none() {
+                let mut live_files: HashMap<String, String> = HashMap::new();
+                for file in listing
+                    .files
+                    .iter()
+                    .filter(|file| !file.key.is_empty() && file.key != prefix && !file.key.ends_with('/'))
+                {
+                    let version = file
+                        .etag
+                        .clone()
+                        .unwrap_or_else(|| format!("{}:{}", file.last_modified, file.size));
+                    live_files.insert(file.key.clone(), version);
+                }
+                let live_folders: HashSet<String> = listing.folders.iter().cloned().collect();
+                thumbnails::reconcile_listing(
+                    &target.connection_id,
+                    &bucket,
+                    &prefix,
+                    &live_files,
+                    &live_folders,
+                );
+            }
             let mut body = json!({ "prefix": prefix, "folders": folders, "files": files });
             if let Some(token) = listing.next_token {
                 body["nextToken"] = json!(token);
@@ -1590,6 +1754,7 @@ async fn multipart_complete(
     match s3::complete_multipart(&target, &bucket, &key, &upload_id, &parts).await {
         Ok(etag) => {
             usage::record_operation(connection_id(&headers).as_deref(), 'A', 1);
+            thumbnails::remove_key(&target.connection_id, &bucket, &key);
             let mut payload = json!({ "key": key });
             if let Some(etag) = etag {
                 payload["etag"] = json!(etag);
@@ -1674,7 +1839,11 @@ async fn delete_object(
     };
 
     match s3::delete_object(&target, &bucket, key).await {
-        Ok(()) => Json(json!({ "deleted": true })).into_response(),
+        Ok(()) => {
+            thumbnails::remove_key(&target.connection_id, &bucket, key);
+            preserve_parent_folders(&target, &bucket, &[key.to_string()]).await;
+            Json(json!({ "deleted": true })).into_response()
+        }
         Err(cause) => error(StatusCode::BAD_GATEWAY, &cause),
     }
 }
@@ -1788,7 +1957,10 @@ async fn delete_bucket(Path(bucket): Path<String>, headers: HeaderMap) -> Respon
         Err(response) => return response,
     };
     match s3::delete_bucket(&target, &bucket).await {
-        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Ok(()) => {
+            thumbnails::remove_bucket(&target.connection_id, &bucket);
+            Json(json!({ "ok": true })).into_response()
+        }
         Err(cause) => {
             if cause.contains("403") {
                 error(StatusCode::FORBIDDEN, "这个连接没有删除存储桶的权限。")
@@ -1879,4 +2051,19 @@ pub fn session_from_headers(headers: &HeaderMap) -> Option<String> {
         .get(header::COOKIE)
         .and_then(|value| value.to_str().ok())?;
     session::read_cookie(Some(header)).map(str::to_string)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parent_prefix_of;
+
+    #[test]
+    fn resolves_parent_prefix_for_files_and_folders() {
+        assert_eq!(parent_prefix_of("file.png"), None);
+        assert_eq!(parent_prefix_of("a/"), None);
+        assert_eq!(parent_prefix_of("a/file.png"), Some("a/".to_string()));
+        assert_eq!(parent_prefix_of("a/b/"), Some("a/".to_string()));
+        assert_eq!(parent_prefix_of("a/b/file.png"), Some("a/b/".to_string()));
+        assert_eq!(parent_prefix_of("a/b/c/"), Some("a/b/".to_string()));
+    }
 }

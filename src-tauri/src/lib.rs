@@ -8,6 +8,7 @@ pub mod overview;
 pub mod s3;
 pub mod session;
 pub mod sigv4;
+pub mod thumbnails;
 pub mod usage;
 pub mod vault;
 pub mod window_state;

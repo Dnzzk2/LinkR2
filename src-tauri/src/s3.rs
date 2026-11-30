@@ -2,6 +2,8 @@
 //! Only the calls the file browser needs; responses are reshaped to the same
 //! JSON the Node sidecar returns.
 
+use std::sync::OnceLock;
+
 use quick_xml::events::Event;
 use quick_xml::Reader;
 use serde::{Deserialize, Serialize};
@@ -9,6 +11,11 @@ use serde_json::{json, Value};
 
 use crate::sigv4;
 use crate::vault::Target;
+
+fn http_client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(reqwest::Client::new)
+}
 
 pub struct BucketInfo {
     pub name: String,
@@ -399,6 +406,18 @@ pub async fn list_objects(
     Ok(parse_list_objects(&xml))
 }
 
+/// Check whether a prefix currently has any object (including its own marker or children).
+pub async fn prefix_has_objects(target: &Target, bucket: &str, prefix: &str) -> Result<bool, String> {
+    let params = vec![
+        ("list-type".to_string(), "2".to_string()),
+        ("prefix".to_string(), prefix.to_string()),
+        ("max-keys".to_string(), "1".to_string()),
+    ];
+    let xml = send(target, "GET", &format!("/{bucket}"), &params, None, &[]).await?;
+    let listing = parse_list_objects(&xml);
+    Ok(!listing.files.is_empty() || !listing.folders.is_empty())
+}
+
 /// One recursive page of a global search: ListObjectsV2 without a delimiter,
 /// then filter keys that contain the query. Mirrors the Node sidecar.
 pub async fn search_objects(
@@ -494,6 +513,25 @@ pub async fn bucket_usage(target: &Target, bucket: &str) -> Result<BucketScan, S
 
 /// Download raw object bytes via signed GET (used by ZIP archive downloads).
 pub async fn get_object_bytes(target: &Target, bucket: &str, key: &str) -> Result<Vec<u8>, String> {
+    get_object_bytes_inner(target, bucket, key, None).await
+}
+
+/// Download raw object bytes up to `max_bytes`, failing before buffering oversized objects.
+pub async fn get_object_bytes_limited(
+    target: &Target,
+    bucket: &str,
+    key: &str,
+    max_bytes: u64,
+) -> Result<Vec<u8>, String> {
+    get_object_bytes_inner(target, bucket, key, Some(max_bytes)).await
+}
+
+async fn get_object_bytes_inner(
+    target: &Target,
+    bucket: &str,
+    key: &str,
+    max_bytes: Option<u64>,
+) -> Result<Vec<u8>, String> {
     let host = host_of(&target.endpoint).ok_or_else(|| "Endpoint 无效。".to_string())?;
     let path = object_path(bucket, key);
     let payload_hash = sigv4::sha256_hex(b"");
@@ -510,8 +548,7 @@ pub async fn get_object_bytes(target: &Target, bucket: &str, key: &str) -> Resul
     );
     let scheme = sigv4::scheme_of(&target.endpoint);
     let url = format!("{scheme}://{host}{path}");
-    let client = reqwest::Client::new();
-    let mut request = client.get(&url);
+    let mut request = http_client().get(&url);
     for (name, value) in headers {
         request = request.header(name, value);
     }
@@ -521,11 +558,18 @@ pub async fn get_object_bytes(target: &Target, bucket: &str, key: &str) -> Resul
         let text = response.text().await.unwrap_or_default();
         return Err(format_s3_error(status.as_u16(), &text));
     }
-    response
-        .bytes()
-        .await
-        .map(|b| b.to_vec())
-        .map_err(|cause| cause.to_string())
+    if let Some(limit) = max_bytes {
+        if response.content_length().is_some_and(|len| len > limit) {
+            return Err("FILE_TOO_LARGE".to_string());
+        }
+    }
+    let bytes = response.bytes().await.map_err(|cause| cause.to_string())?;
+    if let Some(limit) = max_bytes {
+        if (bytes.len() as u64) > limit {
+            return Err("FILE_TOO_LARGE".to_string());
+        }
+    }
+    Ok(bytes.to_vec())
 }
 
 pub fn presign_part(

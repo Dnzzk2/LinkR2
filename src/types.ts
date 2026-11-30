@@ -297,3 +297,11 @@ export type ActivityEvent = {
   count?: number;
   error?: string;
 };
+
+export type ThumbnailCacheStats = {
+  count: number;
+  bytes: number;
+  maxBytes: number;
+  maxEntries: number;
+  maxAgeDays: number;
+};

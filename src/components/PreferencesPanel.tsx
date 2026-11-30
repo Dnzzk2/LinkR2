@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, RotateCcw, Save } from "lucide-react";
+import { Check, RotateCcw, Save, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -29,10 +29,11 @@ import {
 } from "@/components/ui/select";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
-import { messageOf } from "@/lib/format";
+import { formatBytes, messageOf } from "@/lib/format";
+import { bumpThumbnailCacheEpoch } from "@/lib/thumbnailCache";
 import { settleSpinner } from "@/lib/timing";
 import { cn } from "@/lib/utils";
-import type { QuotaPolicy } from "@/types";
+import type { QuotaPolicy, ThumbnailCacheStats } from "@/types";
 
 const DEFAULT_POLICY: QuotaPolicy = {
   blockUploads: true,
@@ -131,10 +132,58 @@ export function PreferencesPanel({
   const [form, setForm] = useState<QuotaPolicy>(policy);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [thumbStats, setThumbStats] = useState<ThumbnailCacheStats | null>(null);
+  const [clearingThumbs, setClearingThumbs] = useState(false);
 
   useEffect(() => {
     setForm(policy);
   }, [policy]);
+
+  useEffect(() => {
+    let active = true;
+    api
+      .thumbnailCacheStats()
+      .then((data) => {
+        if (active) setThumbStats(data);
+      })
+      .catch(() => {
+        // Cache stats are optional when API sidecar is unavailable.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function clearThumbCache() {
+    if (clearingThumbs) return;
+    setClearingThumbs(true);
+    try {
+      const result = await api.clearThumbnailCache();
+      bumpThumbnailCacheEpoch();
+      const fresh = await api.thumbnailCacheStats().catch(() => null);
+      setThumbStats(
+        fresh ?? {
+          count: 0,
+          bytes: 0,
+          maxBytes: thumbStats?.maxBytes ?? 50 * 1024 * 1024,
+          maxEntries: thumbStats?.maxEntries ?? 1000,
+          maxAgeDays: thumbStats?.maxAgeDays ?? 14,
+        },
+      );
+      toast.success(
+        result.removedCount > 0
+          ? t("已清理 {count} 张缩略图缓存（释放 {size}）", {
+              count: result.removedCount,
+              size: formatBytes(result.freedBytes),
+            })
+          : t("缩略图缓存已是空的"),
+      );
+    } catch (cause) {
+      toast.error(messageOf(cause));
+    } finally {
+      setClearingThumbs(false);
+    }
+  }
 
   function update(patch: Partial<QuotaPolicy>) {
     setForm((current) => ({ ...current, ...patch }));
@@ -452,6 +501,69 @@ export function PreferencesPanel({
             >
               <RotateCcw /> {t("恢复均衡默认")}
             </Button>
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <CardTitle>{t("本地缩略图缓存")}</CardTitle>
+              <CardDescription className="mt-1">
+                {t(
+                  "网格图片会先压缩为最大 256px 缩略图并使用主密码密钥加密落盘；删除、覆盖、移动或远端失效时自动清理，超过 {days} 天或 {limit} 自动淘汰。",
+                  {
+                    days: thumbStats?.maxAgeDays ?? 14,
+                    limit: formatBytes(thumbStats?.maxBytes ?? 50 * 1024 * 1024),
+                  },
+                )}
+              </CardDescription>
+            </div>
+            <AsyncButton
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void clearThumbCache()}
+              busy={clearingThumbs}
+              disabled={!thumbStats || thumbStats.count === 0}
+              icon={<Trash2 />}
+            >
+              {t("清理缓存")}
+            </AsyncButton>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-2.5">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-medium text-foreground">
+              {thumbStats
+                ? t("{count} 张缩略图 · {used} / {max}", {
+                    count: thumbStats.count,
+                    used: formatBytes(thumbStats.bytes),
+                    max: formatBytes(thumbStats.maxBytes),
+                  })
+                : t("读取中…")}
+            </span>
+            {thumbStats ? (
+              <span className="tabular-nums text-muted-foreground">
+                {t("上限 {entries} 张", { entries: thumbStats.maxEntries })}
+              </span>
+            ) : null}
+          </div>
+          <div
+            aria-hidden="true"
+            className="h-1.5 w-full overflow-hidden rounded-full bg-muted"
+          >
+            <div
+              className="h-full rounded-full bg-foreground/70 transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+              style={{
+                width: `${
+                  thumbStats && thumbStats.maxBytes > 0
+                    ? Math.min(100, (thumbStats.bytes / thumbStats.maxBytes) * 100)
+                    : 0
+                }%`,
+              }}
+            />
           </div>
         </CardContent>
       </Card>

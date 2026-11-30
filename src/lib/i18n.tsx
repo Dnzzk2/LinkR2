@@ -1152,4 +1152,18 @@ Object.assign(EN, {
   "图片与媒体": "Media",
   "视图切换": "View mode",
   "选择": "Select",
+  "下载 {count} 个文件": "Download {count} files",
+  "分享 {count} 个文件": "Share {count} files",
+  "移动到…": "Move to…",
+  "复制到…": "Copy to…",
+  "删除 {count} 个文件": "Delete {count} files",
+  "本地缩略图缓存": "Local thumbnail cache",
+  "网格图片会先压缩为最大 256px 缩略图并使用主密码密钥加密落盘；删除、覆盖、移动或远端失效时自动清理，超过 {days} 天或 {limit} 自动淘汰。":
+    "Grid images are scaled to 256px thumbnails and sealed with your vault key. Automatically cleaned on delete, overwrite, move, or remote removal, and evicted after {days} days or {limit}.",
+  "清理缓存": "Clear cache",
+  "{count} 张缩略图 · {used} / {max}": "{count} thumbnails · {used} / {max}",
+  "上限 {entries} 张": "Up to {entries}",
+  "已清理 {count} 张缩略图缓存（释放 {size}）":
+    "Cleared {count} cached thumbnails ({size} freed)",
+  "缩略图缓存已是空的": "Thumbnail cache is already empty",
 });

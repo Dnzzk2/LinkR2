@@ -35,11 +35,13 @@ import type { FileEntry } from "@/types";
 
 type SelectionApi = {
   selected: Set<string>;
+  setSelected: (next: Set<string>) => void;
   toggleSelected: (key: string, isSelected: boolean) => void;
   toggleAllSelected: (isSelected: boolean, keys: string[]) => void;
 };
 
 type FileBrowserViewProps = {
+  connectionId: string;
   browser: UseListingApi;
   search: UseGlobalSearchApi;
   uploads: UseUploadsApi;
@@ -52,6 +54,7 @@ type FileBrowserViewProps = {
   onDetails: (file: FileEntry) => void;
   onDownload: (file: FileEntry) => void;
   onDownloadMany: (files: FileEntry[], zipPrefix: string) => void;
+  onDownloadSelected: () => void;
 };
 
 /**
@@ -59,6 +62,7 @@ type FileBrowserViewProps = {
  * table with its upload queue rows.
  */
 export function FileBrowserView({
+  connectionId,
   browser,
   search,
   uploads,
@@ -71,6 +75,7 @@ export function FileBrowserView({
   onDetails,
   onDownload,
   onDownloadMany,
+  onDownloadSelected,
 }: FileBrowserViewProps) {
   const { t } = useI18n();
   const [viewMode, setViewMode] = useState<"list" | "grid">(() => {
@@ -207,13 +212,15 @@ export function FileBrowserView({
     openMove,
     openCopy,
     openShare,
+    setBatchTransfer,
     copyMarkdown,
     setPendingDelete,
+    openBatchDelete,
     setPendingFolderDelete,
     openFolderDialog,
     deleteSearchSelected,
   } = actions;
-  const { selected, toggleSelected, toggleAllSelected } = selection;
+  const { selected, setSelected, toggleSelected, toggleAllSelected } = selection;
 
   // The markup uses the app-level names for these callbacks.
   const setPreview = onPreview;
@@ -410,6 +417,7 @@ export function FileBrowserView({
             >
               {viewMode === "grid" ? (
                 <ObjectsGrid
+                  connectionId={connectionId}
                   bucket={bucket}
                   publicBaseUrl={publicBaseUrl}
                   folders={listing.folders}
@@ -417,6 +425,7 @@ export function FileBrowserView({
                   query={query}
                   hasPrefix={prefix.length > 0}
                   selected={selected}
+                  onSelectSet={setSelected}
                   onToggle={toggleSelected}
                   onToggleAll={toggleAllSelected}
                   onOpenFolder={openFolder}
@@ -429,6 +438,23 @@ export function FileBrowserView({
                   onCopyLink={(file) => openShare([file])}
                   onCopyMarkdown={(file) => void copyMarkdown(file, publicBaseUrl)}
                   onDelete={setPendingDelete}
+                  onDownloadSelected={onDownloadSelected}
+                  onShareSelected={() =>
+                    openShare(listing.files.filter((file) => selected.has(file.key)))
+                  }
+                  onMoveSelected={() =>
+                    setBatchTransfer({
+                      mode: "move",
+                      files: listing.files.filter((file) => selected.has(file.key)),
+                    })
+                  }
+                  onCopySelected={() =>
+                    setBatchTransfer({
+                      mode: "copy",
+                      files: listing.files.filter((file) => selected.has(file.key)),
+                    })
+                  }
+                  onDeleteSelected={openBatchDelete}
                   onClearQuery={() => setQuery("")}
                   uploads={visibleUploads}
                   onCancelUpload={cancelUpload}

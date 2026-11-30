@@ -8,6 +8,7 @@ import type {
   ConnectionInput,
   FileEntry,
   QuotaPolicy,
+  ThumbnailCacheStats,
   Usage,
   VaultStatus,
 } from "../types";
@@ -438,6 +439,14 @@ export const api = {
       `/api/buckets/${encodeURIComponent(bucket)}/folder`,
       { method: "POST", body: JSON.stringify({ prefix }) },
       connectionId,
+    ),
+
+  thumbnailCacheStats: () => request<ThumbnailCacheStats>("/api/cache/thumbnails"),
+
+  clearThumbnailCache: () =>
+    request<{ ok: boolean; removedCount: number; freedBytes: number }>(
+      "/api/cache/thumbnails",
+      { method: "DELETE" },
     ),
 };
 

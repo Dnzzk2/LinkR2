@@ -549,18 +549,20 @@ export default function App() {
             />
           ) : bucket ? (
             <FileBrowserView
+              connectionId={activeConnectionId}
               browser={browser}
               search={search}
               uploads={uploadsApi}
               actions={actions}
               publicBaseUrl={resolvePublicBaseUrl(activeConnectionForIssue, bucket)}
-              selection={{ selected, toggleSelected, toggleAllSelected }}
+              selection={{ selected, setSelected, toggleSelected, toggleAllSelected }}
               searchInput={searchInput}
               onOpenFolder={openFolder}
               onPreview={setPreview}
               onDetails={setDetailsFile}
               onDownload={(file) => void downloadFile(file)}
               onDownloadMany={downloadFiles}
+              onDownloadSelected={downloadSelected}
             />
           ) : (
             <OverviewPage
