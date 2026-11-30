@@ -434,10 +434,10 @@ function FileContextMenuItems({
           <Link2 /> {t("分享 {count} 个文件", { count: selectedCount })}
         </ContextMenuItem>
         <ContextMenuItem onSelect={() => batchActions.onMoveSelected?.()}>
-          <Pencil /> {t("移动到…")}
+          <Pencil /> {t("移动到")}
         </ContextMenuItem>
         <ContextMenuItem onSelect={() => batchActions.onCopySelected?.()}>
-          <Copy /> {t("复制到…")}
+          <Copy /> {t("复制到")}
         </ContextMenuItem>
         <ContextMenuSeparator />
         <ContextMenuItem

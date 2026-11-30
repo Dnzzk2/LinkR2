@@ -348,17 +348,17 @@ export function AppSidebar({
                                     <DropdownMenuItem
                                       onSelect={() => onBucketAlias(connection, item.name)}
                                     >
-                                      <Pencil /> {t("设置别名…")}
+                                      <Pencil /> {t("设置别名")}
                                     </DropdownMenuItem>
                                     <DropdownMenuItem
                                       onSelect={() => onBucketAccess(connection, item.name)}
                                     >
-                                      <Globe /> {t("公开访问…")}
+                                      <Globe /> {t("公开访问")}
                                     </DropdownMenuItem>
                                     <DropdownMenuItem
                                       onSelect={() => onBucketCors(connection, item.name)}
                                     >
-                                      <Shield /> {t("CORS 策略…")}
+                                      <Shield /> {t("CORS 策略")}
                                     </DropdownMenuItem>
                                     <DropdownMenuSeparator />
                                     <DropdownMenuItem
