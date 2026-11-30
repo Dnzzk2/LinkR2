@@ -174,7 +174,11 @@ export function useFileActions({
       setFolderOpen(false);
       notify(t("已创建文件夹 {name}/", { name }), "success");
       patchListing((listing) => {
-        const entry: FolderEntry = { prefix: `${prefix}${name}/`, name: `${name}/` };
+        const topLevelName = name.split("/")[0] || name;
+        const entry: FolderEntry = {
+          prefix: `${prefix}${topLevelName}/`,
+          name: topLevelName,
+        };
         return {
           ...listing,
           folders: [...listing.folders.filter((item) => item.prefix !== entry.prefix), entry].sort(
