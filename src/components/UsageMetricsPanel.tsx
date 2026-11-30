@@ -27,6 +27,10 @@ function chartValue(value: number, rate: boolean): number {
   return rate ? value / 3600 : value;
 }
 
+/// Matches MetricChart's compact viewBox (800x280) so the loading, error and
+/// empty states reserve exactly the space the chart will occupy.
+const CHART_PLACEHOLDER = { aspectRatio: "800 / 280" } as const;
+
 function formatNumber(value: number): string {
   return new Intl.NumberFormat("en", { maximumFractionDigits: 0 }).format(value);
 }
@@ -281,17 +285,17 @@ export function UsageMetricsPanel({
   const points = metrics?.points ?? [];
   const series: Series[] =
     tab === "storage"
-      ? [{ label: t("存储"), color: "var(--chart-2)", value: (point) => point.storageBytes }]
+      ? [{ label: t("存储"), color: "var(--chart-series-1)", value: (point) => point.storageBytes }]
       : tab === "objects"
-        ? [{ label: t("对象数"), color: "var(--chart-3)", value: (point) => point.objectCount }]
+        ? [{ label: t("对象数"), color: "var(--chart-series-2)", value: (point) => point.objectCount }]
         : tab === "operations"
           ? [
-              { label: "Class A", color: "var(--chart-2)", value: (point) => point.classA },
-              { label: "Class B", color: "var(--chart-4)", value: (point) => point.classB },
+              { label: "Class A", color: "var(--chart-series-1)", value: (point) => point.classA },
+              { label: "Class B", color: "var(--chart-series-2)", value: (point) => point.classB },
             ]
           : [
-              { label: t("上传"), color: "var(--chart-2)", value: (point) => point.bytesUpload },
-              { label: t("下载"), color: "var(--chart-4)", value: (point) => point.bytesDownload },
+              { label: t("上传"), color: "var(--chart-series-1)", value: (point) => point.bytesUpload },
+              { label: t("下载"), color: "var(--chart-series-2)", value: (point) => point.bytesDownload },
             ];
 
   const formatter = tab === "storage" || tab === "bandwidth" ? formatBytes : formatNumber;
@@ -392,9 +396,11 @@ export function UsageMetricsPanel({
 
         <CardContent className="pt-4">
           {loading ? (
-            <div className="flex h-56 items-center justify-center text-sm text-muted-foreground">{t("读取中…")}</div>
+            <div className="flex w-full items-center justify-center text-sm text-muted-foreground" style={CHART_PLACEHOLDER}>
+              {t("读取中…")}
+            </div>
           ) : error ? (
-            <div className="flex h-56 flex-col items-center justify-center gap-3 text-center">
+            <div className="flex w-full flex-col items-center justify-center gap-3 text-center" style={CHART_PLACEHOLDER}>
               <p className="text-sm text-destructive">{error}</p>
               {onConfigure ? (
                 <Button type="button" variant="outline" size="sm" onClick={onConfigure}>
@@ -403,7 +409,7 @@ export function UsageMetricsPanel({
               ) : null}
             </div>
           ) : points.length === 0 ? (
-            <div className="flex h-56 items-center justify-center text-sm text-muted-foreground">
+            <div className="flex w-full items-center justify-center text-sm text-muted-foreground" style={CHART_PLACEHOLDER}>
               {t("这个时间范围内没有数据。")}
             </div>
           ) : (
