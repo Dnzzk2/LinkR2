@@ -4,11 +4,15 @@ A local-first console for Cloudflare R2. It is being turned from a learning lab
 into a desktop product: one instance per user, credentials on the user's machine,
 no cloud account of our own.
 
+**[Download the latest macOS build »](https://github.com/Dnzzk2/LinkR2/releases/latest)**
+
 ![Console](docs/console.png)
+
+![Overview](docs/overview.png)
 
 ![Usage and quotas](docs/usage.png)
 
-![Vault setup](docs/vault-setup.png)
+![Vault unlock](docs/login.png)
 
 ## Status
 
@@ -68,7 +72,7 @@ security model, quota design, preview matrix, and roadmap.
   requests; manual refresh bypasses the listing caches
 - Chinese / English UI with persisted locale and browser-language default
 - Light/dark mode with persisted preference
-- Download, delete, 1-hour share links
+- Download, delete, and share links with a selectable expiry (15 minutes to 24 hours)
 - Master-password vault, HttpOnly session cookie, CSRF Origin allowlist, and
   unlock rate limiting
 - Local mode: `npm run local` boots SeaweedFS and the app without a cloud account
@@ -82,8 +86,9 @@ npm install
 cp .env.example .env
 ```
 
-`.env` is **optional**; it only seeds the first connection when you create the
-vault. You can also leave it empty and add connections in the UI.
+`.env` is **optional**. It is loaded at startup (real environment variables win)
+and seeds the first connection when you create the vault. You can also leave it
+empty and add connections in the UI.
 
 ```dotenv
 R2_ACCOUNT_ID=           # 32 hex characters, not an API token
@@ -106,7 +111,8 @@ Open <http://127.0.0.1:5173>. The Rust API runs on `127.0.0.1:8788`; Vite proxie
 npm run desktop:dev
 ```
 
-To build the macOS `.app` and `.dmg` bundles (and install `/Applications/LinkR2.app` when permitted):
+To build the macOS `.app` and `.dmg` bundles (output stays under
+`src-tauri/target/release/bundle/`):
 
 ```bash
 npm run desktop:package
@@ -127,17 +133,18 @@ First run:
 3. The vault lives at `.data/vault.json` (mode `0600`) in dev or inside the app
    data directory when packaged. Back it up; there is no password recovery.
 
-Optional backend settings:
+Optional backend settings, all read from the environment (see
+[`.env.example`](.env.example) for the full list and defaults):
 
 ```dotenv
 SESSION_SECRET=<openssl rand -hex 32>   # recommended; stable sessions
-# VAULT_PATH=/path/to/vault.json        # default .data/vault.json
-# R2LAB_API_PORT=8788                   # default API port
+# VAULT_PATH=/path/to/vault.json        # default .data/vault.json in dev
 # COOKIE_SECURE=1                       # when served over HTTPS
-# LAB_ORIGINS=http://127.0.0.1:5173
 ```
 
-`LAB_PASSWORD` is no longer used.
+The local API is fixed to `127.0.0.1:8788` (falling back to 8789-8795 when the
+port is taken); it is not configurable because the Host/Origin guard only accepts
+loopback origins.
 
 ### No cloud account
 
