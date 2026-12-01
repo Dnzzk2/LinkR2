@@ -306,7 +306,7 @@ export const api = {
       `/api/overview${query({ refresh: refresh ? "1" : undefined })}`,
     ),
 
-  metrics: (id: string, range: "24h" | "7d" | "mtd", bucket: string) =>
+  metrics: (id: string, range: import("@/types").UsageRange, bucket: string) =>
     request<{ metrics: import("@/types").UsageMetrics }>(
       `/api/connections/${encodeURIComponent(id)}/metrics${query({ range, bucket: bucket || undefined })}`,
     ),
