@@ -5,13 +5,6 @@ import { AsyncButton } from "@/components/AsyncButton";
 import { GitHubIcon } from "@/components/Icons";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
 import type { ThemeMode } from "@/hooks/useTheme";
 import { formatBytes } from "@/lib/format";
 import { useI18n, type Locale } from "@/lib/i18n";
@@ -52,15 +45,16 @@ export function GeneralSettingsCard({
   }
 
   return (
-    <div className="space-y-6">
-      <Card>
-        <CardHeader>
-          <CardTitle>{t("外观与默认视图")}</CardTitle>
-          <CardDescription>
+    <div className="divide-y divide-border/60">
+      <section className="pb-7">
+        <div>
+          <h2 className="text-base font-medium text-foreground">{t("外观与默认视图")}</h2>
+          <p className="mt-1 text-xs text-muted-foreground">
             {t("配置应用主题、界面语言以及进入存储桶时的默认展示方式。")}
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="divide-y divide-border/60">
+          </p>
+        </div>
+
+        <div className="mt-4 divide-y divide-border/50">
           <div className="flex flex-wrap items-center justify-between gap-3 py-3.5 first:pt-0 last:pb-0">
             <div className="min-w-0">
               <p className="text-sm font-medium text-foreground">{t("主题")}</p>
@@ -118,38 +112,37 @@ export function GeneralSettingsCard({
               ]}
             />
           </div>
-        </CardContent>
-      </Card>
+        </div>
+      </section>
 
-      <Card>
-        <CardHeader>
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <CardTitle>{t("本地缩略图缓存")}</CardTitle>
-              <CardDescription className="mt-1">
-                {t(
-                  "网格图片会先压缩为最大 256px 缩略图并使用主密码密钥加密落盘；删除、覆盖、移动或远端失效时自动清理，超过 {days} 天或 {limit} 自动淘汰。",
-                  {
-                    days: thumbStats?.maxAgeDays ?? 14,
-                    limit: formatBytes(thumbStats?.maxBytes ?? 50 * 1024 * 1024),
-                  },
-                )}
-              </CardDescription>
-            </div>
-            <AsyncButton
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={onClearThumbCache}
-              busy={clearingThumbs}
-              disabled={!thumbStats || thumbStats.count === 0}
-              icon={<Trash2 />}
-            >
-              {t("清理缓存")}
-            </AsyncButton>
+      <section className="py-7">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <h2 className="text-base font-medium text-foreground">{t("本地缩略图缓存")}</h2>
+            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+              {t(
+                "网格图片会先压缩为最大 256px 缩略图并使用主密码密钥加密落盘；删除、覆盖、移动或远端失效时自动清理，超过 {days} 天或 {limit} 自动淘汰。",
+                {
+                  days: thumbStats?.maxAgeDays ?? 14,
+                  limit: formatBytes(thumbStats?.maxBytes ?? 50 * 1024 * 1024),
+                },
+              )}
+            </p>
           </div>
-        </CardHeader>
-        <CardContent className="space-y-2.5">
+          <AsyncButton
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={onClearThumbCache}
+            busy={clearingThumbs}
+            disabled={!thumbStats || thumbStats.count === 0}
+            icon={<Trash2 />}
+          >
+            {t("清理缓存")}
+          </AsyncButton>
+        </div>
+
+        <div className="mt-4 space-y-2">
           <div className="flex items-center justify-between text-xs">
             <span className="font-medium text-foreground">
               {thumbStats
@@ -181,32 +174,30 @@ export function GeneralSettingsCard({
               }}
             />
           </div>
-        </CardContent>
-      </Card>
+        </div>
+      </section>
 
-      <Card>
-        <CardHeader>
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <CardTitle>{t("关于 LinkR2")}</CardTitle>
-              <CardDescription className="mt-1">
-                {t("本地优先的 Cloudflare R2 桌面控制台 · 版本 v0.1.0 · 单 Rust 后端")}
-              </CardDescription>
-            </div>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="gap-1.5"
-              onClick={() => void openExternalUrl(GITHUB_REPO_URL)}
-            >
-              <GitHubIcon />
-              {t("GitHub 仓库")}
-              <ExternalLink className="size-3.5 text-muted-foreground" />
-            </Button>
+      <section className="pt-7">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-medium text-foreground">{t("关于 LinkR2")}</h2>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {t("本地优先的 Cloudflare R2 桌面控制台 · 版本 v0.1.0 · 单 Rust 后端")}
+            </p>
           </div>
-        </CardHeader>
-      </Card>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="gap-1.5"
+            onClick={() => void openExternalUrl(GITHUB_REPO_URL)}
+          >
+            <GitHubIcon />
+            {t("GitHub 仓库")}
+            <ExternalLink className="size-3.5 text-muted-foreground" />
+          </Button>
+        </div>
+      </section>
     </div>
   );
 }

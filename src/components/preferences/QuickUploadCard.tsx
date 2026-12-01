@@ -4,13 +4,6 @@ import { toast } from "sonner";
 
 import { AsyncButton } from "@/components/AsyncButton";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Field,
@@ -181,46 +174,46 @@ export function QuickUploadCard({
   }
 
   return (
-    <div className="space-y-6">
-      <Card>
-        <CardHeader>
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <CardTitle>{t("快捷图床与剪贴板上传")}</CardTitle>
-              <CardDescription className="mt-1">
-                {t("通过全局快捷键或菜单栏图标一键上传剪贴板截图/文件，可选去 EXIF、缩放与转码并自动写入外链。")}
-              </CardDescription>
-            </div>
-            <AsyncButton
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => void runClipboardUpload()}
-              busy={uploading}
-              disabled={!loaded || !form.enabled || connections.length === 0}
-              icon={<Clipboard className="size-3.5" />}
-            >
-              {t("立即上传剪贴板")}
-            </AsyncButton>
+    <div className="divide-y divide-border/60">
+      <section className="space-y-5 pb-7">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <h2 className="text-base font-medium text-foreground">
+              {t("快捷图床与剪贴板上传")}
+            </h2>
+            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+              {t("通过全局快捷键或菜单栏图标一键上传剪贴板截图/文件，可选去 EXIF、缩放与转码并自动写入外链。")}
+            </p>
           </div>
-        </CardHeader>
-      <CardContent className="space-y-4">
-        <div className="flex flex-wrap gap-3">
-          <label className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-border/75 px-3 py-2 text-xs">
+          <AsyncButton
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => void runClipboardUpload()}
+            busy={uploading}
+            disabled={!loaded || !form.enabled || connections.length === 0}
+            icon={<Clipboard className="size-3.5" />}
+          >
+            {t("立即上传剪贴板")}
+          </AsyncButton>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-2.5">
+          <label className="flex cursor-pointer items-center gap-2 text-xs text-foreground">
             <Checkbox
               checked={form.enabled}
               onCheckedChange={(v) => update({ enabled: v === true })}
             />
             <span>{t("启用快捷图床")}</span>
           </label>
-          <label className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-border/75 px-3 py-2 text-xs">
+          <label className="flex cursor-pointer items-center gap-2 text-xs text-foreground">
             <Checkbox
               checked={form.stripExif}
               onCheckedChange={(v) => update({ stripExif: v === true })}
             />
             <span>{t("上传前抹除照片 EXIF / GPS 元数据")}</span>
           </label>
-          <label className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-border/75 px-3 py-2 text-xs">
+          <label className="flex cursor-pointer items-center gap-2 text-xs text-foreground">
             <Checkbox
               checked={form.shortcutEnabled}
               onCheckedChange={(v) => update({ shortcutEnabled: v === true })}
@@ -395,7 +388,7 @@ export function QuickUploadCard({
           ) : null}
         </FieldGroup>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/50 pt-4">
           <p className="text-xs text-muted-foreground">
             {t("保存后立即同步全局快捷键与默认上传目标。")}
           </p>
@@ -410,23 +403,21 @@ export function QuickUploadCard({
             {t("保存图床配置")}
           </AsyncButton>
         </div>
-      </CardContent>
-    </Card>
+      </section>
 
-    {history.length > 0 ? (
-      <Card>
-        <CardHeader>
-          <CardTitle>{t("最近快捷上传")}</CardTitle>
-          <CardDescription>
-            {t("本次会话最近快捷上传（最多保留 20 条）")}
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="max-h-48 divide-y divide-border/60 overflow-y-auto rounded-lg border border-border/75">
+      {history.length > 0 ? (
+        <section className="pt-7">
+          <div>
+            <h2 className="text-base font-medium text-foreground">{t("最近快捷上传")}</h2>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {t("本次会话最近快捷上传（最多保留 20 条）")}
+            </p>
+          </div>
+          <div className="mt-3 max-h-56 divide-y divide-border/50 overflow-y-auto">
             {history.slice(0, 8).map((item) => (
               <div
                 key={item.id}
-                className="flex items-center justify-between gap-3 px-3 py-2 text-xs"
+                className="flex items-center justify-between gap-3 py-2.5 text-xs"
               >
                 <div className="flex min-w-0 items-center gap-2">
                   <ImagePlus className="size-3.5 shrink-0 text-muted-foreground" />
@@ -448,9 +439,8 @@ export function QuickUploadCard({
               </div>
             ))}
           </div>
-        </CardContent>
-      </Card>
-    ) : null}
+        </section>
+      ) : null}
     </div>
   );
 }

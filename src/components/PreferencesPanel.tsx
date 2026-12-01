@@ -13,13 +13,6 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { AsyncButton } from "./AsyncButton";
 import { PageHeader } from "./PageHeader";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Field,
@@ -350,7 +343,7 @@ export function PreferencesPanel({
         })}
       </div>
 
-      <div className="min-w-0">
+      <div className="min-w-0 max-w-4xl">
           {activeTab === "general" ? (
             <GeneralSettingsCard
               themeMode={themeMode}
@@ -372,22 +365,20 @@ export function PreferencesPanel({
               onReloadWorkspace={onReloadWorkspace}
             />
           ) : (
-            <div className="space-y-6">
-              <Card>
-                <CardHeader>
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <CardTitle>{t("额度策略")}</CardTitle>
-                      <CardDescription className="mt-1">
-                        {t("先选一个预设，再按需微调。预设只影响“达到阈值时”的行为，不会改变账号额度。")}
-                      </CardDescription>
-                    </div>
-                    <Button type="button" variant="outline" size="sm" onClick={onManageQuotas}>
-                      {t("管理账号额度")}
-                    </Button>
+            <div className="divide-y divide-border/60">
+              <section className="space-y-6 pb-7">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <h2 className="text-base font-medium text-foreground">{t("额度策略")}</h2>
+                    <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                      {t("先选一个预设，再按需微调。预设只影响“达到阈值时”的行为，不会改变账号额度。")}
+                    </p>
                   </div>
-                </CardHeader>
-        <CardContent className="space-y-6">
+                  <Button type="button" variant="outline" size="sm" onClick={onManageQuotas}>
+                    {t("管理账号额度")}
+                  </Button>
+                </div>
+                <div className="space-y-6">
           <div className="grid gap-2.5 sm:grid-cols-3">
             {(
               [
@@ -623,7 +614,7 @@ export function PreferencesPanel({
 
           {error ? <p className="text-sm text-destructive">{error}</p> : null}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/50 pt-4">
             <p className="text-xs text-muted-foreground">
               {t("Cloudflare 不提供 R2 硬性 spend cap；这些规则只约束本应用发起的请求。")}
             </p>
@@ -648,17 +639,17 @@ export function PreferencesPanel({
               </AsyncButton>
             </div>
           </div>
-        </CardContent>
-      </Card>
+                </div>
+              </section>
 
-      <section className="rounded-xl border border-border/60 bg-muted/20 px-5 py-4">
-        <h2 className="text-sm font-medium text-foreground">{t("Cloudflare 侧边界")}</h2>
-        <ul className="mt-2 space-y-1.5 text-xs leading-relaxed text-muted-foreground">
-          <li>{t("R2 免费额度按 Cloudflare 账号统计：10 GB 存储、100 万 Class A、1000 万 Class B / 月。")}</li>
-          <li>{t("下载会产生 Class B；删除和恢复数据优先，不参与阻止规则。")}</li>
-          <li>{t("其他 S3 客户端、Cloudflare 控制台和已签发的 presigned URL 不受这些偏好约束。")}</li>
-        </ul>
-      </section>
+              <section className="pt-6">
+                <h2 className="text-sm font-medium text-foreground">{t("Cloudflare 侧边界")}</h2>
+                <ul className="mt-2 space-y-1.5 text-xs leading-relaxed text-muted-foreground">
+                  <li>{t("R2 免费额度按 Cloudflare 账号统计：10 GB 存储、100 万 Class A、1000 万 Class B / 月。")}</li>
+                  <li>{t("下载会产生 Class B；删除和恢复数据优先，不参与阻止规则。")}</li>
+                  <li>{t("其他 S3 客户端、Cloudflare 控制台和已签发的 presigned URL 不受这些偏好约束。")}</li>
+                </ul>
+              </section>
             </div>
           )}
       </div>
