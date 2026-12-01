@@ -788,12 +788,9 @@ function AccountRow({
 
   return (
     <div
-      className="group/row relative transition-colors hover:bg-muted/30"
+      className="group/row transition-colors hover:bg-muted/30"
       aria-current={activeConnection ? "true" : undefined}
     >
-      {activeConnection ? (
-        <span aria-hidden="true" className="absolute inset-y-0 left-0 w-[2px] bg-[var(--brand)]" />
-      ) : null}
       <div className={cn(BOARD_GRID, "px-4 py-3")}>
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
@@ -852,9 +849,14 @@ function AccountRow({
           loading={Boolean(loading && !usage)}
         />
 
-        <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
-          <span className={cn("size-1.5 rounded-full", badge.dotClass)} />
-          <span className="truncate">{badge.label}</span>
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+            <span className={cn("size-1.5 shrink-0 rounded-full", badge.dotClass)} />
+            <span className="truncate">{badge.label}</span>
+          </div>
+          {activeConnection ? (
+            <div className="mt-0.5 text-[10.5px] font-medium text-[var(--brand)]">{t("当前")}</div>
+          ) : null}
         </div>
 
         <div className="flex items-center justify-end gap-1">
