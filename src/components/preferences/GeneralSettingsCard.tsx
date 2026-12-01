@@ -12,7 +12,6 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { Field, FieldLabel } from "@/components/ui/field";
 import type { ThemeMode } from "@/hooks/useTheme";
 import { formatBytes } from "@/lib/format";
 import { useI18n, type Locale } from "@/lib/i18n";
@@ -61,47 +60,63 @@ export function GeneralSettingsCard({
             {t("配置应用主题、界面语言以及进入存储桶时的默认展示方式。")}
           </CardDescription>
         </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="grid gap-4 sm:grid-cols-3">
-            <Field>
-              <FieldLabel>{t("主题")}</FieldLabel>
-              <SegmentedControl
-                value={themeMode}
-                onChange={onThemeModeChange}
-                ariaLabel={t("主题")}
-                options={[
-                  { value: "light", label: t("浅色") },
-                  { value: "dark", label: t("深色") },
-                  { value: "system", label: t("系统") },
-                ]}
-              />
-            </Field>
+        <CardContent className="divide-y divide-border/60">
+          <div className="flex flex-wrap items-center justify-between gap-3 py-3.5 first:pt-0 last:pb-0">
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-foreground">{t("主题")}</p>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                {t("跟随系统或手动切换浅色、深色外观。")}
+              </p>
+            </div>
+            <SegmentedControl
+              className="shrink-0"
+              value={themeMode}
+              onChange={onThemeModeChange}
+              ariaLabel={t("主题")}
+              options={[
+                { value: "light", label: t("浅色") },
+                { value: "dark", label: t("深色") },
+                { value: "system", label: t("系统") },
+              ]}
+            />
+          </div>
 
-            <Field>
-              <FieldLabel>{t("语言")}</FieldLabel>
-              <SegmentedControl
-                value={locale}
-                onChange={(next) => setLocale(next as Locale)}
-                ariaLabel={t("语言")}
-                options={[
-                  { value: "zh", label: "中文" },
-                  { value: "en", label: "English" },
-                ]}
-              />
-            </Field>
+          <div className="flex flex-wrap items-center justify-between gap-3 py-3.5 first:pt-0 last:pb-0">
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-foreground">{t("语言")}</p>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                {t("切换界面显示语言，立即生效。")}
+              </p>
+            </div>
+            <SegmentedControl
+              className="shrink-0"
+              value={locale}
+              onChange={(next) => setLocale(next as Locale)}
+              ariaLabel={t("语言")}
+              options={[
+                { value: "zh", label: "中文" },
+                { value: "en", label: "English" },
+              ]}
+            />
+          </div>
 
-            <Field>
-              <FieldLabel>{t("默认文件视图")}</FieldLabel>
-              <SegmentedControl
-                value={defaultView}
-                onChange={updateDefaultView}
-                ariaLabel={t("视图切换")}
-                options={[
-                  { value: "list", label: t("列表") },
-                  { value: "grid", label: t("网格") },
-                ]}
-              />
-            </Field>
+          <div className="flex flex-wrap items-center justify-between gap-3 py-3.5 first:pt-0 last:pb-0">
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-foreground">{t("默认文件视图")}</p>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                {t("打开存储桶时默认使用的文件展示模式。")}
+              </p>
+            </div>
+            <SegmentedControl
+              className="shrink-0"
+              value={defaultView}
+              onChange={updateDefaultView}
+              ariaLabel={t("视图切换")}
+              options={[
+                { value: "list", label: t("列表") },
+                { value: "grid", label: t("网格") },
+              ]}
+            />
           </div>
         </CardContent>
       </Card>

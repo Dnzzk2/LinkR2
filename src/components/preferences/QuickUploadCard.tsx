@@ -180,16 +180,16 @@ export function QuickUploadCard({
   }
 
   return (
-    <Card>
-      <CardHeader>
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <CardTitle>{t("快捷图床与剪贴板上传")}</CardTitle>
-            <CardDescription className="mt-1">
-              {t("通过全局快捷键或菜单栏图标一键上传剪贴板截图/文件，可选去 EXIF、缩放与转码并自动写入外链。")}
-            </CardDescription>
-          </div>
-          <div className="flex items-center gap-2">
+    <div className="space-y-6">
+      <Card>
+        <CardHeader>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <CardTitle>{t("快捷图床与剪贴板上传")}</CardTitle>
+              <CardDescription className="mt-1">
+                {t("通过全局快捷键或菜单栏图标一键上传剪贴板截图/文件，可选去 EXIF、缩放与转码并自动写入外链。")}
+              </CardDescription>
+            </div>
             <AsyncButton
               type="button"
               variant="outline"
@@ -201,19 +201,8 @@ export function QuickUploadCard({
             >
               {t("立即上传剪贴板")}
             </AsyncButton>
-            <AsyncButton
-              type="button"
-              size="sm"
-              onClick={() => void save()}
-              busy={saving}
-              disabled={!loaded}
-              icon={<Save className="size-3.5" />}
-            >
-              {t("保存图床配置")}
-            </AsyncButton>
           </div>
-        </div>
-      </CardHeader>
+        </CardHeader>
       <CardContent className="space-y-4">
         <div className="flex flex-wrap gap-3">
           <label className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-border/75 px-3 py-2 text-xs">
@@ -407,40 +396,62 @@ export function QuickUploadCard({
           ) : null}
         </FieldGroup>
 
-        {history.length > 0 ? (
-          <div className="space-y-2 border-t border-border/60 pt-4">
-            <p className="text-xs font-medium text-muted-foreground">
-              {t("本次会话最近快捷上传（最多保留 20 条）")}
-            </p>
-            <div className="max-h-48 divide-y divide-border/60 overflow-y-auto rounded-lg border border-border/75">
-              {history.slice(0, 8).map((item) => (
-                <div
-                  key={item.id}
-                  className="flex items-center justify-between gap-3 px-3 py-2 text-xs"
-                >
-                  <div className="flex min-w-0 items-center gap-2">
-                    <ImagePlus className="size-3.5 shrink-0 text-muted-foreground" />
-                    <span className="truncate font-medium text-foreground">{item.key}</span>
-                    <span className="shrink-0 tabular-nums text-muted-foreground">
-                      {formatBytes(item.size)}
-                    </span>
-                  </div>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="xs"
-                    className="h-6 shrink-0 gap-1 px-2"
-                    onClick={() => void copyLink(item.formattedLink)}
-                  >
-                    <Copy className="size-3" />
-                    {t("复制")}
-                  </Button>
-                </div>
-              ))}
-            </div>
-          </div>
-        ) : null}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-4">
+          <p className="text-xs text-muted-foreground">
+            {t("保存后立即同步全局快捷键与默认上传目标。")}
+          </p>
+          <AsyncButton
+            type="button"
+            size="sm"
+            onClick={() => void save()}
+            busy={saving}
+            disabled={!loaded}
+            icon={<Save className="size-3.5" />}
+          >
+            {t("保存图床配置")}
+          </AsyncButton>
+        </div>
       </CardContent>
     </Card>
+
+    {history.length > 0 ? (
+      <Card>
+        <CardHeader>
+          <CardTitle>{t("最近快捷上传")}</CardTitle>
+          <CardDescription>
+            {t("本次会话最近快捷上传（最多保留 20 条）")}
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div className="max-h-48 divide-y divide-border/60 overflow-y-auto rounded-lg border border-border/75">
+            {history.slice(0, 8).map((item) => (
+              <div
+                key={item.id}
+                className="flex items-center justify-between gap-3 px-3 py-2 text-xs"
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  <ImagePlus className="size-3.5 shrink-0 text-muted-foreground" />
+                  <span className="truncate font-medium text-foreground">{item.key}</span>
+                  <span className="shrink-0 tabular-nums text-muted-foreground">
+                    {formatBytes(item.size)}
+                  </span>
+                </div>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  className="h-6 shrink-0 gap-1 px-2"
+                  onClick={() => void copyLink(item.formattedLink)}
+                >
+                  <Copy className="size-3" />
+                  {t("复制")}
+                </Button>
+              </div>
+            ))}
+          </div>
+        </CardContent>
+      </Card>
+    ) : null}
+    </div>
   );
 }

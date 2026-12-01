@@ -129,7 +129,7 @@ export function SegmentedControl<T extends string>({
       role="group"
       aria-label={ariaLabel}
       className={cn(
-        "relative flex h-8 items-center rounded-md border border-border/70 bg-muted/30 p-0.5",
+        "relative inline-flex h-8 w-fit items-center rounded-md border border-border/70 bg-muted/30 p-0.5",
         className,
       )}
     >

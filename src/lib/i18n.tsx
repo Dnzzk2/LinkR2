@@ -1324,4 +1324,13 @@ Object.assign(EN, {
   "最近上传": "Recent uploads",
   "已上传并复制外链": "Uploaded and copied link",
   "已上传 {count} 个文件并复制外链": "Uploaded {count} files and copied links",
+  "重命名": "Rename",
+  "打包下载": "Archive",
+  "跟随系统或手动切换浅色、深色外观。":
+    "Follow system appearance or switch manually between light and dark.",
+  "切换界面显示语言，立即生效。": "Switch interface display language immediately.",
+  "打开存储桶时默认使用的文件展示模式。": "Default file layout when opening a bucket.",
+  "保存后立即同步全局快捷键与默认上传目标。":
+    "Saving immediately updates the global shortcut and default upload target.",
+  "最近快捷上传": "Recent quick uploads",
 });

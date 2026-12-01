@@ -319,24 +319,7 @@ export function PreferencesPanel({
       <PageHeader
         title={t("偏好设置")}
         description={t("按模块配置桌面端外观、快捷图床、额度拦截策略与保险库安全。")}
-      >
-        {activeTab === "quota" ? (
-          <>
-            <Button type="button" variant="outline" size="sm" onClick={onManageQuotas}>
-              {t("管理账号额度")}
-            </Button>
-            <AsyncButton
-              type="button"
-              size="sm"
-              onClick={() => void save()}
-              busy={saving}
-              icon={<Save />}
-            >
-              {t("保存偏好")}
-            </AsyncButton>
-          </>
-        ) : null}
-      </PageHeader>
+      />
 
       <div
         role="tablist"
@@ -392,10 +375,17 @@ export function PreferencesPanel({
             <div className="space-y-6">
               <Card>
                 <CardHeader>
-                  <CardTitle>{t("额度策略")}</CardTitle>
-                  <CardDescription>
-                    {t("先选一个预设，再按需微调。预设只影响“达到阈值时”的行为，不会改变账号额度。")}
-                  </CardDescription>
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <CardTitle>{t("额度策略")}</CardTitle>
+                      <CardDescription className="mt-1">
+                        {t("先选一个预设，再按需微调。预设只影响“达到阈值时”的行为，不会改变账号额度。")}
+                      </CardDescription>
+                    </div>
+                    <Button type="button" variant="outline" size="sm" onClick={onManageQuotas}>
+                      {t("管理账号额度")}
+                    </Button>
+                  </div>
                 </CardHeader>
         <CardContent className="space-y-6">
           <div className="grid gap-2.5 sm:grid-cols-3">
@@ -639,15 +629,26 @@ export function PreferencesPanel({
             <p className="text-xs text-muted-foreground">
               {t("Cloudflare 不提供 R2 硬性 spend cap；这些规则只约束本应用发起的请求。")}
             </p>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setForm({ ...DEFAULT_POLICY })}
-              disabled={saving}
-            >
-              <RotateCcw /> {t("恢复均衡默认")}
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setForm({ ...DEFAULT_POLICY })}
+                disabled={saving}
+              >
+                <RotateCcw /> {t("恢复均衡默认")}
+              </Button>
+              <AsyncButton
+                type="button"
+                size="sm"
+                onClick={() => void save()}
+                busy={saving}
+                icon={<Save />}
+              >
+                {t("保存偏好")}
+              </AsyncButton>
+            </div>
           </div>
         </CardContent>
       </Card>
