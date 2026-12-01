@@ -671,7 +671,7 @@ async fn vault_enable_biometrics(headers: HeaderMap, Json(body): Json<Value>) ->
     }
 
     let auth_res = tokio::task::spawn_blocking(|| {
-        desktop_native::authenticate_biometrics("启用 Touch ID 解锁 LinkR2 保险库")
+        desktop_native::authenticate_biometrics("启用 Touch ID 解锁 LinkR2")
     })
     .await;
 
@@ -733,7 +733,7 @@ async fn vault_unlock_biometrics() -> Response {
     }
 
     let auth_res = tokio::task::spawn_blocking(|| {
-        desktop_native::authenticate_biometrics("解锁 LinkR2 加密保险库")
+        desktop_native::authenticate_biometrics("解锁 LinkR2")
     })
     .await;
 

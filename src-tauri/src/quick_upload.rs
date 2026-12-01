@@ -372,7 +372,7 @@ pub fn format_share_link(url: &str, filename: &str, content_type: &str, link_for
 
 fn resolve_target_and_bucket(cfg: &QuickUploadConfig) -> Result<(vault::Target, String), String> {
     if !vault::is_unlocked() {
-        return Err("保险库已锁定，请先解锁后再上传。".to_string());
+        return Err("应用已锁定，请先解锁后再上传。".to_string());
     }
     let requested_conn = (!cfg.connection_id.trim().is_empty()).then_some(cfg.connection_id.trim());
     let target = vault::target(requested_conn)

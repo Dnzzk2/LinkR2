@@ -245,17 +245,24 @@ export function OverviewPage({
   }, [overview, query, connectionFilter, connections]);
 
   const activity = useMemo(() => {
-    const map = new Map(
-      (overview?.activity ?? []).map((day) => [day.date, day.classA + day.classB]),
-    );
+    const map = new Map((overview?.activity ?? []).map((day) => [day.date, day]));
     const today = new Date();
     today.setHours(12, 0, 0, 0);
-    const days: Array<{ key: string; date: Date; count: number }> = [];
+    const days: Array<{
+      key: string;
+      date: Date;
+      classA: number;
+      classB: number;
+      count: number;
+    }> = [];
     for (let offset = 29; offset >= 0; offset -= 1) {
       const date = new Date(today);
       date.setDate(today.getDate() - offset);
       const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-      days.push({ key, date, count: map.get(key) ?? 0 });
+      const point = map.get(key);
+      const classA = point?.classA ?? 0;
+      const classB = point?.classB ?? 0;
+      days.push({ key, date, classA, classB, count: classA + classB });
     }
     return days;
   }, [overview]);
@@ -264,6 +271,7 @@ export function OverviewPage({
   const activityTotal = activity.reduce((sum, day) => sum + day.count, 0);
 
   const [hovered, setHovered] = useState<number | null>(null);
+  const [cursorY, setCursorY] = useState(0);
   const stripRef = useRef<HTMLDivElement>(null);
   const [strip, setStrip] = useState<{ width: number; centers: number[] }>({
     width: 0,
@@ -294,6 +302,10 @@ export function OverviewPage({
   const storageBuckets = (overview?.buckets ?? []).filter(
     (bucket) => bucket.storageBytes !== null && bucket.storageBytes > 0,
   );
+  // A single bucket is 100% of the tracked storage: the distribution says
+  // nothing, so the activity chart takes the full row instead of a card that
+  // would only be stretched to match its height.
+  const showStorageBreakdown = storageBuckets.length > 1;
   const maxAction = Math.max(1, ...(overview?.actions ?? []).map((action) => action.requests));
   const totalRequests = (overview?.actions ?? []).reduce(
     (sum, action) => sum + action.requests,
@@ -382,7 +394,7 @@ export function OverviewPage({
           </CardContent>
         </Card>
       ) : overview ? (
-        <div className={hadCacheOnMount.current ? "space-y-5" : "overview-reveal space-y-5"}>
+        <div className={hadCacheOnMount.current ? "space-y-6" : "overview-reveal space-y-6"}>
           <div className="overview-card grid grid-cols-2 divide-y rounded-xl sm:grid-cols-4 sm:divide-x sm:divide-y-0">
             {[
               { label: t("Connections"), value: String(overview.connections.length), note: t("Configured R2 connections"), Icon: Cloud, hint: undefined as string | undefined },
@@ -409,100 +421,92 @@ export function OverviewPage({
             ))}
           </div>
 
-          <Card className="overview-card gap-3">
-            <CardHeader className="pb-0">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <CardTitle className="text-base font-medium">{t("Buckets")}</CardTitle>
-                  <CardDescription>{t("Open a bucket to manage files")}</CardDescription>
-                </div>
-                <div className="relative w-full sm:w-52">
-                  <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-                  <Input
-                    value={query}
-                    onChange={(event) => setQuery(event.target.value)}
-                    className="h-8 w-full pl-8 text-xs"
-                    placeholder={t("Search buckets")}
-                    aria-label={t("Search buckets")}
-                  />
+          <section className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                <h2 className="text-sm font-medium text-foreground">{t("Buckets")}</h2>
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    aria-pressed={connectionFilter === "all"}
+                    onClick={() => setConnectionFilter("all")}
+                    className={
+                      "inline-flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-2 text-xs transition-colors " +
+                      (connectionFilter === "all"
+                        ? "border-foreground/20 bg-secondary font-medium text-foreground"
+                        : "border-transparent text-muted-foreground hover:bg-muted/50 hover:text-foreground")
+                    }
+                  >
+                    <span>{t("All connections")}</span>
+                    <span className="tabular-nums opacity-65">{overview.buckets.length}</span>
+                  </button>
+
+                  {connections.map((connection) => {
+                    const row = overview.connections.find((item) => item.id === connection.id);
+                    const tone = connectionTone(health[connection.id], issues?.[connection.id]);
+                    const label = statusLabel(tone, t);
+                    const active = connectionFilter === connection.id;
+                    return (
+                      <button
+                        key={connection.id}
+                        type="button"
+                        aria-pressed={active}
+                        title={`${connection.name} · ${label}`}
+                        onClick={() =>
+                          setConnectionFilter((current) =>
+                            current === connection.id ? "all" : connection.id,
+                          )
+                        }
+                        onDoubleClick={() => onOpenConnection(connection)}
+                        className={
+                          "inline-flex h-6 max-w-44 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-2 text-xs transition-colors " +
+                          (active
+                            ? "border-foreground/20 bg-secondary font-medium text-foreground"
+                            : "border-transparent text-muted-foreground hover:bg-muted/50 hover:text-foreground")
+                        }
+                      >
+                        <ConnectionStatusDot
+                          health={health[connection.id]}
+                          issue={issues?.[connection.id]}
+                          className="size-1.5 shrink-0"
+                        />
+                        <span className="truncate">{connection.name}</span>
+                        <span className="shrink-0 tabular-nums opacity-65">
+                          {row?.bucketCount ?? 0}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
-              <div className="mt-2.5 flex items-center gap-2">
-                <div className="min-w-0 flex-1 overflow-x-auto pr-14 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [mask-image:linear-gradient(to_right,black_calc(100%-56px),transparent)] [-webkit-mask-image:linear-gradient(to_right,black_calc(100%-56px),transparent)]">
-                  <div className="flex w-max items-center gap-1.5">
-                    <button
-                      type="button"
-                      aria-pressed={connectionFilter === "all"}
-                      onClick={() => setConnectionFilter("all")}
-                      className={
-                        "inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 text-xs transition-colors " +
-                        (connectionFilter === "all"
-                          ? "border-foreground/25 bg-foreground text-background"
-                          : "border-border/70 bg-muted/30 text-muted-foreground hover:border-border hover:text-foreground")
-                      }
-                    >
-                      <span>{t("All connections")}</span>
-                      <span className="tabular-nums opacity-70">{overview.buckets.length}</span>
-                    </button>
-
-                    {connections.map((connection) => {
-                      const row = overview.connections.find((item) => item.id === connection.id);
-                      const tone = connectionTone(health[connection.id], issues?.[connection.id]);
-                      const label = statusLabel(tone, t);
-                      const active = connectionFilter === connection.id;
-                      return (
-                        <button
-                          key={connection.id}
-                          type="button"
-                          aria-pressed={active}
-                          title={`${connection.name} · ${label}`}
-                          onClick={() =>
-                            setConnectionFilter((current) =>
-                              current === connection.id ? "all" : connection.id,
-                            )
-                          }
-                          onDoubleClick={() => onOpenConnection(connection)}
-                          className={
-                            "inline-flex h-7 max-w-48 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 text-xs transition-colors " +
-                            (active
-                              ? "border-foreground/25 bg-foreground text-background"
-                              : "border-border/70 bg-muted/30 text-muted-foreground hover:border-border hover:text-foreground")
-                          }
-                        >
-                          <ConnectionStatusDot
-                            health={health[connection.id]}
-                            issue={issues?.[connection.id]}
-                            className="size-1.5 shrink-0"
-                          />
-                          <span className="truncate">{connection.name}</span>
-                          <span className="shrink-0 tabular-nums opacity-70">
-                            {row?.bucketCount ?? 0}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={onAddConnection}
-                  className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-dashed border-border/80 px-2.5 text-xs text-muted-foreground transition-colors hover:border-foreground/40 hover:text-foreground"
-                >
-                  <Plus className="size-3" />
-                  <span>{t("Add connection")}</span>
-                </button>
+              <div className="relative w-full sm:w-48">
+                <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  className="h-7 w-full pl-8 text-xs"
+                  placeholder={t("Search buckets")}
+                  aria-label={t("Search buckets")}
+                />
               </div>
-            </CardHeader>
+            </div>
 
-            <CardContent ref={bucketsHeightRef}>
+            <div className="overview-card overflow-hidden rounded-lg" ref={bucketsHeightRef}>
+              <div className="grid grid-cols-[minmax(0,1.6fr)_84px_104px_20px] items-center gap-3 border-b border-border/60 bg-muted/20 px-3.5 py-2 text-[11px] font-medium text-muted-foreground sm:grid-cols-[minmax(0,1.6fr)_96px_112px_104px_20px]">
+                <span>{t("Bucket")}</span>
+                <span className="text-right">{t("Objects")}</span>
+                <span className="text-right">{t("存储")}</span>
+                <span className="hidden text-right sm:block">{t("创建于")}</span>
+                <span />
+              </div>
+
               {buckets.length === 0 ? (
-                <p className="px-2 py-8 text-center text-xs text-muted-foreground">
+                <p className="px-3.5 py-6 text-center text-xs text-muted-foreground">
                   {query ? t("No matching buckets.") : t("No buckets yet.")}
                 </p>
               ) : (
-                <div className="grid gap-2 sm:grid-cols-2">
+                <div className="divide-y divide-border/50">
                   {buckets.slice(0, 12).map((bucket) => {
                     const connection = connections.find((item) => item.id === bucket.connectionId);
                     const alias = bucketAliasOf(connection, bucket.name);
@@ -512,25 +516,26 @@ export function OverviewPage({
                         key={`${bucket.connectionId}:${bucket.name}`}
                         type="button"
                         title={alias ? `${alias} (${bucket.name})` : bucket.name}
-                        className="group flex w-full items-center gap-3 rounded-xl border border-border/60 bg-background/60 p-3 text-left transition-[background-color,border-color,transform] duration-150 hover:border-border hover:bg-muted/40 active:scale-[0.99]"
+                        className="group grid w-full grid-cols-[minmax(0,1.6fr)_84px_104px_20px] items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-muted/35 sm:grid-cols-[minmax(0,1.6fr)_96px_112px_104px_20px]"
                         onClick={() => connection && onOpenBucket(connection, bucket.name)}
                       >
-                        <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted/80 text-muted-foreground transition-colors group-hover:bg-background group-hover:text-foreground">
-                          <BucketIcon className="size-4" />
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate text-sm font-medium">{displayName}</span>
-                          <span className="block truncate text-xs text-muted-foreground">
+                        <span className="flex min-w-0 items-center gap-2.5">
+                          <BucketIcon className="size-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-foreground" />
+                          <span className="truncate text-sm font-medium text-foreground">
+                            {displayName}
+                          </span>
+                          <span className="hidden truncate text-xs text-muted-foreground/80 md:inline">
                             {alias ? `${bucket.name} · ${bucket.connectionName}` : bucket.connectionName}
                           </span>
                         </span>
-                        <span className="hidden text-right text-xs font-medium text-foreground/85 tabular-nums sm:block">
+                        <span className="truncate text-right text-xs text-muted-foreground tabular-nums">
+                          {bucket.objectCount === null ? "—" : number.format(bucket.objectCount)}
+                        </span>
+                        <span className="truncate text-right text-xs font-medium text-foreground tabular-nums">
                           {bucket.storageBytes === null ? "—" : formatBytes(bucket.storageBytes)}
-                          {bucket.creationDate ? (
-                            <span className="block font-normal text-muted-foreground">
-                              {formatDate(bucket.creationDate)}
-                            </span>
-                          ) : null}
+                        </span>
+                        <span className="hidden truncate text-right text-xs text-muted-foreground tabular-nums sm:block">
+                          {bucket.creationDate ? formatDate(bucket.creationDate) : "—"}
                         </span>
                         <FolderOpen className="size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
                       </button>
@@ -538,22 +543,27 @@ export function OverviewPage({
                   })}
                 </div>
               )}
-              {buckets.length > 12 ? (
-                <p className="px-1 pt-3 text-xs text-muted-foreground">
-                  +{buckets.length - 12} {t("more buckets")}
-                </p>
-              ) : null}
-            </CardContent>
-          </Card>
 
-          <div className="grid items-start gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,480px),1fr))]">
-            <div className="flex flex-col gap-4">
-            <Card className="overview-card w-full self-start">
-              <CardHeader className="pb-2">
-                <div className="flex items-center justify-between gap-2">
+              {buckets.length > 12 ? (
+                <div className="border-t border-border/50 px-3.5 py-2 text-xs text-muted-foreground">
+                  +{buckets.length - 12} {t("more buckets")}
+                </div>
+              ) : null}
+            </div>
+          </section>
+
+          <div
+            className={cn(
+              "grid grid-cols-1 items-start gap-4",
+              showStorageBreakdown && "lg:grid-cols-2",
+            )}
+          >
+            <Card className="overview-card flex flex-col rounded-lg">
+              <CardHeader className="pb-3">
+                <div className="flex items-start justify-between gap-2">
                   <div>
-                    <CardTitle className="text-base font-medium">{t("Activity")}</CardTitle>
-                    <CardDescription>{t("Last 30 days")}</CardDescription>
+                    <CardTitle className="text-sm font-medium">{t("Activity")}</CardTitle>
+                    <CardDescription className="text-xs">{t("Last 30 days")}</CardDescription>
                   </div>
                   <span className="text-sm font-semibold text-foreground tabular-nums">
                     {number.format(activityTotal)}{" "}
@@ -561,30 +571,59 @@ export function OverviewPage({
                   </span>
                 </div>
               </CardHeader>
-              <CardContent>
-                <div className="relative" onPointerLeave={() => setHovered(null)}>
-                  <div
-                    ref={stripRef}
-                    className="grid grid-cols-[repeat(30,minmax(0,1fr))] gap-[2px]"
-                  >
-                    {activity.map((day, index) => (
-                      <div
-                        key={day.key}
-                        className="overview-day h-6"
-                        data-near={hovered !== null && Math.abs(index - hovered) === 1 ? "true" : undefined}
-                        style={{
-                          backgroundColor: day.count === 0 ? "var(--heat-1)" : `var(--heat-${Math.min(5, 2 + Math.ceil((day.count / maxActivity) * 3))})`,
-                          animationDelay: `${index * 9}ms`,
-                        }}
-                        aria-label={`${dateFormat.format(day.date)} · ${number.format(day.count)} ${t("operations")}`}
-                        onPointerEnter={() => setHovered(index)}
-                      />
-                    ))}
+              <CardContent className="flex flex-1 flex-col">
+                <div
+                  className="relative flex flex-col justify-end"
+                  onPointerLeave={() => setHovered(null)}
+                  onPointerMove={(event) => {
+                    const rect = event.currentTarget.getBoundingClientRect();
+                    setCursorY(event.clientY - rect.top);
+                  }}
+                >
+                  <div ref={stripRef} className="flex h-40 items-end gap-[3px]">
+                    {activity.map((day, index) => {
+                      const height =
+                        day.count === 0 ? 0 : Math.max(4, (day.count / maxActivity) * 100);
+                      const classAShare =
+                        day.count > 0 ? (day.classA / day.count) * 100 : 0;
+                      return (
+                        <div
+                          key={day.key}
+                          className={cn(
+                            "relative flex h-full min-w-0 flex-1 flex-col justify-end transition-opacity duration-150 ease-[var(--ease-out)]",
+                            hovered !== null && hovered !== index ? "opacity-55" : "opacity-100",
+                          )}
+                          onPointerEnter={() => setHovered(index)}
+                          aria-label={`${dateFormat.format(day.date)} · ${number.format(day.count)} ${t("operations")} · Class A ${number.format(day.classA)} · Class B ${number.format(day.classB)}`}
+                        >
+                          {day.count === 0 ? (
+                            <span className="h-[3px] w-full rounded-[1px] bg-muted" />
+                          ) : (
+                            <span
+                              className="relative block w-full overflow-hidden rounded-[2px]"
+                              style={{ height: `${height}%` }}
+                            >
+                              <span
+                                className="absolute inset-x-0 bottom-0 w-full bg-[var(--brand)]"
+                                style={{ height: `${classAShare}%` }}
+                              />
+                              <span
+                                className="absolute inset-x-0 top-0 w-full bg-[var(--brand-muted)]"
+                                style={{ height: `${100 - classAShare}%` }}
+                              />
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                   {hoveredDay ? (
                     <div
-                      className="pointer-events-none absolute z-20 -translate-x-1/2 -translate-y-full transition-[left] duration-150 ease-[var(--ease-out-strong)]"
-                      style={{ left: tipLeft, top: -7 }}
+                      className="pointer-events-none absolute z-20 -translate-x-1/2 -translate-y-full"
+                      style={{
+                        left: Math.min(Math.max(tipLeft, 56), Math.max(56, strip.width - 56)),
+                        top: Math.max(4, cursorY - 10),
+                      }}
                       role="tooltip"
                     >
                       <div className="activity-tip relative flex h-6 items-center gap-1.5 rounded-md bg-foreground px-2.5 text-xs leading-none whitespace-nowrap text-background shadow-lg">
@@ -595,185 +634,77 @@ export function OverviewPage({
                     </div>
                   ) : null}
                 </div>
-                <div className="mt-2.5 flex items-center justify-between gap-2 text-xs text-muted-foreground">
-                  <span>{t("Less")}</span>
-                  <div className="flex items-center gap-[3px]">
-                    {[1, 2, 3, 4, 5].map((level) => <span key={level} className="size-2.5 rounded-[2px]" style={{ backgroundColor: `var(--heat-${level})` }} />)}
+                <div className="mt-3 flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                  <div className="flex items-center gap-4">
+                    <span className="flex items-center gap-1.5">
+                      <span className="size-2 rounded-[2px] bg-[var(--brand)]" />
+                      Class A
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                      <span className="size-2 rounded-[2px] bg-[var(--brand-muted)]" />
+                      Class B
+                    </span>
                   </div>
-                  <span>{t("More")}</span>
+                  <span className="tabular-nums">
+                    {dateFormat.format(activity[0].date)} –{" "}
+                    {dateFormat.format(activity[activity.length - 1].date)}
+                  </span>
                 </div>
                 {overview.activity.length === 0 ? <p className="mt-2 text-xs text-muted-foreground">{t("No activity data for this period.")}</p> : null}
               </CardContent>
             </Card>
 
-            <Card className="overview-card">
-              <CardHeader className="pb-2">
-                <CardTitle className="text-base font-medium">{t("Storage by bucket")}</CardTitle>
-                <CardDescription>{t("Storage distribution across buckets")}</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                {storageBuckets.length === 0 ? (
-                  <p className="py-4 text-center text-xs text-muted-foreground">{t("No storage data available.")}</p>
-                ) : (
-                  <>
-                    {storageBuckets.slice(0, 6).map((bucket) => {
+            {showStorageBreakdown ? (
+              <Card className="overview-card flex flex-col justify-between rounded-lg">
+                <CardHeader className="pb-2">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <div>
+                      <CardTitle className="text-sm font-medium">{t("Storage by bucket")}</CardTitle>
+                      <CardDescription className="text-xs">{t("Storage distribution across buckets")}</CardDescription>
+                    </div>
+                    <span className="text-sm font-semibold tabular-nums text-foreground">
+                      {formatBytes(totalBucketStorage)}
+                    </span>
+                  </div>
+                </CardHeader>
+                <CardContent className="flex flex-col gap-3">
+                  {storageBuckets.length === 0 ? (
+                    <p className="py-4 text-center text-xs text-muted-foreground">{t("No storage data available.")}</p>
+                  ) : (
+                    storageBuckets.slice(0, 6).map((bucket) => {
                       const storage = bucket.storageBytes ?? 0;
                       const percent = totalBucketStorage > 0 ? (storage / totalBucketStorage) * 100 : 0;
                       const connection = connections.find((item) => item.id === bucket.connectionId);
                       const displayName = bucketDisplayName(connection, bucket.name);
                       return (
                         <div key={`${bucket.connectionId}:${bucket.name}`}>
-                          <div className="flex items-baseline justify-between gap-2 text-sm">
-                            <span className="truncate font-medium" title={bucket.name}>
+                          <div className="flex items-baseline justify-between gap-2 text-xs">
+                            <span className="truncate font-medium text-foreground" title={bucket.name}>
                               {displayName}
                             </span>
-                            <span className="shrink-0 font-medium tabular-nums text-foreground">{formatBytes(storage)}</span>
+                            <span className="shrink-0 tabular-nums text-muted-foreground">
+                              <strong className="font-medium text-foreground">{formatBytes(storage)}</strong>{" "}
+                              · {percent.toFixed(1)}%
+                            </span>
                           </div>
-                          <div className="mt-1 flex items-baseline justify-between gap-2 text-xs text-muted-foreground tabular-nums">
-                            <span>{t("Objects")}: {bucket.objectCount === null ? "—" : number.format(bucket.objectCount)}</span>
-                            <span>{t("{percent}% of tracked storage", { percent: percent.toFixed(1) })}</span>
-                          </div>
-                          <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-muted">
+                          <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted">
                             <span className="block h-full rounded-full bg-[var(--brand)] transition-[width] duration-500" style={{ width: `${percent}%` }} />
                           </div>
                         </div>
                       );
-                    })}
-                    <div className="flex items-baseline justify-between border-t border-border/60 pt-3 text-sm">
-                      <span className="text-muted-foreground">{t("Total storage")}</span>
-                      <span className="text-base font-semibold tabular-nums text-foreground">{formatBytes(totalBucketStorage)}</span>
-                    </div>
-                  </>
-                )}
-              </CardContent>
-            </Card>
-
-            </div>
-
-            <Card className="overview-card h-full">
-              <CardHeader className="pb-2">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <CardTitle className="text-base font-medium">{t("API Requests")}</CardTitle>
-                    <CardDescription>{t("Requests by operation · Last 30 days")}</CardDescription>
-                  </div>
-                  <span className="text-xs text-muted-foreground">{t("Top 5")}</span>
-                </div>
-              </CardHeader>
-              <CardContent className="flex flex-1 flex-col gap-3">
-                <div>
-                  <p className="text-xs text-muted-foreground">{t("Total requests")}</p>
-                  <p className="mt-0.5 text-2xl font-semibold tracking-tight tabular-nums">{number.format(totalRequests)}</p>
-                </div>
-                {(overview.actions ?? []).length === 0 ? (
-                  <p className="py-4 text-center text-xs text-muted-foreground">{t("No operation data available.")}</p>
-                ) : (
-                  <div className="flex flex-1 flex-col justify-between gap-2.5">
-                  {overview.actions.slice(0, 5).map((action) => {
-                    const percent = totalRequests > 0 ? (action.requests / totalRequests) * 100 : 0;
-                    return (
-                      <div key={action.action}>
-                        <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-baseline gap-2 text-xs">
-                          <span className="truncate font-mono font-medium text-foreground">{action.action}</span>
-                          <span className="tabular-nums text-muted-foreground">{number.format(action.requests)}</span>
-                          <span className="w-10 text-right font-medium tabular-nums text-foreground/85">{percent.toFixed(0)}%</span>
-                        </div>
-                        <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-muted">
-                          <span className="block h-full rounded-full bg-[var(--brand-muted)]" style={{ width: `${(action.requests / maxAction) * 100}%` }} />
-                        </div>
-                      </div>
-                    );
-                  })}
-                  </div>
-                )}
-                <div className="flex items-baseline justify-between border-t border-border/60 pt-3 text-xs text-muted-foreground">
-                  <span>{t("Average per day")}</span>
-                  <span className="text-sm font-medium tabular-nums text-foreground">{number.format(Math.round(totalRequests / 30))}</span>
-                </div>
-              </CardContent>
-            </Card>
+                    })
+                  )}
+                </CardContent>
+              </Card>
+            ) : null}
           </div>
 
-          <div className="grid items-start gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,480px),1fr))]">
-            <Card className="overview-card">
-              <CardHeader className="pb-2">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <CardTitle className="text-base font-medium">{t("Recent Operations")}</CardTitle>
-                    <CardDescription>{t("Recorded by LinkR2")}</CardDescription>
-                  </div>
-                  <span className="text-xs text-muted-foreground tabular-nums">{events.length} {t("recent")}</span>
-                </div>
-              </CardHeader>
-              <CardContent className="flex flex-1 flex-col">
-                {events.length === 0 ? (
-                  <div className="flex flex-1 flex-col items-center justify-center gap-2 py-8 text-center">
-                    <span className="flex size-9 items-center justify-center rounded-lg bg-muted text-muted-foreground">
-                      <Activity className="size-4" />
-                    </span>
-                    <p className="text-sm text-muted-foreground">{t("暂无操作记录")}</p>
-                    <p className="max-w-56 text-xs leading-relaxed text-muted-foreground/80">
-                      {t("上传、下载、删除、移动等操作会记录在这里。")}
-                    </p>
-                  </div>
-                ) : (
-                  <div className="space-y-1">
-                    {events.slice(0, 6).map((event) => {
-                    const meta = ACTIVITY_META[event.type] ?? ACTIVITY_META.move;
-                    const Icon = meta.Icon;
-                    const targetLabel =
-                      event.type === "archive"
-                        ? t("打包 {count} 个文件", { count: event.count ?? 0 })
-                        : event.key || event.bucket;
-                    return (
-                      <div key={event.id} className="-mx-1.5 flex items-center gap-2.5 rounded-lg px-1.5 py-2 transition-colors hover:bg-muted/35">
-                        <span
-                          title={t(meta.label)}
-                          className={cn(
-                            "flex size-7 shrink-0 items-center justify-center rounded-md",
-                            event.status === "failed"
-                              ? "bg-destructive/10 text-destructive"
-                              : "bg-muted/70 text-muted-foreground",
-                          )}
-                        >
-                          <Icon className="size-3.5" />
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate text-sm font-medium text-foreground" title={targetLabel}>
-                            {targetLabel}
-                          </span>
-                          <span className="mt-0.5 block truncate text-xs text-muted-foreground tabular-nums">
-                            {t(meta.label)} ·{" "}
-                            {event.type === "archive" && event.size
-                              ? `${formatBytes(event.size)} · `
-                              : ""}
-                            {event.bucket} · {formatDate(event.at)}
-                          </span>
-                        </span>
-                        <span
-                          className={cn(
-                            "shrink-0 text-xs",
-                            event.status === "failed"
-                              ? "font-medium text-destructive"
-                              : "text-muted-foreground/80",
-                          )}
-                        >
-                          {event.status === "failed" ? t("Failed") : t("Success")}
-                        </span>
-                      </div>
-                    );
-                    })}
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-
-            <div className="flex flex-col gap-4">
-            <Card className="overview-card">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <Card className="overview-card flex flex-col justify-between rounded-lg">
               <CardHeader className="flex items-start justify-between gap-2 pb-2">
                 <div>
-                  <CardTitle className="text-base font-medium">{t("存储趋势")}</CardTitle>
-                  <CardDescription>{t("最近 30 天")}</CardDescription>
+                  <CardTitle className="text-sm font-medium">{t("存储趋势")}</CardTitle>
+                  <CardDescription className="text-xs">{t("最近 30 天")}</CardDescription>
                 </div>
                 {storageDelta !== null ? (
                   <span className="flex items-baseline gap-1 text-xs font-medium text-foreground/85 tabular-nums">
@@ -905,11 +836,11 @@ export function OverviewPage({
               </CardContent>
             </Card>
 
-            <Card className="overview-card">
+            <Card className="overview-card flex flex-col justify-between rounded-lg">
               <CardHeader className="flex items-start justify-between gap-2 pb-2">
                 <div>
-                  <CardTitle className="text-base font-medium">{t("对象数趋势")}</CardTitle>
-                  <CardDescription>{t("最近 30 天")}</CardDescription>
+                  <CardTitle className="text-sm font-medium">{t("对象数趋势")}</CardTitle>
+                  <CardDescription className="text-xs">{t("最近 30 天")}</CardDescription>
                 </div>
                 {objectsDelta !== null ? (
                   <span className="text-xs font-medium text-foreground/85 tabular-nums">
@@ -920,65 +851,188 @@ export function OverviewPage({
               </CardHeader>
               <CardContent>
                 {objectsSeries.length > 1 ? (
-                  <div
-                    className="relative"
-                    onPointerLeave={() => setObjectsHover(null)}
-                    onPointerMove={(event) => {
-                      const rect = event.currentTarget.getBoundingClientRect();
-                      if (rect.width <= 0 || objectsSeries.length === 0) return;
-                      const ratio = Math.min(
-                        1,
-                        Math.max(0, (event.clientX - rect.left) / rect.width),
-                      );
-                      const index = Math.min(
-                        objectsSeries.length - 1,
-                        Math.round(ratio * (objectsSeries.length - 1)),
-                      );
-                      setObjectsHover({
-                        index,
-                        px: event.clientX - rect.left,
-                        py: event.clientY - rect.top,
-                        width: rect.width,
-                      });
-                    }}
-                  >
-                    <div className="flex h-16 items-end gap-[3px]" aria-hidden>
-                      {objectsSeries.map((point, index) => (
-                        <span
-                          key={point.date}
-                          className={`min-w-0 flex-1 rounded-[2px] transition-[background-color] duration-150 ${
-                            objectsHover?.index === index
-                              ? "bg-[var(--brand)]"
-                              : "bg-[var(--brand-muted)]"
-                          }`}
-                          style={{ height: `${Math.max(4, (point.objects / maxObjects) * 100)}%` }}
-                        />
-                      ))}
-                    </div>
-                    {objectsHover && objectsSeries[objectsHover.index] ? (
-                      <div
-                        className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full rounded-md bg-foreground px-2 py-1 text-xs leading-none whitespace-nowrap text-background tabular-nums shadow-sm"
-                        style={{
-                          left: Math.min(
-                            Math.max(objectsHover.px, 44),
-                            Math.max(44, objectsHover.width - 44),
-                          ),
-                          top: Math.max(2, objectsHover.py - 10),
-                        }}
-                      >
-                        {dateFormat.format(new Date(objectsSeries[objectsHover.index].date))} ·{" "}
-                        {number.format(objectsSeries[objectsHover.index].objects)}
+                  <>
+                    <div
+                      className="relative"
+                      onPointerLeave={() => setObjectsHover(null)}
+                      onPointerMove={(event) => {
+                        const rect = event.currentTarget.getBoundingClientRect();
+                        if (rect.width <= 0 || objectsSeries.length === 0) return;
+                        const ratio = Math.min(
+                          1,
+                          Math.max(0, (event.clientX - rect.left) / rect.width),
+                        );
+                        const index = Math.min(
+                          objectsSeries.length - 1,
+                          Math.round(ratio * (objectsSeries.length - 1)),
+                        );
+                        setObjectsHover({
+                          index,
+                          px: event.clientX - rect.left,
+                          py: event.clientY - rect.top,
+                          width: rect.width,
+                        });
+                      }}
+                    >
+                      <div className="flex h-24 items-end gap-[3px]" aria-hidden>
+                        {objectsSeries.map((point, index) => (
+                          <span
+                            key={point.date}
+                            className={`min-w-0 flex-1 rounded-[2px] transition-[background-color] duration-150 ${
+                              objectsHover?.index === index
+                                ? "bg-[var(--brand)]"
+                                : "bg-[var(--brand-muted)]"
+                            }`}
+                            style={{ height: `${Math.max(4, (point.objects / maxObjects) * 100)}%` }}
+                          />
+                        ))}
                       </div>
-                    ) : null}
-                  </div>
+                      {objectsHover && objectsSeries[objectsHover.index] ? (
+                        <div
+                          className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full rounded-md bg-foreground px-2 py-1 text-xs leading-none whitespace-nowrap text-background tabular-nums shadow-sm"
+                          style={{
+                            left: Math.min(
+                              Math.max(objectsHover.px, 44),
+                              Math.max(44, objectsHover.width - 44),
+                            ),
+                            top: Math.max(2, objectsHover.py - 10),
+                          }}
+                        >
+                          {dateFormat.format(new Date(objectsSeries[objectsHover.index].date))} ·{" "}
+                          {number.format(objectsSeries[objectsHover.index].objects)}
+                        </div>
+                      ) : null}
+                    </div>
+                    <div className="mt-2.5 flex items-baseline justify-between text-xs text-muted-foreground tabular-nums">
+                      <span>{t("30 天前")} <strong className="font-medium text-foreground/85">{number.format(objectsFirst ?? 0)}</strong></span>
+                      <span>{t("现在")} <strong className="font-medium text-foreground/85">{number.format(objectsLast ?? 0)}</strong></span>
+                    </div>
+                  </>
                 ) : (
-                  <p className="flex h-16 items-center justify-center text-xs text-muted-foreground">
+                  <p className="flex h-24 items-center justify-center text-xs text-muted-foreground">
                     {t("暂无趋势数据。")}
                   </p>
                 )}
               </CardContent>
             </Card>
-            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <Card className="overview-card flex flex-col rounded-lg">
+              <CardHeader className="pb-2">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <CardTitle className="text-sm font-medium">{t("API Requests")}</CardTitle>
+                    <CardDescription className="text-xs">{t("Requests by operation · Last 30 days")}</CardDescription>
+                  </div>
+                  <span className="text-xs text-muted-foreground">{t("Top 5")}</span>
+                </div>
+              </CardHeader>
+              <CardContent className="flex flex-1 flex-col gap-3">
+                <div>
+                  <p className="text-xs text-muted-foreground">{t("Total requests")}</p>
+                  <p className="mt-0.5 text-2xl font-semibold tracking-tight tabular-nums">{number.format(totalRequests)}</p>
+                </div>
+                {(overview.actions ?? []).length === 0 ? (
+                  <p className="py-4 text-center text-xs text-muted-foreground">{t("No operation data available.")}</p>
+                ) : (
+                  <div className="flex flex-1 flex-col justify-between gap-2.5">
+                  {overview.actions.slice(0, 5).map((action) => {
+                    const percent = totalRequests > 0 ? (action.requests / totalRequests) * 100 : 0;
+                    return (
+                      <div key={action.action}>
+                        <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-baseline gap-2 text-xs">
+                          <span className="truncate font-mono font-medium text-foreground">{action.action}</span>
+                          <span className="tabular-nums text-muted-foreground">{number.format(action.requests)}</span>
+                          <span className="w-10 text-right font-medium tabular-nums text-foreground/85">{percent.toFixed(0)}%</span>
+                        </div>
+                        <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted">
+                          <span className="block h-full rounded-full bg-[var(--brand-muted)]" style={{ width: `${(action.requests / maxAction) * 100}%` }} />
+                        </div>
+                      </div>
+                    );
+                  })}
+                  </div>
+                )}
+                <div className="flex items-baseline justify-between border-t border-border/60 pt-3 text-xs text-muted-foreground">
+                  <span>{t("Average per day")}</span>
+                  <span className="text-sm font-medium tabular-nums text-foreground">{number.format(Math.round(totalRequests / 30))}</span>
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card className="overview-card flex flex-col rounded-lg">
+              <CardHeader className="pb-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <CardTitle className="text-sm font-medium">{t("Recent Operations")}</CardTitle>
+                    <CardDescription className="text-xs">{t("Recorded by LinkR2")}</CardDescription>
+                  </div>
+                  <span className="text-xs text-muted-foreground tabular-nums">{events.length} {t("recent")}</span>
+                </div>
+              </CardHeader>
+              <CardContent className="flex flex-1 flex-col">
+                {events.length === 0 ? (
+                  <div className="flex flex-1 flex-col items-center justify-center gap-2 py-8 text-center">
+                    <span className="flex size-9 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                      <Activity className="size-4" />
+                    </span>
+                    <p className="text-sm text-muted-foreground">{t("暂无操作记录")}</p>
+                    <p className="max-w-56 text-xs leading-relaxed text-muted-foreground/80">
+                      {t("上传、下载、删除、移动等操作会记录在这里。")}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-1">
+                    {events.slice(0, 6).map((event) => {
+                    const meta = ACTIVITY_META[event.type] ?? ACTIVITY_META.move;
+                    const Icon = meta.Icon;
+                    const targetLabel =
+                      event.type === "archive"
+                        ? t("打包 {count} 个文件", { count: event.count ?? 0 })
+                        : event.key || event.bucket;
+                    return (
+                      <div key={event.id} className="-mx-1.5 flex items-center gap-2.5 rounded-lg px-1.5 py-2 transition-colors hover:bg-muted/35">
+                        <span
+                          title={t(meta.label)}
+                          className={cn(
+                            "flex size-7 shrink-0 items-center justify-center rounded-md",
+                            event.status === "failed"
+                              ? "bg-destructive/10 text-destructive"
+                              : "bg-muted/70 text-muted-foreground",
+                          )}
+                        >
+                          <Icon className="size-3.5" />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-medium text-foreground" title={targetLabel}>
+                            {targetLabel}
+                          </span>
+                          <span className="mt-0.5 block truncate text-xs text-muted-foreground tabular-nums">
+                            {t(meta.label)} ·{" "}
+                            {event.type === "archive" && event.size
+                              ? `${formatBytes(event.size)} · `
+                              : ""}
+                            {event.bucket} · {formatDate(event.at)}
+                          </span>
+                        </span>
+                        <span
+                          className={cn(
+                            "shrink-0 text-xs",
+                            event.status === "failed"
+                              ? "font-medium text-destructive"
+                              : "text-muted-foreground/80",
+                          )}
+                        >
+                          {event.status === "failed" ? t("Failed") : t("Success")}
+                        </span>
+                      </div>
+                    );
+                    })}
+                  </div>
+                )}
+              </CardContent>
+            </Card>
           </div>
         </div>
       ) : null}
@@ -988,68 +1042,77 @@ export function OverviewPage({
 
 function OverviewSkeleton() {
   return (
-    <div className="space-y-4" aria-hidden>
+    <div className="space-y-6" aria-hidden>
       <div className="overview-card grid grid-cols-2 divide-y rounded-xl sm:grid-cols-4 sm:divide-x sm:divide-y-0">
         {Array.from({ length: 4 }, (_, index) => (
-          <div key={index} className="space-y-2 p-3">
+          <div key={index} className="space-y-2 p-4 sm:p-5">
             <div className="h-2.5 w-16 animate-pulse rounded-full bg-muted" />
-            <div className="h-5 w-20 animate-pulse rounded-md bg-muted" />
-            <div className="h-2 w-20 animate-pulse rounded-full bg-muted" />
+            <div className="h-6 w-20 animate-pulse rounded-md bg-muted" />
+            <div className="h-2 w-24 animate-pulse rounded-full bg-muted" />
           </div>
         ))}
       </div>
 
-      <div className="overview-card rounded-xl p-5">
+      <div className="space-y-2.5">
         <div className="flex items-center justify-between gap-2">
-          <div className="space-y-1.5">
-            <div className="h-3.5 w-20 animate-pulse rounded-full bg-muted" />
-            <div className="h-2.5 w-36 animate-pulse rounded-full bg-muted" />
+          <div className="flex items-center gap-2">
+            <div className="h-4 w-16 animate-pulse rounded bg-muted" />
+            <div className="h-6 w-24 animate-pulse rounded-md bg-muted" />
           </div>
-          <div className="h-8 w-44 animate-pulse rounded-md bg-muted" />
+          <div className="h-7 w-44 animate-pulse rounded-md bg-muted" />
         </div>
-        <div className="mt-3 flex items-center gap-1.5">
-          {Array.from({ length: 3 }, (_, idx) => (
-            <div key={idx} className="h-7 w-24 animate-pulse rounded-full bg-muted" />
-          ))}
-        </div>
-        <div className="mt-4 grid gap-2 sm:grid-cols-2">
-          {Array.from({ length: 4 }, (_, row) => (
-            <div key={row} className="flex items-center gap-3 rounded-xl border border-border/50 p-3">
-              <div className="size-9 shrink-0 animate-pulse rounded-lg bg-muted" />
-              <div className="flex-1 space-y-1.5">
-                <div className="h-3 w-1/2 animate-pulse rounded-full bg-muted" />
-                <div className="h-2.5 w-1/3 animate-pulse rounded-full bg-muted" />
+        <div className="overview-card overflow-hidden rounded-lg">
+          <div className="h-8 border-b border-border/60 bg-muted/20" />
+          <div className="divide-y divide-border/50">
+            {Array.from({ length: 3 }, (_, row) => (
+              <div key={row} className="flex items-center justify-between px-3.5 py-2.5">
+                <div className="h-3.5 w-32 animate-pulse rounded bg-muted" />
+                <div className="flex items-center gap-8">
+                  <div className="h-3 w-10 animate-pulse rounded bg-muted" />
+                  <div className="h-3 w-14 animate-pulse rounded bg-muted" />
+                </div>
               </div>
-            </div>
-          ))}
+            ))}
+          </div>
         </div>
       </div>
 
-      <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr))]">
-        <div className="flex flex-col gap-4">
-          <div className="overview-card rounded-xl p-5">
-            <div className="h-3 w-20 animate-pulse rounded-full bg-muted" />
-            <div className="mt-5 grid grid-cols-[repeat(30,minmax(0,1fr))] gap-[2px]">
-              {Array.from({ length: 30 }, (_, cell) => (
-                <div key={cell} className="h-6 animate-pulse rounded-[2px] bg-muted" />
-              ))}
-            </div>
-            <div className="mt-3 h-2 w-full animate-pulse rounded-full bg-muted" />
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <div className="overview-card rounded-lg p-5">
+          <div className="h-3 w-20 animate-pulse rounded-full bg-muted" />
+          <div className="mt-5 grid grid-cols-[repeat(30,minmax(0,1fr))] gap-[2px]">
+            {Array.from({ length: 30 }, (_, cell) => (
+              <div key={cell} className="h-6 animate-pulse rounded-[2px] bg-muted" />
+            ))}
           </div>
-          <div className="overview-card rounded-xl p-5">
-            <div className="h-3 w-24 animate-pulse rounded-full bg-muted" />
-            <div className="mt-5 space-y-4">
-              {Array.from({ length: 3 }, (_, row) => (
-                <div key={row} className="space-y-1.5">
-                  <div className="h-2.5 w-2/3 animate-pulse rounded-full bg-muted" />
-                  <div className="h-1.5 w-full animate-pulse rounded-full bg-muted" />
-                </div>
-              ))}
-            </div>
+          <div className="mt-3 h-2 w-full animate-pulse rounded-full bg-muted" />
+        </div>
+        <div className="overview-card rounded-lg p-5">
+          <div className="h-3 w-24 animate-pulse rounded-full bg-muted" />
+          <div className="mt-5 space-y-3.5">
+            {Array.from({ length: 3 }, (_, row) => (
+              <div key={row} className="space-y-1.5">
+                <div className="h-2.5 w-2/3 animate-pulse rounded-full bg-muted" />
+                <div className="h-1.5 w-full animate-pulse rounded-full bg-muted" />
+              </div>
+            ))}
           </div>
         </div>
+      </div>
 
-        <div className="overview-card rounded-xl p-5">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <div className="overview-card rounded-lg p-5">
+          <div className="h-3 w-20 animate-pulse rounded-full bg-muted" />
+          <div className="mt-5 h-24 animate-pulse rounded-lg bg-muted" />
+        </div>
+        <div className="overview-card rounded-lg p-5">
+          <div className="h-3 w-20 animate-pulse rounded-full bg-muted" />
+          <div className="mt-5 h-24 animate-pulse rounded-lg bg-muted" />
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <div className="overview-card rounded-lg p-5">
           <div className="h-3 w-24 animate-pulse rounded-full bg-muted" />
           <div className="mt-4 h-6 w-24 animate-pulse rounded-md bg-muted" />
           <div className="mt-5 space-y-4">
@@ -1061,10 +1124,7 @@ function OverviewSkeleton() {
             ))}
           </div>
         </div>
-      </div>
-
-      <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr))]">
-        <div className="overview-card rounded-xl p-5">
+        <div className="overview-card rounded-lg p-5">
           <div className="h-3 w-24 animate-pulse rounded-full bg-muted" />
           <div className="mt-5 space-y-3">
             {Array.from({ length: 6 }, (_, row) => (
@@ -1076,16 +1136,6 @@ function OverviewSkeleton() {
                 </div>
               </div>
             ))}
-          </div>
-        </div>
-        <div className="flex flex-col gap-4">
-          <div className="overview-card rounded-xl p-5">
-            <div className="h-3 w-24 animate-pulse rounded-full bg-muted" />
-            <div className="mt-5 h-24 animate-pulse rounded-lg bg-muted" />
-          </div>
-          <div className="overview-card rounded-xl p-5">
-            <div className="h-3 w-20 animate-pulse rounded-full bg-muted" />
-            <div className="mt-5 h-16 animate-pulse rounded-lg bg-muted" />
           </div>
         </div>
       </div>

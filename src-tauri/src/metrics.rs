@@ -124,6 +124,7 @@ fn window_start(range: &str, now: u64) -> u64 {
         "24h" => now.saturating_sub(86_400),
         "7d" => now.saturating_sub(7 * 86_400),
         "30d" => now.saturating_sub(30 * 86_400),
+        "90d" => now.saturating_sub(90 * 86_400),
         _ => month_start_secs(now),
     }
 }
@@ -133,6 +134,7 @@ pub fn parse_range(raw: Option<&str>) -> &'static str {
         Some("24h") => "24h",
         Some("7d") => "7d",
         Some("30d") => "30d",
+        Some("90d") => "90d",
         _ => "mtd",
     }
 }

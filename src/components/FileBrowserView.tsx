@@ -248,6 +248,12 @@ export function FileBrowserView({
     classB: 10_000_000,
   };
   const displayBucket = bucketDisplayName(activeConnection, bucket);
+  // Bucket usage subtitle: the account label adds context, but not when it is
+  // the same string as the bucket itself ("Mem · Mem" says nothing).
+  const usageSubtitle = (() => {
+    const label = activeConnection?.accountLabel?.trim() || activeConnection?.name || "";
+    return label && label !== displayBucket ? `${label} · ${displayBucket}` : displayBucket;
+  })();
 
   return (
     <>
@@ -255,7 +261,7 @@ export function FileBrowserView({
             title={t(bucketTab === "usage" ? "桶内用量" : "文件")}
             description={
               bucketTab === "usage"
-                ? `${activeConnection ? `${activeConnection.name} · ` : ""}${displayBucket}`
+                ? usageSubtitle
                 : listing
                   ? `${t(
                       listing.folders.length === 1 ? "{count} folder" : "{count} folders",

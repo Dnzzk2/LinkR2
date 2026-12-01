@@ -351,7 +351,7 @@ export function TrayPopoverApp() {
               <LockKeyhole className="size-4" />
             </span>
             <div>
-              <p className="text-sm font-medium">{t("保险库已锁定")}</p>
+              <p className="text-sm font-medium">{t("应用已锁定")}</p>
               <p className="mt-1 text-xs text-muted-foreground">
                 {t("解锁后可直接拖放图片到这里上传到 R2")}
               </p>

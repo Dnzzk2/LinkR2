@@ -30,7 +30,13 @@ type VaultGateProps = {
 export function VaultGate({ status, onUnlocked }: VaultGateProps) {
   const { locale, t } = useI18n();
   const setup = !status.initialized;
-  const canBiometrics = !setup && Boolean(status.biometrics?.supported && status.biometrics?.enabled);
+  const canBiometrics =
+    !setup &&
+    Boolean(
+      status.biometrics?.supported &&
+        status.biometrics?.enabled &&
+        status.biometrics?.biometryType !== "none",
+    );
   const [restoreMode, setRestoreMode] = useState(false);
   const [backupFileName, setBackupFileName] = useState("");
   const [backupRaw, setBackupRaw] = useState("");
@@ -147,16 +153,16 @@ export function VaultGate({ status, onUnlocked }: VaultGateProps) {
   }
 
   return (
-    <div className="onboarding-step-forward">
-      <Brand className="mb-10" />
-      <div className="mb-8">
+    <div className="onboarding-step-forward mx-auto w-full max-w-[380px] md:-mt-6">
+      <Brand className="mb-8" />
+      <div className="mb-7">
         <h1
           className={cn(
             "text-3xl font-medium tracking-tight",
             locale === "en" && "font-display text-4xl font-normal",
           )}
         >
-          {t(setup ? (restoreMode ? "从加密备份恢复" : "创建保险库") : "欢迎回来")}
+          {t(setup ? (restoreMode ? "从加密备份恢复" : "设置主密码") : "欢迎回来")}
         </h1>
         <p className="mt-2 text-sm text-muted-foreground">
           {t(
@@ -164,7 +170,9 @@ export function VaultGate({ status, onUnlocked }: VaultGateProps) {
               ? restoreMode
                 ? "导入之前导出的加密备份文件，并输入原主密码。"
                 : "设置一个主密码，密钥只保存在本地。"
-              : "输入主密码或使用 Touch ID 解锁加密保险库。",
+              : canBiometrics
+                ? "输入主密码或使用 Touch ID 解锁。"
+                : "输入主密码解锁。",
           )}
         </p>
       </div>
@@ -242,7 +250,7 @@ export function VaultGate({ status, onUnlocked }: VaultGateProps) {
           ) : null}
 
           <AsyncButton type="submit" className="h-11 w-full" busy={busy} disabled={bioBusy}>
-            {t(setup ? (restoreMode ? "验证并恢复" : "创建保险库") : "解锁")}
+            {t(setup ? (restoreMode ? "验证并恢复" : "设置主密码") : "解锁")}
           </AsyncButton>
 
           {canBiometrics ? (
@@ -274,7 +282,7 @@ export function VaultGate({ status, onUnlocked }: VaultGateProps) {
               }}
             >
               <RotateCcw className="size-3.5" />
-              {t(restoreMode ? "改为新建空白保险库" : "从加密备份恢复…")}
+              {t(restoreMode ? "改为从头设置" : "从加密备份恢复…")}
             </Button>
           ) : null}
         </FieldGroup>

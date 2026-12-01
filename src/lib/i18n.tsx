@@ -16,9 +16,9 @@ const STORAGE_KEY = "linkr2:locale";
 
 const EN: Record<string, string> = {
   "欢迎回来": "Welcome back",
-  "创建保险库": "Create vault",
+  "设置主密码": "Set master password",
   "设置一个主密码，密钥只保存在本地。": "Set a master password. Your key stays on this device.",
-  "输入主密码解锁加密保险库。": "Enter your master password to unlock the encrypted vault.",
+  "输入主密码解锁。": "Enter your master password to unlock.",
   "主密码": "Master password",
   "确认主密码": "Confirm password",
   "至少 8 位。": "At least 8 characters.",
@@ -83,7 +83,7 @@ const EN: Record<string, string> = {
   "开始扫描": "Start scan",
   "全部同步": "Sync all",
   "同步中…": "Syncing…",
-  "手动选择": "Manual",
+  "手动指定": "Manual",
   "余量优先": "Headroom first",
   "上传策略": "Upload strategy",
   "设置": "Settings",
@@ -272,7 +272,7 @@ const ZH: Record<string, string> = {
   "24h": "24 小时",
   "7d": "7 天",
   "30d": "30 天",
-  "本月": "This month",
+  "90d": "90 天",
   "Bucket": "存储桶",
   "Recorded by LinkR2": "由 LinkR2 记录",
   "recent": "条",
@@ -831,6 +831,8 @@ Object.assign(EN, {
   "24h": "24h",
   "7d": "7d",
   "30d": "30d",
+  "90d": "90d",
+  "本月": "This month",
   "Bucket": "Bucket",
   "全部桶": "All buckets",
   "计数": "Count",
@@ -888,8 +890,8 @@ Object.assign(EN, {
   "配置 S3 密钥与 API 令牌": "S3 keys & API token",
   "额度保护": "Quota guard",
   "设置预警线与止损阈值": "Warnings & hard stop",
-  "所有密钥均使用 AES-GCM 加密保存在本机保险库。":
-    "All credentials are encrypted with AES-GCM inside your local vault.",
+  "所有密钥均使用 AES-GCM 加密保存在本机。":
+    "All credentials are encrypted with AES-GCM on this device.",
   "Account ID 与 R2 S3 密钥": "Account ID & R2 S3 keys",
   "必需": "Required",
   "推荐使用 Admin Read & Write 权限，支持建桶、列桶与文件管理。":
@@ -1190,14 +1192,14 @@ Object.assign(EN, {
   "从加密备份恢复…": "Restore from encrypted backup…",
   "导入之前导出的加密备份文件，并输入原主密码。":
     "Import a previously exported encrypted backup and enter its master password.",
-  "输入主密码或使用 Touch ID 解锁加密保险库。":
-    "Enter your master password or use Touch ID to unlock the vault.",
+  "输入主密码或使用 Touch ID 解锁。":
+    "Enter your master password or use Touch ID to unlock.",
   "备份文件": "Backup file",
   "点击选择 linkr2-vault-backup.json": "Choose linkr2-vault-backup.json",
   "选择文件": "Choose file",
   "备份文件主密码": "Backup master password",
   "验证并恢复": "Verify & restore",
-  "改为新建空白保险库": "Create new empty vault instead",
+  "改为从头设置": "Start fresh instead",
   "备份文件过大。": "Backup file is too large.",
   "读取备份文件失败。": "Failed to read backup file.",
   "先选择一个加密备份文件（.json）。": "Select an encrypted backup file (.json) first.",
@@ -1235,9 +1237,9 @@ Object.assign(EN, {
   "已上传 {count} 个文件并复制链接": "Uploaded {count} files and copied links",
   "已复制链接": "Link copied",
   "复制链接失败": "Failed to copy link",
-  "保险库与桌面安全": "Vault & Desktop Security",
-  "管理 Touch ID 解锁、修改主密码，以及导出或校验端到端加密的保险库备份。":
-    "Manage Touch ID unlock, change your master password, and export, verify, or restore encrypted vault backups.",
+  "桌面安全与备份": "Desktop Security & Backup",
+  "管理 Touch ID 解锁、修改主密码，以及导出、校验或恢复端到端加密的本地备份。":
+    "Manage Touch ID unlock, change your master password, and export, verify, or restore encrypted local backups.",
   "Touch ID 解锁": "Touch ID unlock",
   "已开启，解锁密匙受 macOS 钥匙串保护（仅本机可用）":
     "Enabled; unlock key is stored in macOS Login Keychain on this device only",
@@ -1264,7 +1266,7 @@ Object.assign(EN, {
   "导出加密备份": "Export backup",
   "校验备份": "Verify backup",
   "导入恢复": "Restore backup",
-  "已导出加密保险库备份": "Encrypted vault backup exported",
+  "已导出加密备份": "Encrypted backup exported",
   "点击选择备份 JSON 文件": "Choose backup JSON file",
   "先选择备份文件。": "Select a backup file first.",
   "当前主密码确认": "Confirm current password",
@@ -1274,17 +1276,17 @@ Object.assign(EN, {
   "校验成功：{count} 个连接（格式 {format}）":
     "Backup verified: {count} connections ({format})",
   "备份校验通过，包含 {count} 个连接": "Backup verified ({count} connections)",
-  "已从加密备份恢复保险库": "Vault restored from encrypted backup",
+  "已从加密备份恢复": "Restored from encrypted backup",
   "收起": "Collapse",
   "复制": "Copy",
   "偏好设置 (⌘,)": "Preferences (⌘,)",
   "通用与存储": "General & Storage",
   "快捷图床": "Quick Upload",
   "额度与策略": "Quota & Rules",
-  "保险库与安全": "Vault & Security",
+  "安全与备份": "Security & Backup",
   "偏好分类": "Preference sections",
-  "按模块配置桌面端外观、快捷图床、额度拦截策略与保险库安全。":
-    "Configure appearance, quick image host, quota guardrails, and vault security.",
+  "按模块配置桌面端外观、快捷图床、额度拦截策略与安全备份。":
+    "Configure appearance, quick image host, quota guardrails, and security.",
   "外观与默认视图": "Appearance & Default View",
   "配置应用主题、界面语言以及进入存储桶时的默认展示方式。":
     "Configure theme, interface language, and default bucket view.",
@@ -1302,8 +1304,7 @@ Object.assign(EN, {
   "正在读取当前桶用量…": "Loading bucket usage…",
   "暂无用量数据": "No usage data",
   "查看用量趋势": "View trends",
-  "数据来源：Cloudflare Analytics（按月统计）":
-    "Source: Cloudflare Analytics (monthly)",
+  "数据来源：Cloudflare Analytics": "Source: Cloudflare Analytics",
   "数据来源：本地扫描与操作账本": "Source: Local bucket scan & ledger",
   "额度与 Analytics 设置": "Quota & Analytics settings",
   "刷新用量": "Refresh usage",
@@ -1315,7 +1316,7 @@ Object.assign(EN, {
   "账号限额 {limit}": "Account limit {limit}",
   "快捷图床设置": "Quick upload settings",
   "主窗口": "Main window",
-  "保险库已锁定": "Vault is locked",
+  "应用已锁定": "App is locked",
   "解锁后可直接拖放图片到这里上传到 R2":
     "Unlock to drag and drop images here straight to R2.",
   "打开主窗口解锁": "Unlock in main window",
@@ -1382,6 +1383,34 @@ Object.assign(EN, {
   "来源：Cloudflare Analytics": "Source: Cloudflare Analytics",
   "来源：本地扫描 + 账本": "Source: Local scan + ledger",
   "来源：Cloudflare Analytics / 本地": "Source: Cloudflare Analytics / Local",
+  "创建于": "Created",
+  "历史趋势": "Historical trends",
+  "存储容量变化与 Class A / Class B 请求趋势":
+    "Storage growth alongside Class A & Class B request volume",
+  "最近 7 天": "7d",
+  "最近 90 天": "90d",
+  "存储容量变化": "Storage capacity",
+  "最新": "Latest",
+  "峰值": "Peak",
+  "Class A 请求趋势": "Class A requests",
+  "Class B 请求趋势": "Class B requests",
+  "日均 {value}": "Avg {value}/day",
+  "账号详情": "Accounts",
+  "缓存与清理": "Cache & cleanup",
+  "清理本地缓存不会影响 R2 云端文件，但下次浏览网格视图时需要重新生成缩略图。":
+    "Clearing local cache does not affect files in R2, but grid thumbnails will be regenerated on next view.",
+  "解锁方式": "Unlock method",
+  "配置本机快捷解锁方式，不改变底层主密码加密机制。":
+    "Configure local quick-unlock options without changing underlying master-password encryption.",
+  "敏感安全操作": "Sensitive security actions",
+  "以下操作涉及主密码重加密或覆盖本机加密凭据，请谨慎执行并提前做好备份。":
+    "These actions re-encrypt or overwrite local credentials. Proceed carefully and keep a backup.",
+  "允许通过菜单栏弹窗或剪贴板一键上传图片与文件。":
+    "Allow one-click clipboard or menu-bar uploads for images and files.",
+  "自动剥离拍摄设备、时间与地理位置等敏感元数据。":
+    "Automatically remove camera, timestamp, and GPS metadata before uploading.",
+  "在任意应用中按下快捷键即可直接上传当前剪贴板内容。":
+    "Press the shortcut from any app to upload your current clipboard.",
   "达到免费额度的 {percent}% 时触发预警。点击每个账号右侧的设置图标可自定义额度。":
     "Alerts trigger at {percent}% of the free quota. Set custom thresholds from the settings icon on each account.",
 });

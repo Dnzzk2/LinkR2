@@ -88,7 +88,7 @@ fn finish_desktop_upload(
 
 fn trigger_desktop_quick_upload(app: AppHandle) {
     if !vault::is_unlocked() {
-        desktop_native::notify("LinkR2", "保险库已锁定，请先解锁后再使用快捷上传。");
+        desktop_native::notify("LinkR2", "LinkR2 已锁定，请先解锁后再使用快捷上传。");
         reveal_main_window(&app);
         return;
     }
@@ -104,7 +104,7 @@ fn trigger_desktop_paths_upload(app: AppHandle, paths: Vec<std::path::PathBuf>) 
         return;
     }
     if !vault::is_unlocked() {
-        desktop_native::notify("LinkR2", "保险库已锁定，请先解锁后再拖拽上传文件。");
+        desktop_native::notify("LinkR2", "LinkR2 已锁定，请先解锁后再拖拽上传文件。");
         reveal_main_window(&app);
         return;
     }
@@ -197,7 +197,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     let copy_last = MenuItem::with_id(app, "copy_last_upload", "复制上次上传链接", true, None::<&str>)?;
     let quick_prefs = MenuItem::with_id(app, "quick_upload_prefs", "快捷图床设置…", true, None::<&str>)?;
     let sep1 = PredefinedMenuItem::separator(app)?;
-    let lock = MenuItem::with_id(app, "lock", "锁定保险库", true, None::<&str>)?;
+    let lock = MenuItem::with_id(app, "lock", "锁定 LinkR2", true, None::<&str>)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, "quit", "退出 LinkR2", true, None::<&str>)?;
     let menu = Menu::with_items(

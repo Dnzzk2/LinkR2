@@ -241,7 +241,7 @@ export function BucketUsageStrip({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-[11px] text-muted-foreground">
           {usage?.source === "cloudflare"
-            ? t("数据来源：Cloudflare Analytics（按月统计）")
+            ? t("数据来源：Cloudflare Analytics")
             : t("数据来源：本地扫描与操作账本")}
         </span>
         <div className="flex items-center gap-0.5">

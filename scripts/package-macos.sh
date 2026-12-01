@@ -71,7 +71,7 @@ cat > "${APP_PATH}/Contents/Info.plist" <<EOF
   <key>LSMinimumSystemVersion</key>
   <string>12.0</string>
   <key>NSFaceIDUsageDescription</key>
-  <string>LinkR2 使用 Touch ID 解锁本地加密保险库。</string>
+  <string>LinkR2 使用 Touch ID 解锁本机加密凭据。</string>
   <key>NSHighResolutionCapable</key>
   <true/>
 </dict>

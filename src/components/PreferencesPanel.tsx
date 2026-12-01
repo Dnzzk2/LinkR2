@@ -37,6 +37,7 @@ import { settleSpinner } from "@/lib/timing";
 import { cn } from "@/lib/utils";
 import { GeneralSettingsCard } from "./preferences/GeneralSettingsCard";
 import { QuickUploadCard } from "./preferences/QuickUploadCard";
+import { SettingRow } from "./preferences/SettingRow";
 import { VaultSecurityCard } from "./preferences/VaultSecurityCard";
 import type {
   ConnectionInfo,
@@ -304,20 +305,20 @@ export function PreferencesPanel({
     { id: "general", label: t("通用与存储"), icon: SlidersHorizontal },
     { id: "quick-upload", label: t("快捷图床"), icon: UploadCloud },
     { id: "quota", label: t("额度与策略"), icon: Gauge },
-    { id: "security", label: t("保险库与安全"), icon: ShieldCheck },
+    { id: "security", label: t("安全与备份"), icon: ShieldCheck },
   ];
 
   return (
     <div className="space-y-6">
       <PageHeader
         title={t("偏好设置")}
-        description={t("按模块配置桌面端外观、快捷图床、额度拦截策略与保险库安全。")}
+        description={t("按模块配置桌面端外观、快捷图床、额度拦截策略与安全备份。")}
       />
 
       <div
         role="tablist"
         aria-label={t("偏好分类")}
-        className="flex items-center gap-1 overflow-x-auto border-b border-border/70 pb-px [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="flex items-center gap-3.5 overflow-x-auto border-b border-border/70 pb-px [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {tabs.map((tab) => {
           const Icon = tab.icon;
@@ -330,7 +331,7 @@ export function PreferencesPanel({
               aria-selected={active}
               onClick={() => selectTab(tab.id)}
               className={cn(
-                "relative -mb-px flex shrink-0 cursor-pointer items-center gap-2 border-b-2 px-3.5 py-2.5 text-sm transition-colors outline-none focus-visible:rounded-t-md focus-visible:bg-muted/50",
+                "relative -mb-px flex shrink-0 cursor-pointer items-center gap-2 border-b-2 py-2.5 text-sm transition-colors outline-none focus-visible:rounded-t-md focus-visible:bg-muted/50",
                 active
                   ? "border-foreground font-medium text-foreground"
                   : "border-transparent text-muted-foreground hover:border-border hover:text-foreground",
@@ -591,26 +592,26 @@ export function PreferencesPanel({
             })()}
           </div>
 
-          <Field>
-            <FieldLabel>{t("无法确认用量时")}</FieldLabel>
-            <Select
-              value={form.unknownUsage}
-              onValueChange={(value) =>
-                update({ unknownUsage: value as QuotaPolicy["unknownUsage"] })
-              }
-            >
-              <SelectTrigger className="w-full sm:w-64">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="allow">{t("允许操作，只提示")}</SelectItem>
-                <SelectItem value="block">{t("阻止可能产生费用的操作")}</SelectItem>
-              </SelectContent>
-            </Select>
-            <FieldDescription>
-              {t("Analytics 不可用、本地扫描失败时使用。均衡预设默认允许，严格预设默认阻止。")}
-            </FieldDescription>
-          </Field>
+          <SettingRow
+            title={t("无法确认用量时")}
+            description={t("Analytics 不可用、本地扫描失败时使用。均衡预设默认允许，严格预设默认阻止。")}
+            control={
+              <Select
+                value={form.unknownUsage}
+                onValueChange={(value) =>
+                  update({ unknownUsage: value as QuotaPolicy["unknownUsage"] })
+                }
+              >
+                <SelectTrigger className="w-56">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="allow">{t("允许操作，只提示")}</SelectItem>
+                  <SelectItem value="block">{t("阻止可能产生费用的操作")}</SelectItem>
+                </SelectContent>
+              </Select>
+            }
+          />
 
           {error ? <p className="text-sm text-destructive">{error}</p> : null}
 

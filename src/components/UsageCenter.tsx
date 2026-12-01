@@ -41,6 +41,7 @@ import { Dialog } from "./Dialog";
 import { BucketIcon } from "./Icons";
 import { combineAccountUsage, storageIsKnown } from "@/lib/usage";
 import { UsageMetricsPanel } from "./UsageMetricsPanel";
+import { UsageHistorySection } from "./UsageHistorySection";
 import { PageHeader } from "./PageHeader";
 import type { ConnectionInfo, Usage } from "@/types";
 
@@ -153,14 +154,6 @@ function formatCompactLimit(value: number): string {
     return `${Number((value / 1_000).toFixed(1))}K`;
   }
   return formatCount(value);
-}
-
-function formatUsagePercent(value: number): string {
-  if (!Number.isFinite(value) || value <= 0) return "0";
-  if (value < 0.01) return Number(value.toFixed(4)).toString();
-  if (value < 1) return Number(value.toFixed(2)).toString();
-  if (value < 10) return Number(value.toFixed(1)).toString();
-  return Math.round(value).toString();
 }
 
 function formatRemainingStorage(remainingBytes: number): string {
@@ -752,7 +745,7 @@ function SummaryKpiCard({
           </div>
           {loading ? (
             <Skeleton className="h-5 w-14 rounded-full" />
-          ) : (
+          ) : tone === "ok" || tone === "pending" ? null : (
             <span
               className={cn(
                 "inline-flex shrink-0 items-center rounded-full px-2.5 py-0.5 text-[11px] font-medium",
@@ -916,7 +909,7 @@ function AccountRow({
       className="group/row transition-colors hover:bg-muted/25"
       aria-current={activeConnection ? "true" : undefined}
     >
-      <div className={cn(boardGrid, "px-5 py-4")}>
+      <div className={cn(boardGrid, "px-4 py-3")}>
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
             <button
@@ -1216,18 +1209,21 @@ export function UsageCenter({
               )
         }${syncedAgo ? ` · ${syncedAgo}` : ""}`}
       >
-        <Select
-          value={strategy}
-          onValueChange={(value) => onStrategyChange(value as RoutingStrategy)}
-        >
-          <SelectTrigger size="sm" className="h-8 w-36 py-0 text-xs" aria-label={t("上传策略")}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="manual">{t("手动选择")}</SelectItem>
-            <SelectItem value="headroom">{t("余量优先")}</SelectItem>
-          </SelectContent>
-        </Select>
+        <div className="flex items-center gap-2">
+          <span className="hidden text-xs text-muted-foreground sm:inline">{t("上传策略")}</span>
+          <Select
+            value={strategy}
+            onValueChange={(value) => onStrategyChange(value as RoutingStrategy)}
+          >
+            <SelectTrigger size="sm" className="h-8 w-36 py-0 text-xs" aria-label={t("上传策略")}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="manual">{t("手动指定")}</SelectItem>
+              <SelectItem value="headroom">{t("余量优先")}</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
         <Button type="button" size="sm" onClick={onSync} disabled={loading}>
           <RefreshCw className={loading ? "animate-spin" : undefined} />
           {t(loading ? "同步中…" : "全部同步")}
@@ -1245,7 +1241,9 @@ export function UsageCenter({
           loading={Boolean(loading && !storageKnown)}
           footer={
             storageKnown
-              ? `${t("已用 {percent}%", { percent: formatUsagePercent(totalStoragePercent) })} · ${t("剩余 {value}", { value: formatRemainingStorage(Math.max(0, totalStorageLimit - totalStorage)) })}`
+              ? t("剩余 {value}", {
+                  value: formatRemainingStorage(Math.max(0, totalStorageLimit - totalStorage)),
+                })
               : t("待同步")
           }
         />
@@ -1259,7 +1257,7 @@ export function UsageCenter({
           loading={Boolean(loading && !classAKnown)}
           footer={
             classAKnown
-              ? `${t("已用 {percent}%", { percent: formatUsagePercent(totalClassAPercent) })} · ${t("每月重置")}`
+              ? `${t("剩余 {value}", { value: formatCount(Math.max(0, totalClassALimit - totalClassA)) })} · ${t("每月重置")}`
               : t("待同步")
           }
         />
@@ -1273,59 +1271,79 @@ export function UsageCenter({
           loading={Boolean(loading && !classBKnown)}
           footer={
             classBKnown
-              ? `${t("已用 {percent}%", { percent: formatUsagePercent(totalClassBPercent) })} · ${t("每月重置")}`
+              ? `${t("剩余 {value}", { value: formatCount(Math.max(0, totalClassBLimit - totalClassB)) })} · ${t("每月重置")}`
               : t("待同步")
           }
         />
       </div>
 
-      <Card className="gap-0 overflow-hidden border-border/80 py-0">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 px-5 py-4">
-          <h2 className="text-base font-semibold tracking-tight text-foreground">
-            {t("账号列表")}
-          </h2>
+      {groups.length > 0 ? (
+        <UsageHistorySection
+          accounts={groups.map((group) => ({
+            key: group.key,
+            label: accountTitle(group, t),
+            connection:
+              group.connections.find((c) => c.hasAnalyticsToken) ??
+              group.connections.find((c) => c.id === activeConnectionId) ??
+              group.connections[0],
+          }))}
+          defaultAccountKey={
+            (groups.find((g) => g.active) ?? groups[0]).key
+          }
+          onConfigure={onSettings}
+        />
+      ) : null}
+
+      <section className="space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <h2 className="text-sm font-medium text-foreground">{t("账号详情")}</h2>
+            <span className="text-xs text-muted-foreground tabular-nums">{groups.length}</span>
+          </div>
           <span className="text-xs text-muted-foreground">{sourceSummary}</span>
         </div>
 
-        <div className="overflow-x-auto">
-          <div className="min-w-[740px]">
-            <div
-              className={cn(
-                groups.length > 1 ? BOARD_GRID_MULTI : BOARD_GRID_SINGLE,
-                "border-b border-border/50 px-5 py-2.5 text-[11px] font-medium uppercase tracking-wider text-muted-foreground",
-              )}
-            >
-              <span>{t("账号")}</span>
-              <span>{t("存储")}</span>
-              <span>Class A</span>
-              <span>Class B</span>
-              <span>{t("状态")}</span>
-              <span />
-            </div>
-            <div className="divide-y divide-border/50">
-              {groups.map((group) => (
-                <AccountRow
-                  key={group.key}
-                  group={group}
-                  bucketCount={bucketCountByGroup.get(group.key) ?? 0}
-                  totalAccounts={groups.length}
-                  activeConnectionId={activeConnectionId}
-                  loading={loading}
-                  warningPercent={warningPercent}
-                  hardPercent={hardPercent}
-                  recommended={strategy === "headroom" && recommended?.key === group.key}
-                  onView={() => setSelectedAccountKey(group.key)}
-                  onSettings={onSettings}
-                  onUse={onUse}
-                />
-              ))}
+        <div className="overview-card overflow-hidden rounded-lg">
+          <div className="overflow-x-auto">
+            <div className="min-w-[740px]">
+              <div
+                className={cn(
+                  groups.length > 1 ? BOARD_GRID_MULTI : BOARD_GRID_SINGLE,
+                  "border-b border-border/60 bg-muted/20 px-4 py-2 text-[11px] font-medium text-muted-foreground",
+                )}
+              >
+                <span>{t("账号")}</span>
+                <span>{t("存储")}</span>
+                <span>Class A</span>
+                <span>Class B</span>
+                <span>{t("状态")}</span>
+                <span />
+              </div>
+              <div className="divide-y divide-border/50">
+                {groups.map((group) => (
+                  <AccountRow
+                    key={group.key}
+                    group={group}
+                    bucketCount={bucketCountByGroup.get(group.key) ?? 0}
+                    totalAccounts={groups.length}
+                    activeConnectionId={activeConnectionId}
+                    loading={loading}
+                    warningPercent={warningPercent}
+                    hardPercent={hardPercent}
+                    recommended={strategy === "headroom" && recommended?.key === group.key}
+                    onView={() => setSelectedAccountKey(group.key)}
+                    onSettings={onSettings}
+                    onUse={onUse}
+                  />
+                ))}
+              </div>
             </div>
           </div>
         </div>
-      </Card>
+      </section>
 
-      <div className="flex items-center gap-2.5 rounded-xl border border-[var(--brand)]/20 bg-[var(--brand-soft)]/70 px-4 py-3 text-xs text-[var(--brand)] dark:border-[var(--brand)]/25 dark:bg-[var(--brand-soft)]/45">
-        <Info className="size-4 shrink-0" />
+      <div className="flex items-center gap-2 text-xs text-muted-foreground">
+        <Info className="size-3.5 shrink-0" />
         <span>
           {t(
             "达到免费额度的 {percent}% 时触发预警。点击每个账号右侧的设置图标可自定义额度。",

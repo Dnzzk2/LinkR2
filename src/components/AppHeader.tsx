@@ -153,15 +153,17 @@ export function AppHeader({
           <button
             type="button"
             onClick={() => setCommandOpen(true)}
-            className="hidden h-8 w-52 shrink-0 items-center gap-2 rounded-md border border-border/70 bg-background/40 px-2.5 text-xs text-muted-foreground transition-colors hover:border-border hover:bg-muted hover:text-foreground md:inline-flex xl:w-60"
+            aria-label={t("搜索连接、存储桶或页面")}
+            title={t("搜索连接、存储桶或页面")}
+            className="hidden h-8 shrink-0 items-center gap-2 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:bg-muted focus-visible:text-foreground md:inline-flex"
           >
             <Search className="size-3.5 shrink-0" />
-            <span className="min-w-0 flex-1 truncate text-left">{t("搜索连接、存储桶或页面")}</span>
-            <span className="flex shrink-0 items-center gap-1">
+            <span className="min-w-0 truncate text-left">{t("搜索")}</span>
+            <span className="ml-1 flex shrink-0 items-center gap-1">
               {COMMAND_KEYS.map((key) => (
                 <kbd
                   key={key}
-                  className="rounded border border-border/60 bg-background px-1.5 py-0.5 font-mono text-[9px] leading-none"
+                  className="rounded border border-border/60 px-1.5 py-0.5 font-mono text-[9px] leading-none text-muted-foreground/80"
                 >
                   {key}
                 </kbd>

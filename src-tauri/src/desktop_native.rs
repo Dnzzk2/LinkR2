@@ -168,7 +168,8 @@ fn c_str(value: &str) -> Result<std::ffi::CString, String> {
 #[cfg(target_os = "macos")]
 pub fn biometrics_status(account: &str) -> BiometricsStatus {
     let mut biometry_raw = 0i32;
-    let supported = unsafe { ffi::linkr2_biometrics_available(&mut biometry_raw) } == 1;
+    let raw_ok = unsafe { ffi::linkr2_biometrics_available(&mut biometry_raw) } == 1;
+    let supported = raw_ok && matches!(biometry_raw, 1 | 2 | 4);
     let biometry_type = match biometry_raw {
         1 => "touchId",
         2 => "faceId",
@@ -273,7 +274,7 @@ pub fn keychain_load_vault_key(account: &str) -> Result<[u8; 32], String> {
         )
     };
     if status != 0 || out_len != 32 {
-        return Err(format!("从钥匙串读取保险库密钥失败（OSStatus {status}）。"));
+        return Err(format!("从钥匙串读取解锁密钥失败（OSStatus {status}）。"));
     }
     Ok(out)
 }

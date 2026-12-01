@@ -457,7 +457,7 @@ export function UsageMetricsPanel({
               <SegmentedControl
                 value={range}
                 onChange={setRange}
-                options={(["24h", "7d", "30d", "mtd"] as const).map((value) => ({
+                options={(["24h", "7d", "30d", "90d", "mtd"] as const).map((value) => ({
                   value,
                   label: value === "mtd" ? t("本月") : t(value),
                 }))}

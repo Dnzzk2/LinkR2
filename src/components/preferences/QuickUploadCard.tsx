@@ -3,6 +3,7 @@ import { Clipboard, Copy, ImagePlus, Save } from "lucide-react";
 import { toast } from "sonner";
 
 import { AsyncButton } from "@/components/AsyncButton";
+import { SettingRow } from "@/components/preferences/SettingRow";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -198,28 +199,40 @@ export function QuickUploadCard({
           </AsyncButton>
         </div>
 
-        <div className="flex flex-wrap items-center gap-x-6 gap-y-2.5">
-          <label className="flex cursor-pointer items-center gap-2 text-xs text-foreground">
-            <Checkbox
-              checked={form.enabled}
-              onCheckedChange={(v) => update({ enabled: v === true })}
-            />
-            <span>{t("启用快捷图床")}</span>
-          </label>
-          <label className="flex cursor-pointer items-center gap-2 text-xs text-foreground">
-            <Checkbox
-              checked={form.stripExif}
-              onCheckedChange={(v) => update({ stripExif: v === true })}
-            />
-            <span>{t("上传前抹除照片 EXIF / GPS 元数据")}</span>
-          </label>
-          <label className="flex cursor-pointer items-center gap-2 text-xs text-foreground">
-            <Checkbox
-              checked={form.shortcutEnabled}
-              onCheckedChange={(v) => update({ shortcutEnabled: v === true })}
-            />
-            <span>{t("启用全局快捷键")}</span>
-          </label>
+        <div className="divide-y divide-border/50 border-y border-border/50 py-1">
+          <SettingRow
+            title={t("启用快捷图床")}
+            description={t("允许通过菜单栏弹窗或剪贴板一键上传图片与文件。")}
+            control={
+              <Checkbox
+                aria-label={t("启用快捷图床")}
+                checked={form.enabled}
+                onCheckedChange={(v) => update({ enabled: v === true })}
+              />
+            }
+          />
+          <SettingRow
+            title={t("上传前抹除照片 EXIF / GPS 元数据")}
+            description={t("自动剥离拍摄设备、时间与地理位置等敏感元数据。")}
+            control={
+              <Checkbox
+                aria-label={t("上传前抹除照片 EXIF / GPS 元数据")}
+                checked={form.stripExif}
+                onCheckedChange={(v) => update({ stripExif: v === true })}
+              />
+            }
+          />
+          <SettingRow
+            title={t("启用全局快捷键")}
+            description={t("在任意应用中按下快捷键即可直接上传当前剪贴板内容。")}
+            control={
+              <Checkbox
+                aria-label={t("启用全局快捷键")}
+                checked={form.shortcutEnabled}
+                onCheckedChange={(v) => update({ shortcutEnabled: v === true })}
+              />
+            }
+          />
         </div>
 
         <FieldGroup className="grid gap-4 sm:grid-cols-2">
