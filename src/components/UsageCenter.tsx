@@ -681,12 +681,15 @@ function MeterCell({
 }) {
   // A sub-pixel fill reads as an empty track, so keep a visible sliver.
   const filled = percent <= 0 ? 0 : Math.max(percent, 1.5);
+  // A meter only gains colour when it is at risk: neutral while healthy, amber
+  // past the warning line, red at the hard limit. Brand blue is reserved for
+  // "current/selected", so it never competes with a healthy bar here.
   const tone =
     percent >= hardPercent
       ? "bg-destructive"
       : percent >= warningPercent
         ? "bg-amber-500"
-        : "bg-[var(--brand)]";
+        : "bg-foreground/70";
   return (
     <div className="min-w-0">
       <div className="flex items-baseline gap-1.5 text-[12.5px] tabular-nums">
