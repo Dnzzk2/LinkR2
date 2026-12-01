@@ -27,7 +27,7 @@ import {
   FieldGroup,
   FieldLabel,
 } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
+import { NumericInput } from "@/components/ui/numeric-input";
 import {
   Select,
   SelectContent,
@@ -522,16 +522,21 @@ export function PreferencesPanel({
                     <Field>
                       <FieldLabel htmlFor="warning-percent">{t("警告阈值（%）")}</FieldLabel>
                       <div className="relative">
-                        <Input
+                        <NumericInput
                           id="warning-percent"
-                          type="number"
                           min={1}
                           max={100}
+                          fallback={80}
                           value={form.warningPercent}
-                          onChange={(event) =>
-                            update({ warningPercent: Number(event.target.value) || 1 })
+                          onValueChange={(next) =>
+                            update({
+                              warningPercent: next,
+                              ...(earlyEnabled && next > form.hardPercent
+                                ? { hardPercent: next }
+                                : {}),
+                            })
                           }
-                          className="pr-8 tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                          className="pr-8 tabular-nums"
                         />
                         <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-xs text-muted-foreground">
                           %
@@ -572,21 +577,14 @@ export function PreferencesPanel({
                           <div className="mt-2 flex items-center gap-2">
                             <span className="text-xs text-muted-foreground">{t("阻止于")}</span>
                             <div className="relative w-24">
-                              <Input
-                                type="number"
+                              <NumericInput
                                 min={form.warningPercent}
                                 max={100}
+                                fallback={Math.max(form.warningPercent, 90)}
                                 value={form.hardPercent}
                                 disabled={!earlyEnabled}
-                                onChange={(event) =>
-                                  update({
-                                    hardPercent: Math.max(
-                                      form.warningPercent,
-                                      Math.min(100, Number(event.target.value) || 100),
-                                    ),
-                                  })
-                                }
-                                className="h-8 pr-7 tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                                onValueChange={(next) => update({ hardPercent: next })}
+                                className="h-8 pr-7 tabular-nums"
                               />
                               <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-xs text-muted-foreground">
                                 %

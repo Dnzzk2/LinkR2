@@ -19,6 +19,7 @@ import {
   FieldLabel,
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { NumericInput } from "@/components/ui/numeric-input";
 import {
   Select,
   SelectContent,
@@ -347,15 +348,14 @@ export function QuickUploadCard({
 
           <Field>
             <FieldLabel htmlFor="qu-max-width">{t("最大宽度（像素，0 为不缩放）")}</FieldLabel>
-            <Input
+            <NumericInput
               id="qu-max-width"
-              type="number"
               min={0}
               max={8192}
+              fallback={0}
               value={form.maxWidth}
-              onChange={(event) =>
-                update({ maxWidth: Math.max(0, Math.min(8192, Number(event.target.value) || 0)) })
-              }
+              onValueChange={(next) => update({ maxWidth: next })}
+              className="tabular-nums"
             />
           </Field>
 
@@ -382,15 +382,14 @@ export function QuickUploadCard({
           {form.outputFormat === "jpeg" ? (
             <Field>
               <FieldLabel htmlFor="qu-quality">{t("JPEG 压缩质量（50–95）")}</FieldLabel>
-              <Input
+              <NumericInput
                 id="qu-quality"
-                type="number"
                 min={50}
                 max={95}
+                fallback={82}
                 value={form.quality}
-                onChange={(event) =>
-                  update({ quality: Math.max(50, Math.min(95, Number(event.target.value) || 82)) })
-                }
+                onValueChange={(next) => update({ quality: next })}
+                className="tabular-nums"
               />
             </Field>
           ) : null}
