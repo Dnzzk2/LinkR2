@@ -1,11 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type ChangeEvent,
-  type FormEvent,
-} from "react";
+import { useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { Eye, EyeOff, Fingerprint, LockKeyhole, RotateCcw, Upload } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -26,22 +19,15 @@ import type { ConnectionInfo, VaultStatus } from "@/types";
 import { cn } from "@/lib/utils";
 import { Brand } from "./Brand";
 
-let biometricUnlockInFlight = false;
-
 type VaultGateProps = {
   status: VaultStatus;
-  autoPromptBiometrics?: boolean;
   onUnlocked: (result: {
     vault: VaultStatus;
     connections: ConnectionInfo[];
   }) => void | Promise<void>;
 };
 
-export function VaultGate({
-  status,
-  autoPromptBiometrics = true,
-  onUnlocked,
-}: VaultGateProps) {
+export function VaultGate({ status, onUnlocked }: VaultGateProps) {
   const { locale, t } = useI18n();
   const setup = !status.initialized;
   const canBiometrics = !setup && Boolean(status.biometrics?.supported && status.biometrics?.enabled);
@@ -55,14 +41,6 @@ export function VaultGate({
   const [busy, setBusy] = useState(false);
   const [bioBusy, setBioBusy] = useState(false);
   const passwordInputRef = useRef<HTMLInputElement>(null);
-  const needsPromptRef = useRef(autoPromptBiometrics);
-  const lastPromptEndAtRef = useRef(0);
-  const onUnlockedRef = useRef(onUnlocked);
-  onUnlockedRef.current = onUnlocked;
-  const busyRef = useRef(busy);
-  busyRef.current = busy;
-  const bioBusyRef = useRef(bioBusy);
-  bioBusyRef.current = bioBusy;
 
   async function handleBackupFileChange(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
@@ -82,30 +60,22 @@ export function VaultGate({
     }
   }
 
-  const handleBiometricUnlock = useCallback(async () => {
-    if (
-      busyRef.current ||
-      bioBusyRef.current ||
-      !canBiometrics ||
-      biometricUnlockInFlight
-    ) {
-      return;
-    }
+  async function handleBiometricUnlock() {
+    if (busy || bioBusy || !canBiometrics) return;
     const startedAt = performance.now();
-    biometricUnlockInFlight = true;
     setBioBusy(true);
     setError(null);
     try {
       const result = await api.unlockVaultWithBiometrics();
-      await onUnlockedRef.current(result);
+      await onUnlocked(result);
     } catch (cause) {
       const code = errorCodeOf(cause);
-      if (code === "BIOMETRICS_SYSTEM_CANCELED") {
-        needsPromptRef.current = true;
-        return;
-      }
-      if (code === "BIOMETRICS_USER_CANCELED" || code === "BIOMETRICS_CANCELED") {
-        needsPromptRef.current = false;
+      if (
+        code === "BIOMETRICS_USER_CANCELED" ||
+        code === "BIOMETRICS_SYSTEM_CANCELED" ||
+        code === "BIOMETRICS_CANCELED"
+      ) {
+        // Cancelling is a choice, not an error: fall back to the password field.
         requestAnimationFrame(() => passwordInputRef.current?.focus());
         return;
       }
@@ -113,84 +83,9 @@ export function VaultGate({
       await settleSpinner(startedAt);
       setError(message);
     } finally {
-      lastPromptEndAtRef.current = Date.now();
-      biometricUnlockInFlight = false;
       setBioBusy(false);
     }
-  }, [canBiometrics]);
-
-  useEffect(() => {
-    if (!canBiometrics) return;
-
-    let timer: number | null = null;
-    const clearTimer = () => {
-      if (timer !== null) {
-        window.clearTimeout(timer);
-        timer = null;
-      }
-    };
-
-    const schedulePrompt = () => {
-      if (
-        !needsPromptRef.current ||
-        biometricUnlockInFlight ||
-        document.visibilityState !== "visible"
-      ) {
-        return;
-      }
-      if (Date.now() - lastPromptEndAtRef.current < 1000) return;
-
-      clearTimer();
-      timer = window.setTimeout(() => {
-        timer = null;
-        if (
-          !needsPromptRef.current ||
-          biometricUnlockInFlight ||
-          document.visibilityState !== "visible" ||
-          !document.hasFocus() ||
-          Date.now() - lastPromptEndAtRef.current < 1000
-        ) {
-          return;
-        }
-        needsPromptRef.current = false;
-        void handleBiometricUnlock();
-      }, 150);
-    };
-
-    schedulePrompt();
-
-    const handleFocus = () => {
-      schedulePrompt();
-    };
-
-    const handleBlur = () => {
-      clearTimer();
-      if (!biometricUnlockInFlight && Date.now() - lastPromptEndAtRef.current >= 1000) {
-        needsPromptRef.current = true;
-      }
-    };
-
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === "hidden") {
-        clearTimer();
-        if (!biometricUnlockInFlight) {
-          needsPromptRef.current = true;
-        }
-      } else if (document.visibilityState === "visible") {
-        schedulePrompt();
-      }
-    };
-
-    window.addEventListener("focus", handleFocus);
-    window.addEventListener("blur", handleBlur);
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-    return () => {
-      window.removeEventListener("focus", handleFocus);
-      window.removeEventListener("blur", handleBlur);
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
-      clearTimer();
-    };
-  }, [canBiometrics, handleBiometricUnlock]);
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

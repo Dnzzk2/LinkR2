@@ -444,7 +444,19 @@ export function ButterflyEffect({
   ]);
 
   return (
-    <div ref={hostRef} className={cn("relative overflow-hidden bg-black", className)}>
+    <div
+      ref={hostRef}
+      className={cn("relative overflow-hidden bg-black", className)}
+      style={
+        poster
+          ? {
+              backgroundImage: `url(${poster})`,
+              backgroundSize: "cover",
+              backgroundPosition: "center",
+            }
+          : undefined
+      }
+    >
       <video
         draggable={false}
         ref={videoRef}

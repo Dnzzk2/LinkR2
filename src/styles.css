@@ -638,7 +638,11 @@ html.theme-changing *::after {
   animation: none;
 }
 
-/* Locking the vault crossfades the app into the login screen. */
+/* Locking/unlocking the vault crossfades the app as a single layer. */
+html.auth-transition .file-list {
+  view-transition-name: none;
+}
+
 html.auth-transition::view-transition-old(root) {
   animation: motion-fade-out var(--duration-sm) var(--ease-in) both;
 }

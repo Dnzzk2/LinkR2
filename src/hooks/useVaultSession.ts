@@ -67,7 +67,6 @@ export function useVaultSession({
   const [bootError, setBootError] = useState<string | null>(null);
   const [locking, setLocking] = useState(false);
   const [onboardingActive, setOnboardingActive] = useState(false);
-  const [autoPromptBiometrics, setAutoPromptBiometrics] = useState(true);
 
   const bootstrap = useCallback(async () => {
     setBooting(true);
@@ -80,14 +79,13 @@ export function useVaultSession({
         unlocked: auth.authenticated,
       };
       setVault(auth.authenticated ? status : { ...status, unlocked: false });
+      syncResumableCount();
+
       if (!status.initialized || !auth.authenticated) {
-        setAutoPromptBiometrics(true);
-        syncResumableCount();
         setConnections([]);
         resetListingState();
         return;
       }
-      syncResumableCount();
 
       try {
         const prefs = await api.preferences();
@@ -149,7 +147,6 @@ export function useVaultSession({
       resetUploads();
       setActiveConnection("");
 
-      setAutoPromptBiometrics(false);
       setVault((current) => (current ? { ...current, unlocked: false } : current));
       setConnections([]);
       setConnectionHealth({});
@@ -167,28 +164,7 @@ export function useVaultSession({
       setView("objects");
     };
 
-    const doc = document as Document & {
-      startViewTransition?: (callback: () => void) => {
-        finished: Promise<unknown>;
-      };
-    };
-    if (supportsViewTransition && !prefersReducedMotion) {
-      document.documentElement.classList.add("auth-transition");
-      try {
-        const transition = doc.startViewTransition?.(() => {
-          flushSync(applyLock);
-        });
-        if (!transition) applyLock();
-        transition?.finished.finally(() => {
-          document.documentElement.classList.remove("auth-transition");
-        });
-      } catch {
-        document.documentElement.classList.remove("auth-transition");
-        applyLock();
-      }
-    } else {
-      applyLock();
-    }
+    applyLock();
     setLocking(false);
   }
 
@@ -240,7 +216,6 @@ export function useVaultSession({
 
     const applyUnlock = () => {
       flushSync(() => {
-        setAutoPromptBiometrics(true);
         setVault(result.vault);
         setBooting(false);
         setBootError(null);
@@ -292,7 +267,6 @@ export function useVaultSession({
     locking,
     onboardingActive,
     setOnboardingActive,
-    autoPromptBiometrics,
     bootstrap,
     logout,
     enterApp,
