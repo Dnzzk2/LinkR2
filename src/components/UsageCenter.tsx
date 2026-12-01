@@ -863,7 +863,11 @@ function AccountRow({
         </div>
 
         <div className="flex items-center justify-end gap-1">
-          {activeConnection ? null : (
+          {activeConnection ? (
+            <span className="shrink-0 text-[11px] text-muted-foreground">
+              {t("当前使用")}
+            </span>
+          ) : (
             <Button
               type="button"
               variant="ghost"
