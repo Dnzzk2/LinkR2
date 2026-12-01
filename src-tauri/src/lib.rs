@@ -27,6 +27,7 @@ static QUITTING: AtomicBool = AtomicBool::new(false);
 static API_PORT_ACTIVE: AtomicU16 = AtomicU16::new(api::API_PORT);
 
 fn reveal_main_window(app: &AppHandle) {
+    desktop_native::activate_app();
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
         let _ = window.show();
@@ -316,7 +317,9 @@ pub fn run() {
                     .filter(|value| !value.trim().is_empty())
                     .unwrap_or_else(|| format!("http://127.0.0.1:{port}/"));
                 if let Ok(url) = target.parse() {
-                    let _ = window.navigate(url);
+                    if window.url().ok().as_ref() != Some(&url) {
+                        let _ = window.navigate(url);
+                    }
                 }
             }
             Ok(())

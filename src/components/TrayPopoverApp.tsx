@@ -17,7 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Toaster } from "@/components/ui/sonner";
 import { useTheme } from "@/hooks/useTheme";
 import { api } from "@/lib/api";
-import { formatBytes, messageOf } from "@/lib/format";
+import { errorCodeOf, formatBytes, messageOf } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import type { QuickUploadConfig, QuickUploadItem, VaultStatus } from "@/types";
@@ -179,6 +179,14 @@ export function TrayPopoverApp() {
       await api.unlockVaultWithBiometrics();
       await loadState();
     } catch (cause) {
+      const code = errorCodeOf(cause);
+      if (
+        code === "BIOMETRICS_USER_CANCELED" ||
+        code === "BIOMETRICS_SYSTEM_CANCELED" ||
+        code === "BIOMETRICS_CANCELED"
+      ) {
+        return;
+      }
       toast.error(messageOf(cause));
     } finally {
       setBioBusy(false);

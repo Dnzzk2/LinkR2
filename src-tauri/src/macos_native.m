@@ -48,6 +48,7 @@ int linkr2_biometrics_evaluate(const char *reason_cstr, char *err_buf, size_t er
             reason = @"Unlock LinkR2 vault";
         }
         LAContext *ctx = [[LAContext alloc] init];
+        ctx.localizedFallbackTitle = @"";
         NSError *availErr = nil;
         if (![ctx canEvaluatePolicy:LAPolicyDeviceOwnerAuthenticationWithBiometrics error:&availErr]) {
             copy_nsstring_utf8(availErr.localizedDescription ?: @"Biometrics unavailable", err_buf, err_buf_len);
@@ -63,9 +64,12 @@ int linkr2_biometrics_evaluate(const char *reason_cstr, char *err_buf, size_t er
                       reply:^(BOOL success, NSError * _Nullable error) {
             if (success) {
                 outcome = 0;
-            } else if (error.code == LAErrorUserCancel || error.code == LAErrorAppCancel || error.code == LAErrorSystemCancel) {
+            } else if (error.code == LAErrorUserCancel || error.code == LAErrorUserFallback) {
                 outcome = 1;
                 errText = error.localizedDescription ?: @"Canceled";
+            } else if (error.code == LAErrorAppCancel || error.code == LAErrorSystemCancel || error.code == LAErrorNotInteractive) {
+                outcome = 2;
+                errText = error.localizedDescription ?: @"Interrupted";
             } else {
                 outcome = -1;
                 errText = error.localizedDescription ?: @"Biometric authentication failed";
@@ -297,4 +301,10 @@ int linkr2_register_hotkey(uint32_t key_code, uint32_t modifiers) {
         RegisterEventHotKey((UInt32)key_code, (UInt32)modifiers, hkId, GetApplicationEventTarget(), 0, &g_hotkey_ref);
     });
     return 0;
+}
+
+void linkr2_activate_app(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [NSApp activateIgnoringOtherApps:YES];
+    });
 }

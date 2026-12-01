@@ -55,7 +55,8 @@ export function VaultGate({
   const [busy, setBusy] = useState(false);
   const [bioBusy, setBioBusy] = useState(false);
   const passwordInputRef = useRef<HTMLInputElement>(null);
-  const autoPromptedRef = useRef(!autoPromptBiometrics);
+  const needsPromptRef = useRef(autoPromptBiometrics);
+  const lastPromptEndAtRef = useRef(0);
   const onUnlockedRef = useRef(onUnlocked);
   onUnlockedRef.current = onUnlocked;
   const busyRef = useRef(busy);
@@ -98,7 +99,13 @@ export function VaultGate({
       const result = await api.unlockVaultWithBiometrics();
       await onUnlockedRef.current(result);
     } catch (cause) {
-      if (errorCodeOf(cause) === "BIOMETRICS_CANCELED") {
+      const code = errorCodeOf(cause);
+      if (code === "BIOMETRICS_SYSTEM_CANCELED") {
+        needsPromptRef.current = true;
+        return;
+      }
+      if (code === "BIOMETRICS_USER_CANCELED" || code === "BIOMETRICS_CANCELED") {
+        needsPromptRef.current = false;
         requestAnimationFrame(() => passwordInputRef.current?.focus());
         return;
       }
@@ -106,6 +113,7 @@ export function VaultGate({
       await settleSpinner(startedAt);
       setError(message);
     } finally {
+      lastPromptEndAtRef.current = Date.now();
       biometricUnlockInFlight = false;
       setBioBusy(false);
     }
@@ -115,37 +123,72 @@ export function VaultGate({
     if (!canBiometrics) return;
 
     let timer: number | null = null;
+    const clearTimer = () => {
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+    };
+
     const schedulePrompt = () => {
-      if (autoPromptedRef.current || document.visibilityState !== "visible") return;
-      if (timer !== null) window.clearTimeout(timer);
+      if (
+        !needsPromptRef.current ||
+        biometricUnlockInFlight ||
+        document.visibilityState !== "visible"
+      ) {
+        return;
+      }
+      if (Date.now() - lastPromptEndAtRef.current < 1000) return;
+
+      clearTimer();
       timer = window.setTimeout(() => {
         timer = null;
-        if (autoPromptedRef.current || document.visibilityState !== "visible") return;
-        autoPromptedRef.current = true;
+        if (
+          !needsPromptRef.current ||
+          biometricUnlockInFlight ||
+          document.visibilityState !== "visible" ||
+          !document.hasFocus() ||
+          Date.now() - lastPromptEndAtRef.current < 1000
+        ) {
+          return;
+        }
+        needsPromptRef.current = false;
         void handleBiometricUnlock();
       }, 150);
     };
 
-    if (!autoPromptedRef.current && document.visibilityState === "visible") {
+    schedulePrompt();
+
+    const handleFocus = () => {
       schedulePrompt();
-    }
+    };
+
+    const handleBlur = () => {
+      clearTimer();
+      if (!biometricUnlockInFlight && Date.now() - lastPromptEndAtRef.current >= 1000) {
+        needsPromptRef.current = true;
+      }
+    };
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === "hidden") {
-        if (timer !== null) {
-          window.clearTimeout(timer);
-          timer = null;
+        clearTimer();
+        if (!biometricUnlockInFlight) {
+          needsPromptRef.current = true;
         }
-        autoPromptedRef.current = false;
       } else if (document.visibilityState === "visible") {
         schedulePrompt();
       }
     };
 
+    window.addEventListener("focus", handleFocus);
+    window.addEventListener("blur", handleBlur);
     document.addEventListener("visibilitychange", handleVisibilityChange);
     return () => {
+      window.removeEventListener("focus", handleFocus);
+      window.removeEventListener("blur", handleBlur);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
-      if (timer !== null) window.clearTimeout(timer);
+      clearTimer();
     };
   }, [canBiometrics, handleBiometricUnlock]);
 

@@ -16,7 +16,8 @@ pub struct BiometricsStatus {
 
 #[derive(Debug)]
 pub enum BiometricAuthError {
-    Canceled,
+    UserCanceled,
+    SystemCanceled,
     Failed(String),
 }
 
@@ -126,6 +127,7 @@ mod ffi {
             err_buf: *mut c_char,
             err_buf_len: usize,
         ) -> i32;
+        pub fn linkr2_activate_app();
         pub fn linkr2_keychain_set(
             service: *const c_char,
             account: *const c_char,
@@ -209,7 +211,8 @@ pub fn authenticate_biometrics(reason: &str) -> Result<(), BiometricAuthError> {
     };
     match rc {
         0 => Ok(()),
-        1 => Err(BiometricAuthError::Canceled),
+        1 => Err(BiometricAuthError::UserCanceled),
+        2 => Err(BiometricAuthError::SystemCanceled),
         _ => {
             let msg = unsafe { std::ffi::CStr::from_ptr(err_buf.as_ptr().cast()) }
                 .to_string_lossy()
@@ -227,6 +230,13 @@ pub fn authenticate_biometrics(reason: &str) -> Result<(), BiometricAuthError> {
 #[cfg(not(target_os = "macos"))]
 pub fn authenticate_biometrics(_reason: &str) -> Result<(), BiometricAuthError> {
     Err(BiometricAuthError::Failed("当前平台不支持 Touch ID。".to_string()))
+}
+
+pub fn activate_app() {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        ffi::linkr2_activate_app();
+    }
 }
 
 #[cfg(target_os = "macos")]
