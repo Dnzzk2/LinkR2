@@ -706,8 +706,12 @@ function formatPercent(value: number): string {
 }
 
 /// Shared column template so the header and every row stay in one grid.
-const BOARD_GRID =
-  "grid grid-cols-[minmax(200px,1.55fr)_minmax(125px,1fr)_minmax(110px,1fr)_minmax(110px,1fr)_104px_auto] items-center gap-x-6";
+/// Every column track MUST have a deterministic width (never `auto`), because
+/// the header and each row are independent grid containers.
+const BOARD_GRID_SINGLE =
+  "grid grid-cols-[minmax(200px,1.55fr)_minmax(125px,1fr)_minmax(110px,1fr)_minmax(110px,1fr)_104px_36px] items-center gap-x-6";
+const BOARD_GRID_MULTI =
+  "grid grid-cols-[minmax(200px,1.55fr)_minmax(125px,1fr)_minmax(110px,1fr)_minmax(110px,1fr)_104px_84px] items-center gap-x-6";
 
 function SummaryKpiCard({
   icon,
@@ -905,12 +909,14 @@ function AccountRow({
     }
   }
 
+  const boardGrid = totalAccounts > 1 ? BOARD_GRID_MULTI : BOARD_GRID_SINGLE;
+
   return (
     <div
       className="group/row transition-colors hover:bg-muted/25"
       aria-current={activeConnection ? "true" : undefined}
     >
-      <div className={cn(BOARD_GRID, "px-5 py-4")}>
+      <div className={cn(boardGrid, "px-5 py-4")}>
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
             <button
@@ -1285,7 +1291,7 @@ export function UsageCenter({
           <div className="min-w-[740px]">
             <div
               className={cn(
-                BOARD_GRID,
+                groups.length > 1 ? BOARD_GRID_MULTI : BOARD_GRID_SINGLE,
                 "border-b border-border/50 px-5 py-2.5 text-[11px] font-medium uppercase tracking-wider text-muted-foreground",
               )}
             >

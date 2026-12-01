@@ -13,14 +13,36 @@ import { toast } from "sonner";
 
 import { AsyncButton } from "@/components/AsyncButton";
 import { Brand } from "@/components/Brand";
+import { BucketIcon } from "@/components/Icons";
 import { Button } from "@/components/ui/button";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Toaster } from "@/components/ui/sonner";
 import { useTheme } from "@/hooks/useTheme";
 import { api } from "@/lib/api";
 import { errorCodeOf, formatBytes, messageOf } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
+import { bucketDisplayName } from "@/lib/paths";
 import { cn } from "@/lib/utils";
-import type { QuickUploadConfig, QuickUploadItem, VaultStatus } from "@/types";
+import type { ConnectionInfo, QuickUploadConfig, QuickUploadItem, VaultStatus } from "@/types";
+
+type TargetBucketOption = {
+  value: string;
+  connectionId: string;
+  bucket: string;
+  label: string;
+};
+
+const TARGET_SEP = "::";
+
+function makeTargetValue(connectionId: string, bucket: string): string {
+  return `${connectionId}${TARGET_SEP}${bucket}`;
+}
 
 export function TrayPopoverApp() {
   const { t } = useI18n();
@@ -29,6 +51,8 @@ export function TrayPopoverApp() {
 
   const [vault, setVault] = useState<VaultStatus | null>(null);
   const [config, setConfig] = useState<QuickUploadConfig | null>(null);
+  const [bucketOptions, setBucketOptions] = useState<TargetBucketOption[]>([]);
+  const [savingTarget, setSavingTarget] = useState(false);
   const [history, setHistory] = useState<QuickUploadItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [dragging, setDragging] = useState(false);
@@ -47,15 +71,61 @@ export function TrayPopoverApp() {
       setVault({ ...status, unlocked });
       if (!unlocked) {
         setConfig(null);
+        setBucketOptions([]);
         setHistory([]);
         return;
       }
-      const [cfgRes, histRes] = await Promise.all([
+      const [cfgRes, histRes, connRes] = await Promise.all([
         api.getQuickUploadConfig(),
         api.quickUploadHistory(),
+        api.connections().catch(() => ({ connections: [] as ConnectionInfo[] })),
       ]);
-      setConfig(cfgRes.config);
+      const nextConfig = cfgRes.config;
+      setConfig(nextConfig);
       setHistory(histRes.items);
+
+      const conns = connRes.connections;
+      const discovered = await Promise.allSettled(
+        conns.map(async (conn) => {
+          if (conn.bucket) return { conn, names: [conn.bucket] };
+          const res = await api.buckets(conn.id);
+          return { conn, names: res.buckets.map((b) => b.name).filter(Boolean) };
+        }),
+      );
+
+      const options: TargetBucketOption[] = [];
+      const seen = new Set<string>();
+      const multiConn = conns.length > 1;
+      for (const item of discovered) {
+        if (item.status !== "fulfilled") continue;
+        const { conn, names } = item.value;
+        for (const name of names) {
+          const value = makeTargetValue(conn.id, name);
+          if (seen.has(value)) continue;
+          seen.add(value);
+          const display = bucketDisplayName(conn, name);
+          options.push({
+            value,
+            connectionId: conn.id,
+            bucket: name,
+            label: multiConn ? `${conn.name} / ${display}` : display,
+          });
+        }
+      }
+      if (nextConfig.connectionId && nextConfig.bucket) {
+        const currentValue = makeTargetValue(nextConfig.connectionId, nextConfig.bucket);
+        if (!seen.has(currentValue)) {
+          const owner = conns.find((c) => c.id === nextConfig.connectionId);
+          const display = bucketDisplayName(owner, nextConfig.bucket);
+          options.unshift({
+            value: currentValue,
+            connectionId: nextConfig.connectionId,
+            bucket: nextConfig.bucket,
+            label: multiConn && owner ? `${owner.name} / ${display}` : display,
+          });
+        }
+      }
+      setBucketOptions(options);
     } catch {
       // Keep calm fallback if local server is restarting.
     } finally {
@@ -193,6 +263,30 @@ export function TrayPopoverApp() {
     }
   }
 
+  async function handleSelectTarget(nextValue: string) {
+    const selected = bucketOptions.find((opt) => opt.value === nextValue);
+    if (!selected || savingTarget) return;
+    const prevConfig = config;
+    setSavingTarget(true);
+    setConfig((prev) =>
+      prev
+        ? { ...prev, connectionId: selected.connectionId, bucket: selected.bucket }
+        : prev,
+    );
+    try {
+      const res = await api.updateQuickUploadConfig({
+        connectionId: selected.connectionId,
+        bucket: selected.bucket,
+      });
+      setConfig(res.config);
+    } catch (cause) {
+      setConfig(prevConfig);
+      toast.error(messageOf(cause));
+    } finally {
+      setSavingTarget(false);
+    }
+  }
+
   async function copyText(text: string) {
     try {
       await navigator.clipboard.writeText(text);
@@ -287,14 +381,44 @@ export function TrayPopoverApp() {
           </div>
         ) : (
           <>
-            <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-              <span className="truncate">
-                {config?.bucket
-                  ? t("目标：{bucket}", { bucket: config.bucket })
-                  : t("请在快捷图床设置中选择存储桶")}
-              </span>
+            <div className="flex items-center gap-2">
+              {bucketOptions.length > 0 ? (
+                <Select
+                  value={
+                    config?.connectionId && config?.bucket
+                      ? makeTargetValue(config.connectionId, config.bucket)
+                      : ""
+                  }
+                  onValueChange={(value) => void handleSelectTarget(value)}
+                  disabled={savingTarget}
+                >
+                  <SelectTrigger
+                    size="sm"
+                    className="h-7 min-w-0 flex-1 py-0 text-xs"
+                    aria-label={t("选择存储桶")}
+                  >
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <BucketIcon size={13} className="shrink-0 text-muted-foreground" />
+                      <SelectValue placeholder={t("选择存储桶")} />
+                    </span>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {bucketOptions.map((option) => (
+                      <SelectItem key={option.value} value={option.value} className="text-xs">
+                        {option.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              ) : (
+                <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground">
+                  {config?.bucket
+                    ? t("目标：{bucket}", { bucket: config.bucket })
+                    : t("请在快捷图床设置中选择存储桶")}
+                </span>
+              )}
               {config?.outputFormat && config.outputFormat !== "original" ? (
-                <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] uppercase">
+                <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] uppercase text-muted-foreground">
                   {config.outputFormat}
                 </span>
               ) : null}
