@@ -659,8 +659,10 @@ function formatPercent(value: number): string {
 }
 
 /// Shared column template so the header and every row stay in one grid.
+/// Every cell is a single line box: a second line anywhere would change that
+/// row's height and break the baseline it shares with its neighbours.
 const BOARD_GRID =
-  "grid grid-cols-[minmax(232px,1.7fr)_minmax(104px,1fr)_minmax(104px,1fr)_minmax(104px,1fr)_96px_88px] items-center gap-x-6";
+  "grid grid-cols-[minmax(232px,1.7fr)_minmax(104px,1fr)_minmax(104px,1fr)_minmax(104px,1fr)_96px_88px] items-start gap-x-6";
 
 function MeterCell({
   used,
@@ -802,6 +804,11 @@ function AccountRow({
             >
               {accountTitle(group, t)}
             </button>
+            {activeConnection ? (
+              <span className="shrink-0 text-[10.5px] font-medium text-[var(--brand)]">
+                {t("当前")}
+              </span>
+            ) : null}
             {recommended ? (
               <span className="shrink-0 rounded-full bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-secondary-foreground">
                 {t("推荐")}
@@ -849,14 +856,9 @@ function AccountRow({
           loading={Boolean(loading && !usage)}
         />
 
-        <div className="min-w-0">
-          <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
-            <span className={cn("size-1.5 shrink-0 rounded-full", badge.dotClass)} />
-            <span className="truncate">{badge.label}</span>
-          </div>
-          {activeConnection ? (
-            <div className="mt-0.5 text-[10.5px] font-medium text-[var(--brand)]">{t("当前")}</div>
-          ) : null}
+        <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+          <span className={cn("size-1.5 shrink-0 rounded-full", badge.dotClass)} />
+          <span className="truncate">{badge.label}</span>
         </div>
 
         <div className="flex items-center justify-end gap-1">
