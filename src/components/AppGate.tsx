@@ -54,6 +54,7 @@ export function AppGate({
     bootstrap,
     enterApp,
     onboardingActive,
+    autoPromptBiometrics,
     finishOnboarding,
   } = session;
   const [onboardingStep, setOnboardingStep] = useState<OnboardingStep>("welcome");
@@ -250,6 +251,7 @@ export function AppGate({
           {inVaultGate ? (
             <VaultGate
               status={vault}
+              autoPromptBiometrics={autoPromptBiometrics}
               onUnlocked={(result) => enterApp(result)}
             />
           ) : (

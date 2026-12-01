@@ -737,7 +737,11 @@ async fn vault_unlock_biometrics() -> Response {
     match auth_res {
         Ok(Ok(())) => {}
         Ok(Err(desktop_native::BiometricAuthError::Canceled)) => {
-            return error(StatusCode::BAD_REQUEST, "已取消 Touch ID 验证。");
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": "已取消 Touch ID 验证。", "code": "BIOMETRICS_CANCELED" })),
+            )
+                .into_response();
         }
         Ok(Err(desktop_native::BiometricAuthError::Failed(msg))) => {
             UNLOCK_ATTEMPTS

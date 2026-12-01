@@ -50,7 +50,7 @@ export function SelectionBar({
       aria-hidden={!shown}
       className={cn(
         "pointer-events-none absolute inset-x-3 z-40 flex justify-center @container",
-        hasFooter ? "bottom-14" : "bottom-6",
+        hasFooter ? "bottom-16" : "bottom-6",
       )}
     >
       <div

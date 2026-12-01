@@ -143,7 +143,7 @@ export function AppSidebar({
   const { locale, t, toggleLocale } = useI18n();
 
   return (
-      <aside className="app-sidebar hidden h-dvh w-60 shrink-0 select-none flex-col overflow-hidden border-r border-border bg-muted/30 p-3 pt-0 md:flex">
+      <aside className="app-sidebar hidden h-dvh w-60 shrink-0 select-none flex-col overflow-hidden border-r border-border bg-muted/30 px-3 pt-0 md:flex">
         {/* Desktop only: traffic lights + collapse button share this row; the
             row drags the window. In the browser it stays hidden. */}
         <div
@@ -413,8 +413,8 @@ export function AppSidebar({
           </div>
         </div>
 
-        <div className="shrink-0 border-t border-border/60 pt-2.5">
-          <div className="flex items-center justify-between gap-1">
+        <div className="-mx-3 flex h-12 shrink-0 items-center border-t border-border/60 px-3">
+          <div className="flex w-full items-center justify-between gap-1">
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
