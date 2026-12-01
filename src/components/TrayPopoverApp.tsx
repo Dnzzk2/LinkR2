@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import {
+  Check,
+  ChevronDown,
   Clipboard,
   Copy,
   Fingerprint,
@@ -16,12 +18,11 @@ import { Brand } from "@/components/Brand";
 import { BucketIcon } from "@/components/Icons";
 import { Button } from "@/components/ui/button";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Toaster } from "@/components/ui/sonner";
 import { useTheme } from "@/hooks/useTheme";
 import { api } from "@/lib/api";
@@ -382,35 +383,62 @@ export function TrayPopoverApp() {
         ) : (
           <>
             <div className="flex items-center gap-2">
-              {bucketOptions.length > 0 ? (
-                <Select
-                  value={
-                    config?.connectionId && config?.bucket
-                      ? makeTargetValue(config.connectionId, config.bucket)
-                      : ""
-                  }
-                  onValueChange={(value) => void handleSelectTarget(value)}
-                  disabled={savingTarget}
-                >
-                  <SelectTrigger
-                    size="sm"
-                    className="h-7 min-w-0 flex-1 py-0 text-xs"
-                    aria-label={t("选择存储桶")}
-                  >
-                    <span className="flex min-w-0 items-center gap-1.5">
-                      <BucketIcon size={13} className="shrink-0 text-muted-foreground" />
-                      <SelectValue placeholder={t("选择存储桶")} />
-                    </span>
-                  </SelectTrigger>
-                  <SelectContent>
-                    {bucketOptions.map((option) => (
-                      <SelectItem key={option.value} value={option.value} className="text-xs">
-                        {option.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              ) : (
+              {bucketOptions.length > 0 ? (() => {
+                const currentValue =
+                  config?.connectionId && config?.bucket
+                    ? makeTargetValue(config.connectionId, config.bucket)
+                    : "";
+                const currentOption = bucketOptions.find((opt) => opt.value === currentValue);
+                return (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <button
+                        type="button"
+                        disabled={savingTarget}
+                        aria-label={t("选择存储桶")}
+                        className="flex h-8 min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 rounded-lg border border-border/75 bg-muted/25 px-2.5 text-left text-xs transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+                      >
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <BucketIcon size={13} className="shrink-0 text-muted-foreground" />
+                          <span
+                            className={cn(
+                              "truncate",
+                              currentOption ? "font-medium text-foreground" : "text-muted-foreground",
+                            )}
+                          >
+                            {currentOption?.label ?? t("选择存储桶")}
+                          </span>
+                        </span>
+                        <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+                      </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent
+                      align="start"
+                      sideOffset={4}
+                      className="w-[var(--radix-dropdown-menu-trigger-width)] rounded-lg border-border/80 p-1 shadow-md"
+                    >
+                      {bucketOptions.map((option) => {
+                        const selected = option.value === currentValue;
+                        return (
+                          <DropdownMenuItem
+                            key={option.value}
+                            onSelect={() => void handleSelectTarget(option.value)}
+                            className="flex cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs"
+                          >
+                            <span className="flex min-w-0 items-center gap-2">
+                              <BucketIcon size={13} className="shrink-0 text-muted-foreground" />
+                              <span className="truncate">{option.label}</span>
+                            </span>
+                            {selected ? (
+                              <Check className="size-3.5 shrink-0 text-[var(--brand)]" />
+                            ) : null}
+                          </DropdownMenuItem>
+                        );
+                      })}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                );
+              })() : (
                 <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground">
                   {config?.bucket
                     ? t("目标：{bucket}", { bucket: config.bucket })
