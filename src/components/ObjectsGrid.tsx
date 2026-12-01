@@ -1544,7 +1544,7 @@ export function ObjectsGrid({
   return (
     <div
       ref={gridAreaRef}
-      className="relative min-h-[max(380px,calc(100dvh-210px))] pb-8 select-none"
+      className="relative flex-1 pb-2 select-none"
       onClick={() => {
         if (suppressNextClickRef.current) {
           suppressNextClickRef.current = false;

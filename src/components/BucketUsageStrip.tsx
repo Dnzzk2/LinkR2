@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ArrowRight, RefreshCw, Settings2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api";
 import { formatBytes, messageOf } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
@@ -24,7 +25,7 @@ type BucketUsageStripProps = {
   connectionId: string;
   bucket: string;
   quota: ConnectionQuota;
-  mode: "compact" | "expanded";
+  mode: "footer" | "compact" | "expanded";
   className?: string;
   onOpenUsage?: () => void;
   onConfigure?: () => void;
@@ -93,25 +94,92 @@ export function BucketUsageStrip({
   const storageRatio =
     usage && quotaBytes > 0 ? Math.min(100, (usage.storageBytes / quotaBytes) * 100) : 0;
 
-  if (mode === "compact") {
-    if (error && !usage) return null;
+  const isLoading = loading || (!usage && !error);
+
+  if (mode === "footer" || mode === "compact") {
+    if (mode === "compact" && error && !usage) return null;
+
+    const wrapperClass =
+      mode === "footer"
+        ? cn(
+            "flex h-9 items-center justify-between gap-3 text-xs text-muted-foreground",
+            className,
+          )
+        : cn(
+            "mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/60 bg-muted/25 px-3.5 py-2 text-xs text-muted-foreground",
+            className,
+          );
+
+    if (isLoading) {
+      return (
+        <div
+          role="status"
+          aria-label={t("正在读取当前桶用量…")}
+          className={wrapperClass}
+        >
+          <div className="flex min-w-0 items-center gap-2.5">
+            <Skeleton className="h-3 w-12" />
+            <Skeleton className="h-1.5 w-14 rounded-full" />
+            <Skeleton className="h-3 w-10" />
+            <Skeleton className="hidden h-3 w-14 sm:inline-block" />
+            <Skeleton className="hidden h-3 w-20 md:inline-block" />
+            <Skeleton className="hidden h-3 w-20 lg:inline-block" />
+          </div>
+          {onOpenUsage ? <Skeleton className="h-5 w-20 shrink-0 rounded-md" /> : null}
+        </div>
+      );
+    }
+
+    if (error && !usage) {
+      return (
+        <div className={wrapperClass}>
+          <span className="truncate">{t("暂无用量数据")}</span>
+          <div className="flex shrink-0 items-center gap-1">
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              className="h-6 px-2 text-xs text-muted-foreground hover:text-foreground"
+              onClick={() => void load(true)}
+            >
+              {t("重试")}
+            </Button>
+            {onOpenUsage ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                className="h-6 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+                onClick={onOpenUsage}
+              >
+                {t("查看用量趋势")}
+                <ArrowRight className="size-3" />
+              </Button>
+            ) : null}
+          </div>
+        </div>
+      );
+    }
+
     return (
-      <div
-        className={cn(
-          "mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/60 bg-muted/25 px-3.5 py-2 text-xs text-muted-foreground",
-          className,
-        )}
-      >
+      <div className={wrapperClass}>
         {usage ? (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <div className="flex items-center gap-2">
-              <span className="font-medium text-foreground">
+          <div
+            className={cn(
+              "animate-in fade-in-0 duration-200",
+              mode === "footer"
+                ? "flex min-w-0 items-center gap-x-2.5 overflow-hidden whitespace-nowrap"
+                : "flex flex-wrap items-center gap-x-3 gap-y-1",
+            )}
+          >
+            <div className="flex shrink-0 items-center gap-2">
+              <span className="font-medium text-foreground tabular-nums">
                 {formatBytes(usage.storageBytes)}
               </span>
               {quotaBytes > 0 ? (
                 <div
                   aria-hidden="true"
-                  className="h-1.5 w-16 overflow-hidden rounded-full bg-muted"
+                  className="h-1.5 w-14 overflow-hidden rounded-full bg-muted"
                 >
                   <div
                     className="h-full rounded-full bg-foreground/65 transition-[width] duration-300"
@@ -119,35 +187,37 @@ export function BucketUsageStrip({
                   />
                 </div>
               ) : null}
-              <span>/ {quota.storageGB} GB</span>
+              <span className="tabular-nums">/ {quota.storageGB} GB</span>
             </div>
-            <span aria-hidden="true">·</span>
-            <span className="tabular-nums">
+            <span aria-hidden="true" className="shrink-0">
+              ·
+            </span>
+            <span className="shrink-0 tabular-nums">
               {t("{count} 个对象", { count: formatCount(usage.objectCount) })}
             </span>
             {usage.classA !== null ? (
               <>
-                <span aria-hidden="true" className="hidden sm:inline">
+                <span aria-hidden="true" className="hidden shrink-0 sm:inline">
                   ·
                 </span>
-                <span className="hidden tabular-nums sm:inline">
+                <span className="hidden shrink-0 tabular-nums sm:inline">
                   Class A {formatCount(usage.classA)}
                 </span>
               </>
             ) : null}
             {usage.classB !== null ? (
               <>
-                <span aria-hidden="true" className="hidden md:inline">
+                <span aria-hidden="true" className="hidden shrink-0 md:inline">
                   ·
                 </span>
-                <span className="hidden tabular-nums md:inline">
+                <span className="hidden shrink-0 tabular-nums md:inline">
                   Class B {formatCount(usage.classB)}
                 </span>
               </>
             ) : null}
           </div>
         ) : (
-          <span>{loading ? t("正在读取当前桶用量…") : t("暂无用量数据")}</span>
+          <span>{t("暂无用量数据")}</span>
         )}
 
         {onOpenUsage ? (
@@ -155,7 +225,7 @@ export function BucketUsageStrip({
             type="button"
             variant="ghost"
             size="xs"
-            className="h-6 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+            className="h-6 shrink-0 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
             onClick={onOpenUsage}
           >
             {t("查看用量趋势")}
@@ -210,53 +280,90 @@ export function BucketUsageStrip({
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <div className="rounded-xl border border-border/75 bg-card p-4">
             <p className="text-xs text-muted-foreground">{t("当前存储")}</p>
-            <p className="mt-1.5 text-2xl font-medium tracking-tight tabular-nums">
-              {usage ? formatBytes(usage.storageBytes) : "—"}
-            </p>
-            <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-muted">
-              <div
-                className="h-full rounded-full bg-foreground/75 transition-[width] duration-300"
-                style={{ width: `${storageRatio}%` }}
-              />
-            </div>
-            <p className="mt-1.5 text-[11px] text-muted-foreground tabular-nums">
-              {t("配额 {limit} GB（{pct}%）", {
-                limit: quota.storageGB,
-                pct: storageRatio.toFixed(1),
-              })}
-            </p>
+            {isLoading ? (
+              <>
+                <Skeleton className="mt-2 h-7 w-24" />
+                <Skeleton className="mt-3 h-1.5 w-full rounded-full" />
+                <Skeleton className="mt-2 h-3 w-28" />
+              </>
+            ) : (
+              <>
+                <p className="mt-1.5 text-2xl font-medium tracking-tight tabular-nums">
+                  {usage ? formatBytes(usage.storageBytes) : "—"}
+                </p>
+                <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                  <div
+                    className="h-full rounded-full bg-foreground/75 transition-[width] duration-300"
+                    style={{ width: `${storageRatio}%` }}
+                  />
+                </div>
+                <p className="mt-1.5 text-[11px] text-muted-foreground tabular-nums">
+                  {t("配额 {limit} GB（{pct}%）", {
+                    limit: quota.storageGB,
+                    pct: storageRatio.toFixed(1),
+                  })}
+                </p>
+              </>
+            )}
           </div>
 
           <div className="rounded-xl border border-border/75 bg-card p-4">
             <p className="text-xs text-muted-foreground">{t("对象数量")}</p>
-            <p className="mt-1.5 text-2xl font-medium tracking-tight tabular-nums">
-              {usage ? formatCount(usage.objectCount) : "—"}
-            </p>
-            <p className="mt-2 text-[11px] text-muted-foreground tabular-nums">
-              {usage?.averageStorageBytes !== undefined
-                ? t("本月计费均值 {avg}", { avg: formatBytes(usage.averageStorageBytes) })
-                : t("当前桶内对象总数")}
-            </p>
+            {isLoading ? (
+              <>
+                <Skeleton className="mt-2 h-7 w-20" />
+                <Skeleton className="mt-3 h-3 w-28" />
+              </>
+            ) : (
+              <>
+                <p className="mt-1.5 text-2xl font-medium tracking-tight tabular-nums">
+                  {usage ? formatCount(usage.objectCount) : "—"}
+                </p>
+                <p className="mt-2 text-[11px] text-muted-foreground tabular-nums">
+                  {usage?.averageStorageBytes !== undefined
+                    ? t("本月计费均值 {avg}", { avg: formatBytes(usage.averageStorageBytes) })
+                    : t("当前桶内对象总数")}
+                </p>
+              </>
+            )}
           </div>
 
           <div className="rounded-xl border border-border/75 bg-card p-4">
             <p className="text-xs text-muted-foreground">{t("本月 Class A")}</p>
-            <p className="mt-1.5 text-2xl font-medium tracking-tight tabular-nums">
-              {usage ? formatCount(usage.classA) : "—"}
-            </p>
-            <p className="mt-2 text-[11px] text-muted-foreground tabular-nums">
-              {t("账号限额 {limit}", { limit: formatCount(quota.classA) })}
-            </p>
+            {isLoading ? (
+              <>
+                <Skeleton className="mt-2 h-7 w-20" />
+                <Skeleton className="mt-3 h-3 w-28" />
+              </>
+            ) : (
+              <>
+                <p className="mt-1.5 text-2xl font-medium tracking-tight tabular-nums">
+                  {usage ? formatCount(usage.classA) : "—"}
+                </p>
+                <p className="mt-2 text-[11px] text-muted-foreground tabular-nums">
+                  {t("账号限额 {limit}", { limit: formatCount(quota.classA) })}
+                </p>
+              </>
+            )}
           </div>
 
           <div className="rounded-xl border border-border/75 bg-card p-4">
             <p className="text-xs text-muted-foreground">{t("本月 Class B")}</p>
-            <p className="mt-1.5 text-2xl font-medium tracking-tight tabular-nums">
-              {usage ? formatCount(usage.classB) : "—"}
-            </p>
-            <p className="mt-2 text-[11px] text-muted-foreground tabular-nums">
-              {t("账号限额 {limit}", { limit: formatCount(quota.classB) })}
-            </p>
+            {isLoading ? (
+              <>
+                <Skeleton className="mt-2 h-7 w-20" />
+                <Skeleton className="mt-3 h-3 w-28" />
+              </>
+            ) : (
+              <>
+                <p className="mt-1.5 text-2xl font-medium tracking-tight tabular-nums">
+                  {usage ? formatCount(usage.classB) : "—"}
+                </p>
+                <p className="mt-2 text-[11px] text-muted-foreground tabular-nums">
+                  {t("账号限额 {limit}", { limit: formatCount(quota.classB) })}
+                </p>
+              </>
+            )}
           </div>
         </div>
       )}

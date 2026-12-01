@@ -14,6 +14,7 @@ import { cn } from "@/lib/utils";
 import { OverviewPage } from "./components/OverviewPage";
 import { CommandPalette, type PalettePage } from "./components/CommandPalette";
 import { DetailsDialog } from "./components/DetailsDialog";
+import { BucketUsageStrip } from "./components/BucketUsageStrip";
 import { SelectionBar } from "./components/SelectionBar";
 import { ConnectionDialogs } from "./components/dialogs/ConnectionDialogs";
 import { FileBrowserView } from "./components/FileBrowserView";
@@ -77,6 +78,7 @@ export default function App() {
   const [activeConnectionId, setActiveConnectionId] = useState("");
   const [commandOpen, setCommandOpen] = useState(false);
   const [view, setView] = useState<AppView>("objects");
+  const [bucketTab, setBucketTab] = useState<"files" | "usage">("files");
   const [bucketAccessTarget, setBucketAccessTarget] = useState<{
     connection: ConnectionInfo;
     bucket: string;
@@ -186,11 +188,28 @@ export default function App() {
 
   const search = useGlobalSearch({ activeConnectionId, bucket, prefix, query });
   const {
+    state: globalSearchState,
+    exit: exitGlobalSearch,
     setSelected: setSearchSelected,
     patchResults: patchSearchResults,
     clearCache: clearSearchCache,
     selectedFiles: searchSelectedFiles,
   } = search;
+
+  useEffect(() => {
+    setBucketTab("files");
+  }, [activeConnectionId, bucket, view]);
+
+  const changeBucketTab = useCallback(
+    (next: "files" | "usage") => {
+      setBucketTab((current) => (current === next ? current : next));
+      if (next === "usage") {
+        setSelected(new Set());
+        if (globalSearchState) exitGlobalSearch();
+      }
+    },
+    [exitGlobalSearch, globalSearchState, setSelected],
+  );
 
   const actions = useFileActions({
     activeConnectionId,
@@ -549,6 +568,13 @@ export default function App() {
   const activeIssue = connectionIssues[activeConnectionId] ?? null;
   const activeConnectionForIssue =
     connections.find((item) => item.id === activeConnectionId) ?? null;
+  const showBucketStatusBar =
+    view === "objects" && Boolean(bucket) && bucketTab === "files" && !globalSearchState;
+  const activeBucketQuota = activeConnectionForIssue?.quota ?? {
+    storageGB: 10,
+    classA: 1_000_000,
+    classB: 10_000_000,
+  };
 
   const segments = prefix.split("/").filter(Boolean);
   return (
@@ -641,8 +667,17 @@ export default function App() {
         />
 
         <div className="app-scroll relative min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto w-full max-w-6xl px-4 pb-28 pt-4 md:px-6">
-          <div key={view} className="view-enter">
+          <div
+            className={cn(
+              "mx-auto flex min-h-full w-full max-w-6xl flex-col px-4 pt-4 md:px-6",
+              showBucketStatusBar
+                ? selected.size > 0
+                  ? "pb-20"
+                  : "pb-4"
+                : "pb-16",
+            )}
+          >
+          <div key={view} className="view-enter flex min-h-0 flex-1 flex-col">
           {view === "preferences" ? (
             <PreferencesPanel
               policy={preferences}
@@ -678,6 +713,8 @@ export default function App() {
             <FileBrowserView
               connectionId={activeConnectionId}
               activeConnection={activeConnectionForIssue}
+              bucketTab={bucketTab}
+              onBucketTabChange={changeBucketTab}
               browser={browser}
               search={search}
               uploads={uploadsApi}
@@ -734,9 +771,24 @@ export default function App() {
           </div>
         </div>
 
-        {view === "objects" ? (
+        {showBucketStatusBar ? (
+          <footer className="shrink-0 border-t border-border/60 bg-background/95 backdrop-blur-sm select-none">
+            <div className="mx-auto w-full max-w-6xl px-4 md:px-6">
+              <BucketUsageStrip
+                connectionId={activeConnectionId}
+                bucket={bucket}
+                quota={activeBucketQuota}
+                mode="footer"
+                onOpenUsage={() => changeBucketTab("usage")}
+              />
+            </div>
+          </footer>
+        ) : null}
+
+        {view === "objects" && bucketTab === "files" ? (
           <SelectionBar
             count={selected.size}
+            hasFooter={showBucketStatusBar}
             onDownload={downloadSelected}
             onShare={() =>
               openShare((listing?.files ?? []).filter((file) => selected.has(file.key)))

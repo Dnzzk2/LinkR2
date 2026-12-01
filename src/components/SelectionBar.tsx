@@ -7,6 +7,7 @@ import { useI18n } from "@/lib/i18n";
 
 export function SelectionBar({
   count,
+  hasFooter = false,
   onDownload,
   onShare,
   onMove,
@@ -15,6 +16,7 @@ export function SelectionBar({
   onClear,
 }: {
   count: number;
+  hasFooter?: boolean;
   onDownload: () => void;
   onShare: () => void;
   onMove: () => void;
@@ -44,72 +46,91 @@ export function SelectionBar({
 
   return (
     <div
-      role="status"
       data-selection-bar="true"
       aria-hidden={!shown}
       className={cn(
-        "fixed bottom-6 left-1/2 z-40 flex -translate-x-1/2 translate-y-0 select-none items-center gap-0.5 rounded-full border border-border bg-background/95 p-1 pl-4 text-foreground shadow-lg backdrop-blur-sm transition-[opacity,translate] duration-200 ease-[var(--ease-out)] motion-reduce:transition-none",
-        shown ? "opacity-100" : "pointer-events-none translate-y-3 opacity-0",
+        "pointer-events-none absolute inset-x-3 z-40 flex justify-center @container",
+        hasFooter ? "bottom-14" : "bottom-6",
       )}
     >
-      <span className="pr-2 text-sm font-medium tabular-nums">
-        {t("已选 {count}", { count: count || lastCount })}
-      </span>
-      <span className="mx-1 h-4 w-px bg-border" aria-hidden="true" />
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        className="selection-action hover:text-foreground/70"
-        onClick={onDownload}
+      <div
+        role="status"
+        className={cn(
+          "pointer-events-auto flex max-w-full translate-y-0 select-none items-center gap-0.5 overflow-x-auto rounded-full border border-border bg-background/95 p-1 pl-3.5 text-foreground shadow-lg backdrop-blur-sm transition-[opacity,translate] duration-200 ease-[var(--ease-out)] [scrollbar-width:none] motion-reduce:transition-none [&::-webkit-scrollbar]:hidden",
+          shown ? "opacity-100" : "pointer-events-none translate-y-3 opacity-0",
+        )}
       >
-        <Download /> <span className="hidden sm:inline">{t("下载")}</span>
-      </Button>
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        className="selection-action hover:text-foreground/70"
-        onClick={onShare}
-      >
-        <Link2 /> <span className="hidden sm:inline">{t("分享")}</span>
-      </Button>
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        className="selection-action hover:text-foreground/70"
-        onClick={onMove}
-      >
-        <FolderInput /> <span className="hidden sm:inline">{t("移动")}</span>
-      </Button>
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        className="selection-action hover:text-foreground/70"
-        onClick={onCopy}
-      >
-        <Copy /> <span className="hidden sm:inline">{t("复制")}</span>
-      </Button>
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        className="selection-action text-destructive hover:text-destructive/70"
-        onClick={onDelete}
-      >
-        <Trash2 /> <span className="hidden sm:inline">{t("删除")}</span>
-      </Button>
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        className="selection-action text-muted-foreground hover:text-foreground"
-        onClick={onClear}
-      >
-        <X /> <span className="hidden sm:inline">{t("取消")}</span>
-      </Button>
+        <span className="shrink-0 whitespace-nowrap pr-2 text-sm font-medium tabular-nums">
+          {t("已选 {count}", { count: count || lastCount })}
+        </span>
+        <span className="mx-1 h-4 w-px shrink-0 bg-border" aria-hidden="true" />
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          aria-label={t("下载")}
+          title={t("下载")}
+          className="selection-action shrink-0 px-2 @[580px]:px-2.5 hover:text-foreground/70"
+          onClick={onDownload}
+        >
+          <Download /> <span className="hidden @[580px]:inline">{t("下载")}</span>
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          aria-label={t("分享")}
+          title={t("分享")}
+          className="selection-action shrink-0 px-2 @[580px]:px-2.5 hover:text-foreground/70"
+          onClick={onShare}
+        >
+          <Link2 /> <span className="hidden @[580px]:inline">{t("分享")}</span>
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          aria-label={t("移动")}
+          title={t("移动")}
+          className="selection-action shrink-0 px-2 @[580px]:px-2.5 hover:text-foreground/70"
+          onClick={onMove}
+        >
+          <FolderInput /> <span className="hidden @[580px]:inline">{t("移动")}</span>
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          aria-label={t("复制")}
+          title={t("复制")}
+          className="selection-action shrink-0 px-2 @[580px]:px-2.5 hover:text-foreground/70"
+          onClick={onCopy}
+        >
+          <Copy /> <span className="hidden @[580px]:inline">{t("复制")}</span>
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          aria-label={t("删除")}
+          title={t("删除")}
+          className="selection-action shrink-0 px-2 @[580px]:px-2.5 text-destructive hover:text-destructive/70"
+          onClick={onDelete}
+        >
+          <Trash2 /> <span className="hidden @[580px]:inline">{t("删除")}</span>
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          aria-label={t("取消")}
+          title={t("取消")}
+          className="selection-action shrink-0 px-2 @[580px]:px-2.5 text-muted-foreground hover:text-foreground"
+          onClick={onClear}
+        >
+          <X /> <span className="hidden @[580px]:inline">{t("取消")}</span>
+        </Button>
+      </div>
     </div>
   );
 }

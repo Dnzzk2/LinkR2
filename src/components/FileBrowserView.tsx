@@ -48,6 +48,8 @@ type SelectionApi = {
 type FileBrowserViewProps = {
   connectionId: string;
   activeConnection?: ConnectionInfo | null;
+  bucketTab: "files" | "usage";
+  onBucketTabChange: (next: "files" | "usage") => void;
   browser: UseListingApi;
   search: UseGlobalSearchApi;
   uploads: UseUploadsApi;
@@ -71,6 +73,8 @@ type FileBrowserViewProps = {
 export function FileBrowserView({
   connectionId,
   activeConnection = null,
+  bucketTab,
+  onBucketTabChange,
   browser,
   search,
   uploads,
@@ -87,7 +91,6 @@ export function FileBrowserView({
   onOpenUsageSettings,
 }: FileBrowserViewProps) {
   const { t } = useI18n();
-  const [bucketTab, setBucketTab] = useState<"files" | "usage">("files");
   const [viewMode, setViewMode] = useState<"list" | "grid">(() => {
     try {
       return localStorage.getItem("linkr2:file-view") === "grid" ? "grid" : "list";
@@ -168,19 +171,6 @@ export function FileBrowserView({
     retryUpload,
     setUploads,
   } = uploads;
-
-  useEffect(() => {
-    setBucketTab("files");
-  }, [connectionId, bucket]);
-
-  function changeBucketTab(next: "files" | "usage") {
-    if (next === bucketTab) return;
-    setBucketTab(next);
-    if (next === "usage") {
-      setSelected(new Set());
-      if (globalSearch) exitGlobalSearch();
-    }
-  }
 
   useEffect(() => {
     if (bucketTab !== "files") return;
@@ -379,7 +369,7 @@ export function FileBrowserView({
                   type="button"
                   variant="outline"
                   size="sm"
-                  onClick={() => changeBucketTab("files")}
+                  onClick={() => onBucketTabChange("files")}
                 >
                   <ArrowLeft />
                   {t("返回文件")}
@@ -477,7 +467,7 @@ export function FileBrowserView({
               aria-busy={loading}
               onPointerEnter={preloadPreview}
               className={cn(
-                "file-list mt-4 min-h-[320px]",
+                "file-list mt-4 flex flex-1 flex-col",
                 (!supportsViewTransition || prefersReducedMotion) &&
                   "animate-list-enter",
               )}
@@ -576,17 +566,6 @@ export function FileBrowserView({
                 {t(loadingMore ? "加载中…" : "加载更多")}
               </Button>
             </div>
-          ) : null}
-
-          {!globalSearch ? (
-            <BucketUsageStrip
-              connectionId={connectionId}
-              bucket={bucket}
-              quota={quota}
-              mode="compact"
-              className="mt-6"
-              onOpenUsage={() => changeBucketTab("usage")}
-            />
           ) : null}
             </>
           )}    </>
