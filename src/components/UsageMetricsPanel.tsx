@@ -294,7 +294,7 @@ export function UsageMetricsPanel({
   onConfigure?: () => void;
 }) {
   const { t } = useI18n();
-  const [range, setRange] = useState<UsageRange>("30d");
+  const [range, setRange] = useState<UsageRange>("mtd");
   const [bucket, setBucket] = useState(lockedBucket || "all");
   const [tab, setTab] = useState<Tab>("storage");
   const [rate, setRate] = useState(false);
@@ -457,9 +457,9 @@ export function UsageMetricsPanel({
               <SegmentedControl
                 value={range}
                 onChange={setRange}
-                options={(["24h", "7d", "30d"] as const).map((value) => ({
+                options={(["24h", "7d", "mtd"] as const).map((value) => ({
                   value,
-                  label: t(value),
+                  label: value === "mtd" ? t("本月") : t(value),
                 }))}
                 ariaLabel={t("时间范围")}
               />

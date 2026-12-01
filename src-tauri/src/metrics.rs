@@ -109,11 +109,22 @@ struct BandwidthDimensions {
     datetime_hour: Option<String>,
 }
 
-fn range_ms(range: &str) -> u64 {
+/// First second of the current UTC month, matching how Cloudflare resets the
+/// free tier. Charts and the quota ledger must share this boundary.
+fn month_start_secs(now: u64) -> u64 {
+    let days = (now / 86_400) as i64;
+    let (year, month, _) = usage::civil_from_days(days);
+    usage::days_from_civil(year, month, 1).max(0) as u64 * 86_400
+}
+
+/// Inclusive start of the queried window. `mtd` is month-to-date, which is what
+/// the quota panel reports; the rolling windows stay for short-term inspection.
+fn window_start(range: &str, now: u64) -> u64 {
     match range {
-        "24h" => 24 * 60 * 60 * 1000,
-        "7d" => 7 * 24 * 60 * 60 * 1000,
-        _ => 30 * 24 * 60 * 60 * 1000,
+        "24h" => now.saturating_sub(86_400),
+        "7d" => now.saturating_sub(7 * 86_400),
+        "30d" => now.saturating_sub(30 * 86_400),
+        _ => month_start_secs(now),
     }
 }
 
@@ -121,7 +132,8 @@ pub fn parse_range(raw: Option<&str>) -> &'static str {
     match raw {
         Some("24h") => "24h",
         Some("7d") => "7d",
-        _ => "30d",
+        Some("30d") => "30d",
+        _ => "mtd",
     }
 }
 
@@ -372,7 +384,7 @@ pub async fn for_connection(
     }
 
     let now = usage::now_secs();
-    let start = now.saturating_sub(range_ms(range) / 1000);
+    let start = window_start(range, now);
     let period_start = usage::format_iso(start);
     let period_end = usage::format_iso(now);
 
@@ -440,6 +452,22 @@ mod tests {
 
     fn account(json: Value) -> Account {
         serde_json::from_value(json).expect("account")
+    }
+
+    #[test]
+    #[test]
+    fn month_to_date_starts_at_the_first_of_the_month() {
+        // 2026-03-17T09:00:00Z
+        let now = 1_773_738_000;
+        let start = super::window_start("mtd", now);
+        assert_eq!(start % 86_400, 0);
+        let days = (start / 86_400) as i64;
+        let (year, month, day) = usage::civil_from_days(days);
+        assert_eq!((year, month, day), (2026, 3, 1));
+        assert!(start <= now);
+
+        // Rolling windows are unaffected.
+        assert_eq!(super::window_start("7d", now), now - 7 * 86_400);
     }
 
     #[test]

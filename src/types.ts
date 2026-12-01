@@ -196,7 +196,7 @@ export type FileKind =
   | "archive"
   | "other";
 
-export type UsageRange = "24h" | "7d" | "30d";
+export type UsageRange = "24h" | "7d" | "mtd";
 
 export type UsageMetricsPoint = {
   t: string;
@@ -256,7 +256,7 @@ export type OverviewAction = {
 
 export type Overview = {
   asOf: string;
-  range: "30d";
+  range: UsageRange;
   connections: OverviewConnection[];
   buckets: OverviewBucket[];
   totals: {
