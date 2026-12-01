@@ -790,7 +790,10 @@ function AccountRow({
 
   return (
     <div
-      className="group/row transition-colors hover:bg-muted/30"
+      className={cn(
+        "group/row transition-colors",
+        activeConnection ? "bg-[var(--brand-soft)]" : "hover:bg-muted/30",
+      )}
       aria-current={activeConnection ? "true" : undefined}
     >
       <div className={cn(BOARD_GRID, "px-4 py-3")}>
@@ -800,15 +803,13 @@ function AccountRow({
               type="button"
               onClick={onView}
               title={group.key}
-              className="min-w-0 cursor-pointer truncate text-left text-sm font-medium tracking-tight outline-none transition-colors hover:text-[var(--brand)] focus-visible:underline"
+              className={cn(
+                "min-w-0 cursor-pointer truncate text-left text-sm font-medium tracking-tight outline-none transition-colors focus-visible:underline",
+                activeConnection ? "text-[var(--brand)]" : "hover:text-[var(--brand)]",
+              )}
             >
               {accountTitle(group, t)}
             </button>
-            {activeConnection ? (
-              <span className="shrink-0 text-[10.5px] font-medium text-[var(--brand)]">
-                {t("当前")}
-              </span>
-            ) : null}
             {recommended ? (
               <span className="shrink-0 rounded-full bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-secondary-foreground">
                 {t("推荐")}
@@ -867,7 +868,7 @@ function AccountRow({
               type="button"
               variant="ghost"
               size="xs"
-              className="text-muted-foreground opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100"
+              className="text-muted-foreground hover:text-foreground"
               onClick={() => onUse(target)}
             >
               {t("切换")}
