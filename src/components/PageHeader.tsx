@@ -31,7 +31,7 @@ export function PageHeader({
     >
       <div className="min-w-0">
         <div className="flex items-center gap-1.5">
-          <h1 className={cn(opticalLeftMargin(title), "text-3xl leading-none tracking-tight")}>
+          <h1 className={cn(opticalLeftMargin(title), "text-2xl leading-none tracking-tight")}>
             {title}
           </h1>
           {titleAddon}

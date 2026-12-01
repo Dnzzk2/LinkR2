@@ -239,32 +239,36 @@ export function BucketUsageStrip({
   return (
     <div className="mt-4 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="inline-flex items-center rounded-md border border-border/70 bg-muted/35 px-2.5 py-1 text-xs text-muted-foreground">
+        <span className="text-[11px] text-muted-foreground">
           {usage?.source === "cloudflare"
             ? t("数据来源：Cloudflare Analytics（按月统计）")
             : t("数据来源：本地扫描与操作账本")}
         </span>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-0.5">
           {onConfigure ? (
             <Button
               type="button"
-              variant="outline"
-              size="sm"
+              variant="ghost"
+              size="icon-xs"
+              className="text-muted-foreground hover:text-foreground"
+              aria-label={t("额度与 Analytics 设置")}
+              title={t("额度与 Analytics 设置")}
               onClick={onConfigure}
             >
               <Settings2 className="size-3.5" />
-              {t("额度与 Analytics 设置")}
             </Button>
           ) : null}
           <Button
             type="button"
-            variant="outline"
-            size="sm"
+            variant="ghost"
+            size="icon-xs"
+            className="text-muted-foreground hover:text-foreground"
+            aria-label={t("刷新用量")}
+            title={t("刷新用量")}
             onClick={() => void load(true)}
             disabled={loading}
           >
-            <RefreshCw className={loading ? "animate-spin" : undefined} />
-            {t("刷新用量")}
+            <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
           </Button>
         </div>
       </div>
