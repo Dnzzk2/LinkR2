@@ -2,6 +2,7 @@ import { useEffect, useState, type RefObject } from "react";
 import { createPortal, flushSync } from "react-dom";
 import {
   AlertCircle,
+  ArrowLeft,
   FolderOpen,
   FolderPlus,
   Globe2,
@@ -262,20 +263,6 @@ export function FileBrowserView({
     <>
           <PageHeader
             title={t(bucketTab === "usage" ? "桶内用量" : "文件")}
-            titleAddon={
-              !globalSearch ? (
-                <SegmentedControl
-                  value={bucketTab}
-                  onChange={changeBucketTab}
-                  ariaLabel={t("存储桶视图")}
-                  className="ml-2"
-                  options={[
-                    { value: "files", label: t("文件") },
-                    { value: "usage", label: t("用量") },
-                  ]}
-                />
-              ) : null
-            }
             description={
               bucketTab === "usage"
                 ? `${activeConnection ? `${activeConnection.name} · ` : ""}${displayBucket}`
@@ -387,7 +374,17 @@ export function FileBrowserView({
                 onChange={(event) => void handleZipInput(event)}
               />
                 </>
-              ) : null}
+              ) : (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => changeBucketTab("files")}
+                >
+                  <ArrowLeft />
+                  {t("返回文件")}
+                </Button>
+              )}
           </PageHeader>
 
           {bucketTab === "usage" ? (
@@ -409,15 +406,6 @@ export function FileBrowserView({
             </div>
           ) : (
             <>
-          {!globalSearch ? (
-            <BucketUsageStrip
-              connectionId={connectionId}
-              bucket={bucket}
-              quota={quota}
-              mode="compact"
-              onOpenUsage={() => changeBucketTab("usage")}
-            />
-          ) : null}
 
           {dragging
             ? createPortal(
@@ -588,6 +576,17 @@ export function FileBrowserView({
                 {t(loadingMore ? "加载中…" : "加载更多")}
               </Button>
             </div>
+          ) : null}
+
+          {!globalSearch ? (
+            <BucketUsageStrip
+              connectionId={connectionId}
+              bucket={bucket}
+              quota={quota}
+              mode="compact"
+              className="mt-6"
+              onOpenUsage={() => changeBucketTab("usage")}
+            />
           ) : null}
             </>
           )}    </>

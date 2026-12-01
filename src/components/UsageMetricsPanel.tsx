@@ -174,7 +174,6 @@ function MetricChart({
                   />
                   <path
                     d={path}
-                    pathLength={1}
                     className="chart-line"
                     fill="none"
                     stroke={item.color}

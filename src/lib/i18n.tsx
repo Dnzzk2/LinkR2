@@ -1291,6 +1291,7 @@ Object.assign(EN, {
   "本地优先的 Cloudflare R2 桌面控制台 · 版本 v0.1.0 · 单 Rust 后端":
     "Local-first Cloudflare R2 desktop console · v0.1.0 · Single Rust backend",
   "桶内用量": "Bucket usage",
+  "返回文件": "Back to files",
   "存储桶视图": "Bucket view",
   "用量": "Usage",
   "{count} 个对象": "{count} objects",

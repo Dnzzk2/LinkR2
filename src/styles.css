@@ -891,10 +891,10 @@ html.view-mode-swap::view-transition-new(file-list) {
 /* Metrics charts: short, non-blocking draw-in. */
 @keyframes chart-line-in {
   from {
-    stroke-dashoffset: 1;
+    opacity: 0;
   }
   to {
-    stroke-dashoffset: 0;
+    opacity: 1;
   }
 }
 
@@ -919,8 +919,7 @@ html.view-mode-swap::view-transition-new(file-list) {
 }
 
 .chart-line {
-  stroke-dasharray: 1;
-  animation: chart-line-in 700ms var(--ease-out) both;
+  animation: chart-line-in 420ms var(--ease-out) both;
 }
 
 /* Soft fill under a line series, matching the Overview storage trend. */

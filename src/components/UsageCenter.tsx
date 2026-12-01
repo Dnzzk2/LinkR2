@@ -415,7 +415,6 @@ function AccountCard({
   warningPercent,
   hardPercent,
   recommended,
-  single = false,
   onView,
   onSettings,
   onUse,
@@ -426,7 +425,6 @@ function AccountCard({
   warningPercent: number;
   hardPercent: number;
   recommended: boolean;
-  single?: boolean;
   onView: () => void;
   onSettings: (connection: ConnectionInfo) => void;
   onUse: (connection: ConnectionInfo) => void;
@@ -568,12 +566,7 @@ function AccountCard({
           <SourceLabel usage={usage} className="ml-auto shrink-0 whitespace-nowrap" />
         </div>
 
-        <div
-          className={cn(
-            "mt-6 grid gap-4",
-            single && "sm:grid-cols-3 sm:gap-6",
-          )}
-        >
+        <div className="mt-6 grid gap-4">
           <CompactMeter
             label={t("当前存储")}
             labelTooltip={
@@ -821,15 +814,9 @@ export function UsageCenter({
         </div>
       ) : null}
 
-      <div
-        className={cn(
-          "grid gap-4",
-          groups.length > 1 && "lg:grid-cols-2 2xl:grid-cols-3",
-        )}
-      >
+      <div className="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(min(100%,350px),1fr))]">
         {groups.map((group) => (
           <AccountCard
-            single={groups.length === 1}
             key={group.key}
             group={group}
             activeConnectionId={activeConnectionId}

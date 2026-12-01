@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { formatBytes, messageOf } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
 import type { ConnectionQuota, Usage } from "@/types";
 
 const CACHE_TTL_MS = 2 * 60_000;
@@ -24,6 +25,7 @@ type BucketUsageStripProps = {
   bucket: string;
   quota: ConnectionQuota;
   mode: "compact" | "expanded";
+  className?: string;
   onOpenUsage?: () => void;
   onConfigure?: () => void;
 };
@@ -33,6 +35,7 @@ export function BucketUsageStrip({
   bucket,
   quota,
   mode,
+  className,
   onOpenUsage,
   onConfigure,
 }: BucketUsageStripProps) {
@@ -93,7 +96,12 @@ export function BucketUsageStrip({
   if (mode === "compact") {
     if (error && !usage) return null;
     return (
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/60 bg-muted/25 px-3.5 py-2 text-xs text-muted-foreground">
+      <div
+        className={cn(
+          "mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/60 bg-muted/25 px-3.5 py-2 text-xs text-muted-foreground",
+          className,
+        )}
+      >
         {usage ? (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <div className="flex items-center gap-2">
