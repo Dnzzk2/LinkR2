@@ -412,8 +412,8 @@ export function UsageMetricsPanel({
 
   return (
     <div className="space-y-4">
-      <Card>
-        <CardHeader className="border-b border-border/60 pb-3">
+      <Card className="gap-0 overflow-hidden py-0">
+        <CardHeader className="border-b border-border/60 px-5 py-3.5 [.border-b]:pb-3.5">
           <div className="flex flex-wrap items-center gap-2">
             <div className="flex flex-wrap gap-1">
               {TABS.map((value) => (
@@ -504,9 +504,33 @@ export function UsageMetricsPanel({
               </Button>
             </div>
           </div>
+        </CardHeader>
 
-          {series.length > 0 ? (
-            <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+        {loading && !metrics ? (
+          <div className="grid grid-cols-2 divide-y border-b border-border/60 bg-muted/20 sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+            {Array.from({ length: 4 }, (_, idx) => (
+              <div key={idx} className="space-y-1.5 px-5 py-3">
+                <Skeleton className="h-3 w-16" />
+                <Skeleton className="h-4 w-20" />
+              </div>
+            ))}
+          </div>
+        ) : summaryItems.length > 0 ? (
+          <div className="grid grid-cols-2 divide-y border-b border-border/60 bg-muted/20 sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+            {summaryItems.map((item) => (
+              <div key={item.label} className="min-w-0 px-5 py-3">
+                <p className="truncate text-xs text-muted-foreground">{item.label}</p>
+                <p className="mt-0.5 truncate text-sm font-semibold tracking-tight text-foreground tabular-nums">
+                  {item.value}
+                </p>
+              </div>
+            ))}
+          </div>
+        ) : null}
+
+        <CardContent className="px-5 py-4">
+          {!loading && !error && points.length > 0 && series.length > 1 ? (
+            <div className="mb-2 flex flex-wrap items-center justify-end gap-x-4 gap-y-1 text-xs text-muted-foreground">
               {series.map((item) => (
                 <span key={item.label} className="inline-flex items-center gap-1.5">
                   <span className="size-2 rounded-full" style={{ backgroundColor: item.color }} />
@@ -516,31 +540,6 @@ export function UsageMetricsPanel({
               ))}
             </div>
           ) : null}
-        </CardHeader>
-
-        {loading && !metrics ? (
-          <div className="grid grid-cols-2 divide-y border-b border-border/60 bg-muted/15 sm:grid-cols-4 sm:divide-x sm:divide-y-0">
-            {Array.from({ length: 4 }, (_, idx) => (
-              <div key={idx} className="space-y-1.5 px-4 py-3">
-                <Skeleton className="h-3 w-16" />
-                <Skeleton className="h-5 w-20" />
-              </div>
-            ))}
-          </div>
-        ) : summaryItems.length > 0 ? (
-          <div className="grid grid-cols-2 divide-y border-b border-border/60 bg-muted/15 sm:grid-cols-4 sm:divide-x sm:divide-y-0">
-            {summaryItems.map((item) => (
-              <div key={item.label} className="min-w-0 px-4 py-3">
-                <p className="truncate text-xs text-muted-foreground">{item.label}</p>
-                <p className="mt-1 truncate text-base font-semibold tracking-tight text-foreground tabular-nums">
-                  {item.value}
-                </p>
-              </div>
-            ))}
-          </div>
-        ) : null}
-
-        <CardContent className="pt-4">
           {loading ? (
             <div className="flex w-full flex-col justify-between py-2" style={CHART_PLACEHOLDER} aria-busy="true">
               <div className="space-y-5">

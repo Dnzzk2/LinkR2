@@ -54,57 +54,39 @@ const ACTIVITY_META: Record<
   {
     label: string;
     Icon: typeof Upload;
-    iconClass: string;
-    badgeClass: string;
   }
 > = {
   upload: {
     label: "上传",
     Icon: Upload,
-    iconClass: "bg-[var(--brand-soft)] text-[var(--brand)]",
-    badgeClass: "bg-[var(--brand-soft)] text-[var(--brand)]",
   },
   download: {
     label: "下载",
     Icon: Download,
-    iconClass: "bg-sky-500/12 text-sky-600 dark:text-sky-400",
-    badgeClass: "bg-sky-500/12 text-sky-700 dark:text-sky-300",
   },
   archive: {
     label: "打包下载",
     Icon: Archive,
-    iconClass: "bg-violet-500/12 text-violet-600 dark:text-violet-400",
-    badgeClass: "bg-violet-500/12 text-violet-700 dark:text-violet-300",
   },
   delete: {
     label: "删除",
     Icon: Trash2,
-    iconClass: "bg-destructive/12 text-destructive",
-    badgeClass: "bg-destructive/12 text-destructive",
   },
   mkdir: {
     label: "新建文件夹",
     Icon: FolderPlus,
-    iconClass: "bg-emerald-500/12 text-emerald-600 dark:text-emerald-400",
-    badgeClass: "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300",
   },
   rename: {
     label: "重命名",
     Icon: Pencil,
-    iconClass: "bg-amber-500/12 text-amber-600 dark:text-amber-400",
-    badgeClass: "bg-amber-500/12 text-amber-700 dark:text-amber-300",
   },
   copy: {
     label: "复制",
     Icon: Copy,
-    iconClass: "bg-muted text-foreground/75",
-    badgeClass: "bg-muted text-foreground/80",
   },
   move: {
     label: "移动",
     Icon: Move,
-    iconClass: "bg-amber-500/12 text-amber-600 dark:text-amber-400",
-    badgeClass: "bg-amber-500/12 text-amber-700 dark:text-amber-300",
   },
 };
 
@@ -735,7 +717,7 @@ export function OverviewPage({
                     </p>
                   </div>
                 ) : (
-                  <div className="space-y-1.5">
+                  <div className="space-y-1">
                     {events.slice(0, 6).map((event) => {
                     const meta = ACTIVITY_META[event.type] ?? ACTIVITY_META.move;
                     const Icon = meta.Icon;
@@ -748,34 +730,34 @@ export function OverviewPage({
                         <span
                           title={t(meta.label)}
                           className={cn(
-                            "flex size-8 shrink-0 items-center justify-center rounded-lg",
-                            meta.iconClass,
+                            "flex size-7 shrink-0 items-center justify-center rounded-md",
+                            event.status === "failed"
+                              ? "bg-destructive/10 text-destructive"
+                              : "bg-muted/70 text-muted-foreground",
                           )}
                         >
-                          <Icon className="size-4" />
+                          <Icon className="size-3.5" />
                         </span>
                         <span className="min-w-0 flex-1">
-                          <span className="flex min-w-0 items-center gap-2">
-                            <span
-                              className={cn(
-                                "inline-flex shrink-0 items-center rounded px-1.5 py-0.5 text-[11px] font-medium leading-none",
-                                meta.badgeClass,
-                              )}
-                            >
-                              {t(meta.label)}
-                            </span>
-                            <span className="min-w-0 truncate text-sm font-medium text-foreground" title={targetLabel}>
-                              {targetLabel}
-                            </span>
+                          <span className="block truncate text-sm font-medium text-foreground" title={targetLabel}>
+                            {targetLabel}
                           </span>
                           <span className="mt-0.5 block truncate text-xs text-muted-foreground tabular-nums">
+                            {t(meta.label)} ·{" "}
                             {event.type === "archive" && event.size
                               ? `${formatBytes(event.size)} · `
                               : ""}
                             {event.bucket} · {formatDate(event.at)}
                           </span>
                         </span>
-                        <span className={cn("shrink-0 text-xs font-medium", event.status === "failed" ? "text-destructive" : "text-muted-foreground")}>
+                        <span
+                          className={cn(
+                            "shrink-0 text-xs",
+                            event.status === "failed"
+                              ? "font-medium text-destructive"
+                              : "text-muted-foreground/80",
+                          )}
+                        >
                           {event.status === "failed" ? t("Failed") : t("Success")}
                         </span>
                       </div>

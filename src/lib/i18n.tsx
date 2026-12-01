@@ -1360,4 +1360,13 @@ Object.assign(EN, {
   "上传流量": "Upload traffic",
   "下载流量": "Download traffic",
   "总流量": "Total traffic",
+  "同一 Cloudflare 账号下的所有存储桶共享月度免费额度与用量指标。":
+    "All buckets under the same Cloudflare account share monthly free-tier quotas and usage metrics.",
+  "默认桶": "Pinned",
+  "尚未发现存储桶，或可在连接设置中指定默认桶。":
+    "No buckets discovered yet, or pin a default bucket in connection settings.",
+  "同一个 Cloudflare 账号下的所有存储桶共享月度免费额度（10 GB 存储、100 万 Class A、1000 万 Class B）；警告线与硬上限在“偏好设置”里配置。":
+    "All buckets under the same Cloudflare account share the monthly free tier (10 GB storage, 1M Class A, 10M Class B). Warning and hard limits are configured in Preferences.",
+  "手动选择使用当前连接；余量优先按账号余量选择连接，连接需要先设置默认桶。":
+    "Manual uses the current connection; headroom-first picks the account with the most room (requires a pinned bucket).",
 });

@@ -777,8 +777,8 @@ export default function App() {
         </div>
 
         {showBucketStatusBar ? (
-          <footer className="shrink-0 border-t border-border/60 bg-background/95 backdrop-blur-sm select-none">
-            <div className="mx-auto w-full max-w-6xl px-4 md:px-6">
+          <footer className="h-12 shrink-0 border-t border-border/60 bg-background/95 backdrop-blur-sm select-none">
+            <div className="mx-auto flex h-full w-full max-w-6xl items-center px-4 md:px-6">
               <BucketUsageStrip
                 connectionId={activeConnectionId}
                 bucket={bucket}

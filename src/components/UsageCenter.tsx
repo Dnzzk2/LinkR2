@@ -31,11 +31,13 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { formatBytes, maskAccount } from "@/lib/format";
+import { bucketAliasOf, bucketDisplayName } from "@/lib/paths";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { toast } from "sonner";
 
 import { useI18n } from "@/lib/i18n";
 import { Dialog } from "./Dialog";
+import { BucketIcon } from "./Icons";
 import { combineAccountUsage, storageIsKnown } from "@/lib/usage";
 import { UsageMetricsPanel } from "./UsageMetricsPanel";
 import { PageHeader } from "./PageHeader";
@@ -159,6 +161,35 @@ function accountTitle(group: AccountGroup, t: (source: string, vars?: Record<str
   return group.connections.length === 1
     ? first.name
     : t("{count} 个连接", { count: group.connections.length });
+}
+
+type AccountBucketEntry = {
+  name: string;
+  connection: ConnectionInfo;
+  pinned: boolean;
+};
+
+function collectAccountBuckets(
+  group: AccountGroup,
+  bucketsByConnection: Record<string, string[]>,
+): AccountBucketEntry[] {
+  const map = new Map<string, AccountBucketEntry>();
+  for (const connection of group.connections) {
+    if (connection.bucket) {
+      const existing = map.get(connection.bucket);
+      if (!existing) {
+        map.set(connection.bucket, { name: connection.bucket, connection, pinned: true });
+      } else {
+        existing.pinned = true;
+      }
+    }
+    for (const name of bucketsByConnection[connection.id] ?? []) {
+      if (name && !map.has(name)) {
+        map.set(name, { name, connection, pinned: false });
+      }
+    }
+  }
+  return [...map.values()];
 }
 
 type UsageDetailProps = {
@@ -322,16 +353,14 @@ function UsageDetail({
   const metricsConnection =
     group.connections.find((connection) => connection.id === activeConnectionId) ??
     settingsTarget;
-  const buckets = useMemo(() => {
-    const names = new Set<string>();
-    for (const connection of group.connections) {
-      if (connection.bucket) names.add(connection.bucket);
-      for (const name of bucketsByConnection[connection.id] ?? []) {
-        if (name) names.add(name);
-      }
-    }
-    return [...names];
-  }, [group.connections, bucketsByConnection]);
+  const bucketEntries = useMemo(
+    () => collectAccountBuckets(group, bucketsByConnection),
+    [group, bucketsByConnection],
+  );
+  const buckets = useMemo(
+    () => bucketEntries.map((entry) => entry.name),
+    [bucketEntries],
+  );
 
   const period = formatPeriod(usage?.periodStart ?? null, usage?.periodEnd ?? null, locale);
 
@@ -420,6 +449,11 @@ function UsageDetail({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {group.connections.length === 1 && onEditConnection ? (
+              <Button type="button" variant="outline" size="sm" onClick={() => onEditConnection(settingsTarget)}>
+                <Pencil /> {t("编辑连接")}
+              </Button>
+            ) : null}
             <Button type="button" variant="outline" size="sm" onClick={() => onSettings(settingsTarget)}>
               <Settings2 /> {t("额度与 Analytics 设置")}
             </Button>
@@ -483,95 +517,114 @@ function UsageDetail({
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base">
-            <span>{t("账号下连接")}</span>
+            <span>{t("存储桶")}</span>
             <Badge variant="secondary" className="font-normal tabular-nums">
-              {group.connections.length}
+              {bucketEntries.length}
             </Badge>
           </CardTitle>
           <CardDescription>
-            {t("同一 Cloudflare 账号下的连接共享月度免费额度与用量指标。")}
+            {t("同一 Cloudflare 账号下的所有存储桶共享月度免费额度与用量指标。")}
           </CardDescription>
         </CardHeader>
-        <CardContent className="space-y-2.5">
-          {group.connections.map((connection) => {
-            const isActive = connection.id === activeConnectionId;
-            const discoveredCount = (bucketsByConnection[connection.id] ?? []).length;
-            const bucketScope = connection.bucket
-              ? t("固定桶：{bucket}", { bucket: connection.bucket })
-              : discoveredCount > 0
-                ? t("全部桶（{count} 个）", { count: discoveredCount })
-                : t("全部桶");
-            const host = endpointHost(connection.endpoint);
-            return (
-              <div
-                key={connection.id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/15 px-4 py-3.5 transition-colors hover:border-border"
-              >
-                <div className="flex min-w-0 flex-1 items-center gap-3">
-                  <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border/60 bg-background text-muted-foreground">
-                    <Cloud className="size-4" />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="truncate text-sm font-medium text-foreground">
-                        {connection.name}
-                      </span>
-                      {isActive ? (
-                        <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-emerald-500/12 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
-                          <span className="size-1.5 rounded-full bg-emerald-500" />
-                          {t("当前使用")}
-                        </span>
-                      ) : null}
-                      <span
-                        className={cn(
-                          "inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[11px] font-medium",
-                          connection.hasAnalyticsToken
-                            ? "bg-[var(--brand-soft)] text-[var(--brand)]"
-                            : "bg-muted text-muted-foreground",
+        <CardContent>
+          {bucketEntries.length > 0 ? (
+            <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+              {bucketEntries.map((entry) => {
+                const display = bucketDisplayName(entry.connection, entry.name);
+                const alias = bucketAliasOf(entry.connection, entry.name);
+                return (
+                  <div
+                    key={entry.name}
+                    className="flex items-center gap-3 rounded-xl border border-border/70 bg-muted/15 px-3.5 py-3"
+                  >
+                    <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/60 bg-background text-muted-foreground">
+                      <BucketIcon size={15} />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-medium text-foreground" title={display}>
+                        {display}
+                      </p>
+                      <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                        {alias && alias !== entry.name ? (
+                          <span className="font-mono">{entry.name}</span>
+                        ) : (
+                          <span>Region: {entry.connection.region || "auto"}</span>
                         )}
-                      >
-                        {t(connection.hasAnalyticsToken ? "已配置 Analytics" : "仅本地统计")}
-                      </span>
+                        {entry.pinned ? ` · ${t("默认桶")}` : ""}
+                      </p>
                     </div>
-                    <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-                      <span>{bucketScope}</span>
-                      <span aria-hidden="true">·</span>
-                      <span>Region: {connection.region || "auto"}</span>
-                      {host ? (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="truncate font-mono">{host}</span>
-                        </>
-                      ) : null}
-                    </p>
                   </div>
-                </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="rounded-xl border border-dashed border-border/70 bg-muted/15 px-4 py-3 text-xs text-muted-foreground">
+              {t("尚未发现存储桶，或可在连接设置中指定默认桶。")}
+            </div>
+          )}
 
-                <div className="flex shrink-0 items-center gap-2">
-                  {!isActive ? (
-                    <Button
-                      type="button"
-                      size="sm"
-                      onClick={() => onUse(connection)}
-                    >
-                      {t("切换")}
-                    </Button>
-                  ) : null}
-                  {onEditConnection ? (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => onEditConnection(connection)}
-                    >
-                      <Pencil className="size-3.5" />
-                      {t("编辑连接")}
-                    </Button>
-                  ) : null}
-                </div>
-              </div>
-            );
-          })}
+          {group.connections.length > 1 ? (
+            <div className="mt-5 space-y-2 border-t border-border/60 pt-4">
+              <p className="text-xs font-medium text-muted-foreground">{t("连接")}</p>
+              {group.connections.map((connection) => {
+                const isActive = connection.id === activeConnectionId;
+                const host = endpointHost(connection.endpoint);
+                return (
+                  <div
+                    key={connection.id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/15 px-4 py-3 transition-colors hover:border-border"
+                  >
+                    <div className="flex min-w-0 flex-1 items-center gap-3">
+                      <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/60 bg-background text-muted-foreground">
+                        <Cloud className="size-4" />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="truncate text-sm font-medium text-foreground">
+                            {connection.name}
+                          </span>
+                          {isActive ? (
+                            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-emerald-500/12 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                              <span className="size-1.5 rounded-full bg-emerald-500" />
+                              {t("当前使用")}
+                            </span>
+                          ) : null}
+                        </div>
+                        {host ? (
+                          <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">
+                            {host}
+                          </p>
+                        ) : null}
+                      </div>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-2">
+                      {!isActive ? (
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={() => onUse(connection)}
+                        >
+                          {t("切换")}
+                        </Button>
+                      ) : null}
+                      {onEditConnection ? (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => onEditConnection(connection)}
+                        >
+                          <Pencil className="size-3.5" />
+                          {t("编辑连接")}
+                        </Button>
+                      ) : null}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
         </CardContent>
       </Card>
     </div>
@@ -716,6 +769,7 @@ function CompactMeter({
 
 function AccountCard({
   group,
+  bucketCount,
   activeConnectionId,
   loading,
   warningPercent,
@@ -726,6 +780,7 @@ function AccountCard({
   onUse,
 }: {
   group: AccountGroup;
+  bucketCount: number;
   activeConnectionId: string;
   loading: boolean;
   warningPercent: number;
@@ -822,30 +877,40 @@ function AccountCard({
           </div>
         </div>
 
-        <div className="mt-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-          <span className="whitespace-nowrap font-mono">{maskAccount(group.key)}</span>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                className="-ml-1 text-muted-foreground"
-                onClick={() => void copyAccount()}
-              >
-                <Copy />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>{t("复制账号 ID")}</TooltipContent>
-          </Tooltip>
-          <span aria-hidden="true">·</span>
-          <span className="whitespace-nowrap">
-            {t(
-              group.connections.length === 1 ? "{count} connection" : "{count} connections",
-              { count: group.connections.length },
-            )}
-          </span>
-          <SourceLabel usage={usage} className="ml-auto shrink-0 whitespace-nowrap" />
+        <div className="mt-1.5 flex items-center justify-between gap-2 text-xs text-muted-foreground">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className="truncate font-mono">{maskAccount(group.key)}</span>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  className="-ml-0.5 shrink-0 text-muted-foreground"
+                  onClick={() => void copyAccount()}
+                >
+                  <Copy />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{t("复制账号 ID")}</TooltipContent>
+            </Tooltip>
+            {bucketCount > 0 ? (
+              <>
+                <span aria-hidden="true" className="shrink-0">·</span>
+                <span className="shrink-0 whitespace-nowrap tabular-nums">
+                  {t("{count} 个桶", { count: bucketCount })}
+                </span>
+              </>
+            ) : group.connections.length > 1 ? (
+              <>
+                <span aria-hidden="true" className="shrink-0">·</span>
+                <span className="shrink-0 whitespace-nowrap tabular-nums">
+                  {t("{count} connections", { count: group.connections.length })}
+                </span>
+              </>
+            ) : null}
+          </div>
+          <SourceLabel usage={usage} className="shrink-0 truncate text-right" />
         </div>
 
         <div className="mt-5 grid gap-3.5">
@@ -987,6 +1052,15 @@ export function UsageCenter({
     });
   }, [connections, usages, errors, activeConnectionId]);
 
+  const bucketCountByGroup = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const group of groups) {
+      const discovered = collectAccountBuckets(group, bucketsByConnection).length;
+      counts.set(group.key, discovered > 0 ? discovered : (group.usage?.bucketCount ?? 0));
+    }
+    return counts;
+  }, [groups, bucketsByConnection]);
+  const totalBuckets = [...bucketCountByGroup.values()].reduce((sum, count) => sum + count, 0);
   const usageGroups = groups.filter((group) => group.usage);
   const storageKnownGroups = groups.filter((group) => storageIsKnown(group.usage));
   const totalStorage = storageKnownGroups.reduce(
@@ -1040,10 +1114,14 @@ export function UsageCenter({
         description={`${t(
           groups.length === 1 ? "{count} account" : "{count} accounts",
           { count: groups.length },
-        )} · ${t(
-          connections.length === 1 ? "{count} connection" : "{count} connections",
-          { count: connections.length },
-        )}${
+        )} · ${
+          totalBuckets > 0
+            ? t("{count} 个桶", { count: totalBuckets })
+            : t(
+                connections.length === 1 ? "{count} connection" : "{count} connections",
+                { count: connections.length },
+              )
+        }${
           usageGroups.length > 0 && totalStorageGB > 0
             ? ` · ${t("总存储 {used} / {limit}", {
                 used: storageKnownGroups.length > 0 ? formatBytes(totalStorage) : "—",
@@ -1104,11 +1182,12 @@ export function UsageCenter({
         </div>
       ) : null}
 
-      <div className="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(min(100%,350px),1fr))]">
+      <div className="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(min(100%,440px),1fr))]">
         {groups.map((group) => (
           <AccountCard
             key={group.key}
             group={group}
+            bucketCount={bucketCountByGroup.get(group.key) ?? 0}
             activeConnectionId={activeConnectionId}
             loading={loading}
             warningPercent={warningPercent}
@@ -1143,13 +1222,13 @@ export function UsageCenter({
           <div className="space-y-1">
             <h3 className="font-medium">{t("额度")}</h3>
             <p className="text-muted-foreground">
-              {t("账号额度在“设置”里配置；警告线和硬上限在“偏好设置”里按额度百分比配置。")}
+              {t("同一个 Cloudflare 账号下的所有存储桶共享月度免费额度（10 GB 存储、100 万 Class A、1000 万 Class B）；警告线与硬上限在“偏好设置”里配置。")}
             </p>
           </div>
           <div className="space-y-1">
             <h3 className="font-medium">{t("上传策略")}</h3>
             <p className="text-muted-foreground">
-              {t("手动选择使用当前连接；余量优先按账号余量选择连接，连接需要先设置 Bucket。同账号的额度共享。")}
+              {t("手动选择使用当前连接；余量优先按账号余量选择连接，连接需要先设置默认桶。")}
             </p>
           </div>
         </div>

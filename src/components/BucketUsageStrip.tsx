@@ -102,7 +102,7 @@ export function BucketUsageStrip({
     const wrapperClass =
       mode === "footer"
         ? cn(
-            "flex h-12 items-center justify-between gap-3 text-xs text-muted-foreground",
+            "flex h-full w-full items-center justify-between gap-3 text-xs text-muted-foreground",
             className,
           )
         : cn(
