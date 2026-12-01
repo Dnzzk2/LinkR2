@@ -90,7 +90,7 @@ pub async fn fetch(refresh: bool) -> Value {
                 continue;
             };
             if primary.get("hasAnalyticsToken").and_then(Value::as_bool) == Some(true) {
-                if let Ok(payload) = metrics::for_connection(&primary_id, "mtd", "", refresh).await {
+                if let Ok(payload) = metrics::for_connection(&primary_id, "30d", "", refresh).await {
                     account_metrics = payload.get("metrics").cloned();
                 }
             }
@@ -198,7 +198,7 @@ pub async fn fetch(refresh: bool) -> Value {
     let partial = accounts_with_analytics > 0 && !storage_available;
     let data = json!({
         "asOf": sigv4::now_iso(),
-        "range": "mtd",
+        "range": "30d",
         "connections": rows,
         "buckets": overview_buckets,
         "totals": {
