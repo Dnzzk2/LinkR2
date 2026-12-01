@@ -1,7 +1,6 @@
 import { useMemo, useState } from "react";
 import {
   ArrowLeft,
-  ArrowRight,
   CircleHelp,
   Cloud,
   Copy,
@@ -659,115 +658,71 @@ function formatPercent(value: number): string {
   return Math.round(value).toString();
 }
 
-function CompactMeter({
-  label,
-  labelTooltip,
-  detail,
+/// Shared column template so the header and every row stay in one grid.
+const BOARD_GRID =
+  "grid grid-cols-[minmax(232px,1.7fr)_minmax(104px,1fr)_minmax(104px,1fr)_minmax(104px,1fr)_96px_88px] items-center gap-x-6";
+
+function MeterCell({
   used,
   limit,
   percent,
   warningPercent,
   hardPercent,
-  loading = false,
+  loading,
 }: {
-  label: string;
-  labelTooltip?: string;
-  detail?: string;
   used: string;
   limit: string;
   percent: number;
   warningPercent: number;
   hardPercent: number;
-  loading?: boolean;
+  loading: boolean;
 }) {
-  const { t } = useI18n();
-  // At 0.01% the fill is sub-pixel, which makes an empty track read as a
-  // divider. A visible sliver keeps "a little used" distinct from "nothing".
-  const filled = percent <= 0 ? 0 : Math.max(percent, 2);
+  // A sub-pixel fill reads as an empty track, so keep a visible sliver.
+  const filled = percent <= 0 ? 0 : Math.max(percent, 1.5);
+  const tone =
+    percent >= hardPercent
+      ? "bg-destructive"
+      : percent >= warningPercent
+        ? "bg-amber-500"
+        : "bg-[var(--brand)]";
   return (
     <div className="min-w-0">
-      <div className="flex items-baseline justify-between gap-3 text-[13px]">
-        <span className="min-w-0 truncate text-muted-foreground">
-          {labelTooltip ? (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <span className="cursor-help underline decoration-dotted decoration-muted-foreground/45 underline-offset-4">
-                  {label}
-                </span>
-              </TooltipTrigger>
-              <TooltipContent>{labelTooltip}</TooltipContent>
-            </Tooltip>
-          ) : (
-            label
-          )}
-          {loading ? (
-            <span className="ml-1.5 inline-block h-2.5 w-9 animate-pulse rounded bg-muted align-middle" />
-          ) : (
-            <span className="ml-1.5 animate-in fade-in-0 tabular-nums opacity-70 duration-300">
-              ({formatPercent(percent)}%)
-            </span>
-          )}
-          {detail ? <span className="ml-1.5 opacity-70">({detail})</span> : null}
-        </span>
-        <span className="shrink-0 whitespace-nowrap tabular-nums">
-          {loading ? (
-            <span className="inline-block h-3 w-20 animate-pulse rounded bg-muted align-middle" />
-          ) : (
-            <span className="animate-in fade-in-0 duration-300">
-              <span className="font-medium text-foreground">{used}</span>
-              <span className="text-muted-foreground"> / {limit}</span>
-            </span>
-          )}
-        </span>
+      <div className="flex items-baseline gap-1.5 text-[12.5px] tabular-nums">
+        {loading ? (
+          <Skeleton className="h-3.5 w-24" />
+        ) : (
+          <>
+            <span className="truncate font-medium">{used}</span>
+            <span className="truncate text-muted-foreground">/ {limit}</span>
+          </>
+        )}
       </div>
-      <div className="relative mt-2 h-1.5 overflow-hidden rounded-full bg-muted/85">
+      <div className="relative mt-1.5 h-1 overflow-hidden rounded-full bg-muted">
         <span
           className={cn(
-            "absolute inset-y-0 left-0 block rounded-full transition-[width] duration-700 ease-[cubic-bezier(0.65,0,0.2,1)]",
-            percent >= hardPercent
-              ? "bg-destructive"
-              : percent >= warningPercent
-                ? "bg-amber-500"
-                : "bg-[var(--brand)]",
+            "absolute inset-y-0 left-0 rounded-full transition-[width] duration-700 ease-[cubic-bezier(0.65,0,0.2,1)]",
+            tone,
           )}
           style={{ width: `${loading ? 0 : Math.min(100, filled)}%` }}
         />
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <span
-              className="absolute inset-y-0 z-10 w-2 -translate-x-1/2"
-              style={{ left: `clamp(4px, ${Math.min(100, Math.max(0, warningPercent))}%, calc(100% - 4px))` }}
-              aria-label={t("预警线 {percent}%", { percent: warningPercent })}
-            >
-              <span className="mx-auto block h-full w-px bg-amber-500/55" />
-            </span>
-          </TooltipTrigger>
-          <TooltipContent>
-            {t("预警线 {percent}%", { percent: warningPercent })}
-          </TooltipContent>
-        </Tooltip>
+        <span
+          aria-hidden="true"
+          className="absolute inset-y-0 w-px bg-amber-500/60"
+          style={{ left: `clamp(2px, ${Math.min(100, Math.max(0, warningPercent))}%, calc(100% - 2px))` }}
+        />
         {hardPercent < 99.5 ? (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <span
-                className="absolute inset-y-0 z-10 w-2 -translate-x-1/2"
-                style={{ left: `clamp(4px, ${Math.min(100, Math.max(0, hardPercent))}%, calc(100% - 4px))` }}
-                aria-label={t("额度上限 {percent}%", { percent: hardPercent })}
-              >
-                <span className="mx-auto block h-full w-px bg-destructive/75" />
-              </span>
-            </TooltipTrigger>
-            <TooltipContent>
-              {t("额度上限 {percent}%", { percent: hardPercent })}
-            </TooltipContent>
-          </Tooltip>
+          <span
+            aria-hidden="true"
+            className="absolute inset-y-0 w-px bg-destructive/60"
+            style={{ left: `clamp(2px, ${Math.min(100, Math.max(0, hardPercent))}%, calc(100% - 2px))` }}
+          />
         ) : null}
       </div>
     </div>
   );
 }
 
-function AccountCard({
+function AccountRow({
   group,
   bucketCount,
   activeConnectionId,
@@ -793,25 +748,17 @@ function AccountCard({
   const { t } = useI18n();
   const usage = group.usage;
   const worst = groupRatio(group);
-  const target =
-    group.connections.find((connection) => connection.bucket) ??
-    group.connections[0];
+  const target = group.connections.find((connection) => connection.bucket) ?? group.connections[0];
   const settingsTarget =
-    group.connections.find((connection) => connection.hasAnalyticsToken) ??
-    target;
+    group.connections.find((connection) => connection.hasAnalyticsToken) ?? target;
   const storageLimit = group.quota.storageGB * 1_000_000_000;
   const activeConnection = group.connections.find(
     (connection) => connection.id === activeConnectionId,
   );
-  // Quota is account-level, so the meters render even before usage is known;
-  // the values fall back to an em dash and the note below explains why.
   const storageKnown = storageIsKnown(usage);
-  const storageUsed =
-    usage && storageKnown ? formatBytes(usage.storageBytes) : "—";
-  const classAUsed =
-    usage?.classA != null ? formatCount(usage.classA) : "—";
-  const classBUsed =
-    usage?.classB != null ? formatCount(usage.classB) : "—";
+  const storageUsed = usage && storageKnown ? formatBytes(usage.storageBytes) : "—";
+  const classAUsed = usage?.classA != null ? formatCount(usage.classA) : "—";
+  const classBUsed = usage?.classB != null ? formatCount(usage.classB) : "—";
   const usageNote = usage
     ? storageKnown
       ? null
@@ -840,165 +787,110 @@ function AccountCard({
   }
 
   return (
-    <Card className="group flex flex-col overflow-hidden border-border/80 py-0 transition-colors hover:border-foreground/20">
-      <CardContent className="flex flex-1 flex-col p-5">
-        <div className="flex items-center justify-between gap-x-3">
-          <div className="flex min-w-0 items-center gap-2">
+    <div
+      className="group/row relative transition-colors hover:bg-muted/30"
+      aria-current={activeConnection ? "true" : undefined}
+    >
+      {activeConnection ? (
+        <span aria-hidden="true" className="absolute inset-y-0 left-0 w-[2px] bg-[var(--brand)]" />
+      ) : null}
+      <div className={cn(BOARD_GRID, "px-4 py-3")}>
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={onView}
-              className="min-w-0 cursor-pointer text-left outline-none focus-visible:underline"
+              title={group.key}
+              className="min-w-0 cursor-pointer truncate text-left text-sm font-medium tracking-tight outline-none transition-colors hover:text-[var(--brand)] focus-visible:underline"
             >
-              <CardTitle className="truncate text-lg font-medium tracking-tight transition-colors group-hover:text-[var(--brand)]">
-                {accountTitle(group, t)}
-              </CardTitle>
+              {accountTitle(group, t)}
             </button>
             {recommended ? (
-              <Badge variant="secondary" className="shrink-0">
+              <span className="shrink-0 rounded-full bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-secondary-foreground">
                 {t("推荐")}
-              </Badge>
+              </span>
             ) : null}
           </div>
-
-          <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
-            {loading && !usage ? (
-              <Skeleton className="h-5 w-14 rounded-full" />
-            ) : (
-              <span
-                className={cn(
-                  "inline-flex animate-in fade-in-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium duration-300",
-                  badge.badgeClass,
-                )}
-              >
-                <span className={cn("size-1.5 rounded-full", badge.dotClass)} />
-                {badge.label}
-              </span>
-            )}
+          <div className="mt-1 flex min-w-0 items-center gap-1.5 text-[10.5px] text-muted-foreground">
+            <span className="shrink-0 tabular-nums">{t("{count} 个桶", { count: bucketCount })}</span>
+            <span aria-hidden="true" className="shrink-0">·</span>
+            <SourceLabel usage={usage} className="min-w-0 truncate" />
+            <button
+              type="button"
+              onClick={() => void copyAccount()}
+              className="ml-0.5 shrink-0 cursor-pointer opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100"
+              aria-label={t("复制账号 ID")}
+              title={group.key}
+            >
+              <Copy className="size-3" />
+            </button>
           </div>
         </div>
 
-        <div className="mt-1.5 flex items-center justify-between gap-2 text-xs text-muted-foreground">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <span className="truncate font-mono">{maskAccount(group.key)}</span>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  className="-ml-0.5 shrink-0 text-muted-foreground"
-                  onClick={() => void copyAccount()}
-                >
-                  <Copy />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>{t("复制账号 ID")}</TooltipContent>
-            </Tooltip>
-            {bucketCount > 0 ? (
-              <>
-                <span aria-hidden="true" className="shrink-0">·</span>
-                <span className="shrink-0 whitespace-nowrap tabular-nums">
-                  {t("{count} 个桶", { count: bucketCount })}
-                </span>
-              </>
-            ) : group.connections.length > 1 ? (
-              <>
-                <span aria-hidden="true" className="shrink-0">·</span>
-                <span className="shrink-0 whitespace-nowrap tabular-nums">
-                  {t("{count} connections", { count: group.connections.length })}
-                </span>
-              </>
-            ) : null}
-          </div>
-          <SourceLabel usage={usage} className="shrink-0 truncate text-right" />
+        <MeterCell
+          used={storageUsed}
+          limit={`${group.quota.storageGB} GB`}
+          percent={storagePercent}
+          warningPercent={warningPercent}
+          hardPercent={hardPercent}
+          loading={Boolean(loading && !usage)}
+        />
+        <MeterCell
+          used={classAUsed}
+          limit={formatCount(group.quota.classA)}
+          percent={classAPercent}
+          warningPercent={warningPercent}
+          hardPercent={hardPercent}
+          loading={Boolean(loading && !usage)}
+        />
+        <MeterCell
+          used={classBUsed}
+          limit={formatCount(group.quota.classB)}
+          percent={classBPercent}
+          warningPercent={warningPercent}
+          hardPercent={hardPercent}
+          loading={Boolean(loading && !usage)}
+        />
+
+        <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+          <span className={cn("size-1.5 rounded-full", badge.dotClass)} />
+          <span className="truncate">{badge.label}</span>
         </div>
 
-        <div className="mt-5 grid gap-3.5">
-          <CompactMeter
-            label={t("当前存储")}
-            labelTooltip={
-              usage?.source === "cloudflare" && usage.averageStorageBytes != null
-                ? t("本月计费均值 {avg}", { avg: formatBytes(usage.averageStorageBytes) })
-                : undefined
-            }
-            used={storageUsed}
-            limit={`${group.quota.storageGB} GB`}
-            percent={storagePercent}
-            warningPercent={warningPercent}
-            hardPercent={hardPercent}
-            loading={Boolean(loading && !usage)}
-          />
-          <CompactMeter
-            label="Class A"
-            detail={t("写入")}
-            used={classAUsed}
-            limit={formatCount(group.quota.classA)}
-            percent={classAPercent}
-            warningPercent={warningPercent}
-            hardPercent={hardPercent}
-            loading={Boolean(loading && !usage)}
-          />
-          <CompactMeter
-            label="Class B"
-            detail={t("读取")}
-            used={classBUsed}
-            limit={formatCount(group.quota.classB)}
-            percent={classBPercent}
-            warningPercent={warningPercent}
-            hardPercent={hardPercent}
-            loading={Boolean(loading && !usage)}
-          />
-        </div>
-
-        {usageNote ? (
-          <p className="mt-4 text-xs text-muted-foreground">{usageNote}</p>
-        ) : null}
-
-        <div className="mt-5 flex items-center justify-between gap-2 border-t border-border/60 pt-3.5">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="gap-1.5"
-            onClick={onView}
-          >
-            {t("查看指标")}
-            <ArrowRight />
-          </Button>
-          <div className="flex items-center gap-1.5">
-            {activeConnection ? (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-muted/30 px-2.5 py-1 text-xs text-muted-foreground">
-                <span className="size-1.5 rounded-full bg-emerald-500" />
-                {t("当前使用")}
-              </span>
-            ) : (
+        <div className="flex items-center justify-end gap-1">
+          {activeConnection ? null : (
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              className="text-muted-foreground opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100"
+              onClick={() => onUse(target)}
+            >
+              {t("切换")}
+            </Button>
+          )}
+          <Tooltip>
+            <TooltipTrigger asChild>
               <Button
                 type="button"
                 variant="ghost"
-                size="sm"
-                onClick={() => onUse(target)}
+                size="icon-xs"
+                className="text-muted-foreground"
+                aria-label={t("额度与 Analytics 设置")}
+                onClick={() => onSettings(settingsTarget)}
               >
-                {t("切换")}
+                <SlidersHorizontal />
               </Button>
-            )}
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={t("额度与 Analytics 设置")}
-                  onClick={() => onSettings(settingsTarget)}
-                >
-                  <SlidersHorizontal />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>{t("额度与 Analytics 设置")}</TooltipContent>
-            </Tooltip>
-          </div>
+            </TooltipTrigger>
+            <TooltipContent>{t("额度与 Analytics 设置")}</TooltipContent>
+          </Tooltip>
         </div>
-      </CardContent>
-    </Card>
+      </div>
+
+      {usageNote ? (
+        <p className="px-4 pb-3 text-[11px] text-muted-foreground">{usageNote}</p>
+      ) : null}
+    </div>
   );
 }
 
@@ -1182,22 +1074,37 @@ export function UsageCenter({
         </div>
       ) : null}
 
-      <div className="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(min(100%,440px),1fr))]">
-        {groups.map((group) => (
-          <AccountCard
-            key={group.key}
-            group={group}
-            bucketCount={bucketCountByGroup.get(group.key) ?? 0}
-            activeConnectionId={activeConnectionId}
-            loading={loading}
-            warningPercent={warningPercent}
-            hardPercent={hardPercent}
-            recommended={strategy === "headroom" && recommended?.key === group.key}
-            onView={() => setSelectedAccountKey(group.key)}
-            onSettings={onSettings}
-            onUse={onUse}
-          />
-        ))}
+      <div className="overflow-hidden rounded-xl border border-border/80 bg-card">
+        <div
+          className={cn(
+            BOARD_GRID,
+            "border-b border-border/60 bg-muted/25 px-4 py-2 text-[11px] text-muted-foreground",
+          )}
+        >
+          <span>{t("账号")}</span>
+          <span>{t("存储")}</span>
+          <span>{t("Class A · 写入")}</span>
+          <span>{t("Class B · 读取")}</span>
+          <span>{t("状态")}</span>
+          <span />
+        </div>
+        <div className="divide-y divide-border/60">
+          {groups.map((group) => (
+            <AccountRow
+              key={group.key}
+              group={group}
+              bucketCount={bucketCountByGroup.get(group.key) ?? 0}
+              activeConnectionId={activeConnectionId}
+              loading={loading}
+              warningPercent={warningPercent}
+              hardPercent={hardPercent}
+              recommended={strategy === "headroom" && recommended?.key === group.key}
+              onView={() => setSelectedAccountKey(group.key)}
+              onSettings={onSettings}
+              onUse={onUse}
+            />
+          ))}
+        </div>
       </div>
 
       <Dialog
