@@ -1,5 +1,16 @@
 import { useMemo, useState } from "react";
-import { ArrowLeft, ArrowRight, CircleHelp, Copy, Info, RefreshCw, Settings2, SlidersHorizontal } from "lucide-react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  CircleHelp,
+  Cloud,
+  Copy,
+  Info,
+  Pencil,
+  RefreshCw,
+  Settings2,
+  SlidersHorizontal,
+} from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -17,6 +28,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { formatBytes, maskAccount } from "@/lib/format";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -44,6 +56,7 @@ type UsageCenterProps = {
   connections: ConnectionInfo[];
   activeConnectionId: string;
   activeBucket: string;
+  bucketsByConnection?: Record<string, string[]>;
   usages: Record<string, Usage>;
   errors: Record<string, string>;
   loading: boolean;
@@ -53,8 +66,72 @@ type UsageCenterProps = {
   onStrategyChange: (strategy: RoutingStrategy) => void;
   onSync: () => void;
   onSettings: (connection: ConnectionInfo) => void;
+  onEditConnection?: (connection: ConnectionInfo) => void;
   onUse: (connection: ConnectionInfo) => void;
 };
+
+type AccountTone = "pending" | "ok" | "warning" | "hard";
+
+function resolveTone(
+  usage: Usage | undefined,
+  storageKnown: boolean,
+  worst: number,
+  warningPercent: number,
+  hardPercent: number,
+): AccountTone {
+  if (!usage || !storageKnown) return "pending";
+  if (worst >= hardPercent) return "hard";
+  if (worst >= warningPercent) return "warning";
+  return "ok";
+}
+
+function toneMeta(
+  tone: AccountTone,
+  t: (source: string) => string,
+): { label: string; badgeClass: string; dotClass: string } {
+  if (tone === "hard") {
+    return {
+      label: t("达到上限"),
+      badgeClass: "bg-destructive/12 text-destructive",
+      dotClass: "bg-destructive",
+    };
+  }
+  if (tone === "warning") {
+    return {
+      label: t("注意"),
+      badgeClass: "bg-amber-500/12 text-amber-700 dark:text-amber-400",
+      dotClass: "bg-amber-500",
+    };
+  }
+  if (tone === "ok") {
+    return {
+      label: t("正常"),
+      badgeClass: "bg-emerald-500/12 text-emerald-700 dark:text-emerald-400",
+      dotClass: "bg-emerald-500",
+    };
+  }
+  return {
+    label: t("待同步"),
+    badgeClass: "bg-muted text-muted-foreground",
+    dotClass: "bg-muted-foreground/50",
+  };
+}
+
+function endpointHost(endpoint: string): string {
+  return endpoint.replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+}
+
+function formatPeriod(start: string | null, end: string | null, locale: string): string | null {
+  if (!start || !end) return null;
+  const s = new Date(start);
+  const e = new Date(end);
+  if (Number.isNaN(s.getTime()) || Number.isNaN(e.getTime())) return null;
+  const fmt = new Intl.DateTimeFormat(locale === "zh" ? "zh-CN" : "en", {
+    month: "short",
+    day: "numeric",
+  });
+  return `${fmt.format(s)} – ${fmt.format(e)}`;
+}
 
 function formatCount(value: number): string {
   return new Intl.NumberFormat("zh-CN").format(value);
@@ -84,40 +161,142 @@ function accountTitle(group: AccountGroup, t: (source: string, vars?: Record<str
     : t("{count} 个连接", { count: group.connections.length });
 }
 
-function accountDescription(group: AccountGroup, t: (source: string, vars?: Record<string, string | number>) => string): string {
-  const first = group.connections[0];
-  const label = first.accountLabel?.trim();
-  const account = `${t("Cloudflare 账号")} · ${maskAccount(group.key)}`;
-  if (!label) return account;
-  return group.connections.length === 1
-    ? `${first.name} · ${maskAccount(group.key)}`
-    : `${t("{count} 个连接", { count: group.connections.length })} · ${maskAccount(group.key)}`;
-}
-
 type UsageDetailProps = {
   group: AccountGroup;
   activeConnectionId: string;
+  bucketsByConnection: Record<string, string[]>;
   loading: boolean;
   warningPercent: number;
   hardPercent: number;
   onBack: () => void;
   onSync: () => void;
   onSettings: (connection: ConnectionInfo) => void;
+  onEditConnection?: (connection: ConnectionInfo) => void;
   onUse: (connection: ConnectionInfo) => void;
 };
+
+function QuotaSummaryCard({
+  title,
+  detail,
+  used,
+  limit,
+  percent,
+  warningPercent,
+  hardPercent,
+  loading,
+  footer,
+}: {
+  title: string;
+  detail?: string;
+  used: string;
+  limit: string;
+  percent: number;
+  warningPercent: number;
+  hardPercent: number;
+  loading: boolean;
+  footer?: string | null;
+}) {
+  const { t } = useI18n();
+  const filled = percent <= 0 ? 0 : Math.max(percent, 2);
+  const pillClass =
+    percent >= hardPercent
+      ? "bg-destructive/12 text-destructive"
+      : percent >= warningPercent
+        ? "bg-amber-500/12 text-amber-700 dark:text-amber-400"
+        : "bg-muted text-muted-foreground";
+
+  return (
+    <Card className="border-border/80 py-0">
+      <CardContent className="flex flex-col p-5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-baseline gap-1.5">
+            <span className="text-sm font-medium text-foreground">{title}</span>
+            {detail ? (
+              <span className="truncate text-xs text-muted-foreground">· {detail}</span>
+            ) : null}
+          </div>
+          {loading ? (
+            <Skeleton className="h-5 w-12 rounded-full" />
+          ) : (
+            <span className={cn("shrink-0 rounded-full px-2 py-0.5 text-xs font-medium tabular-nums", pillClass)}>
+              {formatPercent(percent)}%
+            </span>
+          )}
+        </div>
+
+        <div className="mt-3 flex items-baseline gap-1.5 tabular-nums">
+          {loading ? (
+            <Skeleton className="h-8 w-36" />
+          ) : (
+            <>
+              <span className="text-2xl font-semibold tracking-tight text-foreground">{used}</span>
+              <span className="text-xs text-muted-foreground">/ {limit}</span>
+            </>
+          )}
+        </div>
+
+        <div className="relative mt-3.5 h-2 overflow-hidden rounded-full bg-muted/85">
+          <span
+            className={cn(
+              "absolute inset-y-0 left-0 block rounded-full transition-[width] duration-700 ease-[cubic-bezier(0.65,0,0.2,1)]",
+              percent >= hardPercent
+                ? "bg-destructive"
+                : percent >= warningPercent
+                  ? "bg-amber-500"
+                  : "bg-[var(--brand)]",
+            )}
+            style={{ width: `${loading ? 0 : Math.min(100, filled)}%` }}
+          />
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span
+                className="absolute inset-y-0 z-10 w-2 -translate-x-1/2"
+                style={{ left: `clamp(4px, ${Math.min(100, Math.max(0, warningPercent))}%, calc(100% - 4px))` }}
+                aria-label={t("预警线 {percent}%", { percent: warningPercent })}
+              >
+                <span className="mx-auto block h-full w-px bg-amber-500/60" />
+              </span>
+            </TooltipTrigger>
+            <TooltipContent>{t("预警线 {percent}%", { percent: warningPercent })}</TooltipContent>
+          </Tooltip>
+          {hardPercent < 99.5 ? (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span
+                  className="absolute inset-y-0 z-10 w-2 -translate-x-1/2"
+                  style={{ left: `clamp(4px, ${Math.min(100, Math.max(0, hardPercent))}%, calc(100% - 4px))` }}
+                  aria-label={t("额度上限 {percent}%", { percent: hardPercent })}
+                >
+                  <span className="mx-auto block h-full w-px bg-destructive/75" />
+                </span>
+              </TooltipTrigger>
+              <TooltipContent>{t("额度上限 {percent}%", { percent: hardPercent })}</TooltipContent>
+            </Tooltip>
+          ) : null}
+        </div>
+
+        <p className="mt-2.5 truncate text-xs text-muted-foreground tabular-nums">
+          {loading ? <Skeleton className="h-3.5 w-32" /> : footer || "—"}
+        </p>
+      </CardContent>
+    </Card>
+  );
+}
 
 function UsageDetail({
   group,
   activeConnectionId,
+  bucketsByConnection,
   loading,
   warningPercent,
   hardPercent,
   onBack,
   onSync,
   onSettings,
+  onEditConnection,
   onUse,
 }: UsageDetailProps) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const usage = group.usage;
   const settingsTarget =
     group.connections.find((connection) => connection.hasAnalyticsToken) ??
@@ -137,91 +316,162 @@ function UsageDetail({
     usage?.classA == null ? 0 : ratio(usage.classA, group.quota.classA);
   const classBPercent =
     usage?.classB == null ? 0 : ratio(usage.classB, group.quota.classB);
+  const worst = groupRatio(group);
+  const tone = resolveTone(usage, storageKnown, worst, warningPercent, hardPercent);
+  const badge = toneMeta(tone, t);
   const metricsConnection =
     group.connections.find((connection) => connection.id === activeConnectionId) ??
     settingsTarget;
-  const buckets = group.connections
-    .map((connection) => connection.bucket)
-    .filter((bucket): bucket is string => Boolean(bucket));
+  const buckets = useMemo(() => {
+    const names = new Set<string>();
+    for (const connection of group.connections) {
+      if (connection.bucket) names.add(connection.bucket);
+      for (const name of bucketsByConnection[connection.id] ?? []) {
+        if (name) names.add(name);
+      }
+    }
+    return [...names];
+  }, [group.connections, bucketsByConnection]);
+
+  const period = formatPeriod(usage?.periodStart ?? null, usage?.periodEnd ?? null, locale);
+
+  const storageFooterParts: string[] = [];
+  if (usage && storageKnown) {
+    storageFooterParts.push(t("{count} 个对象", { count: formatCount(usage.objectCount) }));
+    if (usage.source === "cloudflare" && usage.averageStorageBytes != null) {
+      storageFooterParts.push(t("计费均值 {avg}", { avg: formatBytes(usage.averageStorageBytes) }));
+    } else if (usage.bucketCount > 0) {
+      storageFooterParts.push(t("{count} 个桶", { count: usage.bucketCount }));
+    }
+  }
+  const classAFooter =
+    usage?.classA != null
+      ? t("剩余 {value}", { value: formatCount(Math.max(0, group.quota.classA - usage.classA)) })
+      : null;
+  const classBFooter =
+    usage?.classB != null
+      ? t("剩余 {value}", { value: formatCount(Math.max(0, group.quota.classB - usage.classB)) })
+      : null;
+
+  async function copyAccount() {
+    try {
+      await navigator.clipboard.writeText(group.key);
+      toast.success(t("已复制账号 ID"));
+    } catch {
+      toast.error(t("复制失败，请手动选择。"));
+    }
+  }
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div>
         <Button
           type="button"
           variant="ghost"
           size="sm"
-          className="-ml-2 gap-1 px-2 text-muted-foreground"
+          className="-ml-2 mb-2 gap-1 px-2 text-muted-foreground"
           onClick={onBack}
         >
           <ArrowLeft />
           {t("返回用量")}
         </Button>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" variant="outline" size="sm" onClick={() => onSettings(settingsTarget)}>
-            <Settings2 /> {t("设置")}
-          </Button>
-          <Button type="button" size="sm" onClick={onSync} disabled={loading}>
-            <RefreshCw className={loading ? "animate-spin" : undefined} />
-            {t(loading ? "同步中…" : "全部同步")}
-          </Button>
+
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="truncate text-3xl leading-none tracking-tight">
+                {accountTitle(group, t)}
+              </h1>
+              <span
+                className={cn(
+                  "inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium",
+                  badge.badgeClass,
+                )}
+              >
+                <span className={cn("size-1.5 rounded-full", badge.dotClass)} />
+                {badge.label}
+              </span>
+            </div>
+            <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground">
+              <span className="font-mono">{maskAccount(group.key)}</span>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    className="-ml-1 text-muted-foreground"
+                    onClick={() => void copyAccount()}
+                  >
+                    <Copy />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>{t("复制账号 ID")}</TooltipContent>
+              </Tooltip>
+              <span aria-hidden="true">·</span>
+              <SourceLabel usage={usage} className="text-xs" />
+              {period ? (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="tabular-nums">{t("统计周期：{period}", { period })}</span>
+                </>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="button" variant="outline" size="sm" onClick={() => onSettings(settingsTarget)}>
+              <Settings2 /> {t("额度与 Analytics 设置")}
+            </Button>
+            <Button type="button" size="sm" onClick={onSync} disabled={loading}>
+              <RefreshCw className={loading ? "animate-spin" : undefined} />
+              {t(loading ? "同步中…" : "同步用量")}
+            </Button>
+          </div>
         </div>
-      </div>
-      <div className="min-w-0">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <h1 className="truncate text-2xl leading-none tracking-tight">
-            {accountTitle(group, t)}
-          </h1>
-          <SourceLabel usage={usage} />
-        </div>
-        <p className="mt-1 truncate text-xs text-muted-foreground">
-          {accountDescription(group, t)}
-        </p>
       </div>
 
-      <Card>
-        <CardContent className="p-5">
-          <div className="grid gap-5 sm:grid-cols-3 sm:gap-6">
-            <CompactMeter
-              label={t("当前存储")}
-              labelTooltip={
-                usage?.source === "cloudflare" && usage.averageStorageBytes != null
-                  ? t("本月计费均值 {avg}", { avg: formatBytes(usage.averageStorageBytes) })
-                  : undefined
-              }
-              used={storageUsed}
-              limit={`${group.quota.storageGB} GB`}
-              percent={storagePercent}
-              warningPercent={warningPercent}
-              hardPercent={hardPercent}
-              loading={Boolean(loading && !usage)}
-            />
-            <CompactMeter
-              label="Class A"
-              detail={t("写入")}
-              used={classAUsed}
-              limit={formatCount(group.quota.classA)}
-              percent={classAPercent}
-              warningPercent={warningPercent}
-              hardPercent={hardPercent}
-              loading={Boolean(loading && !usage)}
-            />
-            <CompactMeter
-              label="Class B"
-              detail={t("读取")}
-              used={classBUsed}
-              limit={formatCount(group.quota.classB)}
-              percent={classBPercent}
-              warningPercent={warningPercent}
-              hardPercent={hardPercent}
-              loading={Boolean(loading && !usage)}
-            />
-          </div>
-          {usageNote ? (
-            <p className="mt-3 text-xs text-muted-foreground">{usageNote}</p>
-          ) : null}
-        </CardContent>
-      </Card>
+      <div className="grid gap-4 md:grid-cols-3">
+        <QuotaSummaryCard
+          title={t("当前存储")}
+          used={storageUsed}
+          limit={`${group.quota.storageGB} GB`}
+          percent={storagePercent}
+          warningPercent={warningPercent}
+          hardPercent={hardPercent}
+          loading={Boolean(loading && !usage)}
+          footer={storageFooterParts.join(" · ") || null}
+        />
+        <QuotaSummaryCard
+          title="Class A"
+          detail={t("写入与列表")}
+          used={classAUsed}
+          limit={formatCount(group.quota.classA)}
+          percent={classAPercent}
+          warningPercent={warningPercent}
+          hardPercent={hardPercent}
+          loading={Boolean(loading && !usage)}
+          footer={classAFooter}
+        />
+        <QuotaSummaryCard
+          title="Class B"
+          detail={t("读取与下载")}
+          used={classBUsed}
+          limit={formatCount(group.quota.classB)}
+          percent={classBPercent}
+          warningPercent={warningPercent}
+          hardPercent={hardPercent}
+          loading={Boolean(loading && !usage)}
+          footer={classBFooter}
+        />
+      </div>
+
+      {usageNote ? (
+        <div className="flex items-center gap-2.5 rounded-xl border border-border/70 bg-muted/20 px-4 py-2.5 text-xs text-muted-foreground">
+          <Info className="size-4 shrink-0" />
+          <span>{usageNote}</span>
+        </div>
+      ) : null}
 
       <UsageMetricsPanel
         connectionId={metricsConnection.id}
@@ -232,40 +482,96 @@ function UsageDetail({
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">{t("连接")}</CardTitle>
-          <CardDescription>{t("这个账号下的连接共享额度与指标。")}</CardDescription>
+          <CardTitle className="flex items-center gap-2 text-base">
+            <span>{t("账号下连接")}</span>
+            <Badge variant="secondary" className="font-normal tabular-nums">
+              {group.connections.length}
+            </Badge>
+          </CardTitle>
+          <CardDescription>
+            {t("同一 Cloudflare 账号下的连接共享月度免费额度与用量指标。")}
+          </CardDescription>
         </CardHeader>
-        <CardContent className="divide-y divide-border/60">
-          {group.connections.map((connection) => (
-            <div
-              key={connection.id}
-              className="flex flex-wrap items-center gap-2 py-3 first:pt-0 last:pb-0"
-            >
-              <div className="min-w-0 flex-1">
-                <span className="block truncate text-sm">{connection.name}</span>
-                <p className="truncate text-xs text-muted-foreground">
-                  {connection.bucket || t("未设置 Bucket")}
-                </p>
+        <CardContent className="space-y-2.5">
+          {group.connections.map((connection) => {
+            const isActive = connection.id === activeConnectionId;
+            const discoveredCount = (bucketsByConnection[connection.id] ?? []).length;
+            const bucketScope = connection.bucket
+              ? t("固定桶：{bucket}", { bucket: connection.bucket })
+              : discoveredCount > 0
+                ? t("全部桶（{count} 个）", { count: discoveredCount })
+                : t("全部桶");
+            const host = endpointHost(connection.endpoint);
+            return (
+              <div
+                key={connection.id}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/15 px-4 py-3.5 transition-colors hover:border-border"
+              >
+                <div className="flex min-w-0 flex-1 items-center gap-3">
+                  <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border/60 bg-background text-muted-foreground">
+                    <Cloud className="size-4" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="truncate text-sm font-medium text-foreground">
+                        {connection.name}
+                      </span>
+                      {isActive ? (
+                        <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-emerald-500/12 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                          <span className="size-1.5 rounded-full bg-emerald-500" />
+                          {t("当前使用")}
+                        </span>
+                      ) : null}
+                      <span
+                        className={cn(
+                          "inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[11px] font-medium",
+                          connection.hasAnalyticsToken
+                            ? "bg-[var(--brand-soft)] text-[var(--brand)]"
+                            : "bg-muted text-muted-foreground",
+                        )}
+                      >
+                        {t(connection.hasAnalyticsToken ? "已配置 Analytics" : "仅本地统计")}
+                      </span>
+                    </div>
+                    <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+                      <span>{bucketScope}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>Region: {connection.region || "auto"}</span>
+                      {host ? (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="truncate font-mono">{host}</span>
+                        </>
+                      ) : null}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-2">
+                  {!isActive ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => onUse(connection)}
+                    >
+                      {t("切换")}
+                    </Button>
+                  ) : null}
+                  {onEditConnection ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => onEditConnection(connection)}
+                    >
+                      <Pencil className="size-3.5" />
+                      {t("编辑连接")}
+                    </Button>
+                  ) : null}
+                </div>
               </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => onSettings(connection)}
-              >
-                <Settings2 /> {t("设置")}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant={connection.id === activeConnectionId ? "secondary" : "default"}
-                disabled={connection.id === activeConnectionId}
-                onClick={() => onUse(connection)}
-              >
-                {t(connection.id === activeConnectionId ? "当前使用" : "切换")}
-              </Button>
-            </div>
-          ))}
+            );
+          })}
         </CardContent>
       </Card>
     </div>
@@ -466,38 +772,8 @@ function AccountCard({
       ? 0
       : ratio(usage.classB, group.quota.classB);
 
-  const tone =
-    !usage || !storageKnown
-      ? "pending"
-      : worst >= hardPercent
-        ? "hard"
-        : worst >= warningPercent
-          ? "warning"
-          : "ok";
-  const statusLabel =
-    tone === "pending"
-      ? t("待同步")
-      : tone === "hard"
-        ? t("达到上限")
-        : tone === "warning"
-          ? t("注意")
-          : t("正常");
-  const statusClass =
-    tone === "hard"
-      ? "text-destructive"
-      : tone === "warning"
-        ? "text-amber-600 dark:text-amber-500"
-        : tone === "ok"
-          ? "text-emerald-600 dark:text-emerald-500"
-          : "text-muted-foreground";
-  const dotClass =
-    tone === "hard"
-      ? "bg-destructive"
-      : tone === "warning"
-        ? "bg-amber-500"
-        : tone === "ok"
-          ? "bg-emerald-500"
-          : "bg-muted-foreground/50";
+  const tone = resolveTone(usage, storageKnown, worst, warningPercent, hardPercent);
+  const badge = toneMeta(tone, t);
 
   async function copyAccount() {
     try {
@@ -511,8 +787,7 @@ function AccountCard({
   return (
     <Card className="group flex flex-col overflow-hidden border-border/80 py-0 transition-colors hover:border-foreground/20">
       <CardContent className="flex flex-1 flex-col p-5">
-        {/* Account identity + status share one row; clicking the title opens details. */}
-        <div className="flex items-center justify-between gap-x-4">
+        <div className="flex items-center justify-between gap-x-3">
           <div className="flex min-w-0 items-center gap-2">
             <button
               type="button"
@@ -532,30 +807,30 @@ function AccountCard({
 
           <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
             {loading && !usage ? (
-              <span className="inline-block h-3 w-14 animate-pulse rounded bg-muted" />
+              <Skeleton className="h-5 w-14 rounded-full" />
             ) : (
               <span
                 className={cn(
-                  "inline-flex animate-in fade-in-0 items-center gap-1.5 text-xs duration-300",
-                  statusClass,
+                  "inline-flex animate-in fade-in-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium duration-300",
+                  badge.badgeClass,
                 )}
               >
-                <span className={cn("size-1.5 rounded-full", dotClass)} />
-                {statusLabel}
+                <span className={cn("size-1.5 rounded-full", badge.dotClass)} />
+                {badge.label}
               </span>
             )}
           </div>
         </div>
 
-        <div className="mt-1.5 flex min-w-0 items-center gap-1.5 overflow-hidden text-xs text-muted-foreground">
-          <span className="min-w-0 whitespace-nowrap font-mono">{maskAccount(group.key)}</span>
+        <div className="mt-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+          <span className="whitespace-nowrap font-mono">{maskAccount(group.key)}</span>
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
                 type="button"
                 variant="ghost"
                 size="icon-xs"
-                className="text-muted-foreground"
+                className="-ml-1 text-muted-foreground"
                 onClick={() => void copyAccount()}
               >
                 <Copy />
@@ -563,10 +838,17 @@ function AccountCard({
             </TooltipTrigger>
             <TooltipContent>{t("复制账号 ID")}</TooltipContent>
           </Tooltip>
+          <span aria-hidden="true">·</span>
+          <span className="whitespace-nowrap">
+            {t(
+              group.connections.length === 1 ? "{count} connection" : "{count} connections",
+              { count: group.connections.length },
+            )}
+          </span>
           <SourceLabel usage={usage} className="ml-auto shrink-0 whitespace-nowrap" />
         </div>
 
-        <div className="mt-6 grid gap-4">
+        <div className="mt-5 grid gap-3.5">
           <CompactMeter
             label={t("当前存储")}
             labelTooltip={
@@ -607,7 +889,7 @@ function AccountCard({
           <p className="mt-4 text-xs text-muted-foreground">{usageNote}</p>
         ) : null}
 
-        <div className="mt-6 flex items-center justify-between gap-2 border-t border-border/60 pt-4">
+        <div className="mt-5 flex items-center justify-between gap-2 border-t border-border/60 pt-3.5">
           <Button
             type="button"
             variant="outline"
@@ -634,16 +916,20 @@ function AccountCard({
                 {t("切换")}
               </Button>
             )}
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label={t("设置")}
-              title={t("设置")}
-              onClick={() => onSettings(settingsTarget)}
-            >
-              <SlidersHorizontal />
-            </Button>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={t("额度与 Analytics 设置")}
+                  onClick={() => onSettings(settingsTarget)}
+                >
+                  <SlidersHorizontal />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{t("额度与 Analytics 设置")}</TooltipContent>
+            </Tooltip>
           </div>
         </div>
       </CardContent>
@@ -655,6 +941,7 @@ export function UsageCenter({
   connections,
   activeConnectionId,
   activeBucket,
+  bucketsByConnection = {},
   usages,
   errors,
   loading,
@@ -664,6 +951,7 @@ export function UsageCenter({
   onStrategyChange,
   onSync,
   onSettings,
+  onEditConnection,
   onUse,
 }: UsageCenterProps) {
   const { t } = useI18n();
@@ -720,12 +1008,14 @@ export function UsageCenter({
       <UsageDetail
         group={selectedGroup}
         activeConnectionId={activeConnectionId}
+        bucketsByConnection={bucketsByConnection}
         loading={loading}
         warningPercent={warningPercent}
         hardPercent={hardPercent}
         onBack={() => setSelectedAccountKey(null)}
         onSync={onSync}
         onSettings={onSettings}
+        onEditConnection={onEditConnection}
         onUse={onUse}
       />
     );

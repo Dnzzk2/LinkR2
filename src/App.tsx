@@ -698,6 +698,7 @@ export default function App() {
               connections={connections}
               activeConnectionId={activeConnectionId}
               activeBucket={bucket}
+              bucketsByConnection={bucketNamesByConnection}
               usages={usageByConnection}
               errors={usageErrors}
               loading={usageLoading}
@@ -707,6 +708,10 @@ export default function App() {
               onStrategyChange={setRoutingStrategy}
               onSync={() => void syncAllUsage(true)}
               onSettings={setUsageSettings}
+              onEditConnection={(connection) => {
+                setEditingConnection(connection);
+                setConnectionOpen(true);
+              }}
               onUse={(connection) => void changeConnection(connection)}
             />
           ) : bucket ? (

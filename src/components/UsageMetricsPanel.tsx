@@ -4,6 +4,7 @@ import { Maximize2, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Dialog } from "./Dialog";
 import { api } from "@/lib/api";
 import { formatBytes, messageOf } from "@/lib/format";
@@ -59,10 +60,10 @@ function MetricChart({
   const [cursor, setCursor] = useState<{ left: number; top: number } | null>(null);
   const width = 800;
   const height = expanded ? 420 : 280;
-  const left = 56;
+  const left = 68;
   const right = 16;
   const top = 18;
-  const bottom = 30;
+  const bottom = 34;
   const plotWidth = width - left - right;
   const plotHeight = height - top - bottom;
   const count = Math.max(1, points.length);
@@ -131,9 +132,9 @@ function MetricChart({
             />
             <text
               x={left - 8}
-              y={top + plotHeight * (1 - ratio) + 3}
+              y={top + plotHeight * (1 - ratio) + 4}
               textAnchor="end"
-              className="fill-muted-foreground text-[9px]"
+              className="fill-muted-foreground text-[11px]"
             >
               {formatValue(max * ratio)}
             </text>
@@ -151,7 +152,7 @@ function MetricChart({
               strokeDasharray="6 5"
               strokeOpacity="0.75"
             />
-            <text x={width - right} y={y(quota) - 5} textAnchor="end" className="fill-[var(--chart-4)] text-[9px]">
+            <text x={width - right} y={y(quota) - 6} textAnchor="end" className="fill-[var(--chart-4)] text-[11px] font-medium">
               {t("额度")}
             </text>
           </g>
@@ -215,10 +216,10 @@ function MetricChart({
             })}
         {points.length > 1 ? (
           <>
-            <text x={left} y={height - 8} className="fill-muted-foreground text-[9px]">
+            <text x={left} y={height - 10} className="fill-muted-foreground text-[11px]">
               {time.format(new Date(points[0].t))}
             </text>
-            <text x={width - right} y={height - 8} textAnchor="end" className="fill-muted-foreground text-[9px]">
+            <text x={width - right} y={height - 10} textAnchor="end" className="fill-muted-foreground text-[11px]">
               {time.format(new Date(points[points.length - 1].t))}
             </text>
           </>
@@ -249,7 +250,7 @@ function MetricChart({
       </svg>
       {hover !== null && cursor && points[hover] ? (
         <div
-          className="pointer-events-none absolute z-10 min-w-36 rounded-md border bg-popover p-2 text-[11px] shadow-md"
+          className="pointer-events-none absolute z-10 min-w-40 rounded-md border bg-popover p-2.5 text-xs shadow-md"
           style={{
             left: `${cursor.left}%`,
             top: `${cursor.top}%`,
@@ -259,15 +260,20 @@ function MetricChart({
           }}
         >
           <div className="mb-1 text-muted-foreground">{time.format(new Date(points[hover].t))}</div>
-          {series.map((item) => (
-            <div key={item.label} className="flex items-center justify-between gap-4">
-              <span className="flex items-center gap-1.5">
-                <span className="size-1.5 rounded-full" style={{ backgroundColor: item.color }} />
-                {item.label}
-              </span>
-              <span className="tabular-nums">{formatValue(chartValue(item.value(points[hover]), Boolean(rate)))}</span>
-            </div>
-          ))}
+          {series.map((item) => {
+            const val = formatValue(chartValue(item.value(points[hover]), Boolean(rate)));
+            return (
+              <div key={item.label} className="flex items-center justify-between gap-4">
+                <span className="flex items-center gap-1.5">
+                  <span className="size-2 rounded-full" style={{ backgroundColor: item.color }} />
+                  {item.label}
+                </span>
+                <span className="font-medium tabular-nums">
+                  {rate ? `${val}/s` : val}
+                </span>
+              </div>
+            );
+          })}
         </div>
       ) : null}
     </div>
@@ -345,6 +351,65 @@ export function UsageMetricsPanel({
 
   const formatter = tab === "storage" || tab === "bandwidth" ? formatBytes : formatNumber;
 
+  const summaryItems = useMemo<Array<{ label: string; value: string }>>(() => {
+    if (points.length === 0) return [];
+    if (tab === "storage") {
+      const vals = points.map((p) => p.storageBytes);
+      const latest = vals[vals.length - 1] ?? 0;
+      const peak = Math.max(...vals);
+      const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
+      const delta = latest - (vals[0] ?? 0);
+      return [
+        { label: t("最新存储"), value: formatBytes(latest) },
+        { label: t("周期峰值"), value: formatBytes(peak) },
+        { label: t("周期均值"), value: formatBytes(avg) },
+        {
+          label: t("区间变化"),
+          value: `${delta >= 0 ? "+" : "−"}${formatBytes(Math.abs(delta))}`,
+        },
+      ];
+    }
+    if (tab === "objects") {
+      const vals = points.map((p) => p.objectCount);
+      const latest = vals[vals.length - 1] ?? 0;
+      const peak = Math.max(...vals);
+      const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
+      const delta = latest - (vals[0] ?? 0);
+      return [
+        { label: t("最新对象数"), value: formatNumber(latest) },
+        { label: t("周期峰值"), value: formatNumber(peak) },
+        { label: t("周期均值"), value: formatNumber(avg) },
+        {
+          label: t("区间变化"),
+          value: `${delta >= 0 ? "+" : "−"}${formatNumber(Math.abs(delta))}`,
+        },
+      ];
+    }
+    if (tab === "operations") {
+      const sumA = points.reduce((s, p) => s + p.classA, 0);
+      const sumB = points.reduce((s, p) => s + p.classB, 0);
+      const peakRaw = Math.max(...points.map((p) => p.classA + p.classB));
+      return [
+        { label: t("Class A 总计"), value: formatNumber(sumA) },
+        { label: t("Class B 总计"), value: formatNumber(sumB) },
+        { label: t("总操作数"), value: formatNumber(sumA + sumB) },
+        {
+          label: t(rate ? "峰值速率" : "峰值小时"),
+          value: rate ? `${formatNumber(peakRaw / 3600)}/s` : formatNumber(peakRaw),
+        },
+      ];
+    }
+    const up = points.reduce((s, p) => s + p.bytesUpload, 0);
+    const down = points.reduce((s, p) => s + p.bytesDownload, 0);
+    const peak = Math.max(...points.map((p) => p.bytesUpload + p.bytesDownload));
+    return [
+      { label: t("上传流量"), value: formatBytes(up) },
+      { label: t("下载流量"), value: formatBytes(down) },
+      { label: t("总流量"), value: formatBytes(up + down) },
+      { label: t("峰值小时"), value: formatBytes(peak) },
+    ];
+  }, [points, tab, rate, t]);
+
   return (
     <div className="space-y-4">
       <Card>
@@ -357,8 +422,10 @@ export function UsageMetricsPanel({
                   type="button"
                   aria-pressed={tab === value}
                   className={cn(
-                    "h-8 rounded-md px-2.5 text-xs transition-colors",
-                    tab === value ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground",
+                    "h-8 rounded-md px-3 text-xs transition-colors",
+                    tab === value
+                      ? "bg-secondary font-medium text-foreground"
+                      : "text-muted-foreground hover:text-foreground",
                   )}
                   onClick={() => setTab(value)}
                 >
@@ -399,7 +466,7 @@ export function UsageMetricsPanel({
 
               {options.length > 0 && !lockedBucket ? (
                 <Select value={bucket} onValueChange={setBucket}>
-                  <SelectTrigger size="sm" className="h-8 w-32 py-0 text-xs" aria-label={t("Bucket")}>
+                  <SelectTrigger size="sm" className="h-8 w-36 py-0 text-xs" aria-label={t("Bucket")}>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -437,12 +504,55 @@ export function UsageMetricsPanel({
               </Button>
             </div>
           </div>
+
+          {series.length > 0 ? (
+            <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+              {series.map((item) => (
+                <span key={item.label} className="inline-flex items-center gap-1.5">
+                  <span className="size-2 rounded-full" style={{ backgroundColor: item.color }} />
+                  <span>{item.label}</span>
+                  {rate ? <span className="opacity-70">/s</span> : null}
+                </span>
+              ))}
+            </div>
+          ) : null}
         </CardHeader>
+
+        {loading && !metrics ? (
+          <div className="grid grid-cols-2 divide-y border-b border-border/60 bg-muted/15 sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+            {Array.from({ length: 4 }, (_, idx) => (
+              <div key={idx} className="space-y-1.5 px-4 py-3">
+                <Skeleton className="h-3 w-16" />
+                <Skeleton className="h-5 w-20" />
+              </div>
+            ))}
+          </div>
+        ) : summaryItems.length > 0 ? (
+          <div className="grid grid-cols-2 divide-y border-b border-border/60 bg-muted/15 sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+            {summaryItems.map((item) => (
+              <div key={item.label} className="min-w-0 px-4 py-3">
+                <p className="truncate text-xs text-muted-foreground">{item.label}</p>
+                <p className="mt-1 truncate text-base font-semibold tracking-tight text-foreground tabular-nums">
+                  {item.value}
+                </p>
+              </div>
+            ))}
+          </div>
+        ) : null}
 
         <CardContent className="pt-4">
           {loading ? (
-            <div className="flex w-full items-center justify-center text-sm text-muted-foreground" style={CHART_PLACEHOLDER}>
-              {t("读取中…")}
+            <div className="flex w-full flex-col justify-between py-2" style={CHART_PLACEHOLDER} aria-busy="true">
+              <div className="space-y-5">
+                {Array.from({ length: 4 }, (_, idx) => (
+                  <Skeleton key={idx} className="h-px w-full opacity-60" />
+                ))}
+              </div>
+              <Skeleton className="h-36 w-full rounded-lg opacity-65" />
+              <div className="flex justify-between">
+                <Skeleton className="h-3 w-20" />
+                <Skeleton className="h-3 w-20" />
+              </div>
             </div>
           ) : error ? (
             <div className="flex w-full flex-col items-center justify-center gap-3 text-center" style={CHART_PLACEHOLDER}>
