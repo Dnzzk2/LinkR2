@@ -398,57 +398,63 @@ fn resolve_target_and_bucket(cfg: &QuickUploadConfig) -> Result<(vault::Target, 
     Ok((target, bucket))
 }
 
-pub async fn upload_from_clipboard() -> Result<QuickUploadResult, String> {
+pub fn validate_raw_upload_inputs(inputs: &[(String, Vec<u8>)]) -> Result<(), String> {
+    if inputs.is_empty() {
+        return Err("没有可上传的文件。".to_string());
+    }
+    if inputs.len() > 10 {
+        return Err("单次快捷上传最多支持 10 个文件。".to_string());
+    }
+    for (name, bytes) in inputs {
+        if bytes.len() > MAX_QUICK_UPLOAD_BYTES {
+            return Err(format!("{name} 超过 50 MiB 快捷上传上限。"));
+        }
+    }
+    Ok(())
+}
+
+fn read_paths_as_inputs(paths: Vec<std::path::PathBuf>, source_label: &str) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let mut items = Vec::new();
+    for path in paths.into_iter().take(10) {
+        let meta = fs::metadata(&path)
+            .map_err(|_| format!("无法读取{source_label}文件：{}", path.display()))?;
+        if !meta.is_file() {
+            continue;
+        }
+        if meta.len() as usize > MAX_QUICK_UPLOAD_BYTES {
+            return Err(format!(
+                "文件 {} 超过 50 MiB 快捷上传上限。",
+                path.file_name().and_then(|s| s.to_str()).unwrap_or("file")
+            ));
+        }
+        let bytes = fs::read(&path)
+            .map_err(|_| format!("读取文件失败：{}", path.display()))?;
+        let filename = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("file.bin")
+            .to_string();
+        items.push((filename, bytes));
+    }
+    if items.is_empty() {
+        return Err(format!("{source_label}中没有可上传的文件（暂不支持直接拖入文件夹）。"));
+    }
+    Ok(items)
+}
+
+async fn upload_named_inputs(inputs: Vec<(String, Vec<u8>)>) -> Result<QuickUploadResult, String> {
     let cfg = vault::quick_upload_config_typed();
     if !cfg.enabled {
         return Err("快捷图床功能已在偏好设置中关闭。".to_string());
     }
+    validate_raw_upload_inputs(&inputs)?;
     let (target, bucket) = resolve_target_and_bucket(&cfg)?;
-
-    let payload = desktop_native::read_clipboard()?;
-    let inputs: Vec<(String, Vec<u8>)> = match payload {
-        ClipboardPayload::Empty => {
-            return Err("剪贴板里没有可上传的图片或文件。".to_string());
-        }
-        ClipboardPayload::Image { bytes, filename } => vec![(filename, bytes)],
-        ClipboardPayload::Files(paths) => {
-            let mut items = Vec::new();
-            for path in paths.into_iter().take(10) {
-                let meta = fs::metadata(&path)
-                    .map_err(|_| format!("无法读取剪贴板文件：{}", path.display()))?;
-                if !meta.is_file() {
-                    continue;
-                }
-                if meta.len() as usize > MAX_QUICK_UPLOAD_BYTES {
-                    return Err(format!(
-                        "文件 {} 超过 50 MiB 快捷上传上限。",
-                        path.file_name().and_then(|s| s.to_str()).unwrap_or("file")
-                    ));
-                }
-                let bytes = fs::read(&path)
-                    .map_err(|_| format!("读取文件失败：{}", path.display()))?;
-                let filename = path
-                    .file_name()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("file.bin")
-                    .to_string();
-                items.push((filename, bytes));
-            }
-            if items.is_empty() {
-                return Err("剪贴板中的路径不是可上传文件。".to_string());
-            }
-            items
-        }
-    };
 
     let mut uploaded = Vec::with_capacity(inputs.len());
     let public_base = vault::connection_public_base_url(&target.connection_id, &bucket);
     let date_parts = current_date_parts();
 
     for (original_name, raw_bytes) in inputs {
-        if raw_bytes.len() > MAX_QUICK_UPLOAD_BYTES {
-            return Err(format!("{original_name} 超过 50 MiB 快捷上传上限。"));
-        }
         let original_size = raw_bytes.len();
         let processed = process_asset_bytes(raw_bytes, &original_name, &cfg);
         let key = render_path_template(
@@ -551,6 +557,27 @@ pub async fn upload_from_clipboard() -> Result<QuickUploadResult, String> {
     })
 }
 
+pub async fn upload_from_clipboard() -> Result<QuickUploadResult, String> {
+    let payload = desktop_native::read_clipboard()?;
+    let inputs: Vec<(String, Vec<u8>)> = match payload {
+        ClipboardPayload::Empty => {
+            return Err("剪贴板里没有可上传的图片或文件。".to_string());
+        }
+        ClipboardPayload::Image { bytes, filename } => vec![(filename, bytes)],
+        ClipboardPayload::Files(paths) => read_paths_as_inputs(paths, "剪贴板")?,
+    };
+    upload_named_inputs(inputs).await
+}
+
+pub async fn upload_file_paths(paths: Vec<std::path::PathBuf>) -> Result<QuickUploadResult, String> {
+    let inputs = read_paths_as_inputs(paths, "拖入")?;
+    upload_named_inputs(inputs).await
+}
+
+pub async fn upload_raw_files(inputs: Vec<(String, Vec<u8>)>) -> Result<QuickUploadResult, String> {
+    upload_named_inputs(inputs).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -639,5 +666,21 @@ mod tests {
             format_share_link("https://cdn.example.com/doc.pdf", "doc.pdf", "application/pdf", "markdown"),
             "[doc.pdf](https://cdn.example.com/doc.pdf)"
         );
+    }
+
+    #[test]
+    fn validate_raw_upload_inputs_rejects_empty_and_oversized() {
+        assert!(validate_raw_upload_inputs(&[]).is_err());
+
+        let too_many: Vec<(String, Vec<u8>)> = (0..11)
+            .map(|i| (format!("f{i}.png"), vec![1u8; 4]))
+            .collect();
+        assert!(validate_raw_upload_inputs(&too_many).is_err());
+
+        let oversized = vec![("huge.bin".to_string(), vec![0u8; MAX_QUICK_UPLOAD_BYTES + 1])];
+        assert!(validate_raw_upload_inputs(&oversized).is_err());
+
+        let ok = vec![("ok.png".to_string(), vec![1u8; 64])];
+        assert!(validate_raw_upload_inputs(&ok).is_ok());
     }
 }

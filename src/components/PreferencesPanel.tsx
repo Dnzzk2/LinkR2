@@ -1,5 +1,13 @@
 import { useEffect, useState } from "react";
-import { Check, RotateCcw, Save, Trash2 } from "lucide-react";
+import {
+  Check,
+  Gauge,
+  RotateCcw,
+  Save,
+  ShieldCheck,
+  SlidersHorizontal,
+  UploadCloud,
+} from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -27,12 +35,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import type { ThemeMode } from "@/hooks/useTheme";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 import { formatBytes, messageOf } from "@/lib/format";
 import { bumpThumbnailCacheEpoch } from "@/lib/thumbnailCache";
 import { settleSpinner } from "@/lib/timing";
 import { cn } from "@/lib/utils";
+import { GeneralSettingsCard } from "./preferences/GeneralSettingsCard";
 import { QuickUploadCard } from "./preferences/QuickUploadCard";
 import { VaultSecurityCard } from "./preferences/VaultSecurityCard";
 import type {
@@ -42,6 +52,27 @@ import type {
   ThumbnailCacheStats,
   VaultStatus,
 } from "@/types";
+
+export type PreferencesTab = "general" | "quick-upload" | "quota" | "security";
+
+const PREFS_TAB_KEY = "linkr2:prefs-tab";
+
+function readInitialTab(): PreferencesTab {
+  try {
+    const saved = localStorage.getItem(PREFS_TAB_KEY);
+    if (
+      saved === "general" ||
+      saved === "quick-upload" ||
+      saved === "quota" ||
+      saved === "security"
+    ) {
+      return saved;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return "general";
+}
 
 const DEFAULT_POLICY: QuotaPolicy = {
   blockUploads: true,
@@ -137,6 +168,9 @@ export function PreferencesPanel({
   onVaultStatusChange = () => {},
   onReloadWorkspace = () => {},
   onQuickUploaded,
+  themeMode = "system",
+  onThemeModeChange = () => {},
+  requestedTab = null,
 }: {
   policy: QuotaPolicy;
   onSaved: (policy: QuotaPolicy) => void;
@@ -147,13 +181,39 @@ export function PreferencesPanel({
   onVaultStatusChange?: (next: VaultStatus) => void;
   onReloadWorkspace?: () => Promise<void> | void;
   onQuickUploaded?: (items: QuickUploadItem[]) => void;
+  themeMode?: ThemeMode;
+  onThemeModeChange?: (mode: ThemeMode) => void;
+  requestedTab?: { tab: PreferencesTab; nonce: number } | null;
 }) {
   const { t } = useI18n();
+  const [activeTab, setActiveTab] = useState<PreferencesTab>(
+    () => requestedTab?.tab ?? readInitialTab(),
+  );
   const [form, setForm] = useState<QuotaPolicy>(policy);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [thumbStats, setThumbStats] = useState<ThumbnailCacheStats | null>(null);
   const [clearingThumbs, setClearingThumbs] = useState(false);
+
+  useEffect(() => {
+    if (requestedTab) {
+      setActiveTab(requestedTab.tab);
+      try {
+        localStorage.setItem(PREFS_TAB_KEY, requestedTab.tab);
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  }, [requestedTab]);
+
+  function selectTab(next: PreferencesTab) {
+    setActiveTab(next);
+    try {
+      localStorage.setItem(PREFS_TAB_KEY, next);
+    } catch {
+      // Ignore storage errors
+    }
+  }
 
   useEffect(() => {
     setForm(policy);
@@ -243,33 +303,99 @@ export function PreferencesPanel({
     }
   }
 
+  const tabs: Array<{
+    id: PreferencesTab;
+    label: string;
+    icon: typeof SlidersHorizontal;
+  }> = [
+    { id: "general", label: t("通用与存储"), icon: SlidersHorizontal },
+    { id: "quick-upload", label: t("快捷图床"), icon: UploadCloud },
+    { id: "quota", label: t("额度与策略"), icon: Gauge },
+    { id: "security", label: t("保险库与安全"), icon: ShieldCheck },
+  ];
+
   return (
     <div className="space-y-6">
       <PageHeader
         title={t("偏好设置")}
-        description={t("控制额度达到阈值时，哪些操作应该被阻止。")}
+        description={t("按模块配置桌面端外观、快捷图床、额度拦截策略与保险库安全。")}
       >
-        <Button type="button" variant="outline" size="sm" onClick={onManageQuotas}>
-          {t("管理账号额度")}
-        </Button>
-        <AsyncButton
-          type="button"
-          size="sm"
-          onClick={() => void save()}
-          busy={saving}
-          icon={<Save />}
-        >
-          {t("保存偏好")}
-        </AsyncButton>
+        {activeTab === "quota" ? (
+          <>
+            <Button type="button" variant="outline" size="sm" onClick={onManageQuotas}>
+              {t("管理账号额度")}
+            </Button>
+            <AsyncButton
+              type="button"
+              size="sm"
+              onClick={() => void save()}
+              busy={saving}
+              icon={<Save />}
+            >
+              {t("保存偏好")}
+            </AsyncButton>
+          </>
+        ) : null}
       </PageHeader>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>{t("额度策略")}</CardTitle>
-          <CardDescription>
-            {t("先选一个预设，再按需微调。预设只影响“达到阈值时”的行为，不会改变账号额度。")}
-          </CardDescription>
-        </CardHeader>
+      <div className="grid gap-6 md:grid-cols-[196px_minmax(0,1fr)] md:items-start">
+        <nav
+          aria-label={t("偏好分类")}
+          className="flex gap-1 overflow-x-auto pb-1 md:sticky md:top-4 md:flex-col md:overflow-visible md:pb-0"
+        >
+          {tabs.map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                aria-current={active ? "page" : undefined}
+                onClick={() => selectTab(tab.id)}
+                className={cn(
+                  "flex shrink-0 items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm transition-colors",
+                  active
+                    ? "bg-[var(--brand-soft)] font-medium text-[var(--brand)]"
+                    : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+                )}
+              >
+                <Icon className="size-4 shrink-0" />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="min-w-0">
+          {activeTab === "general" ? (
+            <GeneralSettingsCard
+              themeMode={themeMode}
+              onThemeModeChange={onThemeModeChange}
+              thumbStats={thumbStats}
+              clearingThumbs={clearingThumbs}
+              onClearThumbCache={() => void clearThumbCache()}
+            />
+          ) : activeTab === "quick-upload" ? (
+            <QuickUploadCard
+              connections={connections}
+              bucketsByConnection={bucketsByConnection}
+              onUploaded={onQuickUploaded}
+            />
+          ) : activeTab === "security" ? (
+            <VaultSecurityCard
+              vaultStatus={vaultStatus}
+              onVaultStatusChange={onVaultStatusChange}
+              onReloadWorkspace={onReloadWorkspace}
+            />
+          ) : (
+            <div className="space-y-6">
+              <Card>
+                <CardHeader>
+                  <CardTitle>{t("额度策略")}</CardTitle>
+                  <CardDescription>
+                    {t("先选一个预设，再按需微调。预设只影响“达到阈值时”的行为，不会改变账号额度。")}
+                  </CardDescription>
+                </CardHeader>
         <CardContent className="space-y-6">
           <div className="grid gap-2.5 sm:grid-cols-3">
             {(
@@ -525,81 +651,6 @@ export function PreferencesPanel({
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader>
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <CardTitle>{t("本地缩略图缓存")}</CardTitle>
-              <CardDescription className="mt-1">
-                {t(
-                  "网格图片会先压缩为最大 256px 缩略图并使用主密码密钥加密落盘；删除、覆盖、移动或远端失效时自动清理，超过 {days} 天或 {limit} 自动淘汰。",
-                  {
-                    days: thumbStats?.maxAgeDays ?? 14,
-                    limit: formatBytes(thumbStats?.maxBytes ?? 50 * 1024 * 1024),
-                  },
-                )}
-              </CardDescription>
-            </div>
-            <AsyncButton
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => void clearThumbCache()}
-              busy={clearingThumbs}
-              disabled={!thumbStats || thumbStats.count === 0}
-              icon={<Trash2 />}
-            >
-              {t("清理缓存")}
-            </AsyncButton>
-          </div>
-        </CardHeader>
-        <CardContent className="space-y-2.5">
-          <div className="flex items-center justify-between text-xs">
-            <span className="font-medium text-foreground">
-              {thumbStats
-                ? t("{count} 张缩略图 · {used} / {max}", {
-                    count: thumbStats.count,
-                    used: formatBytes(thumbStats.bytes),
-                    max: formatBytes(thumbStats.maxBytes),
-                  })
-                : t("读取中…")}
-            </span>
-            {thumbStats ? (
-              <span className="tabular-nums text-muted-foreground">
-                {t("上限 {entries} 张", { entries: thumbStats.maxEntries })}
-              </span>
-            ) : null}
-          </div>
-          <div
-            aria-hidden="true"
-            className="h-1.5 w-full overflow-hidden rounded-full bg-muted"
-          >
-            <div
-              className="h-full rounded-full bg-foreground/70 transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
-              style={{
-                width: `${
-                  thumbStats && thumbStats.maxBytes > 0
-                    ? Math.min(100, (thumbStats.bytes / thumbStats.maxBytes) * 100)
-                    : 0
-                }%`,
-              }}
-            />
-          </div>
-        </CardContent>
-      </Card>
-
-      <QuickUploadCard
-        connections={connections}
-        bucketsByConnection={bucketsByConnection}
-        onUploaded={onQuickUploaded}
-      />
-
-      <VaultSecurityCard
-        vaultStatus={vaultStatus}
-        onVaultStatusChange={onVaultStatusChange}
-        onReloadWorkspace={onReloadWorkspace}
-      />
-
       <section className="rounded-xl border border-border/60 bg-muted/20 px-5 py-4">
         <h2 className="text-sm font-medium text-foreground">{t("Cloudflare 侧边界")}</h2>
         <ul className="mt-2 space-y-1.5 text-xs leading-relaxed text-muted-foreground">
@@ -608,6 +659,10 @@ export function PreferencesPanel({
           <li>{t("其他 S3 客户端、Cloudflare 控制台和已签发的 presigned URL 不受这些偏好约束。")}</li>
         </ul>
       </section>
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

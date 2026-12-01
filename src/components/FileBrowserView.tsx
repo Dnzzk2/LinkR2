@@ -18,6 +18,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { FileListSkeleton } from "@/components/FileListSkeleton";
+import { BucketUsageStrip } from "@/components/BucketUsageStrip";
+import { UsageMetricsPanel } from "@/components/UsageMetricsPanel";
 import { preloadPreview } from "@/lib/preload";
 import { GlobalSearchResults } from "@/components/GlobalSearchResults";
 import { ObjectsGrid } from "@/components/ObjectsGrid";
@@ -26,13 +28,14 @@ import { PageHeader } from "@/components/PageHeader";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { useI18n } from "@/lib/i18n";
 import { notify } from "@/lib/notify";
+import { bucketDisplayName } from "@/lib/paths";
 import { prefersReducedMotion, supportsViewTransition } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import type { UseFileActionsApi } from "@/hooks/useFileActions";
 import type { UseGlobalSearchApi } from "@/hooks/useGlobalSearch";
 import type { UseListingApi } from "@/hooks/useListing";
 import type { UseUploadsApi } from "@/hooks/useUploads";
-import type { FileEntry } from "@/types";
+import type { ConnectionInfo, FileEntry } from "@/types";
 
 type SelectionApi = {
   selected: Set<string>;
@@ -43,6 +46,7 @@ type SelectionApi = {
 
 type FileBrowserViewProps = {
   connectionId: string;
+  activeConnection?: ConnectionInfo | null;
   browser: UseListingApi;
   search: UseGlobalSearchApi;
   uploads: UseUploadsApi;
@@ -56,14 +60,16 @@ type FileBrowserViewProps = {
   onDownload: (file: FileEntry) => void;
   onDownloadMany: (files: FileEntry[], zipPrefix: string) => void;
   onDownloadSelected: () => void;
+  onOpenUsageSettings?: () => void;
 };
 
 /**
- * The bucket screen: header actions, drop target, search results and the file
- * table with its upload queue rows.
+ * The bucket screen: header actions, drop target, search results, bucket-level
+ * usage metrics, and the file table/grid with its upload queue rows.
  */
 export function FileBrowserView({
   connectionId,
+  activeConnection = null,
   browser,
   search,
   uploads,
@@ -77,8 +83,10 @@ export function FileBrowserView({
   onDownload,
   onDownloadMany,
   onDownloadSelected,
+  onOpenUsageSettings,
 }: FileBrowserViewProps) {
   const { t } = useI18n();
+  const [bucketTab, setBucketTab] = useState<"files" | "usage">("files");
   const [viewMode, setViewMode] = useState<"list" | "grid">(() => {
     try {
       return localStorage.getItem("linkr2:file-view") === "grid" ? "grid" : "list";
@@ -161,6 +169,20 @@ export function FileBrowserView({
   } = uploads;
 
   useEffect(() => {
+    setBucketTab("files");
+  }, [connectionId, bucket]);
+
+  function changeBucketTab(next: "files" | "usage") {
+    if (next === bucketTab) return;
+    setBucketTab(next);
+    if (next === "usage") {
+      setSelected(new Set());
+      if (globalSearch) exitGlobalSearch();
+    }
+  }
+
+  useEffect(() => {
+    if (bucketTab !== "files") return;
     function handlePaste(event: ClipboardEvent) {
       const target = event.target as HTMLElement | null;
       if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
@@ -207,7 +229,7 @@ export function FileBrowserView({
 
     window.addEventListener("paste", handlePaste);
     return () => window.removeEventListener("paste", handlePaste);
-  }, [uploadFiles, t]);
+  }, [bucketTab, uploadFiles, t]);
   const {
     openMove,
     openCopy,
@@ -229,12 +251,35 @@ export function FileBrowserView({
   const downloadFiles = onDownloadMany;
   const openFolder = onOpenFolder;
 
+  const quota = activeConnection?.quota ?? {
+    storageGB: 10,
+    classA: 1_000_000,
+    classB: 10_000_000,
+  };
+  const displayBucket = bucketDisplayName(activeConnection, bucket);
+
   return (
     <>
           <PageHeader
-            title={t("文件")}
+            title={t(bucketTab === "usage" ? "桶内用量" : "文件")}
+            titleAddon={
+              !globalSearch ? (
+                <SegmentedControl
+                  value={bucketTab}
+                  onChange={changeBucketTab}
+                  ariaLabel={t("存储桶视图")}
+                  className="ml-2"
+                  options={[
+                    { value: "files", label: t("文件") },
+                    { value: "usage", label: t("用量") },
+                  ]}
+                />
+              ) : null
+            }
             description={
-              listing
+              bucketTab === "usage"
+                ? `${activeConnection ? `${activeConnection.name} · ` : ""}${displayBucket}`
+                : listing
                   ? `${t(
                       listing.folders.length === 1 ? "{count} folder" : "{count} folders",
                       { count: listing.folders.length },
@@ -245,6 +290,8 @@ export function FileBrowserView({
                   : t("读取中…")
             }
           >
+              {bucketTab === "files" ? (
+                <>
               <SegmentedControl
                 value={viewMode}
                 options={[
@@ -339,7 +386,38 @@ export function FileBrowserView({
                 hidden
                 onChange={(event) => void handleZipInput(event)}
               />
+                </>
+              ) : null}
           </PageHeader>
+
+          {bucketTab === "usage" ? (
+            <div className="space-y-6">
+              <BucketUsageStrip
+                connectionId={connectionId}
+                bucket={bucket}
+                quota={quota}
+                mode="expanded"
+                onConfigure={onOpenUsageSettings}
+              />
+              <UsageMetricsPanel
+                connectionId={connectionId}
+                buckets={[bucket]}
+                lockedBucket={bucket}
+                quotaStorage={quota.storageGB * 1024 * 1024 * 1024}
+                onConfigure={onOpenUsageSettings}
+              />
+            </div>
+          ) : (
+            <>
+          {!globalSearch ? (
+            <BucketUsageStrip
+              connectionId={connectionId}
+              bucket={bucket}
+              quota={quota}
+              mode="compact"
+              onOpenUsage={() => changeBucketTab("usage")}
+            />
+          ) : null}
 
           {dragging
             ? createPortal(
@@ -510,6 +588,8 @@ export function FileBrowserView({
                 {t(loadingMore ? "加载中…" : "加载更多")}
               </Button>
             </div>
-          ) : null}    </>
+          ) : null}
+            </>
+          )}    </>
   );
 }

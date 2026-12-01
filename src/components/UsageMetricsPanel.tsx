@@ -279,16 +279,18 @@ export function UsageMetricsPanel({
   connectionId,
   buckets,
   quotaStorage,
+  lockedBucket,
   onConfigure,
 }: {
   connectionId: string;
   buckets: string[];
   quotaStorage: number;
+  lockedBucket?: string;
   onConfigure?: () => void;
 }) {
   const { t } = useI18n();
   const [range, setRange] = useState<UsageRange>("30d");
-  const [bucket, setBucket] = useState("all");
+  const [bucket, setBucket] = useState(lockedBucket || "all");
   const [tab, setTab] = useState<Tab>("storage");
   const [rate, setRate] = useState(false);
   const [metrics, setMetrics] = useState<UsageMetrics | null>(null);
@@ -298,6 +300,12 @@ export function UsageMetricsPanel({
   const [fullscreen, setFullscreen] = useState(false);
 
   const options = useMemo(() => [...new Set(buckets.filter(Boolean))], [buckets]);
+
+  useEffect(() => {
+    if (lockedBucket) {
+      setBucket(lockedBucket);
+    }
+  }, [lockedBucket]);
 
   useEffect(() => {
     if (!connectionId) return;
@@ -390,7 +398,7 @@ export function UsageMetricsPanel({
                 ariaLabel={t("时间范围")}
               />
 
-              {options.length > 0 ? (
+              {options.length > 0 && !lockedBucket ? (
                 <Select value={bucket} onValueChange={setBucket}>
                   <SelectTrigger size="sm" className="h-8 w-32 py-0 text-xs" aria-label={t("Bucket")}>
                     <SelectValue />

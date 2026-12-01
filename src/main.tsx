@@ -2,14 +2,19 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 import App from "./App";
+import { TrayPopoverApp } from "./components/TrayPopoverApp";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { I18nProvider } from "@/lib/i18n";
 import "./styles.css";
 import { installWindowChrome } from "@/lib/windowChrome";
 
+const isPopover =
+  typeof window !== "undefined" &&
+  new URLSearchParams(window.location.search).get("popover") === "1";
+
 // The desktop shell uses a macOS overlay title bar: the traffic lights float
 // over the content, so the app shifts down and provides a drag strip.
-if ("__TAURI_INTERNALS__" in window) {
+if (!isPopover && "__TAURI_INTERNALS__" in window) {
   document.documentElement.dataset.tauri = "true";
   installWindowChrome();
 }
@@ -35,7 +40,7 @@ createRoot(container).render(
   <StrictMode>
     <I18nProvider>
       <TooltipProvider delayDuration={350}>
-        <App />
+        {isPopover ? <TrayPopoverApp /> : <App />}
       </TooltipProvider>
     </I18nProvider>
   </StrictMode>,

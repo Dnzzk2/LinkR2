@@ -26,7 +26,11 @@ const PreviewDialog = lazy(() =>
 );
 
 import { UsageCenter } from "./components/UsageCenter";
-import { PreferencesPanel, DEFAULT_QUOTA_POLICY } from "./components/PreferencesPanel";
+import {
+  PreferencesPanel,
+  DEFAULT_QUOTA_POLICY,
+  type PreferencesTab,
+} from "./components/PreferencesPanel";
 import { countResumable } from "./lib/upload";
 import { api } from "./lib/api";
 import { messageOf } from "./lib/format";
@@ -104,6 +108,10 @@ export default function App() {
     });
   }, []);
   const [preferences, setPreferences] = useState<QuotaPolicy>(DEFAULT_QUOTA_POLICY);
+  const [prefsTabRequest, setPrefsTabRequest] = useState<{
+    tab: PreferencesTab;
+    nonce: number;
+  } | null>(null);
   const { theme, mode, setMode, cycleMode } = useTheme();
   const { selected, setSelected, toggleSelected, toggleAllSelected } = useSelection();
   const [usageSettings, setUsageSettings] = useState<ConnectionInfo | null>(null);
@@ -370,6 +378,12 @@ export default function App() {
         downloadSelected();
         return;
       }
+      if ((event.metaKey || event.ctrlKey) && event.key === ",") {
+        event.preventDefault();
+        setView("preferences");
+        return;
+      }
+
       if (event.key === "/" && view === "objects" && bucket) {
         event.preventDefault();
         searchInput.current?.focus();
@@ -393,9 +407,25 @@ export default function App() {
 
   useEffect(() => {
     function onNavigateEvent(event: Event) {
-      const detail = (event as CustomEvent<string>).detail;
-      if (detail === "preferences" || detail === "usage" || detail === "objects") {
-        setView(detail);
+      const detail = (
+        event as CustomEvent<string | { view?: AppView; tab?: PreferencesTab }>
+      ).detail;
+      if (typeof detail === "string") {
+        if (detail === "preferences" || detail === "usage" || detail === "objects") {
+          setView(detail);
+        }
+        return;
+      }
+      if (detail && typeof detail === "object") {
+        if (detail.view === "preferences" || detail.view === "usage" || detail.view === "objects") {
+          setView(detail.view);
+        }
+        if (detail.tab) {
+          setPrefsTabRequest((prev) => ({
+            tab: detail.tab!,
+            nonce: (prev?.nonce ?? 0) + 1,
+          }));
+        }
       }
     }
     function onQuickUploadDone(event: Event) {
@@ -624,6 +654,9 @@ export default function App() {
               onVaultStatusChange={session.setVault}
               onReloadWorkspace={() => session.bootstrap()}
               onQuickUploaded={handleQuickUploadItems}
+              themeMode={mode}
+              onThemeModeChange={setMode}
+              requestedTab={prefsTabRequest}
             />
           ) : view === "usage" ? (
             <UsageCenter
@@ -644,6 +677,7 @@ export default function App() {
           ) : bucket ? (
             <FileBrowserView
               connectionId={activeConnectionId}
+              activeConnection={activeConnectionForIssue}
               browser={browser}
               search={search}
               uploads={uploadsApi}
@@ -657,6 +691,11 @@ export default function App() {
               onDownload={(file) => void downloadFile(file)}
               onDownloadMany={downloadFiles}
               onDownloadSelected={downloadSelected}
+              onOpenUsageSettings={
+                activeConnectionForIssue
+                  ? () => setUsageSettings(activeConnectionForIssue)
+                  : undefined
+              }
             />
           ) : (
             <OverviewPage

@@ -144,7 +144,13 @@ pub fn router() -> Router {
             get(quick_upload_config).patch(update_quick_upload_config),
         )
         .route("/api/quick-upload/clipboard", post(quick_upload_clipboard))
+        .route(
+            "/api/quick-upload/file",
+            post(quick_upload_file)
+                .layer(axum::extract::DefaultBodyLimit::max(55 * 1024 * 1024)),
+        )
         .route("/api/quick-upload/history", get(quick_upload_history))
+        .route("/api/desktop/window", post(desktop_window_action))
         .route("/api/vault/lock", post(vault_lock))
         .route("/api/overview", get(overview_page))
         .route("/api/preferences", get(preferences).patch(update_preferences))
@@ -808,9 +814,57 @@ async fn quick_upload_clipboard(headers: HeaderMap) -> Response {
         return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
     }
     match quick_upload::upload_from_clipboard().await {
-        Ok(result) => Json(json!({ "ok": true, "result": result })).into_response(),
+        Ok(result) => {
+            if let Some(cb) = UPLOAD_NOTIFY.get() {
+                cb(&result);
+            }
+            Json(json!({ "ok": true, "result": result })).into_response()
+        }
         Err(msg) => error(StatusCode::BAD_REQUEST, &msg),
     }
+}
+
+async fn quick_upload_file(
+    headers: HeaderMap,
+    Query(query): Query<HashMap<String, String>>,
+    body: axum::body::Bytes,
+) -> Response {
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
+    }
+    let name = query
+        .get("name")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "drop-upload.bin".to_string());
+
+    match quick_upload::upload_raw_files(vec![(name, body.to_vec())]).await {
+        Ok(result) => {
+            if let Some(cb) = UPLOAD_NOTIFY.get() {
+                cb(&result);
+            }
+            Json(json!({ "ok": true, "result": result })).into_response()
+        }
+        Err(msg) => error(StatusCode::BAD_REQUEST, &msg),
+    }
+}
+
+async fn desktop_window_action(Json(body): Json<Value>) -> Response {
+    let action = body
+        .get("action")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    if !matches!(
+        action,
+        "show_main" | "hide_popover" | "open_quick_upload_prefs"
+    ) {
+        return error(StatusCode::BAD_REQUEST, "不支持的窗口动作。");
+    }
+    if let Some(cb) = WINDOW_ACTION.get() {
+        cb(action);
+    }
+    Json(json!({ "ok": true })).into_response()
 }
 
 async fn quick_upload_history(headers: HeaderMap) -> Response {
@@ -2633,6 +2687,18 @@ fn error(status: StatusCode, message: &str) -> Response {
 }
 
 static RUNTIME_HANDLE: OnceLock<tokio::runtime::Handle> = OnceLock::new();
+static WINDOW_ACTION: OnceLock<std::sync::Arc<dyn Fn(&str) + Send + Sync>> = OnceLock::new();
+static UPLOAD_NOTIFY: OnceLock<std::sync::Arc<dyn Fn(&quick_upload::QuickUploadResult) + Send + Sync>> = OnceLock::new();
+
+pub fn set_window_action_handler(handler: std::sync::Arc<dyn Fn(&str) + Send + Sync>) {
+    let _ = WINDOW_ACTION.set(handler);
+}
+
+pub fn set_upload_notify_handler(
+    handler: std::sync::Arc<dyn Fn(&quick_upload::QuickUploadResult) + Send + Sync>,
+) {
+    let _ = UPLOAD_NOTIFY.set(handler);
+}
 
 pub fn spawn_background<F>(fut: F)
 where

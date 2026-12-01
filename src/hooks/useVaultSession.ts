@@ -7,6 +7,7 @@ import { ONBOARDING_KEY, readSavedLocation } from "@/lib/location";
 import { prefersReducedMotion, supportsViewTransition } from "@/lib/motion";
 import { notify } from "@/lib/notify";
 import { clearPreviewCache } from "@/lib/previewCache";
+import { clearBucketUsageCache } from "@/components/BucketUsageStrip";
 import { clearThumbnailCache } from "@/components/ObjectsGrid";
 import { clearOverviewCache, prewarmOverview } from "@/components/OverviewPage";
 import type {
@@ -157,6 +158,7 @@ export function useVaultSession({
       resetUsage();
       setUsageSettings(null);
       clearPreviewCache();
+      clearBucketUsageCache();
       clearThumbnailCache();
       clearOverviewCache();
       setView("objects");

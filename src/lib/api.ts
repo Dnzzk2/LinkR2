@@ -192,6 +192,43 @@ export const api = {
       method: "POST",
     }),
 
+  uploadQuickFile: async (file: File): Promise<{ ok: boolean; result: QuickUploadResult }> => {
+    const headers = new Headers();
+    if (activeConnectionId) headers.set("x-r2-connection", activeConnectionId);
+    headers.set("Content-Type", file.type || "application/octet-stream");
+    const response = await fetch(
+      `/api/quick-upload/file${query({ name: file.name || "drop-upload.bin" })}`,
+      {
+        method: "POST",
+        credentials: "same-origin",
+        headers,
+        body: file,
+      },
+    );
+    const raw = await response.text();
+    let payload: unknown;
+    try {
+      payload = raw.trim() === "" ? undefined : JSON.parse(raw);
+    } catch {
+      payload = undefined;
+    }
+    if (!response.ok) {
+      const body = typeof payload === "object" && payload !== null ? payload : null;
+      const msg =
+        body && "error" in body
+          ? String((body as { error: unknown }).error)
+          : `请求失败（HTTP ${response.status}）`;
+      throw failure(msg, response.status);
+    }
+    return payload as { ok: boolean; result: QuickUploadResult };
+  },
+
+  desktopWindowAction: (action: "show_main" | "hide_popover" | "open_quick_upload_prefs") =>
+    request<{ ok: boolean }>("/api/desktop/window", {
+      method: "POST",
+      body: JSON.stringify({ action }),
+    }),
+
   quickUploadHistory: () =>
     request<{ items: QuickUploadItem[] }>("/api/quick-upload/history"),
 

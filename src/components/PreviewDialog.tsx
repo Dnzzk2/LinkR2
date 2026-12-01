@@ -681,6 +681,7 @@ export function PreviewDialog({
       open={file !== null}
       title={displayFile?.name ?? t("预览")}
       onClose={requestClose}
+      initialFocus={false}
       className="sm:max-w-5xl"
       footer={
         displayFile ? (
@@ -772,7 +773,9 @@ export function PreviewDialog({
                     type="button"
                     variant="ghost"
                     size="icon-xs"
-                    className="size-6"
+                    tabIndex={-1}
+                    onMouseDown={(event) => event.preventDefault()}
+                    className="size-6 focus-visible:ring-0 focus-visible:outline-none"
                     aria-label={t("上一个文件")}
                     title={t("上一个文件 (←)")}
                     onClick={() => stepGallery(-1)}
@@ -786,7 +789,9 @@ export function PreviewDialog({
                     type="button"
                     variant="ghost"
                     size="icon-xs"
-                    className="size-6"
+                    tabIndex={-1}
+                    onMouseDown={(event) => event.preventDefault()}
+                    className="size-6 focus-visible:ring-0 focus-visible:outline-none"
                     aria-label={t("下一个文件")}
                     title={t("下一个文件 (→)")}
                     onClick={() => stepGallery(1)}
@@ -864,9 +869,11 @@ export function PreviewDialog({
                     type="button"
                     variant="secondary"
                     size="icon-sm"
+                    tabIndex={-1}
+                    onMouseDown={(event) => event.preventDefault()}
                     aria-label={t("上一个文件")}
                     onClick={() => stepGallery(-1)}
-                    className="absolute top-1/2 left-2.5 z-10 -translate-y-1/2 rounded-full bg-background/80 opacity-0 shadow-sm backdrop-blur-sm transition-opacity group-hover/stage:opacity-100 focus-visible:opacity-100"
+                    className="absolute top-1/2 left-2.5 z-10 -translate-y-1/2 rounded-full bg-background/80 opacity-0 shadow-sm backdrop-blur-sm transition-opacity group-hover/stage:opacity-100 focus-visible:ring-0 focus-visible:outline-none"
                   >
                     <ChevronLeft className="size-4" />
                   </Button>
@@ -874,9 +881,11 @@ export function PreviewDialog({
                     type="button"
                     variant="secondary"
                     size="icon-sm"
+                    tabIndex={-1}
+                    onMouseDown={(event) => event.preventDefault()}
                     aria-label={t("下一个文件")}
                     onClick={() => stepGallery(1)}
-                    className="absolute top-1/2 right-2.5 z-10 -translate-y-1/2 rounded-full bg-background/80 opacity-0 shadow-sm backdrop-blur-sm transition-opacity group-hover/stage:opacity-100 focus-visible:opacity-100"
+                    className="absolute top-1/2 right-2.5 z-10 -translate-y-1/2 rounded-full bg-background/80 opacity-0 shadow-sm backdrop-blur-sm transition-opacity group-hover/stage:opacity-100 focus-visible:ring-0 focus-visible:outline-none"
                   >
                     <ChevronRight className="size-4" />
                   </Button>

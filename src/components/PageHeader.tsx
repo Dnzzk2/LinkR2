@@ -22,7 +22,7 @@ export function PageHeader({
     >
       <div className="min-w-0">
         <div className="flex items-center gap-1.5">
-          <h1 className="text-3xl leading-none tracking-tight">{title}</h1>
+          <h1 className="-ml-[0.04em] text-3xl leading-none tracking-tight">{title}</h1>
           {titleAddon}
         </div>
         {description ? (

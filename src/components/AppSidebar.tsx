@@ -18,10 +18,9 @@ import {
 import { Brand } from "@/components/Brand";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Globe, PanelLeftClose } from "lucide-react";
-import { GITHUB_REPO_URL, openExternalUrl } from "@/lib/platform";
 import { THEME_MODE_LABEL, ThemeModeIcon } from "@/components/ThemeModeMenu";
 import { ConnectionStatusDot } from "@/components/ConnectionStatusDot";
-import { BucketIcon, GitHubIcon } from "@/components/Icons";
+import { BucketIcon } from "@/components/Icons";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -185,9 +184,6 @@ export function AppSidebar({
             </NavItem>
             <NavItem active={view === "usage"} label={t("用量与监控")} onClick={() => setView("usage")}>
               <Gauge />
-            </NavItem>
-            <NavItem active={view === "preferences"} label={t("偏好设置")} onClick={() => setView("preferences")}>
-              <Settings2 />
             </NavItem>
           </div>
 
@@ -417,50 +413,80 @@ export function AppSidebar({
           </div>
         </div>
 
-        <div className="shrink-0 space-y-1 pt-3">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="w-full justify-start gap-2 text-muted-foreground"
-            onClick={onCycleTheme}
-            aria-label={t("主题")}
-            title={t("主题：{mode}（点击切换）", { mode: t(THEME_MODE_LABEL[themeMode]) })}
-          >
-            <ThemeModeIcon mode={themeMode} />
-            {t(THEME_MODE_LABEL[themeMode])}
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="w-full justify-start gap-2 text-muted-foreground"
-            onClick={toggleLocale}
-          >
-            <Languages />
-            {locale === "zh" ? "EN" : "中文"}
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="w-full justify-start gap-2 text-muted-foreground"
-            onClick={() => void openExternalUrl(GITHUB_REPO_URL)}
-            aria-label={t("在浏览器中打开项目仓库")}
-          >
-            <GitHubIcon />
-            {t("GitHub 仓库")}
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="w-full justify-start gap-2 text-muted-foreground"
-            onClick={() => void logout()}
-          >
-            <Lock />
-            {t("锁定")}
-          </Button>
+        <div className="shrink-0 border-t border-border/60 pt-2.5">
+          <div className="flex items-center justify-between gap-1">
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-current={view === "preferences" ? "page" : undefined}
+                  aria-label={t("偏好设置")}
+                  className={cn(
+                    "flex-1",
+                    view === "preferences"
+                      ? "bg-[var(--brand-soft)] text-[var(--brand)] hover:bg-[var(--brand-soft)]! hover:text-[var(--brand)]!"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                  onClick={() => setView("preferences")}
+                >
+                  <Settings2 />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{t("偏好设置 (⌘,)")}</TooltipContent>
+            </Tooltip>
+
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  className="flex-1 text-muted-foreground hover:text-foreground"
+                  onClick={onCycleTheme}
+                  aria-label={t("主题")}
+                >
+                  <ThemeModeIcon mode={themeMode} />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>
+                {t("主题：{mode}（点击切换）", { mode: t(THEME_MODE_LABEL[themeMode]) })}
+              </TooltipContent>
+            </Tooltip>
+
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  className="flex-1 text-muted-foreground hover:text-foreground"
+                  onClick={toggleLocale}
+                  aria-label={locale === "zh" ? "EN" : "中文"}
+                >
+                  <Languages />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{locale === "zh" ? "Switch to English" : "切换为中文"}</TooltipContent>
+            </Tooltip>
+
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  className="flex-1 text-muted-foreground hover:text-destructive"
+                  onClick={() => void logout()}
+                  aria-label={t("锁定")}
+                >
+                  <Lock />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{t("锁定")}</TooltipContent>
+            </Tooltip>
+          </div>
         </div>
       </aside>
   );
