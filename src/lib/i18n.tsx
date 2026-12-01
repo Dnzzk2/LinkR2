@@ -1373,4 +1373,15 @@ Object.assign(EN, {
     "All buckets under the same Cloudflare account share the monthly free tier (10 GB storage, 1M Class A, 10M Class B). Warning and hard limits are configured in Preferences.",
   "手动选择使用当前连接；余量优先按账号余量选择连接，连接需要先设置默认桶。":
     "Manual uses the current connection; headroom-first picks the account with the most room (requires a pinned bucket).",
+  "刚刚同步": "Synced just now",
+  "{min} 分钟前同步": "Last synced {min} min ago",
+  "{hr} 小时前同步": "Last synced {hr} hr ago",
+  "已用 {percent}%": "{percent}% used",
+  "每月重置": "resets monthly",
+  "账号列表": "Accounts",
+  "来源：Cloudflare Analytics": "Source: Cloudflare Analytics",
+  "来源：本地扫描 + 账本": "Source: Local scan + ledger",
+  "来源：Cloudflare Analytics / 本地": "Source: Cloudflare Analytics / Local",
+  "达到免费额度的 {percent}% 时触发预警。点击每个账号右侧的设置图标可自定义额度。":
+    "Alerts trigger at {percent}% of the free quota. Set custom thresholds from the settings icon on each account.",
 });

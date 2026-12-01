@@ -1,9 +1,11 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ArrowLeft,
   CircleHelp,
   Cloud,
   Copy,
+  Database,
+  Eye,
   Info,
   Pencil,
   RefreshCw,
@@ -89,12 +91,13 @@ function resolveTone(
 function toneMeta(
   tone: AccountTone,
   t: (source: string) => string,
-): { label: string; badgeClass: string; dotClass: string } {
+): { label: string; badgeClass: string; dotClass: string; textClass: string } {
   if (tone === "hard") {
     return {
       label: t("达到上限"),
       badgeClass: "bg-destructive/12 text-destructive",
       dotClass: "bg-destructive",
+      textClass: "text-destructive",
     };
   }
   if (tone === "warning") {
@@ -102,6 +105,7 @@ function toneMeta(
       label: t("注意"),
       badgeClass: "bg-amber-500/12 text-amber-700 dark:text-amber-400",
       dotClass: "bg-amber-500",
+      textClass: "text-amber-600 dark:text-amber-400",
     };
   }
   if (tone === "ok") {
@@ -109,12 +113,14 @@ function toneMeta(
       label: t("正常"),
       badgeClass: "bg-emerald-500/12 text-emerald-700 dark:text-emerald-400",
       dotClass: "bg-emerald-500",
+      textClass: "text-emerald-600 dark:text-emerald-400",
     };
   }
   return {
     label: t("待同步"),
     badgeClass: "bg-muted text-muted-foreground",
     dotClass: "bg-muted-foreground/50",
+    textClass: "text-muted-foreground",
   };
 }
 
@@ -136,6 +142,47 @@ function formatPeriod(start: string | null, end: string | null, locale: string):
 
 function formatCount(value: number): string {
   return new Intl.NumberFormat("zh-CN").format(value);
+}
+
+function formatCompactLimit(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return "0";
+  if (value >= 1_000_000) {
+    return `${Number((value / 1_000_000).toFixed(1))}M`;
+  }
+  if (value >= 1_000) {
+    return `${Number((value / 1_000).toFixed(1))}K`;
+  }
+  return formatCount(value);
+}
+
+function formatUsagePercent(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return "0";
+  if (value < 0.01) return Number(value.toFixed(4)).toString();
+  if (value < 1) return Number(value.toFixed(2)).toString();
+  if (value < 10) return Number(value.toFixed(1)).toString();
+  return Math.round(value).toString();
+}
+
+function formatRemainingStorage(remainingBytes: number): string {
+  if (!Number.isFinite(remainingBytes) || remainingBytes <= 0) return "0 B";
+  if (remainingBytes >= 1_000_000_000) {
+    return `${Number((remainingBytes / 1_000_000_000).toFixed(3))} GB`;
+  }
+  return formatBytes(remainingBytes);
+}
+
+function formatSyncedAgo(
+  syncedAt: number | null,
+  now: number,
+  t: (source: string, vars?: Record<string, string | number>) => string,
+): string | null {
+  if (!syncedAt) return null;
+  const diff = Math.max(0, now - syncedAt);
+  if (diff < 60_000) return t("刚刚同步");
+  const mins = Math.floor(diff / 60_000);
+  if (mins < 60) return t("{min} 分钟前同步", { min: mins });
+  const hrs = Math.floor(mins / 60);
+  return t("{hr} 小时前同步", { hr: hrs });
 }
 
 function ratio(used: number, limit: number): number {
@@ -659,15 +706,98 @@ function formatPercent(value: number): string {
 }
 
 /// Shared column template so the header and every row stay in one grid.
-/// Every cell is a single line box: a second line anywhere would change that
-/// row's height and break the baseline it shares with its neighbours.
 const BOARD_GRID =
-  "grid grid-cols-[minmax(232px,1.7fr)_minmax(104px,1fr)_minmax(104px,1fr)_minmax(104px,1fr)_96px_88px] items-start gap-x-6";
+  "grid grid-cols-[minmax(200px,1.55fr)_minmax(125px,1fr)_minmax(110px,1fr)_minmax(110px,1fr)_104px_auto] items-center gap-x-6";
+
+function SummaryKpiCard({
+  icon,
+  label,
+  used,
+  limit,
+  percent,
+  barColorClass,
+  tone,
+  footer,
+  loading,
+}: {
+  icon: ReactNode;
+  label: string;
+  used: string;
+  limit: string;
+  percent: number;
+  barColorClass: string;
+  tone: AccountTone;
+  footer: string;
+  loading: boolean;
+}) {
+  const { t } = useI18n();
+  const badge = toneMeta(tone, t);
+  const filled = percent <= 0 ? 0 : Math.max(percent, 1.5);
+  const fillClass =
+    tone === "hard"
+      ? "bg-destructive"
+      : tone === "warning"
+        ? "bg-amber-500"
+        : barColorClass;
+
+  return (
+    <Card className="border-border/80 py-0">
+      <CardContent className="p-5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+            <span className="shrink-0">{icon}</span>
+            <span className="truncate font-medium">{label}</span>
+          </div>
+          {loading ? (
+            <Skeleton className="h-5 w-14 rounded-full" />
+          ) : (
+            <span
+              className={cn(
+                "inline-flex shrink-0 items-center rounded-full px-2.5 py-0.5 text-[11px] font-medium",
+                badge.badgeClass,
+              )}
+            >
+              {badge.label}
+            </span>
+          )}
+        </div>
+
+        <div className="mt-3.5 flex items-baseline gap-1.5 tabular-nums">
+          {loading ? (
+            <Skeleton className="h-7 w-32" />
+          ) : (
+            <>
+              <span className="text-2xl font-semibold tracking-tight text-foreground">
+                {used}
+              </span>
+              <span className="text-sm text-muted-foreground">/ {limit}</span>
+            </>
+          )}
+        </div>
+
+        <div className="relative mt-4 h-1.5 w-full overflow-hidden rounded-full bg-muted/80">
+          <span
+            className={cn(
+              "absolute inset-y-0 left-0 rounded-full transition-[width] duration-700 ease-[cubic-bezier(0.65,0,0.2,1)]",
+              fillClass,
+            )}
+            style={{ width: `${loading ? 0 : Math.min(100, filled)}%` }}
+          />
+        </div>
+
+        <p className="mt-2.5 truncate text-xs text-muted-foreground tabular-nums">
+          {loading ? <Skeleton className="h-3.5 w-36" /> : footer}
+        </p>
+      </CardContent>
+    </Card>
+  );
+}
 
 function MeterCell({
   used,
   limit,
   percent,
+  barColorClass,
   warningPercent,
   hardPercent,
   loading,
@@ -675,53 +805,39 @@ function MeterCell({
   used: string;
   limit: string;
   percent: number;
+  barColorClass: string;
   warningPercent: number;
   hardPercent: number;
   loading: boolean;
 }) {
   // A sub-pixel fill reads as an empty track, so keep a visible sliver.
   const filled = percent <= 0 ? 0 : Math.max(percent, 1.5);
-  // A meter only gains colour when it is at risk: neutral while healthy, amber
-  // past the warning line, red at the hard limit. Brand blue is reserved for
-  // "current/selected", so it never competes with a healthy bar here.
-  const tone =
+  const fillClass =
     percent >= hardPercent
       ? "bg-destructive"
       : percent >= warningPercent
         ? "bg-amber-500"
-        : "bg-foreground/70";
+        : barColorClass;
   return (
     <div className="min-w-0">
-      <div className="flex items-baseline gap-1.5 text-[12.5px] tabular-nums">
+      <div className="flex items-baseline gap-1.5 text-[13px] tabular-nums">
         {loading ? (
-          <Skeleton className="h-3.5 w-24" />
+          <Skeleton className="h-4 w-24" />
         ) : (
           <>
-            <span className="truncate font-medium">{used}</span>
-            <span className="truncate text-muted-foreground">/ {limit}</span>
+            <span className="truncate font-medium text-foreground">{used}</span>
+            <span className="truncate text-xs text-muted-foreground">/ {limit}</span>
           </>
         )}
       </div>
-      <div className="relative mt-1.5 h-1 overflow-hidden rounded-full bg-muted">
+      <div className="relative mt-2 h-1.5 overflow-hidden rounded-full bg-muted/80">
         <span
           className={cn(
             "absolute inset-y-0 left-0 rounded-full transition-[width] duration-700 ease-[cubic-bezier(0.65,0,0.2,1)]",
-            tone,
+            fillClass,
           )}
           style={{ width: `${loading ? 0 : Math.min(100, filled)}%` }}
         />
-        <span
-          aria-hidden="true"
-          className="absolute inset-y-0 w-px bg-amber-500/60"
-          style={{ left: `clamp(2px, ${Math.min(100, Math.max(0, warningPercent))}%, calc(100% - 2px))` }}
-        />
-        {hardPercent < 99.5 ? (
-          <span
-            aria-hidden="true"
-            className="absolute inset-y-0 w-px bg-destructive/60"
-            style={{ left: `clamp(2px, ${Math.min(100, Math.max(0, hardPercent))}%, calc(100% - 2px))` }}
-          />
-        ) : null}
       </div>
     </div>
   );
@@ -730,6 +846,7 @@ function MeterCell({
 function AccountRow({
   group,
   bucketCount,
+  totalAccounts,
   activeConnectionId,
   loading,
   warningPercent,
@@ -741,6 +858,7 @@ function AccountRow({
 }: {
   group: AccountGroup;
   bucketCount: number;
+  totalAccounts: number;
   activeConnectionId: string;
   loading: boolean;
   warningPercent: number;
@@ -793,20 +911,17 @@ function AccountRow({
 
   return (
     <div
-      className="group/row transition-colors hover:bg-muted/30"
+      className="group/row transition-colors hover:bg-muted/25"
       aria-current={activeConnection ? "true" : undefined}
     >
-      <div className={cn(BOARD_GRID, "px-4 py-3")}>
+      <div className={cn(BOARD_GRID, "px-5 py-4")}>
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={onView}
               title={group.key}
-              className={cn(
-                "min-w-0 cursor-pointer truncate text-left text-sm font-medium tracking-tight outline-none transition-colors focus-visible:underline",
-                activeConnection ? "text-[var(--brand)]" : "hover:text-[var(--brand)]",
-              )}
+              className="min-w-0 cursor-pointer truncate text-left text-sm font-medium tracking-tight text-[var(--brand)] outline-none transition-colors hover:underline focus-visible:underline"
             >
               {accountTitle(group, t)}
             </button>
@@ -816,10 +931,16 @@ function AccountRow({
               </span>
             ) : null}
           </div>
-          <div className="mt-1 flex min-w-0 items-center gap-1.5 text-[10.5px] text-muted-foreground">
-            <span className="shrink-0 tabular-nums">{t("{count} 个桶", { count: bucketCount })}</span>
-            <span aria-hidden="true" className="shrink-0">·</span>
-            <SourceLabel usage={usage} className="min-w-0 truncate" />
+          <div className="mt-1 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+            <span className="shrink-0 tabular-nums">
+              {t(bucketCount === 1 ? "{count} bucket" : "{count} buckets", { count: bucketCount })}
+            </span>
+            {totalAccounts > 1 && activeConnection ? (
+              <>
+                <span aria-hidden="true" className="shrink-0">·</span>
+                <span className="shrink-0 text-foreground/70">{t("当前使用")}</span>
+              </>
+            ) : null}
             <button
               type="button"
               onClick={() => void copyAccount()}
@@ -836,38 +957,37 @@ function AccountRow({
           used={storageUsed}
           limit={`${group.quota.storageGB} GB`}
           percent={storagePercent}
+          barColorClass="bg-blue-600 dark:bg-blue-400"
           warningPercent={warningPercent}
           hardPercent={hardPercent}
           loading={Boolean(loading && !usage)}
         />
         <MeterCell
           used={classAUsed}
-          limit={formatCount(group.quota.classA)}
+          limit={formatCompactLimit(group.quota.classA)}
           percent={classAPercent}
+          barColorClass="bg-violet-500"
           warningPercent={warningPercent}
           hardPercent={hardPercent}
           loading={Boolean(loading && !usage)}
         />
         <MeterCell
           used={classBUsed}
-          limit={formatCount(group.quota.classB)}
+          limit={formatCompactLimit(group.quota.classB)}
           percent={classBPercent}
+          barColorClass="bg-amber-500"
           warningPercent={warningPercent}
           hardPercent={hardPercent}
           loading={Boolean(loading && !usage)}
         />
 
-        <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+        <div className={cn("flex items-center gap-1.5 text-xs font-medium", badge.textClass)}>
           <span className={cn("size-1.5 shrink-0 rounded-full", badge.dotClass)} />
           <span className="truncate">{badge.label}</span>
         </div>
 
-        <div className="flex items-center justify-end gap-1">
-          {activeConnection ? (
-            <span className="shrink-0 text-[11px] text-muted-foreground">
-              {t("当前使用")}
-            </span>
-          ) : (
+        <div className="flex items-center justify-end gap-1.5">
+          {!activeConnection && totalAccounts > 1 ? (
             <Button
               type="button"
               variant="ghost"
@@ -877,14 +997,14 @@ function AccountRow({
             >
               {t("切换")}
             </Button>
-          )}
+          ) : null}
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
                 type="button"
                 variant="ghost"
-                size="icon-xs"
-                className="text-muted-foreground"
+                size="icon-sm"
+                className="text-muted-foreground hover:text-foreground"
                 aria-label={t("额度与 Analytics 设置")}
                 onClick={() => onSettings(settingsTarget)}
               >
@@ -897,7 +1017,7 @@ function AccountRow({
       </div>
 
       {usageNote ? (
-        <p className="px-4 pb-3 text-[11px] text-muted-foreground">{usageNote}</p>
+        <p className="px-5 pb-3.5 text-xs text-muted-foreground">{usageNote}</p>
       ) : null}
     </div>
   );
@@ -923,11 +1043,28 @@ export function UsageCenter({
   const { t } = useI18n();
   const [helpOpen, setHelpOpen] = useState(false);
   const [selectedAccountKey, setSelectedAccountKey] = useState<string | null>(null);
-  const [showQuotaHint, setShowQuotaHint] = useState(
-    () =>
-      !localStorage.getItem("linkr2:onboarding-v1") &&
-      !localStorage.getItem("linkr2:quota-hint-v1"),
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(() =>
+    Object.keys(usages).length > 0 ? Date.now() : null,
   );
+  const [now, setNow] = useState(() => Date.now());
+  const wasLoading = useRef(loading);
+
+  useEffect(() => {
+    if (wasLoading.current && !loading) {
+      setLastSyncedAt(Date.now());
+      setNow(Date.now());
+    } else if (!lastSyncedAt && Object.keys(usages).length > 0) {
+      setLastSyncedAt(Date.now());
+    }
+    wasLoading.current = loading;
+  }, [loading, usages, lastSyncedAt]);
+
+  useEffect(() => {
+    if (!lastSyncedAt) return;
+    const id = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, [lastSyncedAt]);
+
   const groups = useMemo<AccountGroup[]>(() => {
     const map = new Map<string, ConnectionInfo[]>();
     for (const connection of connections) {
@@ -969,6 +1106,62 @@ export function UsageCenter({
     0,
   );
   const totalStorageGB = groups.reduce((sum, group) => sum + group.quota.storageGB, 0);
+  const totalStorageLimit = totalStorageGB * 1_000_000_000;
+  const storageKnown = storageKnownGroups.length > 0;
+  const totalStoragePercent = storageKnown ? ratio(totalStorage, totalStorageLimit) : 0;
+  const storageTone: AccountTone = !storageKnown
+    ? "pending"
+    : totalStoragePercent >= hardPercent
+      ? "hard"
+      : totalStoragePercent >= warningPercent
+        ? "warning"
+        : "ok";
+
+  const classAKnownGroups = groups.filter((group) => group.usage?.classA != null);
+  const totalClassA = classAKnownGroups.reduce(
+    (sum, group) => sum + (group.usage?.classA ?? 0),
+    0,
+  );
+  const totalClassALimit = groups.reduce((sum, group) => sum + group.quota.classA, 0);
+  const classAKnown = classAKnownGroups.length > 0;
+  const totalClassAPercent = classAKnown ? ratio(totalClassA, totalClassALimit) : 0;
+  const classATone: AccountTone = !classAKnown
+    ? "pending"
+    : totalClassAPercent >= hardPercent
+      ? "hard"
+      : totalClassAPercent >= warningPercent
+        ? "warning"
+        : "ok";
+
+  const classBKnownGroups = groups.filter((group) => group.usage?.classB != null);
+  const totalClassB = classBKnownGroups.reduce(
+    (sum, group) => sum + (group.usage?.classB ?? 0),
+    0,
+  );
+  const totalClassBLimit = groups.reduce((sum, group) => sum + group.quota.classB, 0);
+  const classBKnown = classBKnownGroups.length > 0;
+  const totalClassBPercent = classBKnown ? ratio(totalClassB, totalClassBLimit) : 0;
+  const classBTone: AccountTone = !classBKnown
+    ? "pending"
+    : totalClassBPercent >= hardPercent
+      ? "hard"
+      : totalClassBPercent >= warningPercent
+        ? "warning"
+        : "ok";
+
+  const hasCloudflareSource = usageGroups.some((group) => group.usage?.source === "cloudflare");
+  const hasLocalSource = usageGroups.some((group) => group.usage?.source === "local");
+  const sourceSummary =
+    hasCloudflareSource && hasLocalSource
+      ? t("来源：Cloudflare Analytics / 本地")
+      : hasCloudflareSource
+        ? t("来源：Cloudflare Analytics")
+        : hasLocalSource
+          ? t("来源：本地扫描 + 账本")
+          : t("未同步");
+
+  const syncedAgo = formatSyncedAgo(lastSyncedAt, now, t);
+
   const selectedGroup = selectedAccountKey
     ? groups.find((group) => group.key === selectedAccountKey)
     : undefined;
@@ -1017,19 +1210,12 @@ export function UsageCenter({
           { count: groups.length },
         )} · ${
           totalBuckets > 0
-            ? t("{count} 个桶", { count: totalBuckets })
+            ? t(totalBuckets === 1 ? "{count} bucket" : "{count} buckets", { count: totalBuckets })
             : t(
                 connections.length === 1 ? "{count} connection" : "{count} connections",
                 { count: connections.length },
               )
-        }${
-          usageGroups.length > 0 && totalStorageGB > 0
-            ? ` · ${t("总存储 {used} / {limit}", {
-                used: storageKnownGroups.length > 0 ? formatBytes(totalStorage) : "—",
-                limit: `${totalStorageGB} GB`,
-              })}`
-            : ""
-        }`}
+        }${syncedAgo ? ` · ${syncedAgo}` : ""}`}
       >
         <Select
           value={strategy}
@@ -1049,71 +1235,107 @@ export function UsageCenter({
         </Button>
       </PageHeader>
 
-      {showQuotaHint ? (
-        <div className="flex flex-col items-start gap-3 rounded-lg border border-border/70 bg-muted/20 px-3 py-2.5 text-xs sm:flex-row sm:items-center">
-          <Info className="hidden size-4 shrink-0 text-muted-foreground sm:block" />
-          <p className="min-w-0 flex-1 text-muted-foreground">
-            {t("额度规则已更新：默认使用 Cloudflare 免费额度，并支持提前阻止。")}
-          </p>
-          <div className="flex w-full shrink-0 items-center justify-end gap-2 sm:w-auto">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              if (groups[0]) setSelectedAccountKey(groups[0].key);
-              localStorage.setItem("linkr2:quota-hint-v1", "1");
-              setShowQuotaHint(false);
-            }}
-          >
-            {t("查看设置")}
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              localStorage.setItem("linkr2:quota-hint-v1", "1");
-              setShowQuotaHint(false);
-            }}
-          >
-            {t("关闭")}
-          </Button>
+      <div className="grid gap-4 md:grid-cols-3">
+        <SummaryKpiCard
+          icon={<Database className="size-4 text-blue-600 dark:text-blue-400" />}
+          label={t("存储")}
+          used={storageKnown ? formatBytes(totalStorage) : "—"}
+          limit={`${totalStorageGB} GB`}
+          percent={totalStoragePercent}
+          barColorClass="bg-blue-600 dark:bg-blue-400"
+          tone={storageTone}
+          loading={Boolean(loading && !storageKnown)}
+          footer={
+            storageKnown
+              ? `${t("已用 {percent}%", { percent: formatUsagePercent(totalStoragePercent) })} · ${t("剩余 {value}", { value: formatRemainingStorage(Math.max(0, totalStorageLimit - totalStorage)) })}`
+              : t("待同步")
+          }
+        />
+        <SummaryKpiCard
+          icon={<Pencil className="size-4 text-violet-600 dark:text-violet-400" />}
+          label={t("Class A · 写入")}
+          used={classAKnown ? formatCount(totalClassA) : "—"}
+          limit={formatCount(totalClassALimit)}
+          percent={totalClassAPercent}
+          barColorClass="bg-violet-500"
+          tone={classATone}
+          loading={Boolean(loading && !classAKnown)}
+          footer={
+            classAKnown
+              ? `${t("已用 {percent}%", { percent: formatUsagePercent(totalClassAPercent) })} · ${t("每月重置")}`
+              : t("待同步")
+          }
+        />
+        <SummaryKpiCard
+          icon={<Eye className="size-4 text-amber-500" />}
+          label={t("Class B · 读取")}
+          used={classBKnown ? formatCount(totalClassB) : "—"}
+          limit={formatCount(totalClassBLimit)}
+          percent={totalClassBPercent}
+          barColorClass="bg-amber-500"
+          tone={classBTone}
+          loading={Boolean(loading && !classBKnown)}
+          footer={
+            classBKnown
+              ? `${t("已用 {percent}%", { percent: formatUsagePercent(totalClassBPercent) })} · ${t("每月重置")}`
+              : t("待同步")
+          }
+        />
+      </div>
+
+      <Card className="gap-0 overflow-hidden border-border/80 py-0">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 px-5 py-4">
+          <h2 className="text-base font-semibold tracking-tight text-foreground">
+            {t("账号列表")}
+          </h2>
+          <span className="text-xs text-muted-foreground">{sourceSummary}</span>
+        </div>
+
+        <div className="overflow-x-auto">
+          <div className="min-w-[740px]">
+            <div
+              className={cn(
+                BOARD_GRID,
+                "border-b border-border/50 px-5 py-2.5 text-[11px] font-medium uppercase tracking-wider text-muted-foreground",
+              )}
+            >
+              <span>{t("账号")}</span>
+              <span>{t("存储")}</span>
+              <span>Class A</span>
+              <span>Class B</span>
+              <span>{t("状态")}</span>
+              <span />
+            </div>
+            <div className="divide-y divide-border/50">
+              {groups.map((group) => (
+                <AccountRow
+                  key={group.key}
+                  group={group}
+                  bucketCount={bucketCountByGroup.get(group.key) ?? 0}
+                  totalAccounts={groups.length}
+                  activeConnectionId={activeConnectionId}
+                  loading={loading}
+                  warningPercent={warningPercent}
+                  hardPercent={hardPercent}
+                  recommended={strategy === "headroom" && recommended?.key === group.key}
+                  onView={() => setSelectedAccountKey(group.key)}
+                  onSettings={onSettings}
+                  onUse={onUse}
+                />
+              ))}
+            </div>
           </div>
         </div>
-      ) : null}
+      </Card>
 
-      <div className="overflow-hidden rounded-xl border border-border/80 bg-card">
-        <div
-          className={cn(
-            BOARD_GRID,
-            "border-b border-border/60 bg-muted/25 px-4 py-2 text-[11px] text-muted-foreground",
+      <div className="flex items-center gap-2.5 rounded-xl border border-[var(--brand)]/20 bg-[var(--brand-soft)]/70 px-4 py-3 text-xs text-[var(--brand)] dark:border-[var(--brand)]/25 dark:bg-[var(--brand-soft)]/45">
+        <Info className="size-4 shrink-0" />
+        <span>
+          {t(
+            "达到免费额度的 {percent}% 时触发预警。点击每个账号右侧的设置图标可自定义额度。",
+            { percent: warningPercent },
           )}
-        >
-          <span>{t("账号")}</span>
-          <span>{t("存储")}</span>
-          <span>{t("Class A · 写入")}</span>
-          <span>{t("Class B · 读取")}</span>
-          <span>{t("状态")}</span>
-          <span />
-        </div>
-        <div className="divide-y divide-border/60">
-          {groups.map((group) => (
-            <AccountRow
-              key={group.key}
-              group={group}
-              bucketCount={bucketCountByGroup.get(group.key) ?? 0}
-              activeConnectionId={activeConnectionId}
-              loading={loading}
-              warningPercent={warningPercent}
-              hardPercent={hardPercent}
-              recommended={strategy === "headroom" && recommended?.key === group.key}
-              onView={() => setSelectedAccountKey(group.key)}
-              onSettings={onSettings}
-              onUse={onUse}
-            />
-          ))}
-        </div>
+        </span>
       </div>
 
       <Dialog
