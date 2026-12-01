@@ -715,7 +715,6 @@ function SummaryKpiCard({
   used,
   limit,
   percent,
-  barColorClass,
   tone,
   footer,
   loading,
@@ -725,7 +724,6 @@ function SummaryKpiCard({
   used: string;
   limit: string;
   percent: number;
-  barColorClass: string;
   tone: AccountTone;
   footer: string;
   loading: boolean;
@@ -738,7 +736,7 @@ function SummaryKpiCard({
       ? "bg-destructive"
       : tone === "warning"
         ? "bg-amber-500"
-        : barColorClass;
+        : "bg-foreground/70";
 
   return (
     <Card className="border-border/80 py-0">
@@ -797,7 +795,6 @@ function MeterCell({
   used,
   limit,
   percent,
-  barColorClass,
   warningPercent,
   hardPercent,
   loading,
@@ -805,7 +802,6 @@ function MeterCell({
   used: string;
   limit: string;
   percent: number;
-  barColorClass: string;
   warningPercent: number;
   hardPercent: number;
   loading: boolean;
@@ -817,7 +813,7 @@ function MeterCell({
       ? "bg-destructive"
       : percent >= warningPercent
         ? "bg-amber-500"
-        : barColorClass;
+        : "bg-foreground/70";
   return (
     <div className="min-w-0">
       <div className="flex items-baseline gap-1.5 text-[13px] tabular-nums">
@@ -957,7 +953,6 @@ function AccountRow({
           used={storageUsed}
           limit={`${group.quota.storageGB} GB`}
           percent={storagePercent}
-          barColorClass="bg-blue-600 dark:bg-blue-400"
           warningPercent={warningPercent}
           hardPercent={hardPercent}
           loading={Boolean(loading && !usage)}
@@ -966,7 +961,6 @@ function AccountRow({
           used={classAUsed}
           limit={formatCompactLimit(group.quota.classA)}
           percent={classAPercent}
-          barColorClass="bg-violet-500"
           warningPercent={warningPercent}
           hardPercent={hardPercent}
           loading={Boolean(loading && !usage)}
@@ -975,7 +969,6 @@ function AccountRow({
           used={classBUsed}
           limit={formatCompactLimit(group.quota.classB)}
           percent={classBPercent}
-          barColorClass="bg-amber-500"
           warningPercent={warningPercent}
           hardPercent={hardPercent}
           loading={Boolean(loading && !usage)}
@@ -1237,12 +1230,11 @@ export function UsageCenter({
 
       <div className="grid gap-4 md:grid-cols-3">
         <SummaryKpiCard
-          icon={<Database className="size-4 text-blue-600 dark:text-blue-400" />}
+          icon={<Database className="size-4 text-muted-foreground" />}
           label={t("存储")}
           used={storageKnown ? formatBytes(totalStorage) : "—"}
           limit={`${totalStorageGB} GB`}
           percent={totalStoragePercent}
-          barColorClass="bg-blue-600 dark:bg-blue-400"
           tone={storageTone}
           loading={Boolean(loading && !storageKnown)}
           footer={
@@ -1252,12 +1244,11 @@ export function UsageCenter({
           }
         />
         <SummaryKpiCard
-          icon={<Pencil className="size-4 text-violet-600 dark:text-violet-400" />}
+          icon={<Pencil className="size-4 text-muted-foreground" />}
           label={t("Class A · 写入")}
           used={classAKnown ? formatCount(totalClassA) : "—"}
           limit={formatCount(totalClassALimit)}
           percent={totalClassAPercent}
-          barColorClass="bg-violet-500"
           tone={classATone}
           loading={Boolean(loading && !classAKnown)}
           footer={
@@ -1267,12 +1258,11 @@ export function UsageCenter({
           }
         />
         <SummaryKpiCard
-          icon={<Eye className="size-4 text-amber-500" />}
+          icon={<Eye className="size-4 text-muted-foreground" />}
           label={t("Class B · 读取")}
           used={classBKnown ? formatCount(totalClassB) : "—"}
           limit={formatCount(totalClassBLimit)}
           percent={totalClassBPercent}
-          barColorClass="bg-amber-500"
           tone={classBTone}
           loading={Boolean(loading && !classBKnown)}
           footer={
