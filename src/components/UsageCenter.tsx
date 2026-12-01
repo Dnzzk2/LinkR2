@@ -793,10 +793,7 @@ function AccountRow({
 
   return (
     <div
-      className={cn(
-        "group/row transition-colors",
-        activeConnection ? "bg-[var(--brand-soft)]" : "hover:bg-muted/30",
-      )}
+      className="group/row transition-colors hover:bg-muted/30"
       aria-current={activeConnection ? "true" : undefined}
     >
       <div className={cn(BOARD_GRID, "px-4 py-3")}>
