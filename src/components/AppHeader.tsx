@@ -150,6 +150,26 @@ export function AppHeader({
             <div className="hidden flex-1 md:block" />
           )}
 
+          {view === "objects" && bucket ? (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => refresh(true)}
+                  aria-label={t("刷新文件")}
+                  aria-busy={loading}
+                  className="hidden gap-1.5 md:inline-flex"
+                >
+                  <RefreshCw className={loading ? "animate-spin" : undefined} />
+                  <span>{t("刷新")}</span>
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{t("刷新文件")}</TooltipContent>
+            </Tooltip>
+          ) : null}
+
           <button
             type="button"
             onClick={() => setCommandOpen(true)}
@@ -212,23 +232,17 @@ export function AppHeader({
           </Select>
 
           {view === "objects" && bucket ? (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => refresh(true)}
-                  aria-label={t("刷新文件")}
-                  aria-busy={loading}
-                  className="gap-1.5"
-                >
-                  <RefreshCw className={loading ? "animate-spin" : undefined} />
-                  <span className="hidden md:inline">{t("刷新")}</span>
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>{t("刷新文件")}</TooltipContent>
-            </Tooltip>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              className="md:hidden"
+              onClick={() => refresh(true)}
+              aria-label={t("刷新文件")}
+              aria-busy={loading}
+            >
+              <RefreshCw className={loading ? "animate-spin" : undefined} />
+            </Button>
           ) : null}
 
           <DropdownMenu>

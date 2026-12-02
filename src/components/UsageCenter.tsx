@@ -1300,7 +1300,9 @@ export function UsageCenter({
             <h2 className="text-sm font-medium text-foreground">{t("账号详情")}</h2>
             <span className="text-xs text-muted-foreground tabular-nums">{groups.length}</span>
           </div>
-          <span className="text-xs text-muted-foreground">{sourceSummary}</span>
+          {hasCloudflareSource || hasLocalSource ? (
+            <span className="text-xs text-muted-foreground">{sourceSummary}</span>
+          ) : null}
         </div>
 
         <div className="overview-card overflow-hidden rounded-lg">
