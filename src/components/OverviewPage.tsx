@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   Archive,
@@ -271,33 +271,13 @@ export function OverviewPage({
   const activityTotal = activity.reduce((sum, day) => sum + day.count, 0);
 
   const [hovered, setHovered] = useState<number | null>(null);
-  const [cursorY, setCursorY] = useState(0);
-  const stripRef = useRef<HTMLDivElement>(null);
-  const [strip, setStrip] = useState<{ width: number; centers: number[] }>({
-    width: 0,
-    centers: [],
-  });
-
-  useLayoutEffect(() => {
-    const element = stripRef.current;
-    if (!element) return;
-    const measure = () => {
-      setStrip({
-        width: element.clientWidth,
-        centers: Array.from(element.children).map((child) => {
-          const cell = child as HTMLElement;
-          return cell.offsetLeft + cell.offsetWidth / 2;
-        }),
-      });
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [overview]);
+  const [cursor, setCursor] = useState<{
+    px: number;
+    py: number;
+    width: number;
+  } | null>(null);
 
   const hoveredDay = hovered === null ? null : activity[hovered];
-  const tipLeft = hovered === null ? 0 : strip.centers[hovered] ?? 0;
 
   const storageBuckets = (overview?.buckets ?? []).filter(
     (bucket) => bucket.storageBytes !== null && bucket.storageBytes > 0,
@@ -347,6 +327,17 @@ export function OverviewPage({
   const number = new Intl.NumberFormat(locale === "zh" ? "zh-CN" : "en");
 
   const bucketsHeightRef = useAnimatedHeight<HTMLDivElement>();
+
+  // Scope filters: both states carry a fill. The active chip sits on the page
+  // surface in light (a filled secondary in dark) and keeps a hairline border,
+  // so it reads as selected without the old dark outline.
+  const filterChipClass = (active: boolean) =>
+    cn(
+      "inline-flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-2 text-xs transition-colors",
+      active
+        ? "border-border bg-background font-medium text-foreground shadow-sm dark:bg-secondary"
+        : "border-transparent bg-muted/60 text-muted-foreground hover:bg-muted/80 hover:text-foreground",
+    );
 
   return (
     <div className="space-y-4">
@@ -430,12 +421,7 @@ export function OverviewPage({
                     type="button"
                     aria-pressed={connectionFilter === "all"}
                     onClick={() => setConnectionFilter("all")}
-                    className={
-                      "inline-flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-2 text-xs transition-colors " +
-                      (connectionFilter === "all"
-                        ? "border-foreground/20 bg-secondary font-medium text-foreground"
-                        : "border-transparent text-muted-foreground hover:bg-muted/50 hover:text-foreground")
-                    }
+                    className={filterChipClass(connectionFilter === "all")}
                   >
                     <span>{t("All connections")}</span>
                     <span className="tabular-nums opacity-65">{overview.buckets.length}</span>
@@ -458,12 +444,7 @@ export function OverviewPage({
                           )
                         }
                         onDoubleClick={() => onOpenConnection(connection)}
-                        className={
-                          "inline-flex h-6 max-w-44 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-2 text-xs transition-colors " +
-                          (active
-                            ? "border-foreground/20 bg-secondary font-medium text-foreground"
-                            : "border-transparent text-muted-foreground hover:bg-muted/50 hover:text-foreground")
-                        }
+                        className={cn(filterChipClass(active), "max-w-44")}
                       >
                         <ConnectionStatusDot
                           health={health[connection.id]}
@@ -574,13 +555,28 @@ export function OverviewPage({
               <CardContent className="flex flex-1 flex-col">
                 <div
                   className="relative flex flex-col justify-end"
-                  onPointerLeave={() => setHovered(null)}
+                  onPointerLeave={() => {
+                    setHovered(null);
+                    setCursor(null);
+                  }}
                   onPointerMove={(event) => {
                     const rect = event.currentTarget.getBoundingClientRect();
-                    setCursorY(event.clientY - rect.top);
+                    if (rect.width <= 0 || activity.length === 0) return;
+                    const ratio = Math.min(
+                      1,
+                      Math.max(0, (event.clientX - rect.left) / rect.width),
+                    );
+                    setHovered(
+                      Math.min(activity.length - 1, Math.round(ratio * (activity.length - 1))),
+                    );
+                    setCursor({
+                      px: event.clientX - rect.left,
+                      py: event.clientY - rect.top,
+                      width: rect.width,
+                    });
                   }}
                 >
-                  <div ref={stripRef} className="flex h-40 items-end gap-[3px]">
+                  <div className="flex h-40 items-end gap-[3px]">
                     {activity.map((day, index) => {
                       const height =
                         day.count === 0 ? 0 : Math.max(4, (day.count / maxActivity) * 100);
@@ -593,7 +589,6 @@ export function OverviewPage({
                             "relative flex h-full min-w-0 flex-1 flex-col justify-end transition-opacity duration-150 ease-[var(--ease-out)]",
                             hovered !== null && hovered !== index ? "opacity-55" : "opacity-100",
                           )}
-                          onPointerEnter={() => setHovered(index)}
                           aria-label={`${dateFormat.format(day.date)} · ${number.format(day.count)} ${t("operations")} · Class A ${number.format(day.classA)} · Class B ${number.format(day.classB)}`}
                         >
                           {day.count === 0 ? (
@@ -617,12 +612,12 @@ export function OverviewPage({
                       );
                     })}
                   </div>
-                  {hoveredDay ? (
+                  {hoveredDay && cursor ? (
                     <div
                       className="pointer-events-none absolute z-20 -translate-x-1/2 -translate-y-full"
                       style={{
-                        left: Math.min(Math.max(tipLeft, 56), Math.max(56, strip.width - 56)),
-                        top: Math.max(4, cursorY - 10),
+                        left: Math.min(Math.max(cursor.px, 56), Math.max(56, cursor.width - 56)),
+                        top: Math.max(4, cursor.py - 10),
                       }}
                       role="tooltip"
                     >
