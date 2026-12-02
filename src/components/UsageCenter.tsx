@@ -145,6 +145,14 @@ function formatCount(value: number): string {
   return new Intl.NumberFormat("zh-CN").format(value);
 }
 
+function formatUsagePercent(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return "0";
+  if (value < 0.01) return Number(value.toFixed(4)).toString();
+  if (value < 1) return Number(value.toFixed(2)).toString();
+  if (value < 10) return Number(value.toFixed(1)).toString();
+  return Math.round(value).toString();
+}
+
 function formatCompactLimit(value: number): string {
   if (!Number.isFinite(value) || value <= 0) return "0";
   if (value >= 1_000_000) {
@@ -727,7 +735,8 @@ function SummaryKpiCard({
 }) {
   const { t } = useI18n();
   const badge = toneMeta(tone, t);
-  const filled = percent <= 0 ? 0 : Math.max(percent, 1.5);
+  const filled = percent <= 0 ? 0 : percent;
+  const showStatus = tone === "warning" || tone === "hard";
   const fillClass =
     tone === "hard"
       ? "bg-destructive"
@@ -744,15 +753,16 @@ function SummaryKpiCard({
             <span className="truncate font-medium">{label}</span>
           </div>
           {loading ? (
-            <Skeleton className="h-5 w-14 rounded-full" />
-          ) : tone === "ok" || tone === "pending" ? null : (
+            <Skeleton className="h-4 w-12" />
+          ) : (
             <span
               className={cn(
-                "inline-flex shrink-0 items-center rounded-full px-2.5 py-0.5 text-[11px] font-medium",
-                badge.badgeClass,
+                "flex shrink-0 items-baseline gap-1.5 text-xs tabular-nums",
+                showStatus ? badge.textClass : "text-muted-foreground",
               )}
             >
-              {badge.label}
+              {showStatus ? <span className="font-medium">{badge.label}</span> : null}
+              <span className="inline-block w-10 text-right">{formatUsagePercent(percent)}%</span>
             </span>
           )}
         </div>
@@ -773,7 +783,7 @@ function SummaryKpiCard({
         <div className="relative mt-4 h-1.5 w-full overflow-hidden rounded-full bg-muted/80">
           <span
             className={cn(
-              "absolute inset-y-0 left-0 rounded-full transition-[width] duration-700 ease-[cubic-bezier(0.65,0,0.2,1)]",
+              "absolute inset-y-0 left-0 rounded-[2px] transition-[width] duration-700 ease-[cubic-bezier(0.65,0,0.2,1)]",
               fillClass,
             )}
             style={{ width: `${loading ? 0 : Math.min(100, filled)}%` }}
