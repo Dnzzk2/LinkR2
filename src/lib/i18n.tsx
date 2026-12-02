@@ -833,6 +833,7 @@ Object.assign(EN, {
   "30d": "30d",
   "90d": "90d",
   "本月": "This month",
+  "其他操作 · {count}": "Other · {count}",
   "Bucket": "Bucket",
   "全部桶": "All buckets",
   "计数": "Count",

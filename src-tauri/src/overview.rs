@@ -196,6 +196,15 @@ pub async fn fetch(refresh: bool) -> Value {
     }
 
     let partial = accounts_with_analytics > 0 && !storage_available;
+    // BTreeMap iteration is alphabetical; rank by request count so the UI's
+    // "Top 5" really is the top five operations.
+    let mut actions: Vec<(String, f64)> = action_totals.into_iter().collect();
+    actions.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    let action_rows: Vec<Value> = actions
+        .into_iter()
+        .map(|(action, requests)| json!({ "action": action, "requests": requests }))
+        .collect();
+
     let data = json!({
         "asOf": sigv4::now_iso(),
         "range": "30d",
@@ -213,10 +222,7 @@ pub async fn fetch(refresh: bool) -> Value {
             .iter()
             .map(|(date, (class_a, class_b))| json!({ "date": date, "classA": class_a, "classB": class_b }))
             .collect::<Vec<_>>(),
-        "actions": action_totals
-            .iter()
-            .map(|(action, requests)| json!({ "action": action, "requests": requests }))
-            .collect::<Vec<_>>(),
+        "actions": action_rows,
         "storage": storage_by_date
             .iter()
             .map(|(date, bytes)| json!({ "date": date, "bytes": bytes }))

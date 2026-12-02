@@ -286,11 +286,16 @@ export function OverviewPage({
   // nothing, so the activity chart takes the full row instead of a card that
   // would only be stretched to match its height.
   const showStorageBreakdown = storageBuckets.length > 1;
-  const maxAction = Math.max(1, ...(overview?.actions ?? []).map((action) => action.requests));
-  const totalRequests = (overview?.actions ?? []).reduce(
-    (sum, action) => sum + action.requests,
-    0,
+  const actions = useMemo(
+    () => [...(overview?.actions ?? [])].sort((a, b) => b.requests - a.requests),
+    [overview],
   );
+  const visibleActions = actions.slice(0, 5);
+  const maxAction = Math.max(1, ...actions.map((action) => action.requests));
+  const totalRequests = actions.reduce((sum, action) => sum + action.requests, 0);
+  const topRequests = visibleActions.reduce((sum, action) => sum + action.requests, 0);
+  const otherRequests = Math.max(0, totalRequests - topRequests);
+  const otherCount = Math.max(0, actions.length - visibleActions.length);
   const storageSeries = overview?.storage ?? [];
   const storageFirst = storageSeries[0]?.bytes;
   const storageLast = storageSeries[storageSeries.length - 1]?.bytes;
@@ -932,7 +937,7 @@ export function OverviewPage({
                   <p className="py-4 text-center text-xs text-muted-foreground">{t("No operation data available.")}</p>
                 ) : (
                   <div className="flex flex-1 flex-col justify-between gap-2.5">
-                  {overview.actions.slice(0, 5).map((action) => {
+                  {visibleActions.map((action) => {
                     const percent = totalRequests > 0 ? (action.requests / totalRequests) * 100 : 0;
                     return (
                       <div key={action.action}>
@@ -947,6 +952,25 @@ export function OverviewPage({
                       </div>
                     );
                   })}
+                  {otherRequests > 0 ? (
+                    <div>
+                      <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-baseline gap-2 text-xs">
+                        <span className="truncate font-mono font-medium text-muted-foreground">
+                          {t("其他操作 · {count}", { count: otherCount })}
+                        </span>
+                        <span className="tabular-nums text-muted-foreground">{number.format(otherRequests)}</span>
+                        <span className="w-10 text-right font-medium tabular-nums text-muted-foreground">
+                          {((otherRequests / totalRequests) * 100).toFixed(0)}%
+                        </span>
+                      </div>
+                      <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted">
+                        <span
+                          className="block h-full rounded-full bg-foreground/20"
+                          style={{ width: `${Math.min(100, (otherRequests / maxAction) * 100)}%` }}
+                        />
+                      </div>
+                    </div>
+                  ) : null}
                   </div>
                 )}
                 <div className="flex items-baseline justify-between border-t border-border/60 pt-3 text-xs text-muted-foreground">
