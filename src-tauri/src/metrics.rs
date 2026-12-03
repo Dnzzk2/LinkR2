@@ -457,7 +457,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn month_to_date_starts_at_the_first_of_the_month() {
         // 2026-03-17T09:00:00Z
         let now = 1_773_738_000;

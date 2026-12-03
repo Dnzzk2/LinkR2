@@ -31,6 +31,7 @@ import { CodeBlock, CodeSkeleton } from "./preview/CodeBlock";
 import { CodeEditor } from "./preview/CodeEditor";
 import { CsvPreview } from "./preview/CsvPreview";
 import { DocxPreview } from "./preview/DocxPreview";
+import { ImagePreview } from "./preview/ImagePreview";
 import { JsonPreview } from "./preview/JsonPreview";
 import { MarkdownPreview } from "./preview/MarkdownPreview";
 import { XlsxPreview } from "./preview/XlsxPreview";
@@ -76,8 +77,6 @@ export function PreviewDialog({
   const [saveError, setSaveError] = useState<string | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const pendingNextFileRef = useRef<FileEntry | null>(null);
-  const [imageLoaded, setImageLoaded] = useState(false);
-  const [imageZoomed, setImageZoomed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [mode, setMode] = useState<"rich" | "source" | "edit">("rich");
   const displayFile = useLastValue(file);
@@ -88,7 +87,6 @@ export function PreviewDialog({
     setMode(file && fileKind(file.name) === "html" ? "source" : "rich");
     setSaveError(null);
     setConfirmDiscard(false);
-    setImageZoomed(false);
   }
 
   useEffect(() => {
@@ -118,7 +116,6 @@ export function PreviewDialog({
     setBuffer(null);
     setError(null);
     setNotice(null);
-    setImageLoaded(false);
 
     if (textCacheKey) {
       const cached = getCachedPreview(textCacheKey);
@@ -480,39 +477,7 @@ export function PreviewDialog({
       );
     }
     if (kind === "image") {
-      return (
-        <div
-          className={
-            imageZoomed
-              ? "flex min-h-full items-center justify-center p-4"
-              : "flex h-[65vh] items-center justify-center"
-          }
-        >
-          <button
-            type="button"
-            aria-label={displayFile.name}
-            onClick={() => setImageZoomed((z) => !z)}
-            className={
-              imageZoomed
-                ? "inline-flex cursor-zoom-out items-center justify-center bg-transparent p-0 outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-                : "inline-flex max-h-full max-w-full cursor-zoom-in items-center justify-center bg-transparent p-0 outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-            }
-          >
-            <img
-              className={
-                (imageZoomed
-                  ? "max-w-none"
-                  : "max-h-[65vh] max-w-full object-contain") +
-                " transition-opacity duration-[var(--duration-sm)] ease-[var(--ease-out)] " +
-                (imageLoaded ? "opacity-100" : "opacity-0")
-              }
-              src={url ?? undefined}
-              alt={displayFile.name}
-              onLoad={() => setImageLoaded(true)}
-            />
-          </button>
-        </div>
-      );
+      return <ImagePreview src={url ?? undefined} alt={displayFile.name} />;
     }
     if (kind === "video") {
       return (
@@ -879,7 +844,12 @@ export function PreviewDialog({
           ) : null}
 
           <div className="flex flex-col gap-3 sm:flex-row">
-            <div className="group/stage relative h-[65vh] min-w-0 flex-1 overflow-auto rounded-lg bg-muted/40">
+            <div
+              className={
+                "group/stage relative h-[65vh] min-w-0 flex-1 rounded-lg bg-muted/40 " +
+                (kind === "image" ? "overflow-hidden" : "overflow-auto")
+              }
+            >
               {hasGallery && !editMode ? (
                 <>
                   <Button
