@@ -447,10 +447,14 @@ export function BucketCorsDialog({
                               </div>
 
                               <div className="space-y-1">
-                                <label className="text-[11px] text-muted-foreground">
+                                <label
+                                  htmlFor={`cors-origins-${rule._uid}`}
+                                  className="text-[11px] text-muted-foreground"
+                                >
                                   AllowedOrigins（{t("逗号或换行分隔")}）
                                 </label>
                                 <Input
+                                  id={`cors-origins-${rule._uid}`}
                                   value={rule.allowedOrigins.join(", ")}
                                   onChange={(e) =>
                                     updateRule(index, { allowedOrigins: parseLines(e.target.value) })
@@ -461,9 +465,9 @@ export function BucketCorsDialog({
                               </div>
 
                               <div className="space-y-1">
-                                <label className="text-[11px] text-muted-foreground">
+                                <p className="text-[11px] text-muted-foreground">
                                   AllowedMethods
-                                </label>
+                                </p>
                                 <div className="flex flex-wrap gap-1.5">
                                   {HTTP_METHODS.map((method) => {
                                     const active = rule.allowedMethods.includes(method);
@@ -489,10 +493,14 @@ export function BucketCorsDialog({
 
                               <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                                 <div className="space-y-1">
-                                  <label className="text-[11px] text-muted-foreground">
+                                  <label
+                                    htmlFor={`cors-headers-${rule._uid}`}
+                                    className="text-[11px] text-muted-foreground"
+                                  >
                                     AllowedHeaders
                                   </label>
                                   <Input
+                                    id={`cors-headers-${rule._uid}`}
                                     value={rule.allowedHeaders.join(", ")}
                                     onChange={(e) =>
                                       updateRule(index, { allowedHeaders: parseLines(e.target.value) })
@@ -502,10 +510,14 @@ export function BucketCorsDialog({
                                   />
                                 </div>
                                 <div className="space-y-1">
-                                  <label className="text-[11px] text-muted-foreground">
+                                  <label
+                                    htmlFor={`cors-expose-${rule._uid}`}
+                                    className="text-[11px] text-muted-foreground"
+                                  >
                                     ExposeHeaders
                                   </label>
                                   <Input
+                                    id={`cors-expose-${rule._uid}`}
                                     value={rule.exposeHeaders.join(", ")}
                                     onChange={(e) =>
                                       updateRule(index, { exposeHeaders: parseLines(e.target.value) })
@@ -515,10 +527,14 @@ export function BucketCorsDialog({
                                   />
                                 </div>
                                 <div className="space-y-1">
-                                  <label className="text-[11px] text-muted-foreground">
+                                  <label
+                                    htmlFor={`cors-maxage-${rule._uid}`}
+                                    className="text-[11px] text-muted-foreground"
+                                  >
                                     MaxAgeSeconds
                                   </label>
                                   <Input
+                                    id={`cors-maxage-${rule._uid}`}
                                     type="number"
                                     min={0}
                                     value={rule.maxAgeSeconds ?? ""}

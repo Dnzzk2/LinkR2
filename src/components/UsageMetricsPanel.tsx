@@ -32,8 +32,14 @@ function chartValue(value: number, rate: boolean): number {
 /// empty states reserve exactly the space the chart will occupy.
 const CHART_PLACEHOLDER = { aspectRatio: "800 / 280" } as const;
 
+const EN_INT_FORMAT = new Intl.NumberFormat("en", { maximumFractionDigits: 0 });
+const METRIC_TIME_FORMATS = {
+  zh: new Intl.DateTimeFormat("zh-CN", { month: "short", day: "numeric", hour: "2-digit" }),
+  en: new Intl.DateTimeFormat("en", { month: "short", day: "numeric", hour: "2-digit" }),
+};
+
 function formatNumber(value: number): string {
-  return new Intl.NumberFormat("en", { maximumFractionDigits: 0 }).format(value);
+  return EN_INT_FORMAT.format(value);
 }
 
 function MetricChart({
@@ -73,11 +79,7 @@ function MetricChart({
   const max = Math.max(1, ...totals, quota ? 1 : 0);
   const x = (index: number) => left + (count === 1 ? plotWidth / 2 : (index / (count - 1)) * plotWidth);
   const y = (value: number) => top + plotHeight - (value / max) * plotHeight;
-  const time = new Intl.DateTimeFormat(locale === "zh" ? "zh-CN" : "en", {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-  });
+  const time = locale === "zh" ? METRIC_TIME_FORMATS.zh : METRIC_TIME_FORMATS.en;
   const barWidth = Math.max(1.5, plotWidth / count - 2);
 
   return (

@@ -22,6 +22,7 @@ type UsageInput = {
   setUsageSettings: Dispatch<SetStateAction<ConnectionInfo | null>>;
   view: AppView;
   t: Translate;
+  onCredentialsUpdated?: () => void;
 };
 
 /**
@@ -37,7 +38,7 @@ export function useUsage({
   setConnections,
   setUsageSettings,
   view,
-  t,
+  onCredentialsUpdated,
 }: UsageInput) {
   const [usageByConnection, setUsageByConnection] = useState<Record<string, Usage>>({});
   const [usageErrors, setUsageErrors] = useState<Record<string, string>>({});
@@ -56,7 +57,7 @@ export function useUsage({
       const result = await api.usage(connection.id, targetBucket, force);
       return result.usage;
     },
-    [activeConnectionId, bucket, t],
+    [activeConnectionId, bucket],
   );
 
   const syncAllUsage = useCallback(
@@ -64,30 +65,33 @@ export function useUsage({
       if (connections.length === 0) return;
       setUsageLoading(true);
       setUsageErrors({});
-      const results = await Promise.all(
-        connections.map(async (connection) => {
-          try {
-            return {
-              id: connection.id,
-              usage: await syncConnectionUsage(connection, force),
-              error: null,
-            };
-          } catch (cause) {
-            return { id: connection.id, usage: null, error: messageOf(cause) };
-          }
-        }),
-      );
+      try {
+        const results = await Promise.all(
+          connections.map(async (connection) => {
+            try {
+              return {
+                id: connection.id,
+                usage: await syncConnectionUsage(connection, force),
+                error: null,
+              };
+            } catch (cause) {
+              return { id: connection.id, usage: null, error: messageOf(cause) };
+            }
+          }),
+        );
 
-      const nextUsages: Record<string, Usage> = {};
-      const nextErrors: Record<string, string> = {};
-      for (const result of results) {
-        if (result.usage) nextUsages[result.id] = result.usage;
-        if (result.error) nextErrors[result.id] = result.error;
+        const nextUsages: Record<string, Usage> = {};
+        const nextErrors: Record<string, string> = {};
+        for (const result of results) {
+          if (result.usage) nextUsages[result.id] = result.usage;
+          if (result.error) nextErrors[result.id] = result.error;
+        }
+        setUsageByConnection(nextUsages);
+        setUsageErrors(nextErrors);
+        return nextUsages;
+      } finally {
+        setUsageLoading(false);
       }
-      setUsageByConnection(nextUsages);
-      setUsageErrors(nextErrors);
-      setUsageLoading(false);
-      return nextUsages;
     },
     [connections, syncConnectionUsage],
   );
@@ -241,6 +245,7 @@ export function useUsage({
           for (const id of accountIds) delete next[id];
           return next;
         });
+        onCredentialsUpdated?.();
       } catch (cause) {
         notify(messageOf(cause), "error");
       }

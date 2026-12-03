@@ -100,6 +100,7 @@ export function AppHeader({
                   type="button"
                   variant="ghost"
                   size="icon-sm"
+                  aria-label={t("展开侧边栏")}
                   onClick={onToggleSidebar}
                   className="hidden shrink-0 text-muted-foreground md:inline-flex"
                 >
@@ -129,7 +130,7 @@ export function AppHeader({
                 <span className="truncate">{activeBucketLabel}</span>
               </button>
               {segments.map((segment, index) => (
-                <span key={`${segment}-${index}`} className="flex min-w-0 items-center gap-0.5">
+                <span key={segments.slice(0, index + 1).join("/")} className="flex min-w-0 items-center gap-0.5">
                   <ChevronRight className="size-3.5 shrink-0 text-muted-foreground/70" />
                   <button
                     type="button"

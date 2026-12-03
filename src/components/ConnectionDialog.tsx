@@ -3,6 +3,7 @@ import { ChevronRight, ExternalLink, KeyRound, ShieldCheck } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Field,
   FieldError,
@@ -10,6 +11,8 @@ import {
   FieldLabel,
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { useLastValue } from "@/hooks/useLastValue";
+import { SegmentedControl } from "./SegmentedControl";
 import { api } from "@/lib/api";
 import { messageOf } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
@@ -39,10 +42,8 @@ export function ConnectionDialog({
 }: ConnectionDialogProps) {
   const formId = useId();
   const endpointRef = useRef<HTMLInputElement>(null);
-  const [displayConnection, setDisplayConnection] = useState<ConnectionInfo | null>(
-    connection ?? null,
-  );
-  const shownConnection = open ? (connection ?? null) : displayConnection;
+  const lastConnection = useLastValue(open ? (connection ?? null) : null);
+  const shownConnection = open ? (connection ?? null) : lastConnection;
   const editing = Boolean(shownConnection);
   const [name, setName] = useState("");
   const [accountLabel, setAccountLabel] = useState("");
@@ -51,6 +52,8 @@ export function ConnectionDialog({
   const [secretAccessKey, setSecretAccessKey] = useState("");
   const [bucket, setBucket] = useState("");
   const [analyticsToken, setAnalyticsToken] = useState("");
+  const [authMode, setAuthMode] = useState<"single" | "manual">("single");
+  const [deriveS3OnEdit, setDeriveS3OnEdit] = useState(true);
   const [clearToken, setClearToken] = useState(false);
   const [editingS3Keys, setEditingS3Keys] = useState(false);
   const [editingCfToken, setEditingCfToken] = useState(false);
@@ -69,13 +72,14 @@ export function ConnectionDialog({
     setAccessKeyId("");
     setSecretAccessKey("");
     setAnalyticsToken("");
+    setAuthMode("single");
+    setDeriveS3OnEdit(true);
     setClearToken(false);
     setEditingS3Keys(!connection);
     setEditingCfToken(!connection);
     setHelpOpen(false);
     setAdvancedOpen(Boolean(connection?.bucket));
     setError(null);
-    setDisplayConnection(connection ?? null);
     if (connection) return;
     const frame = requestAnimationFrame(() => {
       endpointRef.current?.focus();
@@ -91,17 +95,26 @@ export function ConnectionDialog({
       setError(t("Account ID 或 Endpoint 要填。"));
       return;
     }
-    if (!editing && (!accessKeyId.trim() || !secretAccessKey.trim())) {
-      setError(t("Access Key 和 Secret 都要填。"));
-      return;
-    }
-    if (accessKeyId.trim() && !secretAccessKey.trim()) {
-      setError(t("还要填 Secret。"));
-      return;
-    }
-    if (!accessKeyId.trim() && secretAccessKey.trim()) {
-      setError(t("Access Key 和 Secret 都要填。"));
-      return;
+
+    const useSingleTokenOnCreate = !editing && authMode === "single";
+    if (useSingleTokenOnCreate) {
+      if (!analyticsToken.trim()) {
+        setError(t("请填写 Cloudflare API Token。"));
+        return;
+      }
+    } else {
+      if (!editing && (!accessKeyId.trim() || !secretAccessKey.trim())) {
+        setError(t("Access Key 和 Secret 都要填。"));
+        return;
+      }
+      if (accessKeyId.trim() && !secretAccessKey.trim()) {
+        setError(t("还要填 Secret。"));
+        return;
+      }
+      if (!accessKeyId.trim() && secretAccessKey.trim()) {
+        setError(t("Access Key 和 Secret 都要填。"));
+        return;
+      }
     }
 
     const input = endpoint.trim();
@@ -113,8 +126,9 @@ export function ConnectionDialog({
       name: name.trim() || undefined,
       accountLabel: accountLabel.trim() || undefined,
       endpoint: resolvedEndpoint,
-      accessKeyId: accessKeyId.trim(),
-      secretAccessKey: secretAccessKey.trim(),
+      accessKeyId: useSingleTokenOnCreate ? undefined : accessKeyId.trim() || undefined,
+      secretAccessKey: useSingleTokenOnCreate ? undefined : secretAccessKey.trim() || undefined,
+      deriveS3FromToken: useSingleTokenOnCreate || undefined,
       bucket: bucket.trim() || undefined,
       analyticsToken: analyticsToken.trim() || undefined,
     };
@@ -123,6 +137,12 @@ export function ConnectionDialog({
     setBusy(true);
     setError(null);
     try {
+      const shouldDeriveOnEdit =
+        Boolean(connection) &&
+        !clearToken &&
+        Boolean(analyticsToken.trim()) &&
+        !base.accessKeyId &&
+        deriveS3OnEdit;
       const result = connection
         ? await api.updateConnection(connection.id, {
             name: base.name,
@@ -132,7 +152,10 @@ export function ConnectionDialog({
             ...(clearToken
               ? { analyticsToken: "" }
               : analyticsToken.trim()
-                ? { analyticsToken: analyticsToken.trim() }
+                ? {
+                    analyticsToken: analyticsToken.trim(),
+                    ...(shouldDeriveOnEdit ? { deriveS3FromToken: true } : {}),
+                  }
                 : {}),
             ...(base.accessKeyId
               ? {
@@ -346,16 +369,26 @@ export function ConnectionDialog({
                         disabled={busy || !editingCfToken}
                       />
                       <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                        <span>{t("已预选所需权限，打开后直接生成即可。")}</span>
+                        <span>{t("已为你预选全部所需权限，打开后直接生成即可。")}</span>
                         <button
                           type="button"
                           onClick={() => void openExternalUrl(CF_API_TOKEN_TEMPLATE_URL)}
                           className="inline-flex shrink-0 cursor-pointer items-center gap-1 font-medium text-[var(--brand)] hover:underline"
                         >
-                          {t("一键生成 Token")}
+                          {t("一键前往 Cloudflare 生成")}
                           <ExternalLink className="size-3" />
                         </button>
                       </div>
+                      {!editingS3Keys ? (
+                        <label className="flex cursor-pointer items-center gap-2 pt-0.5 text-[11px] text-muted-foreground">
+                          <Checkbox
+                            checked={deriveS3OnEdit}
+                            onCheckedChange={(checked) => setDeriveS3OnEdit(Boolean(checked))}
+                            disabled={busy || !editingCfToken}
+                          />
+                          <span>{t("同时由此 Token 自动派生并更新 R2 S3 密钥")}</span>
+                        </label>
+                      ) : null}
                     </div>
                   </div>
                 </div>
@@ -363,69 +396,121 @@ export function ConnectionDialog({
             </div>
           ) : (
             <>
-              <Field>
-                <div className="flex items-center justify-between gap-2">
-                  <FieldLabel htmlFor="connection-access">Access Key ID</FieldLabel>
-                  <button
-                    type="button"
-                    onClick={() => void openExternalUrl(CF_R2_S3_TOKEN_URL)}
-                    className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-medium text-[var(--brand)] hover:underline"
-                  >
-                    {t("前往获取")}
-                    <ExternalLink className="size-3" />
-                  </button>
-                </div>
-                <Input
-                  id="connection-access"
-                  value={accessKeyId}
-                  onChange={(event) => setAccessKeyId(event.target.value)}
-                  autoComplete="off"
-                  spellCheck={false}
-                  disabled={busy}
+              <div className="flex items-center justify-between gap-2 sm:col-span-2">
+                <span className="text-xs font-medium text-muted-foreground">
+                  {t("认证方式")}
+                </span>
+                <SegmentedControl
+                  value={authMode}
+                  onChange={(next) => {
+                    setAuthMode(next);
+                    setError(null);
+                  }}
+                  options={[
+                    { value: "single", label: t("单 Token（推荐）") },
+                    { value: "manual", label: t("手动 S3 密钥") },
+                  ]}
+                  ariaLabel={t("认证方式")}
                 />
-              </Field>
+              </div>
 
-              <Field>
-                <FieldLabel htmlFor="connection-secret">Secret Access Key</FieldLabel>
-                <Input
-                  id="connection-secret"
-                  type="password"
-                  value={secretAccessKey}
-                  onChange={(event) => setSecretAccessKey(event.target.value)}
-                  autoComplete="off"
-                  disabled={busy}
-                />
-              </Field>
+              {authMode === "single" ? (
+                <Field className="sm:col-span-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <FieldLabel htmlFor="connection-cf-token">
+                      Cloudflare API Token
+                    </FieldLabel>
+                    <button
+                      type="button"
+                      onClick={() => void openExternalUrl(CF_API_TOKEN_TEMPLATE_URL)}
+                      className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-medium text-[var(--brand)] hover:underline"
+                    >
+                      {t("一键前往 Cloudflare 生成")}
+                      <ExternalLink className="size-3" />
+                    </button>
+                  </div>
+                  <Input
+                    id="connection-cf-token"
+                    type="password"
+                    value={analyticsToken}
+                    onChange={(event) => setAnalyticsToken(event.target.value)}
+                    placeholder={t("粘贴生成的 Cloudflare API Token")}
+                    autoComplete="off"
+                    disabled={busy}
+                  />
+                  <p className="text-[11px] leading-relaxed text-muted-foreground text-pretty">
+                    {t(
+                      "点击上方链接已预选好全部权限（R2 Storage、Analytics、Zone、DNS），直接点击生成即可。保存时自动派生 S3 凭据，单 Token 覆盖全部功能。",
+                    )}
+                  </p>
+                </Field>
+              ) : (
+                <>
+                  <Field>
+                    <div className="flex items-center justify-between gap-2">
+                      <FieldLabel htmlFor="connection-access">Access Key ID</FieldLabel>
+                      <button
+                        type="button"
+                        onClick={() => void openExternalUrl(CF_R2_S3_TOKEN_URL)}
+                        className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-medium text-[var(--brand)] hover:underline"
+                      >
+                        {t("前往获取")}
+                        <ExternalLink className="size-3" />
+                      </button>
+                    </div>
+                    <Input
+                      id="connection-access"
+                      value={accessKeyId}
+                      onChange={(event) => setAccessKeyId(event.target.value)}
+                      autoComplete="off"
+                      spellCheck={false}
+                      disabled={busy}
+                    />
+                  </Field>
 
-              <Field className="sm:col-span-2">
-                <div className="flex items-center justify-between gap-2">
-                  <FieldLabel htmlFor="connection-cf-token">
-                    {t("Cloudflare API Token（可选）")}
-                  </FieldLabel>
-                  <button
-                    type="button"
-                    onClick={() => void openExternalUrl(CF_API_TOKEN_TEMPLATE_URL)}
-                    className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-medium text-[var(--brand)] hover:underline"
-                  >
-                    {t("一键前往 Cloudflare 生成")}
-                    <ExternalLink className="size-3" />
-                  </button>
-                </div>
-                <Input
-                  id="connection-cf-token"
-                  type="password"
-                  value={analyticsToken}
-                  onChange={(event) => setAnalyticsToken(event.target.value)}
-                  placeholder={t("粘贴生成的 Cloudflare API Token")}
-                  autoComplete="off"
-                  disabled={busy}
-                />
-                <p className="text-[11px] leading-relaxed text-muted-foreground text-pretty">
-                  {t(
-                    "点上方链接已为你预选好全部权限（Analytics、R2、Zone、DNS），直接点击生成即可。解锁用量统计、公开域名与 CORS。",
-                  )}
-                </p>
-              </Field>
+                  <Field>
+                    <FieldLabel htmlFor="connection-secret">Secret Access Key</FieldLabel>
+                    <Input
+                      id="connection-secret"
+                      type="password"
+                      value={secretAccessKey}
+                      onChange={(event) => setSecretAccessKey(event.target.value)}
+                      autoComplete="off"
+                      disabled={busy}
+                    />
+                  </Field>
+
+                  <Field className="sm:col-span-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <FieldLabel htmlFor="connection-cf-token">
+                        {t("Cloudflare API Token（可选）")}
+                      </FieldLabel>
+                      <button
+                        type="button"
+                        onClick={() => void openExternalUrl(CF_API_TOKEN_TEMPLATE_URL)}
+                        className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-medium text-[var(--brand)] hover:underline"
+                      >
+                        {t("前往 Cloudflare 创建")}
+                        <ExternalLink className="size-3" />
+                      </button>
+                    </div>
+                    <Input
+                      id="connection-cf-token"
+                      type="password"
+                      value={analyticsToken}
+                      onChange={(event) => setAnalyticsToken(event.target.value)}
+                      placeholder={t("粘贴生成的 Cloudflare API Token")}
+                      autoComplete="off"
+                      disabled={busy}
+                    />
+                    <p className="text-[11px] leading-relaxed text-muted-foreground text-pretty">
+                      {t(
+                        "配置包含 Account Analytics: Read 与 Workers R2 Storage 权限的 Token，解锁用量统计、公开域名与 CORS。",
+                      )}
+                    </p>
+                  </Field>
+                </>
+              )}
             </>
           )}
 
@@ -463,12 +548,12 @@ export function ConnectionDialog({
                 <div className="overflow-hidden">
                   <ol className="mt-2.5 list-decimal space-y-1.5 pl-4 text-[11px] leading-relaxed text-muted-foreground">
                     <li>
-                      <span className="font-medium text-foreground/85">{t("R2 S3 密钥")}：</span>
-                      {t("前往 R2 → Manage R2 API Tokens，推荐选 Admin Read & Write，复制 Access Key ID 与 Secret。")}
+                      <span className="font-medium text-foreground/85">{t("单 Token 模式（推荐）")}：</span>
+                      {t("前往 Cloudflare → 账户 API 令牌（或用户 API 令牌）创建自定义令牌，勾选 Workers R2 Storage: Edit 与 Account Analytics: Read，LinkR2 会自动派生 S3 凭据。")}
                     </li>
                     <li>
-                      <span className="font-medium text-foreground/85">Cloudflare API Token：</span>
-                      {t("点击上方「一键前往 Cloudflare 生成」，所需权限已预选好，点 Continue → Create Token 即可。")}
+                      <span className="font-medium text-foreground/85">{t("手动 S3 密钥")}：</span>
+                      {t("如需独立 S3 密钥，前往 R2 → Manage R2 API Tokens 创建并复制 Access Key ID 与 Secret。")}
                     </li>
                   </ol>
                 </div>

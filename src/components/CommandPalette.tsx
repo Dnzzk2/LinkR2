@@ -55,11 +55,12 @@ export function CommandPalette({
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!open) return;
-    setQuery("");
-    setActive(0);
+    const frame = requestAnimationFrame(() => inputRef.current?.focus());
+    return () => cancelAnimationFrame(frame);
   }, [open]);
 
   const items = useMemo<Item[]>(() => {
@@ -160,10 +161,6 @@ export function CommandPalette({
     : items;
 
   useEffect(() => {
-    setActive(0);
-  }, [query]);
-
-  useEffect(() => {
     const node = listRef.current?.querySelector<HTMLElement>('[data-active="true"]');
     node?.scrollIntoView({ block: "nearest" });
   }, [active]);
@@ -176,7 +173,11 @@ export function CommandPalette({
     <DialogPrimitive
       open={open}
       onOpenChange={(next) => {
-        if (!next) onClose();
+        if (!next) {
+          setQuery("");
+          setActive(0);
+          onClose();
+        }
       }}
     >
       <DialogContent
@@ -189,9 +190,12 @@ export function CommandPalette({
         <div className="flex items-center gap-2.5 border-b border-border/70 px-3.5">
           <Search className="size-4 shrink-0 text-muted-foreground" />
           <input
-            autoFocus
+            ref={inputRef}
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setActive(0);
+            }}
             onKeyDown={(event) => {
               if (event.key === "ArrowDown") {
                 event.preventDefault();

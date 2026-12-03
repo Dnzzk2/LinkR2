@@ -24,7 +24,7 @@ export function ConnectionIssueCard({ connection, issue, onFix }: ConnectionIssu
   return (
     <section
       aria-live="polite"
-      className="animate-list-enter overflow-hidden rounded-xl border border-amber-500/25 bg-amber-500/[0.04] p-4 dark:border-amber-400/20 dark:bg-amber-400/[0.06]"
+      className="animate-list-enter overflow-hidden rounded-xl border border-amber-500/25 bg-amber-500/[0.04] px-5 py-4 dark:border-amber-400/20 dark:bg-amber-400/[0.06]"
     >
       <div className="flex items-start gap-3">
         <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400">
@@ -52,16 +52,8 @@ export function ConnectionIssueCard({ connection, issue, onFix }: ConnectionIssu
               className="gap-1.5"
             >
               {bucketScoped ? <KeyRound /> : null}
-              {bucketScoped ? t("填写桶名") : t("查看怎么修复")}
+              {bucketScoped ? t("填写桶名") : t("修复连接")}
               <ArrowRight className="opacity-60" />
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => onFix("token")}
-            >
-              {bucketScoped ? t("改用有权限的 Token") : t("连接设置")}
             </Button>
           </div>
         </div>

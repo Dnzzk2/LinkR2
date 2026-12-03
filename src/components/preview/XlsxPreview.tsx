@@ -58,7 +58,7 @@ export function XlsxPreview({ buffer }: { buffer: ArrayBuffer }) {
     return () => {
       cancelled = true;
     };
-  }, [buffer]);
+  }, [buffer, t]);
 
   if (loading) return <p className="p-6 text-sm text-muted-foreground">{t("解析表格…")}</p>;
   if (error) return <p className="p-6 text-sm text-destructive">{error}</p>;

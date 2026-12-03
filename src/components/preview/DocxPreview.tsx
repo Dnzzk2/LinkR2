@@ -46,7 +46,7 @@ export function DocxPreview({ buffer }: { buffer: ArrayBuffer }) {
     return () => {
       cancelled = true;
     };
-  }, [buffer]);
+  }, [buffer, t]);
 
   return (
     <div className="max-h-[65vh] overflow-auto bg-muted/40 p-4">

@@ -179,8 +179,12 @@ pub fn router() -> Router {
         .route("/api/buckets/{bucket}/multipart/part-url", post(multipart_part_url))
         .route("/api/buckets/{bucket}/multipart/complete", post(multipart_complete))
         .route("/api/buckets/{bucket}/multipart/abort", post(multipart_abort))
+        .route("/api/buckets/{bucket}/multipart/uploads", get(multipart_uploads))
+        .route("/api/buckets/{bucket}/multipart/abort-all", post(multipart_abort_all))
         .route("/api/buckets/{bucket}/multipart/parts", get(multipart_parts))
+        .route("/api/buckets/{bucket}/lifecycle", get(get_bucket_lifecycle).put(put_bucket_lifecycle))
         .route("/api/buckets/{bucket}/object", axum::routing::delete(delete_object))
+        .route("/api/buckets/{bucket}/object/metadata", axum::routing::patch(update_object_metadata))
         .route("/api/buckets/{bucket}/public-access", get(public_access))
         .route(
             "/api/buckets/{bucket}/public-access/managed",
@@ -1544,6 +1548,137 @@ async fn delete_bucket_cors(Path(bucket): Path<String>, headers: HeaderMap) -> R
     }
 }
 
+async fn multipart_uploads(Path(bucket): Path<String>, headers: HeaderMap) -> Response {
+    let target = match resolve_target(&headers, None, Some(&bucket)) {
+        Ok(target) => target,
+        Err(response) => return response,
+    };
+    match s3::list_multipart_uploads(&target, &bucket).await {
+        Ok(uploads) => {
+            usage::record_operation(Some(&target.connection_id), 'A', 1);
+            let items: Vec<Value> = uploads
+                .into_iter()
+                .map(|u| {
+                    json!({
+                        "key": u.key,
+                        "uploadId": u.upload_id,
+                        "initiated": u.initiated,
+                    })
+                })
+                .collect();
+            Json(json!({ "uploads": items })).into_response()
+        }
+        Err(cause) => error(StatusCode::BAD_GATEWAY, &cause),
+    }
+}
+
+async fn multipart_abort_all(Path(bucket): Path<String>, headers: HeaderMap) -> Response {
+    let target = match resolve_target(&headers, None, Some(&bucket)) {
+        Ok(target) => target,
+        Err(response) => return response,
+    };
+    let uploads = match s3::list_multipart_uploads(&target, &bucket).await {
+        Ok(list) => list,
+        Err(cause) => return error(StatusCode::BAD_GATEWAY, &cause),
+    };
+    let mut aborted = 0usize;
+    let mut failed: Vec<Value> = Vec::new();
+    for upload in uploads {
+        match s3::abort_multipart(&target, &bucket, &upload.key, &upload.upload_id).await {
+            Ok(()) => {
+                aborted += 1;
+            }
+            Err(cause) => {
+                failed.push(json!({
+                    "key": upload.key,
+                    "uploadId": upload.upload_id,
+                    "error": cause,
+                }));
+            }
+        }
+    }
+    Json(json!({ "ok": true, "aborted": aborted, "failed": failed })).into_response()
+}
+
+async fn get_bucket_lifecycle(Path(bucket): Path<String>, headers: HeaderMap) -> Response {
+    let target = match resolve_target(&headers, None, Some(&bucket)) {
+        Ok(target) => target,
+        Err(response) => return response,
+    };
+    match cloudflare::get_bucket_lifecycle(&target.connection_id, &bucket).await {
+        Ok(rules) => Json(json!({ "rules": rules })).into_response(),
+        Err(cause) => error(StatusCode::BAD_GATEWAY, &cause),
+    }
+}
+
+async fn put_bucket_lifecycle(
+    Path(bucket): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let target = match resolve_target(&headers, None, Some(&bucket)) {
+        Ok(target) => target,
+        Err(response) => return response,
+    };
+    let Some(rules) = body.get("rules").and_then(Value::as_array) else {
+        return error(StatusCode::BAD_REQUEST, "请提供 rules 数组。");
+    };
+    match cloudflare::put_bucket_lifecycle(&target.connection_id, &bucket, rules).await {
+        Ok(()) => Json(json!({ "ok": true, "rules": rules })).into_response(),
+        Err(cause) => error(StatusCode::BAD_GATEWAY, &cause),
+    }
+}
+
+async fn update_object_metadata(
+    Path(bucket): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let target = match resolve_target(&headers, None, Some(&bucket)) {
+        Ok(target) => target,
+        Err(response) => return response,
+    };
+    let Some(key) = body
+        .get("key")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+    else {
+        return error(StatusCode::BAD_REQUEST, "缺少 key。");
+    };
+
+    let text = |field: &str| {
+        body.get(field)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    let mut metadata: Vec<(String, String)> = Vec::new();
+    if let Some(obj) = body.get("metadata").and_then(Value::as_object) {
+        for (k, v) in obj {
+            if let Some(val) = v.as_str() {
+                metadata.push((k.clone(), val.to_string()));
+            }
+        }
+    }
+
+    let update = s3::ObjectMetadataUpdate {
+        content_type: text("contentType"),
+        cache_control: text("cacheControl"),
+        content_disposition: text("contentDisposition"),
+        content_encoding: text("contentEncoding"),
+        metadata,
+    };
+
+    match s3::update_object_metadata(&target, &bucket, key, &update).await {
+        Ok(meta) => {
+            usage::record_operation(Some(&target.connection_id), 'A', 1);
+            Json(meta).into_response()
+        }
+        Err(cause) => error(StatusCode::BAD_GATEWAY, &cause),
+    }
+}
+
 async fn object_head(
     Path(bucket): Path<String>,
     headers: HeaderMap,
@@ -2115,16 +2250,128 @@ async fn list_connections(headers: HeaderMap) -> Response {
     Json(json!({ "connections": vault::list_connections() })).into_response()
 }
 
-async fn create_connection(headers: HeaderMap, Json(body): Json<Value>) -> Response {
+fn extract_account_id_from_body(body: &Value, fallback_id: Option<&str>) -> Option<String> {
+    if let Some(acct) = body
+        .get("accountId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| s.len() == 32 && s.chars().all(|c| c.is_ascii_hexdigit()))
+    {
+        return Some(acct.to_string());
+    }
+    if let Some(ep) = body.get("endpoint").and_then(Value::as_str).map(str::trim) {
+        if ep.len() == 32 && ep.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Some(ep.to_string());
+        }
+        if let Some(host) = host_of(ep) {
+            if let Some(prefix) = host.strip_suffix(".r2.cloudflarestorage.com") {
+                if prefix.len() == 32 && prefix.chars().all(|c| c.is_ascii_hexdigit()) {
+                    return Some(prefix.to_string());
+                }
+            }
+        }
+    }
+    if let Some(id) = fallback_id {
+        if let Some(meta) = vault::connection_meta(Some(id)) {
+            if meta.account_key.len() == 32
+                && meta.account_key.chars().all(|c| c.is_ascii_hexdigit())
+            {
+                return Some(meta.account_key);
+            }
+        }
+    }
+    None
+}
+
+async fn maybe_derive_s3_credentials(
+    body: &mut Value,
+    fallback_id: Option<&str>,
+    derive_when_keys_missing: bool,
+) -> Result<bool, String> {
+    let derive_requested = body
+        .get("deriveS3FromToken")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let has_manual_keys = body
+        .get("accessKeyId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .map(|s| !s.is_empty())
+        .unwrap_or(false)
+        || body
+            .get("secretAccessKey")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .map(|s| !s.is_empty())
+            .unwrap_or(false);
+
+    if !(derive_requested || (derive_when_keys_missing && !has_manual_keys)) {
+        return Ok(false);
+    }
+
+    let Some(token) = body
+        .get("analyticsToken")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+    else {
+        return if derive_requested {
+            Err("请填写 Cloudflare API Token 以自动派生 S3 凭据。".to_string())
+        } else {
+            Ok(false)
+        };
+    };
+
+    let account_id = extract_account_id_from_body(body, fallback_id);
+    let derived = cloudflare::derive_s3_from_token(&token, account_id.as_deref()).await?;
+    if let Some(obj) = body.as_object_mut() {
+        obj.insert("accessKeyId".into(), json!(derived.access_key_id));
+        obj.insert("secretAccessKey".into(), json!(derived.secret_access_key));
+    }
+    Ok(true)
+}
+
+/// Brand-new Cloudflare API Tokens can take 1–3 seconds to propagate to R2's S3 edge.
+/// Probe briefly with short backoff right after saving derived credentials so the
+/// immediate bucket list / overview refresh succeeds on the first try.
+async fn wait_for_derived_s3_propagation(connection_id: &str) {
+    let Some(target) = vault::target(Some(connection_id)) else {
+        return;
+    };
+    for delay_ms in [0u64, 600, 1000, 1500, 2000] {
+        if delay_ms > 0 {
+            tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+        }
+        match s3::list_buckets(&target).await {
+            Ok(_) => return,
+            Err(cause) if cause.contains("401") || cause.contains("403") => continue,
+            Err(_) => return,
+        }
+    }
+}
+
+async fn create_connection(headers: HeaderMap, Json(mut body): Json<Value>) -> Response {
     if !authorized(&headers) {
         return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
     }
+    let derived = match maybe_derive_s3_credentials(&mut body, None, true).await {
+        Ok(derived) => derived,
+        Err(msg) => return error(StatusCode::BAD_REQUEST, &msg),
+    };
     match vault::add_connection(&body) {
-        Ok(connection) => (
-            StatusCode::CREATED,
-            Json(json!({ "connection": connection })),
-        )
-            .into_response(),
+        Ok(connection) => {
+            if derived {
+                if let Some(id) = connection.get("id").and_then(Value::as_str) {
+                    wait_for_derived_s3_propagation(id).await;
+                }
+            }
+            (
+                StatusCode::CREATED,
+                Json(json!({ "connection": connection })),
+            )
+                .into_response()
+        }
         Err(cause) => vault_error(cause),
     }
 }
@@ -2132,16 +2379,23 @@ async fn create_connection(headers: HeaderMap, Json(body): Json<Value>) -> Respo
 async fn update_connection(
     Path(id): Path<String>,
     headers: HeaderMap,
-    Json(body): Json<Value>,
+    Json(mut body): Json<Value>,
 ) -> Response {
     if !authorized(&headers) {
         return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
     }
+    let derived = match maybe_derive_s3_credentials(&mut body, Some(&id), false).await {
+        Ok(derived) => derived,
+        Err(msg) => return error(StatusCode::BAD_REQUEST, &msg),
+    };
     match vault::update_connection(&id, &body) {
         Ok(connection) => {
             usage::clear_cache();
             if body.get("endpoint").is_some() {
                 thumbnails::remove_connection(&id);
+            }
+            if derived {
+                wait_for_derived_s3_propagation(&id).await;
             }
             Json(json!({ "connection": connection })).into_response()
         }

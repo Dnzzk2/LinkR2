@@ -30,9 +30,9 @@ export function GeneralSettingsCard({
   const { locale, setLocale, t } = useI18n();
   const [defaultView, setDefaultView] = useState<"list" | "grid">(() => {
     try {
-      return localStorage.getItem("linkr2:file-view") === "grid" ? "grid" : "list";
+      return localStorage.getItem("linkr2:file-view") === "list" ? "list" : "grid";
     } catch {
-      return "list";
+      return "grid";
     }
   });
 

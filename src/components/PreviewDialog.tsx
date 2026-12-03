@@ -11,6 +11,7 @@ import { toast } from "sonner";
 
 import { AsyncButton } from "@/components/AsyncButton";
 import { Button } from "@/components/ui/button";
+import { useLastValue } from "@/hooks/useLastValue";
 import { logActivity } from "@/lib/activity";
 import { api, putFile } from "@/lib/api";
 import { adjacentFiles, findFileIndex, stepGalleryIndex } from "@/lib/gallery";
@@ -50,9 +51,11 @@ type PreviewDialogProps = {
   onSaved?: (file: FileEntry, updated: { size: number; lastModified: string }) => void;
 };
 
+const EMPTY_FILES: FileEntry[] = [];
+
 export function PreviewDialog({
   file,
-  files = [],
+  files = EMPTY_FILES,
   bucket,
   connectionId,
   publicBaseUrl,
@@ -72,22 +75,25 @@ export function PreviewDialog({
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
-  const [pendingNextFile, setPendingNextFile] = useState<FileEntry | null>(null);
+  const pendingNextFileRef = useRef<FileEntry | null>(null);
   const [imageLoaded, setImageLoaded] = useState(false);
   const [imageZoomed, setImageZoomed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [mode, setMode] = useState<"rich" | "source" | "edit">("rich");
-  const lastFile = useRef<FileEntry | null>(null);
-  if (file) lastFile.current = file;
-  const displayFile = file ?? lastFile.current;
-
-  useEffect(() => {
+  const displayFile = useLastValue(file);
+  const fileKey = file?.key ?? null;
+  const [prevFileKey, setPrevFileKey] = useState<string | null>(fileKey);
+  if (fileKey !== prevFileKey) {
+    setPrevFileKey(fileKey);
     setMode(file && fileKind(file.name) === "html" ? "source" : "rich");
     setSaveError(null);
     setConfirmDiscard(false);
-    setPendingNextFile(null);
     setImageZoomed(false);
-  }, [file?.key]);
+  }
+
+  useEffect(() => {
+    pendingNextFileRef.current = null;
+  }, [fileKey]);
 
   useEffect(() => {
     if (text !== null) {
@@ -288,7 +294,7 @@ export function PreviewDialog({
   function requestClose() {
     if (saving) return;
     if (isDirty) {
-      setPendingNextFile(null);
+      pendingNextFileRef.current = null;
       setConfirmDiscard(true);
       return;
     }
@@ -301,7 +307,7 @@ export function PreviewDialog({
     const nextFile = nextIdx >= 0 ? files[nextIdx] : undefined;
     if (!nextFile) return;
     if (isDirty) {
-      setPendingNextFile(nextFile);
+      pendingNextFileRef.current = nextFile;
       setConfirmDiscard(true);
       return;
     }
@@ -311,9 +317,9 @@ export function PreviewDialog({
   function discardAndClose() {
     setConfirmDiscard(false);
     if (text !== null) setDraft(text);
-    if (pendingNextFile) {
-      const next = pendingNextFile;
-      setPendingNextFile(null);
+    if (pendingNextFileRef.current) {
+      const next = pendingNextFileRef.current;
+      pendingNextFileRef.current = null;
       onNavigate?.(next);
       return;
     }
@@ -482,19 +488,29 @@ export function PreviewDialog({
               : "flex h-[65vh] items-center justify-center"
           }
         >
-          <img
-            className={
-              (imageZoomed
-                ? "max-w-none cursor-zoom-out"
-                : "max-h-full max-w-full cursor-zoom-in object-contain") +
-              " transition-opacity duration-[var(--duration-sm)] ease-[var(--ease-out)] " +
-              (imageLoaded ? "opacity-100" : "opacity-0")
-            }
-            src={url ?? undefined}
-            alt={displayFile.name}
+          <button
+            type="button"
+            aria-label={displayFile.name}
             onClick={() => setImageZoomed((z) => !z)}
-            onLoad={() => setImageLoaded(true)}
-          />
+            className={
+              imageZoomed
+                ? "inline-flex cursor-zoom-out items-center justify-center bg-transparent p-0 outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                : "inline-flex max-h-full max-w-full cursor-zoom-in items-center justify-center bg-transparent p-0 outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+            }
+          >
+            <img
+              className={
+                (imageZoomed
+                  ? "max-w-none"
+                  : "max-h-[65vh] max-w-full object-contain") +
+                " transition-opacity duration-[var(--duration-sm)] ease-[var(--ease-out)] " +
+                (imageLoaded ? "opacity-100" : "opacity-0")
+              }
+              src={url ?? undefined}
+              alt={displayFile.name}
+              onLoad={() => setImageLoaded(true)}
+            />
+          </button>
         </div>
       );
     }
@@ -521,7 +537,8 @@ export function PreviewDialog({
         <iframe
           className="h-[65vh] w-full rounded-lg border-0 bg-white"
           src={url ?? undefined}
-          aria-label={displayFile.name}
+          title={displayFile.name}
+          sandbox="allow-same-origin"
         />
       );
     }

@@ -36,8 +36,10 @@ export function useListing({ activeConnectionId, t, onMutate }: ListingInput) {
   const [query, setQuery] = useState("");
 
   const loadMoreRef = useRef<HTMLDivElement>(null);
-  const listingCache = useRef(new ListingCache());
-  const locationGenRef = useRef(new GenerationTracker());
+  const [listingCacheInstance] = useState(() => new ListingCache());
+  const [locationGenInstance] = useState(() => new GenerationTracker());
+  const listingCache = useRef(listingCacheInstance);
+  const locationGenRef = useRef(locationGenInstance);
   const forceListingRefresh = useRef(false);
   const manualRefresh = useRef(false);
   const lastCommittedLocation = useRef<{
@@ -46,9 +48,12 @@ export function useListing({ activeConnectionId, t, onMutate }: ListingInput) {
     prefix: string;
   } | null>(null);
   const currentBucketRef = useRef(bucket);
-  currentBucketRef.current = bucket;
   const currentConnectionRef = useRef(activeConnectionId);
-  currentConnectionRef.current = activeConnectionId;
+
+  useEffect(() => {
+    currentBucketRef.current = bucket;
+    currentConnectionRef.current = activeConnectionId;
+  }, [bucket, activeConnectionId]);
 
   const showFileSkeleton = useDelayedFlag(
     (!listing || listing.prefix !== prefix) && loading,
@@ -56,15 +61,12 @@ export function useListing({ activeConnectionId, t, onMutate }: ListingInput) {
     500,
   );
 
-  const refresh = useCallback(
-    (manual = false) => {
-      listingCache.current.clear();
-      forceListingRefresh.current = true;
-      if (manual) manualRefresh.current = true;
-      setRefreshKey((value) => value + 1);
-    },
-    [t],
-  );
+  const refresh = useCallback((manual = false) => {
+    listingCache.current.clear();
+    forceListingRefresh.current = true;
+    if (manual) manualRefresh.current = true;
+    setRefreshKey((value) => value + 1);
+  }, []);
   const patchListing = useCallback(
     (mutate: (listing: Listing) => Listing) => {
       onMutate();
@@ -233,25 +235,19 @@ export function useListing({ activeConnectionId, t, onMutate }: ListingInput) {
       );
       if (!locationGenRef.current.isCurrent(gen)) return;
       const cacheKey = listingCacheKey(reqConn, reqBucket, reqPrefix);
-      setListing((current) => {
-        const merged = current
-          ? {
-              ...next,
-              folders: [...current.folders, ...next.folders],
-              files: [...current.files, ...next.files],
-            }
-          : next;
-        listingCache.current.set(cacheKey, merged);
-        return merged;
-      });
+      const merged: Listing = {
+        ...next,
+        folders: [...listing.folders, ...next.folders],
+        files: [...listing.files, ...next.files],
+      };
+      listingCache.current.set(cacheKey, merged);
+      setListing(merged);
     } catch (cause) {
       if (locationGenRef.current.isCurrent(gen)) {
         notify(messageOf(cause), "error");
       }
     } finally {
-      if (locationGenRef.current.isCurrent(gen)) {
-        setLoadingMore(false);
-      }
+      setLoadingMore(false);
     }
   }
 

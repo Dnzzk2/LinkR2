@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useId, useState } from "react";
 import { ArrowUpRight, KeyRound, ShieldCheck } from "lucide-react";
 
 import { Dialog } from "@/components/Dialog";
@@ -8,7 +8,7 @@ import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { useI18n } from "@/lib/i18n";
 import { messageOf } from "@/lib/format";
-import { CF_R2_S3_TOKEN_URL, openExternalUrl } from "@/lib/platform";
+import { CF_API_TOKEN_TEMPLATE_URL, openExternalUrl } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import type { ConnectionFixMode, ConnectionInfo, ConnectionIssue } from "@/types";
 
@@ -51,15 +51,18 @@ export function ConnectionFixDialog({
   const [retrying, setRetrying] = useState(false);
 
   const open = connection !== null;
-
-  useEffect(() => {
-    if (!open) return;
-    setMode(initialMode);
-    setBucketName("");
-    setError(null);
-    setBusy(false);
-    setRetrying(false);
-  }, [open, connection?.id, initialMode]);
+  const resetKey = open ? `${connection.id}\0${initialMode}` : null;
+  const [prevResetKey, setPrevResetKey] = useState<string | null>(resetKey);
+  if (resetKey !== prevResetKey) {
+    setPrevResetKey(resetKey);
+    if (open) {
+      setMode(initialMode);
+      setBucketName("");
+      setError(null);
+      setBusy(false);
+      setRetrying(false);
+    }
+  }
 
   async function applyBucket() {
     const name = bucketName.trim();
@@ -186,7 +189,7 @@ export function ConnectionFixDialog({
               <ShieldCheck className="size-4 text-muted-foreground" />
               {t("换一个有权限的 Token")}
             </span>
-            <span className="text-xs text-muted-foreground">{t("需要新的 Secret")}</span>
+            <span className="text-xs text-muted-foreground">{t("单 Token 自动派生 S3 密钥")}</span>
           </button>
         </div>
 
@@ -225,9 +228,9 @@ export function ConnectionFixDialog({
               <div className="space-y-3">
                 <ol className="space-y-2.5 text-sm">
                   {[
-                    t("打开 R2 的 Manage API Tokens，新建一个 Token。"),
-                    t("权限选 Object Read & Write；要列桶就选 Admin Read & Write。"),
-                    t("Secret 只显示一次，复制后填到连接设置里。"),
+                    t("点击下方按钮前往 Cloudflare，所有必需权限已为你预选好。"),
+                    t("直接点击 Continue to summary → Create Token 生成并复制令牌。"),
+                    t("回到连接设置粘贴该 API Token，LinkR2 会自动派生并更新 S3 密钥。"),
                   ].map((step, index) => (
                     <li key={step} className="flex items-start gap-2.5">
                       <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-muted text-[10px] font-medium text-muted-foreground tabular-nums">
@@ -242,15 +245,15 @@ export function ConnectionFixDialog({
                     type="button"
                     size="sm"
                     variant="outline"
-                    onClick={() => void openExternalUrl(CF_R2_S3_TOKEN_URL)}
+                    onClick={() => void openExternalUrl(CF_API_TOKEN_TEMPLATE_URL)}
                   >
-                    {t("打开 Dashboard")}
+                    {t("一键前往 Cloudflare 生成")}
                     <ArrowUpRight className="opacity-60" />
                   </Button>
                 </div>
                 <p className="text-xs text-muted-foreground text-pretty">
                   {t(
-                    "只想用一个桶？创建 Token 时选 Specify bucket，再回到左边填桶名，效果一样。",
+                    "只需要一个 Cloudflare API Token 即可同时覆盖文件管理、用量趋势与生命周期规则。",
                   )}
                 </p>
               </div>

@@ -1412,6 +1412,127 @@ Object.assign(EN, {
     "Automatically remove camera, timestamp, and GPS metadata before uploading.",
   "在任意应用中按下快捷键即可直接上传当前剪贴板内容。":
     "Press the shortcut from any app to upload your current clipboard.",
+  "文件名不能包含 /。": "Filename cannot contain /.",
+  "已重命名为 {name}": "Renamed to {name}",
+  "已移动到 {folder}/": "Moved to {folder}/",
+  "已移动 {count} 个文件到 {folder}/": "Moved {count} files to {folder}/",
+  "移动失败，请重试。": "Move failed. Please try again.",
+  "当前目录已存在同名文件。": "A file with this name already exists here.",
+  "有文件正在移入该文件夹，请稍后再试。":
+    "Files are currently moving into this folder. Please wait.",
+  "正在移动 {count} 个文件到 {folder}/…": "Moving {count} files to {folder}/…",
+  "移动到…": "Move to…",
+  "筛选或搜索…": "Filter or search…",
+  "按前缀搜索 “{q}”": "Prefix search “{q}”",
+  "全桶递归搜索 “{q}”": "Search whole bucket for “{q}”",
   "达到免费额度的 {percent}% 时触发预警。点击每个账号右侧的设置图标可自定义额度。":
     "Alerts trigger at {percent}% of the free quota. Set custom thresholds from the settings icon on each account.",
+  "前往 Cloudflare 创建": "Create in Cloudflare",
+  "检测到 {count} 个连接异常，部分数据未能加载":
+    "{count} connection error(s) detected; some data could not be loaded",
+  "检查连接": "Inspect connection",
+  "尚未配置 Cloudflare API Token": "Cloudflare API Token not configured",
+  "配置包含 Account Analytics: Read 权限的 Cloudflare API Token 后，即可查看存储量、对象数与趋势图表。":
+    "Configure a Cloudflare API Token with Account Analytics: Read to view storage, object counts, and trend charts.",
+  "配置 API Token": "Configure API Token",
+  "暂未获取到 Cloudflare R2 统计数据": "No Cloudflare R2 analytics data yet",
+  "新创建的存储桶或令牌可能需要数分钟生效，或请确认令牌已授予 Account Analytics: Read 权限。":
+    "Newly created buckets or tokens can take a few minutes to populate. Also verify the token has Account Analytics: Read.",
+  "检查 API Token": "Check API Token",
+  "检测到 {count} 个账号同步失败": "Failed to sync {count} account(s)",
+  "当前仅显示本地估算数据。配置 Cloudflare API Token 后可同步官方存储量、Class A/B 请求数与历史趋势。":
+    "Showing local estimates only. Configure a Cloudflare API Token to sync official storage, Class A/B counts, and historical trends.",
+  "配置包含 Account Analytics: Read 权限的 Cloudflare API Token 后，即可查看最近 7 / 30 / 90 天的存储容量和请求趋势。":
+    "Configure a Cloudflare API Token with Account Analytics: Read to view 7 / 30 / 90 day storage and request trends.",
+  "无法获取历史趋势数据": "Could not load historical trends",
+  "所选时间范围内暂无 R2 活动数据": "No R2 activity in this period",
+  "新创建的存储桶或刚产生的请求在 Cloudflare 侧可能有短暂延迟，稍后刷新即可查看。":
+    "Newly created buckets or recent requests may take a short time to appear in Cloudflare Analytics.",
+  "请填写 Cloudflare API Token。": "Please enter a Cloudflare API Token.",
+  "需包含 Workers R2 Storage 与 Account Analytics 权限。":
+    "Requires Workers R2 Storage and Account Analytics permissions.",
+  "同时由此 Token 自动派生并更新 R2 S3 密钥":
+    "Also derive and update R2 S3 keys from this token",
+  "认证方式": "Auth mode",
+  "单 Token（推荐）": "Single Token (Recommended)",
+  "手动 S3 密钥": "Manual S3 Keys",
+  "粘贴 Cloudflare API Token（账户或用户令牌均可）":
+    "Paste Cloudflare API Token (Account or User token)",
+  "保存时会自动验证并派生 R2 S3 密钥，一个令牌同时覆盖文件管理、用量趋势与公开域名。所需权限：Workers R2 Storage: Edit（必需）、Account Analytics: Read（推荐）。":
+    "Automatically verifies the token and derives R2 S3 keys on save, covering files, usage trends, and public domains with one token. Permissions: Workers R2 Storage: Edit (required), Account Analytics: Read (recommended).",
+  "配置包含 Account Analytics: Read 与 Workers R2 Storage 权限的 Token，解锁用量统计、公开域名与 CORS。":
+    "Add a token with Account Analytics: Read and Workers R2 Storage to unlock usage analytics, public domains, and CORS.",
+  "单 Token 模式（推荐）": "Single Token mode (Recommended)",
+  "前往 Cloudflare → 账户 API 令牌（或用户 API 令牌）创建自定义令牌，勾选 Workers R2 Storage: Edit 与 Account Analytics: Read，LinkR2 会自动派生 S3 凭据。":
+    "Create a custom Account or User API Token in Cloudflare with Workers R2 Storage: Edit and Account Analytics: Read. LinkR2 derives S3 keys automatically.",
+  "如需独立 S3 密钥，前往 R2 → Manage R2 API Tokens 创建并复制 Access Key ID 与 Secret。":
+    "If you prefer separate S3 keys, create them under R2 → Manage R2 API Tokens and copy Access Key ID and Secret.",
+  "Account ID 与单个 Cloudflare API Token": "Account ID & single Cloudflare API Token",
+  "只需一个勾选 Workers R2 Storage: Edit 与 Account Analytics: Read 的 API 令牌，LinkR2 会自动派生 S3 密钥，同时解锁文件管理、用量趋势与公开域名。":
+    "Use a single API token with Workers R2 Storage: Edit and Account Analytics: Read. LinkR2 automatically derives S3 keys and unlocks files, usage trends, and public domains.",
+  "兼容传统 R2 S3 密钥": "Legacy R2 S3 keys supported",
+  "如果已有独立的 Access Key ID 与 Secret，添加连接时也可随时切换到「手动 S3 密钥」模式。":
+    "If you already have separate Access Key ID and Secret keys, you can switch to Manual S3 Keys mode anytime.",
+  "生命周期与分片": "Lifecycle & Multipart",
+  "生命周期与分片 · {bucket}": "Lifecycle & Multipart · {bucket}",
+  "未完成分片清理": "Incomplete Multipart",
+  "生命周期规则": "Lifecycle Rules",
+  "存储桶维护": "Bucket maintenance",
+  "上传中断产生的残留分片不会显示在文件列表里，但仍会占用存储额度。":
+    "Aborted or interrupted multipart uploads are hidden from normal listings but still count toward storage.",
+  "重新扫描": "Rescan",
+  "一键清理全部（{count}）": "Abort all ({count})",
+  "没有残留的未完成分片": "No incomplete multipart uploads",
+  "也可以在「生命周期规则」中添加 7 天自动清理未完成分片的规则。":
+    "You can also add a 7-day auto-abort rule under Lifecycle Rules.",
+  "已中止未完成分片 {key}": "Aborted multipart upload {key}",
+  "已清理全部 {count} 个未完成分片": "Aborted all {count} incomplete uploads",
+  "已清理 {ok} 个分片，{fail} 个失败": "Aborted {ok} uploads, {fail} failed",
+  "中止": "Abort",
+  "规则名称，例如 expire-tmp": "Rule ID, e.g. expire-tmp",
+  "规则名称": "Rule ID",
+  "已启用": "Enabled",
+  "已暂停": "Paused",
+  "路径前缀（留空=整桶）": "Prefix (empty = all)",
+  "自动删除（天）": "Delete after (days)",
+  "清理分片（天）": "Abort multipart (days)",
+  "转低频存储（天）": "Move to IA (days)",
+  "保存生命周期规则": "Save lifecycle rules",
+  "已保存生命周期规则": "Lifecycle rules saved",
+  "需要配置 Cloudflare API Token": "Cloudflare API Token required",
+  "生命周期规则通过 Cloudflare R2 管理接口读写，请在连接设置中配置包含 Workers R2 Storage: Edit 权限的 API Token。":
+    "Lifecycle rules use the Cloudflare R2 API. Configure an API Token with Workers R2 Storage: Edit in connection settings.",
+  "快捷模板：": "Presets:",
+  "7 天清理分片": "Abort multipart (7d)",
+  "tmp/ 30 天过期": "Expire tmp/ (30d)",
+  "30 天转低频存储": "Transition to IA (30d)",
+  "暂无生命周期规则": "No lifecycle rules",
+  "点击上方快捷模板或新增规则，设置自动清理未完成分片或对象过期策略。":
+    "Use a preset above to auto-abort incomplete multipart uploads or expire temporary objects.",
+  "编辑响应头与元数据": "Edit headers & metadata",
+  "编辑元数据": "Edit metadata",
+  "已更新对象响应头与元数据": "Updated object headers & metadata",
+  "1 年不可变": "1y immutable",
+  "1 天缓存": "1d cache",
+  "不缓存": "No cache",
+  "添加": "Add",
+  "暂无自定义元数据。": "No custom metadata.",
+  "元数据键名": "Metadata key",
+  "元数据值": "Metadata value",
+  "通过 S3 原地 CopyObject (REPLACE) 更新响应头，无需重新上传文件内容。":
+    "Updates headers in-place via S3 CopyObject (REPLACE) without re-uploading file contents.",
+  "已为你预选全部所需权限，打开后直接生成即可。":
+    "All required permissions are pre-selected—just open and create the token.",
+  "点击上方链接已预选好全部权限（R2 Storage、Analytics、Zone、DNS），直接点击生成即可。保存时自动派生 S3 凭据，单 Token 覆盖全部功能。":
+    "The link above pre-selects all permissions (R2 Storage, Analytics, Zone, DNS)—just create the token. S3 keys are derived automatically on save.",
+  "单 Token 自动派生 S3 密钥": "Auto-derive S3 keys from one token",
+  "点击下方按钮前往 Cloudflare，所有必需权限已为你预选好。":
+    "Click below to open Cloudflare with all required permissions pre-selected.",
+  "直接点击 Continue to summary → Create Token 生成并复制令牌。":
+    "Click Continue to summary → Create Token, then copy the generated token.",
+  "回到连接设置粘贴该 API Token，LinkR2 会自动派生并更新 S3 密钥。":
+    "Paste the API Token in connection settings; LinkR2 derives and updates S3 keys automatically.",
+  "只需要一个 Cloudflare API Token 即可同时覆盖文件管理、用量趋势与生命周期规则。":
+    "A single Cloudflare API Token covers file browsing, usage trends, and lifecycle rules.",
+  "修复连接": "Fix connection",
 });

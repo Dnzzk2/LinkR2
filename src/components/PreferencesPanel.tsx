@@ -32,6 +32,7 @@ import type { ThemeMode } from "@/hooks/useTheme";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 import { formatBytes, messageOf } from "@/lib/format";
+import { DEFAULT_QUOTA_POLICY } from "@/lib/quotaPolicy";
 import { bumpThumbnailCacheEpoch } from "@/lib/thumbnailCache";
 import { settleSpinner } from "@/lib/timing";
 import { cn } from "@/lib/utils";
@@ -68,20 +69,7 @@ function readInitialTab(): PreferencesTab {
   return "general";
 }
 
-const DEFAULT_POLICY: QuotaPolicy = {
-  blockUploads: true,
-  blockCopies: true,
-  blockDownloads: false,
-  blockLists: false,
-  blockOnStorage: true,
-  blockOnClassA: true,
-  blockOnClassB: true,
-  warningPercent: 80,
-  hardPercent: 100,
-  unknownUsage: "allow",
-};
-
-export const DEFAULT_QUOTA_POLICY: QuotaPolicy = DEFAULT_POLICY;
+const DEFAULT_POLICY: QuotaPolicy = DEFAULT_QUOTA_POLICY;
 
 const PRESETS: Record<"observe" | "balanced" | "strict", QuotaPolicy> = {
   observe: {
@@ -152,12 +140,15 @@ function CheckField({
   );
 }
 
+const EMPTY_CONNECTIONS: ConnectionInfo[] = [];
+const EMPTY_BUCKETS_BY_CONNECTION: Record<string, string[]> = {};
+
 export function PreferencesPanel({
   policy,
   onSaved,
   onManageQuotas,
-  connections = [],
-  bucketsByConnection = {},
+  connections = EMPTY_CONNECTIONS,
+  bucketsByConnection = EMPTY_BUCKETS_BY_CONNECTION,
   vaultStatus = null,
   onVaultStatusChange = () => {},
   onReloadWorkspace = () => {},
@@ -209,9 +200,11 @@ export function PreferencesPanel({
     }
   }
 
-  useEffect(() => {
+  const [prevPolicy, setPrevPolicy] = useState(policy);
+  if (policy !== prevPolicy) {
+    setPrevPolicy(policy);
     setForm(policy);
-  }, [policy]);
+  }
 
   useEffect(() => {
     let active = true;

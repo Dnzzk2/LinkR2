@@ -93,8 +93,9 @@ export type ConnectionInput = {
   accountId?: string;
   endpoint: string;
   region?: string;
-  accessKeyId: string;
-  secretAccessKey: string;
+  accessKeyId?: string;
+  secretAccessKey?: string;
+  deriveS3FromToken?: boolean;
   bucket?: string;
   quota?: Partial<ConnectionQuota>;
   analyticsToken?: string;

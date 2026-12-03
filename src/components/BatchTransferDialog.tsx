@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -48,13 +48,16 @@ export function BatchTransferDialog({
   const [targetPrefix, setTargetPrefix] = useState(prefix);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    setTargetBucket(bucket);
-    setTargetPrefix(prefix);
-    setError(null);
-  }, [open, bucket, prefix]);
+  const resetKey = open ? `${bucket}\0${prefix}` : null;
+  const [prevResetKey, setPrevResetKey] = useState<string | null>(resetKey);
+  if (resetKey !== prevResetKey) {
+    setPrevResetKey(resetKey);
+    if (open) {
+      setTargetBucket(bucket);
+      setTargetPrefix(prefix);
+      setError(null);
+    }
+  }
 
   const count = files.length;
   const samePlace =

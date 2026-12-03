@@ -4,21 +4,19 @@ import { ArrowRight, RefreshCw, Settings2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api";
+import { BUCKET_USAGE_CACHE as usageCache } from "@/lib/bucketUsageCache";
 import { formatBytes, messageOf } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import type { ConnectionQuota, Usage } from "@/types";
 
 const CACHE_TTL_MS = 2 * 60_000;
-const usageCache = new Map<string, { usage: Usage; fetchedAt: number }>();
 
-export function clearBucketUsageCache(): void {
-  usageCache.clear();
-}
+const EN_INT_FORMAT = new Intl.NumberFormat("en", { maximumFractionDigits: 0 });
 
 function formatCount(value: number | null): string {
   if (value === null || !Number.isFinite(value)) return "—";
-  return new Intl.NumberFormat("en", { maximumFractionDigits: 0 }).format(value);
+  return EN_INT_FORMAT.format(value);
 }
 
 type BucketUsageStripProps = {

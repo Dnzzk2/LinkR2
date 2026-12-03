@@ -74,17 +74,21 @@ export function ShareDialog({
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
-
-  useEffect(() => {
-    if (!open) return;
-    setExpiry("3600");
-    setFilename(files.length === 1 ? files[0]?.name ?? "" : "");
-    setGenerated([]);
-    setError(null);
-    setCopied(null);
-    setHistory(readHistory());
-    setNow(Date.now());
-  }, [open, files]);
+  const filesKey = files.map((f) => f.key).join("\0");
+  const resetKey = open ? filesKey : null;
+  const [prevResetKey, setPrevResetKey] = useState<string | null>(resetKey);
+  if (resetKey !== prevResetKey) {
+    setPrevResetKey(resetKey);
+    if (open) {
+      setExpiry("3600");
+      setFilename(files.length === 1 ? files[0]?.name ?? "" : "");
+      setGenerated([]);
+      setError(null);
+      setCopied(null);
+      setHistory(readHistory());
+      setNow(Date.now());
+    }
+  }
 
   useEffect(() => {
     if (!open) return;

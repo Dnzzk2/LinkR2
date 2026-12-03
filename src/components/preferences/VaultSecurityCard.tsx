@@ -1,4 +1,4 @@
-import { useState, type ChangeEvent } from "react";
+import { useRef, useState, type ChangeEvent } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -53,7 +53,7 @@ export function VaultSecurityCard({
   const [exportBusy, setExportBusy] = useState(false);
   const [backupOpen, setBackupOpen] = useState<"verify" | "restore" | null>(null);
   const [backupName, setBackupName] = useState("");
-  const [backupRaw, setBackupRaw] = useState("");
+  const backupRawRef = useRef("");
   const [backupPassword, setBackupPassword] = useState("");
   const [restoreCurrentPassword, setRestoreCurrentPassword] = useState("");
   const [backupBusy, setBackupBusy] = useState(false);
@@ -161,7 +161,7 @@ export function VaultSecurityCard({
       return;
     }
     try {
-      setBackupRaw(await file.text());
+      backupRawRef.current = await file.text();
       setBackupName(file.name);
     } catch {
       toast.error(t("读取备份文件失败。"));
@@ -170,7 +170,7 @@ export function VaultSecurityCard({
 
   async function runBackupAction() {
     if (backupBusy || !backupOpen) return;
-    if (!backupRaw) {
+    if (!backupRawRef.current) {
       toast.error(t("先选择备份文件。"));
       return;
     }
@@ -187,16 +187,16 @@ export function VaultSecurityCard({
     setVerifyResult(null);
     try {
       if (backupOpen === "verify") {
-        const res = await api.verifyVaultBackup(backupRaw, backupPassword);
+        const res = await api.verifyVaultBackup(backupRawRef.current, backupPassword);
         setVerifyResult(res);
         toast.success(
           t("备份校验通过，包含 {count} 个连接", { count: res.connectionCount }),
         );
       } else {
-        await api.restoreVaultBackup(backupRaw, backupPassword, restoreCurrentPassword);
+        await api.restoreVaultBackup(backupRawRef.current, backupPassword, restoreCurrentPassword);
         localStorage.removeItem(LOCATION_KEY);
         setBackupOpen(null);
-        setBackupRaw("");
+        backupRawRef.current = "";
         setBackupName("");
         setBackupPassword("");
         setRestoreCurrentPassword("");

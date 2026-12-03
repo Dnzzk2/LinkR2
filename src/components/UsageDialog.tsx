@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { ExternalLink } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -15,6 +16,7 @@ import { Progress } from "@/components/ui/progress";
 import { Separator } from "@/components/ui/separator";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
+import { CF_API_TOKEN_TEMPLATE_URL, openExternalUrl } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import { formatBytes, messageOf } from "@/lib/format";
 import { settleSpinner } from "@/lib/timing";
@@ -37,9 +39,11 @@ function percent(used: number, limit: number): number {
   return Math.min(100, Math.max(0, (used / limit) * 100));
 }
 
+const ZH_NUMBER_FORMAT = new Intl.NumberFormat("zh-CN");
+
 function number(value: number | null): string {
   if (value === null) return "—";
-  return new Intl.NumberFormat("zh-CN").format(value);
+  return ZH_NUMBER_FORMAT.format(value);
 }
 
 function Metric({
@@ -99,6 +103,7 @@ export function UsageDialog({
 
   useEffect(() => {
     if (!open || !connection) return;
+    let cancelled = false;
     setAccountLabel(connection.accountLabel ?? "");
     setStorageGB(String(connection.quota.storageGB));
     setClassAWan(String(connection.quota.classA / 10_000));
@@ -107,9 +112,22 @@ export function UsageDialog({
     setClearToken(false);
     setUsage(null);
     setError(null);
-    void loadUsage(false, false);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, connection?.id]);
+    setLoading(true);
+    api
+      .usage(connection.id, bucket, false)
+      .then((result) => {
+        if (!cancelled) setUsage(result.usage);
+      })
+      .catch((cause) => {
+        if (!cancelled) setError(messageOf(cause));
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, connection, bucket]);
 
   async function loadUsage(force: boolean, saveFirst: boolean) {
     if (!connection) return;
@@ -394,7 +412,17 @@ export function UsageDialog({
             {t("不超过 Cloudflare 免费额度：10 GB / 100 万 Class A / 1000 万 Class B。")}
           </FieldDescription>
           <Field>
-            <FieldLabel htmlFor="analytics-token">{t("Cloudflare API Token")}</FieldLabel>
+            <div className="flex items-center justify-between gap-2">
+              <FieldLabel htmlFor="analytics-token">{t("Cloudflare API Token")}</FieldLabel>
+              <button
+                type="button"
+                onClick={() => void openExternalUrl(CF_API_TOKEN_TEMPLATE_URL)}
+                className="inline-flex cursor-pointer items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
+              >
+                <span>{t("前往 Cloudflare 创建")}</span>
+                <ExternalLink className="size-3" />
+              </button>
+            </div>
             <Input
               id="analytics-token"
               type="password"

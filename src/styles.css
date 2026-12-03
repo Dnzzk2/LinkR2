@@ -1197,12 +1197,28 @@ html[data-tauri] .app-drag-region {
   animation: onboarding-cta-swap 220ms var(--ease-out-strong) both;
 }
 
+@keyframes data-refresh-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.data-refresh-in {
+  animation: data-refresh-in 260ms var(--ease-out-strong) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .onboarding-step-forward,
   .onboarding-step-backward,
   .onboarding-hero-reveal,
   .onboarding-stagger,
-  .onboarding-cta-swap {
+  .onboarding-cta-swap,
+  .data-refresh-in {
     animation: none;
   }
 }

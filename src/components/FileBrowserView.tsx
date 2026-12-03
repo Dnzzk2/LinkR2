@@ -8,6 +8,7 @@ import {
   Globe2,
   Search,
   Upload,
+  X,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -93,11 +94,12 @@ export function FileBrowserView({
   const { t } = useI18n();
   const [viewMode, setViewMode] = useState<"list" | "grid">(() => {
     try {
-      return localStorage.getItem("linkr2:file-view") === "grid" ? "grid" : "list";
+      return localStorage.getItem("linkr2:file-view") === "list" ? "list" : "grid";
     } catch {
-      return "list";
+      return "grid";
     }
   });
+  const [searchFocused, setSearchFocused] = useState(false);
 
   function changeViewMode(next: "list" | "grid") {
     if (next === viewMode) return;
@@ -225,6 +227,9 @@ export function FileBrowserView({
     openMove,
     openCopy,
     openShare,
+    renameInline,
+    moveFilesToFolder,
+    busyKeys,
     setBatchTransfer,
     copyMarkdown,
     setPendingDelete,
@@ -260,21 +265,102 @@ export function FileBrowserView({
           <PageHeader
             title={t(bucketTab === "usage" ? "桶内用量" : "文件")}
             description={
-              bucketTab === "usage"
-                ? usageSubtitle
-                : listing
-                  ? `${t(
-                      listing.folders.length === 1 ? "{count} folder" : "{count} folders",
-                      { count: listing.folders.length },
-                    )} · ${t(
-                      listing.files.length === 1 ? "{count} file" : "{count} files",
-                      { count: listing.files.length },
-                    )}`
-                  : t("读取中…")
+              bucketTab === "usage" ? (
+                usageSubtitle
+              ) : listing && listing.prefix === prefix ? (
+                `${t(
+                  listing.folders.length === 1 ? "{count} folder" : "{count} folders",
+                  { count: listing.folders.length },
+                )} · ${t(
+                  listing.files.length === 1 ? "{count} file" : "{count} files",
+                  { count: listing.files.length },
+                )}`
+              ) : (
+                <span
+                  className="inline-block h-3.5 w-28 animate-pulse rounded-full bg-muted align-middle"
+                  aria-label={t("读取中…")}
+                />
+              )
             }
           >
               {bucketTab === "files" ? (
                 <>
+              <div className="relative">
+                <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  ref={searchInput}
+                  value={query}
+                  onFocus={() => setSearchFocused(true)}
+                  onBlur={() => window.setTimeout(() => setSearchFocused(false), 150)}
+                  onChange={(event) => {
+                    setQuery(event.target.value);
+                    if (globalSearch) exitGlobalSearch();
+                  }}
+                  placeholder={t("筛选或搜索…")}
+                  aria-label={t("搜索文件")}
+                  className="h-8 w-40 pr-7 pl-8 text-xs md:w-52"
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      setSearchFocused(false);
+                      void startPrefixSearch();
+                    } else if (event.key === "Escape") {
+                      setSearchFocused(false);
+                      searchInput.current?.blur();
+                    }
+                  }}
+                />
+                {query ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuery("");
+                      if (globalSearch) exitGlobalSearch();
+                    }}
+                    aria-label={t("清除筛选")}
+                    className="absolute top-1/2 right-2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                ) : null}
+
+                {searchFocused && query.trim() ? (
+                  <div className="absolute top-full right-0 z-30 mt-1.5 w-64 overflow-hidden rounded-lg border border-border bg-popover p-1 text-xs shadow-md">
+                    <button
+                      type="button"
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => {
+                        setSearchFocused(false);
+                        void startPrefixSearch();
+                      }}
+                      className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-foreground hover:bg-muted"
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        <Search className="size-3.5 shrink-0 text-muted-foreground" />
+                        <span className="truncate">
+                          {t("按前缀搜索 “{q}”", { q: query.trim() })}
+                        </span>
+                      </span>
+                      <span className="shrink-0 text-[10px] text-muted-foreground">↵</span>
+                    </button>
+                    <button
+                      type="button"
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => {
+                        setSearchFocused(false);
+                        setGlobalSearchConfirm(true);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-foreground hover:bg-muted"
+                    >
+                      <Globe2 className="size-3.5 shrink-0 text-muted-foreground" />
+                      <span className="truncate">
+                        {t("全桶递归搜索 “{q}”", { q: query.trim() })}
+                      </span>
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+
               <SegmentedControl
                 value={viewMode}
                 options={[
@@ -284,45 +370,19 @@ export function FileBrowserView({
                 onChange={changeViewMode}
                 ariaLabel={t("视图切换")}
               />
-              <div className="relative">
-                <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  ref={searchInput}
-                  value={query}
-                  onChange={(event) => {
-                    setQuery(event.target.value);
-                    if (globalSearch) exitGlobalSearch();
-                  }}
-                  placeholder={t("搜索前缀，回车")}
-                  aria-label={t("搜索文件")}
-                  className="h-8 w-40 pl-8 md:w-56"
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") {
-                      event.preventDefault();
-                      void startPrefixSearch();
-                    }
-                  }}
-                />
-              </div>
+
               <Button
                 type="button"
                 variant="outline"
-                size="sm"
-                onClick={() => {
-                  if (!query.trim()) {
-                    notify(t("先输入搜索词。"), "warning");
-                    searchInput.current?.focus();
-                    return;
-                  }
-                  setGlobalSearchConfirm(true);
-                }}
+                size="icon-sm"
+                className="h-8 w-8"
+                aria-label={t("新建文件夹")}
+                title={t("新建文件夹")}
+                onClick={openFolderDialog}
               >
-                <Globe2 /> {t("全局")}
+                <FolderPlus className="size-4" />
               </Button>
-              <Button type="button" variant="outline" size="sm" onClick={openFolderDialog}>
-                <FolderPlus />
-                {t("新建文件夹")}
-              </Button>
+
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button type="button" size="sm">
@@ -518,6 +578,8 @@ export function FileBrowserView({
                     })
                   }
                   onDeleteSelected={openBatchDelete}
+                  onMoveToFolder={moveFilesToFolder}
+                  busyKeys={busyKeys}
                   onClearQuery={() => setQuery("")}
                   uploads={visibleUploads}
                   onCancelUpload={cancelUpload}
@@ -533,6 +595,7 @@ export function FileBrowserView({
                   query={query}
                   hasPrefix={prefix.length > 0}
                   selected={selected}
+                  onSelectSet={setSelected}
                   onToggle={toggleSelected}
                   onToggleAll={toggleAllSelected}
                   onOpenFolder={openFolder}
@@ -545,6 +608,10 @@ export function FileBrowserView({
                   onCopyLink={(file) => openShare([file])}
                   onCopyMarkdown={(file) => void copyMarkdown(file, publicBaseUrl)}
                   onDelete={setPendingDelete}
+                  onDeleteSelected={openBatchDelete}
+                  onRenameInline={renameInline}
+                  onMoveToFolder={moveFilesToFolder}
+                  busyKeys={busyKeys}
                   onClearQuery={() => setQuery("")}
                   uploads={visibleUploads}
                   onCancelUpload={cancelUpload}

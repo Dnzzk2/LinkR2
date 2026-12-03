@@ -4,6 +4,7 @@ import {
   ArrowRight,
   Check,
   Database,
+  ExternalLink,
   HardDrive,
   KeyRound,
   LockKeyhole,
@@ -21,16 +22,10 @@ import { useAnimatedHeight } from "@/hooks/useAnimatedHeight";
 import { api } from "@/lib/api";
 import { messageOf } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
+import { CF_API_TOKEN_TEMPLATE_URL, openExternalUrl } from "@/lib/platform";
+import { ONBOARDING_STEPS, type OnboardingStep } from "@/lib/onboardingSteps";
 import { cn } from "@/lib/utils";
 import type { ConnectionInfo } from "@/types";
-
-export type OnboardingStep = "welcome" | "connection" | "quota";
-
-export const ONBOARDING_STEPS: OnboardingStep[] = [
-  "welcome",
-  "connection",
-  "quota",
-];
 
 export function Onboarding({
   step,
@@ -287,19 +282,29 @@ export function Onboarding({
                     className="onboarding-stagger flex items-start gap-3.5 py-4"
                     style={{ animationDelay: "0ms" }}
                   >
-                    <KeyRound className="mt-0.5 size-4 shrink-0 text-foreground/70" />
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <p className="text-sm font-medium text-foreground">
-                          {t("Account ID 与 R2 S3 密钥")}
-                        </p>
-                        <span className="rounded-full bg-foreground/8 px-2 py-0.5 text-[11px] text-foreground/75">
-                          {t("必需")}
-                        </span>
+                    <ShieldCheck className="mt-0.5 size-4 shrink-0 text-foreground/70" />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <p className="text-sm font-medium text-foreground">
+                            {t("Account ID 与单个 Cloudflare API Token")}
+                          </p>
+                          <span className="rounded-full bg-foreground/8 px-2 py-0.5 text-[11px] text-foreground/75">
+                            {t("推荐")}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void openExternalUrl(CF_API_TOKEN_TEMPLATE_URL)}
+                          className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-medium text-[var(--brand)] hover:underline"
+                        >
+                          {t("前往 Cloudflare 创建")}
+                          <ExternalLink className="size-3" />
+                        </button>
                       </div>
                       <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
                         {t(
-                          "推荐使用 Admin Read & Write 权限，支持建桶、列桶与文件管理。",
+                          "只需一个勾选 Workers R2 Storage: Edit 与 Account Analytics: Read 的 API 令牌，LinkR2 会自动派生 S3 密钥，同时解锁文件管理、用量趋势与公开域名。",
                         )}
                       </p>
                     </div>
@@ -309,11 +314,11 @@ export function Onboarding({
                     className="onboarding-stagger flex items-start gap-3.5 py-4"
                     style={{ animationDelay: "50ms" }}
                   >
-                    <ShieldCheck className="mt-0.5 size-4 shrink-0 text-foreground/70" />
+                    <KeyRound className="mt-0.5 size-4 shrink-0 text-foreground/70" />
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
                         <p className="text-sm font-medium text-foreground">
-                          {t("统一 Cloudflare API Token")}
+                          {t("兼容传统 R2 S3 密钥")}
                         </p>
                         <span className="rounded-full border border-border px-2 py-0.5 text-[11px] text-muted-foreground">
                           {t("可选")}
@@ -321,7 +326,7 @@ export function Onboarding({
                       </div>
                       <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
                         {t(
-                          "一个令牌同时解锁用量分析、公开访问域名与 CORS 规则管理。",
+                          "如果已有独立的 Access Key ID 与 Secret，添加连接时也可随时切换到「手动 S3 密钥」模式。",
                         )}
                       </p>
                     </div>

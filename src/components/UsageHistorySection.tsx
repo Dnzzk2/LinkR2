@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useState } from "react";
-import { RefreshCw } from "lucide-react";
+import { CircleAlert, Info, RefreshCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -22,6 +22,7 @@ type HistoryRange = "7d" | "30d" | "90d";
 export type HistoryAccountOption = {
   key: string;
   label: string;
+  hasAnalyticsToken: boolean;
   connection: ConnectionInfo;
 };
 
@@ -313,10 +314,12 @@ function OpsBarChart({
 export function UsageHistorySection({
   accounts,
   defaultAccountKey,
+  refreshRevision = 0,
   onConfigure,
 }: {
   accounts: HistoryAccountOption[];
   defaultAccountKey: string;
+  refreshRevision?: number;
   onConfigure: (connection: ConnectionInfo) => void;
 }) {
   const { locale, t } = useI18n();
@@ -326,6 +329,7 @@ export function UsageHistorySection({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [revealEpoch, setRevealEpoch] = useState(0);
 
   const selected =
     accounts.find((a) => a.key === accountKey) ??
@@ -334,13 +338,22 @@ export function UsageHistorySection({
 
   useEffect(() => {
     if (!selected) return;
+    if (!selected.hasAnalyticsToken) {
+      setMetrics(null);
+      setError(null);
+      setLoading(false);
+      return;
+    }
     let cancelled = false;
     setLoading(true);
     setError(null);
     api
       .metrics(selected.connection.id, range, "")
       .then((res) => {
-        if (!cancelled) setMetrics(res.metrics);
+        if (!cancelled) {
+          setMetrics(res.metrics);
+          setRevealEpoch((epoch) => epoch + 1);
+        }
       })
       .catch((cause) => {
         if (!cancelled) {
@@ -354,7 +367,7 @@ export function UsageHistorySection({
     return () => {
       cancelled = true;
     };
-  }, [selected?.connection.id, range, attempt]);
+  }, [selected?.connection.id, selected?.hasAnalyticsToken, range, attempt, refreshRevision]);
 
   const days = useMemo(() => aggregateDaily(metrics), [metrics]);
   const dateFormat = useMemo(
@@ -436,21 +449,79 @@ export function UsageHistorySection({
         </div>
       </div>
 
-      {error ? (
-        <div className="overview-card flex flex-col items-center justify-center gap-3 rounded-lg px-5 py-10 text-center">
-          <p className="text-xs text-muted-foreground">{error}</p>
+      {!selected.hasAnalyticsToken ? (
+        <div className="overview-card flex flex-col items-center justify-center gap-2.5 rounded-xl px-5 py-10 text-center">
+          <Info className="size-5 text-muted-foreground" />
+          <p className="text-sm font-medium text-foreground">
+            {t("尚未配置 Cloudflare API Token")}
+          </p>
+          <p className="max-w-md text-xs text-muted-foreground">
+            {t("配置包含 Account Analytics: Read 权限的 Cloudflare API Token 后，即可查看最近 7 / 30 / 90 天的存储容量和请求趋势。")}
+          </p>
           <Button
             type="button"
             variant="outline"
             size="sm"
+            className="mt-1"
             onClick={() => onConfigure(selected.connection)}
           >
-            {t("配置 Analytics Token")}
+            {t("配置 API Token")}
+          </Button>
+        </div>
+      ) : error ? (
+        <div
+          role="alert"
+          className="flex flex-col items-center justify-center gap-2.5 rounded-xl border border-destructive/30 bg-destructive/5 px-5 py-10 text-center"
+        >
+          <CircleAlert className="size-5 text-destructive" />
+          <p className="text-sm font-medium text-destructive">
+            {t("无法获取历史趋势数据")}
+          </p>
+          <p className="max-w-md text-xs text-muted-foreground">{error}</p>
+          <div className="mt-1 flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setAttempt((v) => v + 1)}
+            >
+              {t("重试")}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => onConfigure(selected.connection)}
+            >
+              {t("检查 API Token")}
+            </Button>
+          </div>
+        </div>
+      ) : !loading && days.length === 0 ? (
+        <div className="overview-card flex flex-col items-center justify-center gap-2 rounded-xl px-5 py-10 text-center">
+          <Info className="size-5 text-muted-foreground" />
+          <p className="text-sm font-medium text-foreground">
+            {t("所选时间范围内暂无 R2 活动数据")}
+          </p>
+          <p className="max-w-md text-xs text-muted-foreground">
+            {t("新创建的存储桶或刚产生的请求在 Cloudflare 侧可能有短暂延迟，稍后刷新即可查看。")}
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="mt-1"
+            onClick={() => setAttempt((v) => v + 1)}
+          >
+            {t("刷新")}
           </Button>
         </div>
       ) : (
-        <div className="space-y-4">
-          <div className="overview-card rounded-lg p-5">
+        <div
+          key={revealEpoch > 0 ? `history-${revealEpoch}` : "history-initial"}
+          className={cn("space-y-4", revealEpoch > 0 && "data-refresh-in")}
+        >
+          <div className="overview-card rounded-xl p-5">
             <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
               <div className="flex flex-wrap items-baseline gap-2">
                 <h3 className="text-sm font-medium text-foreground">{t("存储容量变化")}</h3>
@@ -492,7 +563,7 @@ export function UsageHistorySection({
           </div>
 
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <div className="overview-card rounded-lg p-5">
+            <div className="overview-card rounded-xl p-5">
               <div className="mb-3 flex items-baseline justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-medium text-foreground">{t("Class A 请求趋势")}</h3>
@@ -524,7 +595,7 @@ export function UsageHistorySection({
               )}
             </div>
 
-            <div className="overview-card rounded-lg p-5">
+            <div className="overview-card rounded-xl p-5">
               <div className="mb-3 flex items-baseline justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-medium text-foreground">{t("Class B 请求趋势")}</h3>

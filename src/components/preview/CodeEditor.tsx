@@ -52,7 +52,7 @@ export function CodeEditor({
         .catch(() => {
           if (!cancelled) setHtml(null);
         });
-    }, html === null ? 0 : 45);
+    }, 30);
 
     return () => {
       cancelled = true;

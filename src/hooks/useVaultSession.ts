@@ -7,9 +7,9 @@ import { ONBOARDING_KEY, readSavedLocation } from "@/lib/location";
 import { prefersReducedMotion, supportsViewTransition } from "@/lib/motion";
 import { notify } from "@/lib/notify";
 import { clearPreviewCache } from "@/lib/previewCache";
-import { clearBucketUsageCache } from "@/components/BucketUsageStrip";
-import { clearThumbnailCache } from "@/components/ObjectsGrid";
-import { clearOverviewCache, prewarmOverview } from "@/components/OverviewPage";
+import { clearBucketUsageCache } from "@/lib/bucketUsageCache";
+import { bumpThumbnailCacheEpoch as clearThumbnailCache } from "@/lib/thumbnailCache";
+import { clearOverviewCache, prewarmOverview } from "@/lib/overviewCache";
 import type {
   AppView,
   ConnectionHealth,

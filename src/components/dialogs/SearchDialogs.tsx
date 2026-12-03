@@ -16,6 +16,11 @@ type SearchDialogsProps = {
   query: string;
 };
 
+const SEARCH_NUMBER_FORMATS = {
+  zh: new Intl.NumberFormat("zh-CN"),
+  en: new Intl.NumberFormat("en"),
+};
+
 /** Cost confirmation before a recursive whole-bucket scan. */
 export function SearchDialogs({ search, bucket, query }: SearchDialogsProps) {
   const { locale, t } = useI18n();
@@ -77,7 +82,9 @@ export function SearchDialogs({ search, bucket, query }: SearchDialogsProps) {
           "每页最多 1000 个对象，消耗 1 次 Class A。本次最多扫描 {pages} 页，约 {objects} 个对象，可随时停止，结果缓存 60 秒。",
           {
             pages: searchMaxPages,
-            objects: new Intl.NumberFormat(locale === "zh" ? "zh-CN" : "en").format(searchMaxPages * 1000),
+            objects: (locale === "zh" ? SEARCH_NUMBER_FORMATS.zh : SEARCH_NUMBER_FORMATS.en).format(
+              searchMaxPages * 1000,
+            ),
           },
         )}
       </p>

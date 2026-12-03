@@ -47,6 +47,20 @@ pub struct UploadPart {
     pub etag: Option<String>,
 }
 
+pub struct IncompleteUpload {
+    pub key: String,
+    pub upload_id: String,
+    pub initiated: String,
+}
+
+pub struct ObjectMetadataUpdate {
+    pub content_type: Option<String>,
+    pub cache_control: Option<String>,
+    pub content_disposition: Option<String>,
+    pub content_encoding: Option<String>,
+    pub metadata: Vec<(String, String)>,
+}
+
 fn host_of(endpoint: &str) -> Option<String> {
     let rest = endpoint.trim().split("://").last()?;
     let host = rest.split('/').next()?;
@@ -131,6 +145,9 @@ async fn send(
 pub fn format_s3_error(status: u16, body: &str) -> String {
     let trimmed = body.trim();
     if trimmed.is_empty() {
+        if status == 401 {
+            return "R2 认证失败（401 Unauthorized）：请检查 S3 Access Key / Secret Key 或 Token 权限。".to_string();
+        }
         return format!("S3 {status}");
     }
     let mut reader = Reader::from_str(trimmed);
@@ -372,11 +389,21 @@ pub fn parse_complete_etag(xml: &str) -> Option<String> {
 
 pub async fn list_buckets(target: &Target) -> Result<Vec<BucketInfo>, String> {
     // A bucket-scoped token cannot call ListBuckets. With a pinned bucket the
-    // sidecar HEADs it instead, so health checks and the "test" action still
-    // mean something.
+    // sidecar HEADs it first; if Cloudflare rejects HeadBucket (e.g. 401/403 on
+    // object-only tokens), fall back to a 1-key ListObjectsV2 which also yields
+    // a descriptive XML error body if the credentials themselves are invalid.
     if let Some(bucket) = target.bucket.clone() {
-        let headers = head_headers(target, &format!("/{bucket}"), &[]).await?;
-        let _ = headers;
+        if let Err(head_err) = head_headers(target, &format!("/{bucket}"), &[]).await {
+            if head_err.contains("401") || head_err.contains("403") {
+                let probe_params = vec![
+                    ("list-type".to_string(), "2".to_string()),
+                    ("max-keys".to_string(), "1".to_string()),
+                ];
+                send(target, "GET", &format!("/{bucket}"), &probe_params, None, &[]).await?;
+            } else {
+                return Err(head_err);
+            }
+        }
         return Ok(vec![BucketInfo {
             name: bucket,
             creation_date: None,
@@ -687,14 +714,19 @@ async fn head_headers(
     } else {
         format!("{scheme}://{host}{path}?{query}")
     };
-    let client = reqwest::Client::new();
-    let mut request = client.head(&url);
+    let mut request = http_client().head(&url);
     for (name, value) in headers {
         request = request.header(name, value);
     }
     let response = request.send().await.map_err(|cause| cause.to_string())?;
     let status = response.status();
     if !status.is_success() {
+        if status.as_u16() == 401 {
+            return Err(
+                "R2 认证失败（401 Unauthorized）：请检查 S3 Access Key / Secret Key 或 Token 权限。"
+                    .to_string(),
+            );
+        }
         return Err(format!("S3 {}", status.as_u16()));
     }
     Ok(response
@@ -731,6 +763,7 @@ pub async fn head_object(target: &Target, bucket: &str, key: &str) -> Result<Val
         ("contentType", "content-type"),
         ("cacheControl", "cache-control"),
         ("contentDisposition", "content-disposition"),
+        ("contentEncoding", "content-encoding"),
         ("storageClass", "x-amz-storage-class"),
     ] {
         if let Some(value) = header(name) {
@@ -770,6 +803,151 @@ pub async fn copy_object(
     )
     .await?;
     Ok(())
+}
+
+/// Update HTTP headers and custom `x-amz-meta-*` metadata in-place via S3 self-CopyObject
+/// with `x-amz-metadata-directive: REPLACE`.
+pub async fn update_object_metadata(
+    target: &Target,
+    bucket: &str,
+    key: &str,
+    update: &ObjectMetadataUpdate,
+) -> Result<Value, String> {
+    let source = format!("/{}/{}", bucket, sigv4::uri_encode(key, false));
+    let mut headers: Vec<(String, String)> = vec![
+        ("x-amz-copy-source".to_string(), source),
+        ("x-amz-metadata-directive".to_string(), "REPLACE".to_string()),
+    ];
+
+    let content_type = update
+        .content_type
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("application/octet-stream");
+    headers.push(("content-type".to_string(), content_type.to_string()));
+
+    if let Some(cc) = update.cache_control.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        headers.push(("cache-control".to_string(), cc.to_string()));
+    }
+    if let Some(cd) = update
+        .content_disposition
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        headers.push(("content-disposition".to_string(), cd.to_string()));
+    }
+    if let Some(ce) = update
+        .content_encoding
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        headers.push(("content-encoding".to_string(), ce.to_string()));
+    }
+
+    for (raw_key, raw_val) in &update.metadata {
+        let k = raw_key.trim().to_ascii_lowercase();
+        let v = raw_val.trim();
+        if k.is_empty() || v.is_empty() {
+            continue;
+        }
+        if !k
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+        {
+            return Err(format!(
+                "自定义元数据键名 “{raw_key}” 无效：仅支持英文字母、数字、连字符和下划线。"
+            ));
+        }
+        headers.push((format!("x-amz-meta-{k}"), v.to_string()));
+    }
+
+    send(
+        target,
+        "PUT",
+        &object_path(bucket, key),
+        &[],
+        Some(Vec::new()),
+        &headers,
+    )
+    .await?;
+
+    head_object(target, bucket, key).await
+}
+
+fn parse_multipart_uploads(xml: &str) -> Vec<IncompleteUpload> {
+    let mut reader = Reader::from_str(xml);
+    reader.config_mut().trim_text(false);
+    let mut uploads = Vec::new();
+    let mut in_upload = false;
+    let mut tag = String::new();
+    let mut key = String::new();
+    let mut upload_id = String::new();
+    let mut initiated = String::new();
+    let mut buf = Vec::new();
+
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Start(event)) => {
+                let name = String::from_utf8_lossy(event.local_name().as_ref()).into_owned();
+                if name == "Upload" {
+                    in_upload = true;
+                    key.clear();
+                    upload_id.clear();
+                    initiated.clear();
+                } else if in_upload {
+                    tag = name;
+                }
+            }
+            Ok(Event::End(event)) => {
+                let name = String::from_utf8_lossy(event.local_name().as_ref()).into_owned();
+                if name == "Upload" && in_upload {
+                    in_upload = false;
+                    if !key.is_empty() && !upload_id.is_empty() {
+                        uploads.push(IncompleteUpload {
+                            key: key.clone(),
+                            upload_id: upload_id.clone(),
+                            initiated: initiated.clone(),
+                        });
+                    }
+                } else if in_upload && tag == name {
+                    tag.clear();
+                }
+            }
+            Ok(Event::Text(event)) if in_upload => {
+                let text = event.unescape().map(|s| s.into_owned()).unwrap_or_default();
+                match tag.as_str() {
+                    "Key" => key.push_str(&text),
+                    "UploadId" => upload_id.push_str(&text),
+                    "Initiated" => initiated.push_str(&text),
+                    _ => {}
+                }
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    uploads
+}
+
+/// List in-progress / incomplete multipart uploads in a bucket (`GET /{bucket}?uploads`).
+pub async fn list_multipart_uploads(
+    target: &Target,
+    bucket: &str,
+) -> Result<Vec<IncompleteUpload>, String> {
+    let xml = send(
+        target,
+        "GET",
+        &format!("/{bucket}"),
+        &[("uploads".to_string(), String::new())],
+        None,
+        &[],
+    )
+    .await?;
+    Ok(parse_multipart_uploads(&xml))
 }
 
 /// Zero-byte marker object that makes a "folder" visible in listings.

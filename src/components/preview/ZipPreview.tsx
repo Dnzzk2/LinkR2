@@ -52,7 +52,7 @@ export function ZipPreview({ buffer }: { buffer: ArrayBuffer }) {
     return () => {
       cancelled = true;
     };
-  }, [buffer]);
+  }, [buffer, t]);
 
   if (loading) return <p className="p-6 text-sm text-muted-foreground">{t("解析压缩包…")}</p>;
   if (error) return <p className="p-6 text-sm text-destructive">{error}</p>;

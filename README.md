@@ -16,26 +16,17 @@ no cloud account of our own.
 
 ## Status
 
-- Backend and file management are usable.
-- The UI uses **shadcn/ui default neutral** with the KingHwaOldSong font:
-  vault setup/unlock, shell, table, row menus, dialogs, and upload queue.
-- **Encrypted local vault + multiple R2 connections** are implemented:
-  scrypt-derived key, AES-256-GCM encrypted credentials, HMAC-SHA256 session
-  cookie, manual lock, and an all-connection usage center.
-- **Usage center** shows every connection, supports manual / headroom-first
-  upload routing, and persists the strategy. Light/dark mode is available from
-  the sidebar (and the mobile menu).
-- **Usage and quotas** are implemented: optional Cloudflare Analytics (account
-  level), local current-bucket storage fallback, quota fields, warnings, and
-  upload blocking when the quota is exceeded.
-- **Tauri v2 desktop app + embedded Rust API (`r2lab-api`)**: single backend architecture with macOS `.app` / `.dmg` packaging via `npm run desktop:package`.
+- **Tauri v2 desktop app + embedded Rust API (`r2lab-api`)**: single pure-Rust backend architecture (zero Node sidecar) with macOS `.app` / `.dmg` packaging via `npm run desktop:package`.
+- **Single-Token R2 onboarding**: paste a single Cloudflare Account or User API Token (`Workers R2 Storage: Edit` + `Account Analytics: Read`) and LinkR2 automatically verifies it and derives the R2 S3 credentials (`Access Key ID` + `SHA-256` `Secret Access Key`) on the backend. Manual S3 key pairs remain supported.
+- **Encrypted local credentials + multi-connection**: scrypt-derived key, AES-256-GCM encrypted credentials, HMAC-SHA256 session cookie, macOS Touch ID unlock, manual lock, and encrypted JSON backup/restore.
+- **Overview & Usage Center**: Linear-style Overview (KPI bar, interactive Buckets table, 30-day activity, storage & object trends, API requests, recent ops) and Usage & Monitoring Center (free-tier quota meters, 7d / 30d / 90d historical trends, automatic refresh on token updates, and manual / headroom-first upload routing).
+- **Bucket & Object Ops**: Incomplete multipart upload scanner & one-click cleanup, visual Bucket Lifecycle Rules editor with presets, in-place HTTP Headers (`Cache-Control`, `Content-Type`, `Content-Disposition`, `Content-Encoding`) and custom `x-amz-meta-*` metadata editing, Public Access / Custom Domains, and CORS management.
 
-Previews are rendered locally in the browser: Markdown is sanitized, HTML runs in a
-sandboxed iframe, and heavy renderers are loaded on demand.
+Previews are rendered locally in the browser: Markdown is sanitized, PDF/HTML run in sandboxed iframes, and heavy renderers are loaded on demand.
 
 ![Rich preview](docs/preview.png)
 
-Quota behavior is configurable on the preferences page:
+Quota, quick upload, and security settings are configurable on the preferences page:
 
 ![Quota preferences](docs/preferences.png)
 
@@ -44,44 +35,35 @@ security model, quota design, preview matrix, and roadmap.
 
 ## Features
 
-- Encrypted vault and multiple R2 connections: add, edit, test, delete, switch, lock/unlock
-- R2 connection: list buckets, assign local-only friendly bucket aliases, prefix browsing, pagination
-- Upload: files and folders with preserved paths; presigned PUT for small files;
+- **Single-Token setup & multi-connection**: create a connection with just an Account ID and one Cloudflare API Token (auto-deriving S3 keys via Cloudflare verify + SHA-256), or use manual R2 S3 keys; add, edit, test, delete, switch, and auto-refresh all views on credential updates
+- **R2 bucket management**: list/create/delete buckets, assign local-only friendly bucket aliases, manage public access (`r2.dev` & custom domains), CORS policies, **Bucket Lifecycle Rules** (with 7d abort-multipart / 30d expiry / 30d IA presets), and **Incomplete Multipart Upload cleanup**
+- **Upload**: files and folders with preserved paths; presigned PUT for small files;
   8 MiB multipart with 3-way concurrency, retry, resume after refresh, and
   cancel/abort; conflict handling for overwrite/skip/rename
-- File management: Table and Grid views, Finder-style rubber-band marquee selection in Grid view,
-  multi-select, batch download as a streamed ZIP, batch delete,
-  rename/move, copy, create folder, delete empty folder, object details,
-  metadata, right-click menus, and keyboard shortcuts
-- Encrypted local thumbnail cache scoped per vault with automatic LRU cleanup
+- **File management**: Grid view (default) with live folder peeking previews and Finder-style rubber-band marquee selection, Table view with 3-state column sorting, drag-to-folder move in both Grid & Table, inline `F2` rename, multi-select, batch download as a streamed ZIP, batch delete, copy/move, create/delete folder, right-click context menus, and keyboard shortcuts
+- **In-place HTTP headers & metadata editor**: edit `Content-Type`, `Cache-Control` (with 1-click CDN presets), `Content-Disposition`, `Content-Encoding`, and custom `x-amz-meta-*` pairs via S3 `CopyObject (REPLACE)` without re-uploading
+- **Encrypted local thumbnail cache** scoped per vault with automatic LRU cleanup
   and bucket/prefix/object invalidation
-- Menu bar & global shortcut quick image host: upload clipboard images or copied
+- **Menu bar & global shortcut quick image host**: upload clipboard images or copied
   files (`Cmd+Shift+U`), optional EXIF stripping, resizing, and WebP/JPEG
   transcoding, customizable path templates, and automatic Markdown/URL/HTML link copy
-- Master-password vault with Touch ID unlock (macOS Login Keychain), in-app
+- **Local encrypted credentials** with Touch ID unlock (macOS Login Keychain, gated on device biometric support), in-app
   password rotation, and integrity-checked encrypted JSON backup/restore
-- Global search scans the whole bucket recursively with an explicit Class A
+- **Global search**: prefix search and recursive whole-bucket scan with an explicit Class A
   cost warning, live page/object progress, and a stop button
-- Usage accounts: local display name for each Cloudflare account; the account
-  ID remains the canonical key
-- Gallery Quick Look preview (`Space` to open/close, `←`/`→` with background
-  preloading): Markdown, CSV/TSV, XLSX, JSON, code, DOCX, HTML, ZIP, PDF, image, video, audio
-- Account-grouped usage center: one card per Cloudflare account with compact
-  animated bars, warning/hard threshold ticks, optional Analytics, local bucket
-  scan + operation ledger, shared quotas, warnings, and headroom-first upload
-  routing
-- Quota preferences: observe / balanced / strict presets, per-action blocking
+- **Gallery Quick Look preview** (`Space` to open/close, `←`/`→` with background
+  preloading) & inline text/code editing: Markdown, CSV/TSV, XLSX, JSON, code, DOCX, HTML, ZIP, PDF, image, video, audio
+- **Usage & Monitoring Center**: account-grouped free-tier quota meters, **7d / 30d / 90d** historical storage & Class A/B trend charts, local bucket scan + operation ledger fallback, actionable connection error / missing-token banners, and headroom-first upload routing
+- **Quota preferences**: observe / balanced / strict presets, per-action blocking
   (uploads, copies, downloads, lists), metric selection, warning/hard thresholds,
   and unknown-usage behavior
-- Two-layer listing cache (client 30s + server 20s with mutation invalidation),
+- **Two-layer listing cache** (client 30s + server 20s with mutation invalidation),
   in-memory preview cache, and server usage cache (5 min) to reduce repeated R2
   requests; manual refresh bypasses the listing caches
-- Chinese / English UI with persisted locale and browser-language default
-- Light/dark mode with persisted preference
-- Download, delete, and share links with a selectable expiry (15 minutes to 24 hours)
-- Master-password vault, HttpOnly session cookie, CSRF Origin allowlist, and
-  unlock rate limiting
-- Local mode: `npm run local` boots SeaweedFS and the app without a cloud account
+- **Chinese / English UI** with persisted locale and browser-language default, plus **Light / Dark / System** theme
+- **Share links** with selectable expiry (15 minutes to 24 hours) and history
+- **Local security**: HttpOnly session cookie, CSRF Origin allowlist, and unlock rate limiting
+- **Local mode**: `npm run local` boots SeaweedFS and the app without a cloud account
 
 ## Development
 

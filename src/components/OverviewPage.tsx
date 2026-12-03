@@ -32,6 +32,12 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
+import {
+  getCachedEvents,
+  getCachedOverview,
+  setCachedEvents,
+  setCachedOverview,
+} from "@/lib/overviewCache";
 import { formatBytes, formatDate, messageOf } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 import { bucketAliasOf, bucketDisplayName } from "@/lib/paths";
@@ -90,35 +96,14 @@ const ACTIVITY_META: Record<
   },
 };
 
-let cachedOverview: Overview | null = null;
-let cachedEvents: ActivityEvent[] | null = null;
-let prewarmPromise: Promise<void> | null = null;
-
-/** Pre-fetch Overview + recent activity before unlock finishes so the page renders without flashing. */
-export function prewarmOverview(): Promise<void> {
-  if (prewarmPromise) return prewarmPromise;
-  prewarmPromise = Promise.all([
-    api.overview(false).then((data) => {
-      cachedOverview = data;
-    }),
-    api.activity.list({ limit: 8 }).then((result) => {
-      cachedEvents = result.events;
-    }),
-  ])
-    .then(() => undefined)
-    .catch(() => undefined)
-    .finally(() => {
-      prewarmPromise = null;
-    });
-  return prewarmPromise;
-}
-
-/** Clear cached overview data on vault lock. */
-export function clearOverviewCache(): void {
-  cachedOverview = null;
-  cachedEvents = null;
-  prewarmPromise = null;
-}
+const OVERVIEW_DATE_FORMATS = {
+  zh: new Intl.DateTimeFormat("zh-CN", { month: "short", day: "numeric" }),
+  en: new Intl.DateTimeFormat("en", { month: "short", day: "numeric" }),
+};
+const OVERVIEW_NUMBER_FORMATS = {
+  zh: new Intl.NumberFormat("zh-CN"),
+  en: new Intl.NumberFormat("en"),
+};
 
 function statusLabel(tone: ConnectionTone, t: (key: string) => string): string {
   return t(CONNECTION_TONE_LABEL[tone]);
@@ -130,6 +115,8 @@ export function OverviewPage({
   onOpenBucket,
   onOpenConnection,
   onAddConnection,
+  onConfigureAnalytics,
+  refreshRevision = 0,
   notice,
   issues,
 }: {
@@ -139,17 +126,21 @@ export function OverviewPage({
   onOpenBucket: (connection: ConnectionInfo, bucket: string) => void;
   onOpenConnection: (connection: ConnectionInfo) => void;
   onAddConnection: () => void;
+  onConfigureAnalytics?: (connection: ConnectionInfo) => void;
+  refreshRevision?: number;
   /** Workspace-level guidance rendered right under the page header. */
   notice?: ReactNode;
 }) {
   const { t, locale } = useI18n();
-  const [overview, setOverview] = useState<Overview | null>(() => cachedOverview);
-  const [events, setEvents] = useState<ActivityEvent[]>(() => cachedEvents ?? []);
-  const [loading, setLoading] = useState(() => !cachedOverview);
+  const [overview, setOverview] = useState<Overview | null>(() => getCachedOverview());
+  const [events, setEvents] = useState<ActivityEvent[]>(() => getCachedEvents() ?? []);
+  const [loading, setLoading] = useState(() => !getCachedOverview());
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [revealEpoch, setRevealEpoch] = useState(0);
+  const lastRefreshRevision = useRef(refreshRevision);
   const retriedRef = useRef(false);
-  const hadCacheOnMount = useRef(Boolean(cachedOverview));
+  const hadCacheOnMount = useRef(Boolean(getCachedOverview()));
   const showSkeleton = useDelayedFlag(loading && !overview, 140, 260);
   const [query, setQuery] = useState("");
   const [connectionFilter, setConnectionFilter] = useState("all");
@@ -170,6 +161,14 @@ export function OverviewPage({
   } | null>(null);
 
   useEffect(() => {
+    if (refreshRevision > lastRefreshRevision.current) {
+      lastRefreshRevision.current = refreshRevision;
+      retriedRef.current = false;
+      setAttempt((value) => value + 1);
+    }
+  }, [refreshRevision]);
+
+  useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError(null);
@@ -177,24 +176,10 @@ export function OverviewPage({
       .overview(attempt > 0)
       .then((data) => {
         if (cancelled) return;
-        cachedOverview = data;
+        setCachedOverview(data);
         setOverview(data);
-        // Analytics is configured but storage came back empty: retry once so the
-        // user does not have to press Refresh to see the storage breakdown.
-        if (data.partial && !retriedRef.current) {
-          retriedRef.current = true;
-          window.setTimeout(() => {
-            if (cancelled) return;
-            api
-              .overview(true)
-              .then((fresh) => {
-                if (!cancelled) {
-                  cachedOverview = fresh;
-                  setOverview(fresh);
-                }
-              })
-              .catch(() => undefined);
-          }, 1500);
+        if (attempt > 0) {
+          setRevealEpoch((epoch) => epoch + 1);
         }
       })
       .catch((cause: unknown) => {
@@ -208,13 +193,38 @@ export function OverviewPage({
     };
   }, [attempt]);
 
+  // Analytics is configured but storage came back empty: retry once so the
+  // user does not have to press Refresh to see the storage breakdown.
+  useEffect(() => {
+    if (!overview?.partial || retriedRef.current) return;
+    retriedRef.current = true;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      if (cancelled) return;
+      api
+        .overview(true)
+        .then((fresh) => {
+          if (!cancelled) {
+            setCachedOverview(fresh);
+            setOverview(fresh);
+            setRevealEpoch((epoch) => epoch + 1);
+          }
+        })
+        .catch(() => undefined);
+    }, 1500);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [overview]);
+
   useEffect(() => {
     let cancelled = false;
     api.activity
       .list({ limit: 8 })
       .then((result) => {
         if (!cancelled) {
-          cachedEvents = result.events;
+          setCachedEvents(result.events);
           setEvents(result.events);
         }
       })
@@ -316,10 +326,7 @@ export function OverviewPage({
     (sum, bucket) => sum + (bucket.storageBytes ?? 0),
     0,
   );
-  const dateFormat = new Intl.DateTimeFormat(locale === "zh" ? "zh-CN" : "en", {
-    month: "short",
-    day: "numeric",
-  });
+  const dateFormat = locale === "zh" ? OVERVIEW_DATE_FORMATS.zh : OVERVIEW_DATE_FORMATS.en;
   const updatedAt = overview
     ? new Date(overview.asOf).toLocaleString(locale === "zh" ? "zh-CN" : "en", {
         month: "short",
@@ -329,7 +336,7 @@ export function OverviewPage({
         hour12: false,
       })
     : "";
-  const number = new Intl.NumberFormat(locale === "zh" ? "zh-CN" : "en");
+  const number = locale === "zh" ? OVERVIEW_NUMBER_FORMATS.zh : OVERVIEW_NUMBER_FORMATS.en;
 
   const bucketsHeightRef = useAnimatedHeight<HTMLDivElement>();
 
@@ -345,7 +352,7 @@ export function OverviewPage({
     );
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <PageHeader
         title={t("Overview")}
         description={t("Your Cloudflare R2 storage at a glance.")}
@@ -390,7 +397,53 @@ export function OverviewPage({
           </CardContent>
         </Card>
       ) : overview ? (
-        <div className={hadCacheOnMount.current ? "space-y-6" : "overview-reveal space-y-6"}>
+        <div
+          key={revealEpoch > 0 ? `overview-${revealEpoch}` : "overview-initial"}
+          className={
+            revealEpoch > 0
+              ? "data-refresh-in space-y-6"
+              : hadCacheOnMount.current
+                ? "space-y-6"
+                : "overview-reveal space-y-6"
+          }
+        >
+          {(() => {
+            if (loading || notice) return null;
+            const failing = overview.connections.filter((item) => Boolean(item.error));
+            if (failing.length === 0) return null;
+            const firstConn = connections.find((c) => c.id === failing[0]?.id);
+            return (
+              <div
+                role="alert"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/30 bg-destructive/6 px-5 py-3.5 text-sm"
+              >
+                <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                  <CircleAlert className="mt-0.5 size-4 shrink-0 text-destructive" />
+                  <div className="min-w-0 space-y-0.5">
+                    <p className="font-medium text-destructive">
+                      {t("检测到 {count} 个连接异常，部分数据未能加载", { count: failing.length })}
+                    </p>
+                    <p className="truncate text-xs text-muted-foreground">
+                      <span className="font-medium text-foreground/85">{failing[0].name}</span>
+                      {" · "}
+                      {failing[0].error}
+                    </p>
+                  </div>
+                </div>
+                {firstConn ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => onOpenConnection(firstConn)}
+                  >
+                    {t("检查连接")}
+                  </Button>
+                ) : null}
+              </div>
+            );
+          })()}
+
           <div className="overview-card grid grid-cols-2 divide-y rounded-xl sm:grid-cols-4 sm:divide-x sm:divide-y-0">
             {[
               { label: t("Connections"), value: String(overview.connections.length), note: t("Configured R2 connections"), Icon: Cloud, hint: undefined as string | undefined },
@@ -398,17 +451,21 @@ export function OverviewPage({
               { label: t("Objects"), value: overview.totals.objects === null ? "—" : number.format(overview.totals.objects), note: overview.totals.objects === null ? t("Not available") : t("Tracked objects"), Icon: FolderOpen, hint: undefined as string | undefined },
               { label: t("Current storage"), value: overview.totals.storageBytes === null ? "—" : formatBytes(overview.totals.storageBytes), note: overview.totals.storageBytes === null ? t("Not available") : t("Latest snapshot"), Icon: Upload, hint: `${t("Updated at")} ${updatedAt}` },
             ].map(({ label, value, note, Icon, hint }) => (
-              <div key={String(label)} className="min-w-0 p-4 transition-colors hover:bg-muted/20 sm:p-5">
+              <div key={String(label)} className="min-w-0 p-5 transition-colors hover:bg-muted/20">
                 <div className="flex items-center gap-1.5">
                   <Icon className="size-3.5 text-muted-foreground" />
                   <p className="text-xs text-muted-foreground">{label}</p>
                   {hint ? (
-                    <span className="group relative inline-flex cursor-default items-center rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/40" tabIndex={0}>
+                    <button
+                      type="button"
+                      aria-label={hint}
+                      className="group relative inline-flex cursor-default items-center rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                    >
                       <Info className="size-3 text-muted-foreground/60" />
                       <span className="pointer-events-none absolute bottom-full left-1/2 z-30 mb-2 w-max max-w-56 translate-y-1 -translate-x-1/2 rounded-md bg-foreground px-2 py-1 text-xs leading-snug text-background opacity-0 shadow-lg transition-[opacity,translate] duration-150 ease-[var(--ease-out)] group-hover:translate-y-0 group-hover:opacity-100 group-focus-visible:translate-y-0 group-focus-visible:opacity-100">
                         {hint}
                       </span>
-                    </span>
+                    </button>
                   ) : null}
                 </div>
                 <p className="mt-2 truncate text-2xl font-semibold tracking-tight tabular-nums">{value}</p>
@@ -416,6 +473,65 @@ export function OverviewPage({
               </div>
             ))}
           </div>
+
+          {!loading &&
+          !notice &&
+          overview.connections.every((item) => !item.error) &&
+          connections.length > 0 &&
+          overview.totals.accountsWithAnalytics === 0 ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/25 px-5 py-3.5 text-xs">
+              <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                <Info className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                <div className="min-w-0 space-y-0.5">
+                  <p className="font-medium text-foreground">
+                    {t("尚未配置 Cloudflare API Token")}
+                  </p>
+                  <p className="text-muted-foreground">
+                    {t("配置包含 Account Analytics: Read 权限的 Cloudflare API Token 后，即可查看存储量、对象数与趋势图表。")}
+                  </p>
+                </div>
+              </div>
+              {onConfigureAnalytics && connections[0] ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => onConfigureAnalytics(connections[0])}
+                >
+                  {t("配置 API Token")}
+                </Button>
+              ) : null}
+            </div>
+          ) : !loading &&
+            !notice &&
+            overview.totals.accountsWithAnalytics > 0 &&
+            overview.totals.storageBytes === null &&
+            overview.totals.objects === null &&
+            overview.connections.every((item) => !item.error) ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/25 px-5 py-3.5 text-xs">
+              <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                <Info className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                <div className="min-w-0 space-y-0.5">
+                  <p className="font-medium text-foreground">
+                    {t("暂未获取到 Cloudflare R2 统计数据")}
+                  </p>
+                  <p className="text-muted-foreground">
+                    {t("新创建的存储桶或令牌可能需要数分钟生效，或请确认令牌已授予 Account Analytics: Read 权限。")}
+                  </p>
+                </div>
+              </div>
+              {onConfigureAnalytics && connections[0] ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => onConfigureAnalytics(connections[0])}
+                >
+                  {t("检查 API Token")}
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
 
           <section className="space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -478,8 +594,8 @@ export function OverviewPage({
               </div>
             </div>
 
-            <div className="overview-card overflow-hidden rounded-lg" ref={bucketsHeightRef}>
-              <div className="grid grid-cols-[minmax(0,1.6fr)_84px_104px_20px] items-center gap-3 border-b border-border/60 bg-muted/20 px-3.5 py-2 text-[11px] font-medium text-muted-foreground sm:grid-cols-[minmax(0,1.6fr)_96px_112px_104px_20px]">
+            <div className="overview-card overflow-hidden rounded-xl" ref={bucketsHeightRef}>
+              <div className="grid grid-cols-[minmax(0,1.6fr)_84px_104px_20px] items-center gap-3 border-b border-border/60 bg-muted/20 px-5 py-2 text-[11px] font-medium text-muted-foreground sm:grid-cols-[minmax(0,1.6fr)_96px_112px_104px_20px]">
                 <span>{t("Bucket")}</span>
                 <span className="text-right">{t("Objects")}</span>
                 <span className="text-right">{t("存储")}</span>
@@ -488,7 +604,7 @@ export function OverviewPage({
               </div>
 
               {buckets.length === 0 ? (
-                <p className="px-3.5 py-6 text-center text-xs text-muted-foreground">
+                <p className="px-5 py-6 text-center text-xs text-muted-foreground">
                   {query ? t("No matching buckets.") : t("No buckets yet.")}
                 </p>
               ) : (
@@ -502,7 +618,7 @@ export function OverviewPage({
                         key={`${bucket.connectionId}:${bucket.name}`}
                         type="button"
                         title={alias ? `${alias} (${bucket.name})` : bucket.name}
-                        className="group grid w-full grid-cols-[minmax(0,1.6fr)_84px_104px_20px] items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-muted/35 sm:grid-cols-[minmax(0,1.6fr)_96px_112px_104px_20px]"
+                        className="group grid w-full grid-cols-[minmax(0,1.6fr)_84px_104px_20px] items-center gap-3 px-5 py-2.5 text-left transition-colors hover:bg-muted/35 sm:grid-cols-[minmax(0,1.6fr)_96px_112px_104px_20px]"
                         onClick={() => connection && onOpenBucket(connection, bucket.name)}
                       >
                         <span className="flex min-w-0 items-center gap-2.5">
@@ -531,7 +647,7 @@ export function OverviewPage({
               )}
 
               {buckets.length > 12 ? (
-                <div className="border-t border-border/50 px-3.5 py-2 text-xs text-muted-foreground">
+                <div className="border-t border-border/50 px-5 py-2 text-xs text-muted-foreground">
                   +{buckets.length - 12} {t("more buckets")}
                 </div>
               ) : null}
@@ -544,8 +660,8 @@ export function OverviewPage({
               showStorageBreakdown && "lg:grid-cols-2",
             )}
           >
-            <Card className="overview-card flex flex-col rounded-lg">
-              <CardHeader className="pb-3">
+            <Card className="overview-card flex flex-col rounded-xl">
+              <CardHeader className="px-5 pb-3">
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <CardTitle className="text-sm font-medium">{t("Activity")}</CardTitle>
@@ -557,7 +673,7 @@ export function OverviewPage({
                   </span>
                 </div>
               </CardHeader>
-              <CardContent className="flex flex-1 flex-col">
+              <CardContent className="flex flex-1 flex-col px-5">
                 <div
                   className="relative flex flex-col justify-end"
                   onPointerLeave={() => {
@@ -655,8 +771,8 @@ export function OverviewPage({
             </Card>
 
             {showStorageBreakdown ? (
-              <Card className="overview-card flex flex-col justify-between rounded-lg">
-                <CardHeader className="pb-2">
+              <Card className="overview-card flex flex-col justify-between rounded-xl">
+                <CardHeader className="px-5 pb-2">
                   <div className="flex items-baseline justify-between gap-2">
                     <div>
                       <CardTitle className="text-sm font-medium">{t("Storage by bucket")}</CardTitle>
@@ -667,7 +783,7 @@ export function OverviewPage({
                     </span>
                   </div>
                 </CardHeader>
-                <CardContent className="flex flex-col gap-3">
+                <CardContent className="flex flex-col gap-3 px-5">
                   {storageBuckets.length === 0 ? (
                     <p className="py-4 text-center text-xs text-muted-foreground">{t("No storage data available.")}</p>
                   ) : (
@@ -700,8 +816,8 @@ export function OverviewPage({
           </div>
 
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <Card className="overview-card flex flex-col justify-between rounded-lg">
-              <CardHeader className="flex items-start justify-between gap-2 pb-2">
+            <Card className="overview-card flex flex-col justify-between rounded-xl">
+              <CardHeader className="flex items-start justify-between gap-2 px-5 pb-2">
                 <div>
                   <CardTitle className="text-sm font-medium">{t("存储趋势")}</CardTitle>
                   <CardDescription className="text-xs">{t("最近 30 天")}</CardDescription>
@@ -716,7 +832,7 @@ export function OverviewPage({
                   </span>
                 ) : null}
               </CardHeader>
-              <CardContent>
+              <CardContent className="px-5">
                 {storageSeries.length > 1 ? (
                   <>
                     <div
@@ -836,8 +952,8 @@ export function OverviewPage({
               </CardContent>
             </Card>
 
-            <Card className="overview-card flex flex-col justify-between rounded-lg">
-              <CardHeader className="flex items-start justify-between gap-2 pb-2">
+            <Card className="overview-card flex flex-col justify-between rounded-xl">
+              <CardHeader className="flex items-start justify-between gap-2 px-5 pb-2">
                 <div>
                   <CardTitle className="text-sm font-medium">{t("对象数趋势")}</CardTitle>
                   <CardDescription className="text-xs">{t("最近 30 天")}</CardDescription>
@@ -849,7 +965,7 @@ export function OverviewPage({
                   </span>
                 ) : null}
               </CardHeader>
-              <CardContent>
+              <CardContent className="px-5">
                 {objectsSeries.length > 1 ? (
                   <>
                     <div
@@ -918,8 +1034,8 @@ export function OverviewPage({
           </div>
 
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <Card className="overview-card flex flex-col rounded-lg">
-              <CardHeader className="pb-2">
+            <Card className="overview-card flex flex-col rounded-xl">
+              <CardHeader className="px-5 pb-2">
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <CardTitle className="text-sm font-medium">{t("API Requests")}</CardTitle>
@@ -928,7 +1044,7 @@ export function OverviewPage({
                   <span className="text-xs text-muted-foreground">{t("Top 5")}</span>
                 </div>
               </CardHeader>
-              <CardContent className="flex flex-1 flex-col gap-3">
+              <CardContent className="flex flex-1 flex-col gap-3 px-5">
                 <div>
                   <p className="text-xs text-muted-foreground">{t("Total requests")}</p>
                   <p className="mt-0.5 text-2xl font-semibold tracking-tight tabular-nums">{number.format(totalRequests)}</p>
@@ -980,8 +1096,8 @@ export function OverviewPage({
               </CardContent>
             </Card>
 
-            <Card className="overview-card flex flex-col rounded-lg">
-              <CardHeader className="pb-2">
+            <Card className="overview-card flex flex-col rounded-xl">
+              <CardHeader className="px-5 pb-2">
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <CardTitle className="text-sm font-medium">{t("Recent Operations")}</CardTitle>
@@ -990,7 +1106,7 @@ export function OverviewPage({
                   <span className="text-xs text-muted-foreground tabular-nums">{events.length} {t("recent")}</span>
                 </div>
               </CardHeader>
-              <CardContent className="flex flex-1 flex-col">
+              <CardContent className="flex flex-1 flex-col px-5">
                 {events.length === 0 ? (
                   <div className="flex flex-1 flex-col items-center justify-center gap-2 py-8 text-center">
                     <span className="flex size-9 items-center justify-center rounded-lg bg-muted text-muted-foreground">
@@ -1064,7 +1180,7 @@ function OverviewSkeleton() {
     <div className="space-y-6" aria-hidden>
       <div className="overview-card grid grid-cols-2 divide-y rounded-xl sm:grid-cols-4 sm:divide-x sm:divide-y-0">
         {Array.from({ length: 4 }, (_, index) => (
-          <div key={index} className="space-y-2 p-4 sm:p-5">
+          <div key={index} className="space-y-2 p-5">
             <div className="h-2.5 w-16 animate-pulse rounded-full bg-muted" />
             <div className="h-6 w-20 animate-pulse rounded-md bg-muted" />
             <div className="h-2 w-24 animate-pulse rounded-full bg-muted" />
@@ -1097,7 +1213,7 @@ function OverviewSkeleton() {
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <div className="overview-card rounded-lg p-5">
+        <div className="overview-card rounded-xl p-5">
           <div className="h-3 w-20 animate-pulse rounded-full bg-muted" />
           <div className="mt-5 grid grid-cols-[repeat(30,minmax(0,1fr))] gap-[2px]">
             {Array.from({ length: 30 }, (_, cell) => (
@@ -1106,7 +1222,7 @@ function OverviewSkeleton() {
           </div>
           <div className="mt-3 h-2 w-full animate-pulse rounded-full bg-muted" />
         </div>
-        <div className="overview-card rounded-lg p-5">
+        <div className="overview-card rounded-xl p-5">
           <div className="h-3 w-24 animate-pulse rounded-full bg-muted" />
           <div className="mt-5 space-y-3.5">
             {Array.from({ length: 3 }, (_, row) => (
@@ -1120,18 +1236,18 @@ function OverviewSkeleton() {
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <div className="overview-card rounded-lg p-5">
+        <div className="overview-card rounded-xl p-5">
           <div className="h-3 w-20 animate-pulse rounded-full bg-muted" />
           <div className="mt-5 h-24 animate-pulse rounded-lg bg-muted" />
         </div>
-        <div className="overview-card rounded-lg p-5">
+        <div className="overview-card rounded-xl p-5">
           <div className="h-3 w-20 animate-pulse rounded-full bg-muted" />
           <div className="mt-5 h-24 animate-pulse rounded-lg bg-muted" />
         </div>
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <div className="overview-card rounded-lg p-5">
+        <div className="overview-card rounded-xl p-5">
           <div className="h-3 w-24 animate-pulse rounded-full bg-muted" />
           <div className="mt-4 h-6 w-24 animate-pulse rounded-md bg-muted" />
           <div className="mt-5 space-y-4">
@@ -1143,7 +1259,7 @@ function OverviewSkeleton() {
             ))}
           </div>
         </div>
-        <div className="overview-card rounded-lg p-5">
+        <div className="overview-card rounded-xl p-5">
           <div className="h-3 w-24 animate-pulse rounded-full bg-muted" />
           <div className="mt-5 space-y-3">
             {Array.from({ length: 6 }, (_, row) => (

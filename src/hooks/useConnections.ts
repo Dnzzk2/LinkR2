@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState, type Dispatch, type SetStateAction } from "react";
 
+import { clearOverviewCache } from "@/lib/overviewCache";
 import { api, setActiveConnection } from "@/lib/api";
 import { errorCodeOf, messageOf } from "@/lib/format";
 import type { Translate } from "@/lib/i18n";
@@ -67,6 +68,12 @@ export function useConnections({
   resetListingState,
 }: ConnectionsInput) {
   const suppressLocationSave = useRef(false);
+  const [credentialsRevision, setCredentialsRevision] = useState(0);
+
+  const bumpCredentialsRevision = useCallback(() => {
+    clearOverviewCache();
+    setCredentialsRevision((n) => n + 1);
+  }, []);
 
   function clearIssue(connectionId: string) {
     setConnectionIssues((current) => {
@@ -337,10 +344,12 @@ export function useConnections({
       setConnections((current) =>
         current.map((item) => {
           if (item.id !== connection.id) return item;
-          const nextAliases = item.bucketAliases ? { ...item.bucketAliases } : undefined;
-          if (nextAliases) delete nextAliases[name];
-          const nextUrls = item.publicBaseUrls ? { ...item.publicBaseUrls } : undefined;
-          if (nextUrls) delete nextUrls[name];
+          const nextAliases = item.bucketAliases
+            ? Object.fromEntries(Object.entries(item.bucketAliases).filter(([k]) => k !== name))
+            : undefined;
+          const nextUrls = item.publicBaseUrls
+            ? Object.fromEntries(Object.entries(item.publicBaseUrls).filter(([k]) => k !== name))
+            : undefined;
           return {
             ...item,
             bucketAliases: nextAliases,
@@ -377,6 +386,11 @@ export function useConnections({
   async function handleConnectionSaved(connection: ConnectionInfo) {
     setConnectionOpen(false);
     setEditingConnection(null);
+    // Immediately clear stale errors/fix modals for this connection so the UI
+    // never keeps showing pre-fix warnings while refreshing.
+    clearIssue(connection.id);
+    setFixTarget((current) => (current?.id === connection.id ? null : current));
+    setConnectionHealth((current) => ({ ...current, [connection.id]: "testing" }));
     try {
       try {
         const prefs = await api.preferences();
@@ -396,18 +410,26 @@ export function useConnections({
       if (result.connections.length === 1 || connection.id === activeConnectionId) {
         await activateConnection(connection);
       } else {
-        setConnectionHealth((current) => ({ ...current, [connection.id]: "unknown" }));
         setExpandedConnections((current) => new Set(current).add(connection.id));
         try {
-          const fresh = await api.buckets(connection.id);
+          const fresh = connection.bucket
+            ? { buckets: [{ name: connection.bucket }] }
+            : await api.buckets(connection.id);
           setBucketsByConnection((current) => ({
             ...current,
             [connection.id]: fresh.buckets,
           }));
-        } catch {
-          // The health check below already reports an unusable connection.
+          setConnectionHealth((current) => ({ ...current, [connection.id]: "ok" }));
+          clearIssue(connection.id);
+        } catch (cause) {
+          setConnectionHealth((current) => ({ ...current, [connection.id]: "error" }));
+          setConnectionIssues((current) => ({
+            ...current,
+            [connection.id]: issueFrom(cause),
+          }));
         }
       }
+      bumpCredentialsRevision();
     } catch (cause) {
       notify(messageOf(cause), "error");
     }
@@ -418,9 +440,15 @@ export function useConnections({
     try {
       const result = await api.testConnection(connection.id);
       setConnectionHealth((current) => ({ ...current, [connection.id]: "ok" }));
+      clearIssue(connection.id);
+      setFixTarget((current) => (current?.id === connection.id ? null : current));
       notify(t("连接正常 · {count} 个桶", { count: result.buckets.length }), "success");
     } catch (cause) {
       setConnectionHealth((current) => ({ ...current, [connection.id]: "error" }));
+      setConnectionIssues((current) => ({
+        ...current,
+        [connection.id]: issueFrom(cause),
+      }));
       notify(messageOf(cause), "error");
     }
   }
@@ -472,6 +500,7 @@ export function useConnections({
           setSelected(new Set());
         }
       }
+      bumpCredentialsRevision();
       notify(t("已删除连接 {name}", { name: target.name }), "success");
     } catch (cause) {
       notify(messageOf(cause), "error");
@@ -526,6 +555,8 @@ export function useConnections({
     handleConnectionSaved,
     testConnection,
     confirmConnectionDelete,
+    credentialsRevision,
+    bumpCredentialsRevision,
   };
 }
 

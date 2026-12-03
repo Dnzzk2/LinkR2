@@ -5,10 +5,84 @@
 use std::time::Duration;
 
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 use crate::{s3, vault};
 
 const API: &str = "https://api.cloudflare.com/client/v4";
+
+pub struct DerivedS3Credentials {
+    pub access_key_id: String,
+    pub secret_access_key: String,
+}
+
+fn sha256_hex(input: &str) -> String {
+    let digest = Sha256::digest(input.as_bytes());
+    let mut out = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{byte:02x}");
+    }
+    out
+}
+
+/// Derive Cloudflare R2 S3 credentials from a Cloudflare API Token:
+/// - `access_key_id`: token ID returned by Cloudflare's verify endpoint
+/// - `secret_access_key`: lowercase hex SHA-256 of the raw token value
+///
+/// Supports both Account API Tokens (`/accounts/{account_id}/tokens/verify`)
+/// and User API Tokens (`/user/tokens/verify`).
+pub async fn derive_s3_from_token(
+    token: &str,
+    account_id: Option<&str>,
+) -> Result<DerivedS3Credentials, String> {
+    let trimmed = token.trim();
+    if trimmed.is_empty() {
+        return Err("Cloudflare API Token 不能为空。".to_string());
+    }
+
+    let mut paths: Vec<String> = Vec::with_capacity(2);
+    if let Some(acct) = account_id.map(str::trim).filter(|s| !s.is_empty()) {
+        paths.push(format!("/accounts/{acct}/tokens/verify"));
+    }
+    paths.push("/user/tokens/verify".to_string());
+
+    let mut last_err: Option<String> = None;
+    for path in paths {
+        match get(trimmed, &path).await {
+            Ok(payload) => {
+                let result = payload.get("result");
+                if let Some(status) = result.and_then(|v| v.get("status")).and_then(Value::as_str) {
+                    if status.eq_ignore_ascii_case("disabled")
+                        || status.eq_ignore_ascii_case("expired")
+                    {
+                        return Err("该 Cloudflare API Token 已停用或过期，请重新生成。".to_string());
+                    }
+                }
+                if let Some(id) = result
+                    .and_then(|v| v.get("id"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    return Ok(DerivedS3Credentials {
+                        access_key_id: id.to_string(),
+                        secret_access_key: sha256_hex(trimmed),
+                    });
+                }
+                last_err = Some("Cloudflare 未返回有效的 Token ID。".to_string());
+            }
+            Err(cause) => {
+                last_err = Some(cause);
+            }
+        }
+    }
+
+    Err(format!(
+        "无法验证该 Cloudflare API Token 并派生 S3 凭据，请检查 Account ID 与 Token 是否正确（{}）",
+        last_err.unwrap_or_else(|| "验证失败".to_string())
+    ))
+}
 
 async fn request(
     method: reqwest::Method,
@@ -298,4 +372,173 @@ pub async fn delete_bucket_cors(connection_id: &str, bucket: &str) -> Result<(),
         Err(cause) if cause.contains("404") => Ok(()),
         Err(cause) => Err(cause),
     }
+}
+
+fn age_days_from_condition(condition: Option<&Value>) -> Option<u64> {
+    let cond = condition?;
+    let kind = cond.get("type").and_then(Value::as_str).unwrap_or("");
+    if !kind.eq_ignore_ascii_case("Age") {
+        return None;
+    }
+    let seconds = cond.get("maxAge").and_then(Value::as_u64)?;
+    if seconds == 0 {
+        return None;
+    }
+    Some((seconds + 86_399) / 86_400)
+}
+
+/// Read R2 bucket lifecycle rules via Cloudflare REST API (`GET /accounts/{account_id}/r2/buckets/{bucket}/lifecycle`).
+pub async fn get_bucket_lifecycle(connection_id: &str, bucket: &str) -> Result<Vec<Value>, String> {
+    let (account_id, token) = vault::analytics_target(connection_id)
+        .ok_or_else(|| "需要配置包含 Workers R2 Storage 权限的 Cloudflare API Token 才能管理生命周期规则。".to_string())?;
+    let path = format!("/accounts/{account_id}/r2/buckets/{bucket}/lifecycle");
+    let payload = match get(&token, &path).await {
+        Ok(value) => value,
+        Err(cause) if cause.contains("404") => return Ok(Vec::new()),
+        Err(cause) => return Err(cause),
+    };
+    let rules = payload
+        .get("result")
+        .and_then(|r| r.get("rules"))
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .enumerate()
+                .map(|(idx, item)| {
+                    let id = item
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .unwrap_or_else(|| format!("rule-{}", idx + 1));
+                    let enabled = item.get("enabled").and_then(Value::as_bool).unwrap_or(true);
+                    let prefix = item
+                        .get("conditions")
+                        .and_then(|c| c.get("prefix"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    let delete_after_days = age_days_from_condition(
+                        item.get("deleteObjectsTransition")
+                            .and_then(|t| t.get("condition")),
+                    );
+                    let abort_multipart_days = age_days_from_condition(
+                        item.get("abortMultipartUploadsTransition")
+                            .and_then(|t| t.get("condition")),
+                    );
+                    let transition_ia_days = item
+                        .get("storageClassTransitions")
+                        .and_then(Value::as_array)
+                        .and_then(|arr| arr.first())
+                        .and_then(|t| age_days_from_condition(t.get("condition")));
+                    json!({
+                        "id": id,
+                        "enabled": enabled,
+                        "prefix": prefix,
+                        "deleteAfterDays": delete_after_days,
+                        "abortMultipartDays": abort_multipart_days,
+                        "transitionIaDays": transition_ia_days,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(rules)
+}
+
+/// Replace R2 bucket lifecycle rules via Cloudflare REST API (`PUT /accounts/{account_id}/r2/buckets/{bucket}/lifecycle`).
+pub async fn put_bucket_lifecycle(
+    connection_id: &str,
+    bucket: &str,
+    rules: &[Value],
+) -> Result<(), String> {
+    let (account_id, token) = vault::analytics_target(connection_id)
+        .ok_or_else(|| "需要配置包含 Workers R2 Storage: Edit 权限的 Cloudflare API Token 才能保存生命周期规则。".to_string())?;
+    let path = format!("/accounts/{account_id}/r2/buckets/{bucket}/lifecycle");
+
+    let mut cf_rules = Vec::with_capacity(rules.len());
+    for (idx, rule) in rules.iter().enumerate() {
+        let id = rule
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("rule-{}", idx + 1));
+        let enabled = rule.get("enabled").and_then(Value::as_bool).unwrap_or(true);
+        let prefix = rule
+            .get("prefix")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("")
+            .to_string();
+        let delete_days = rule
+            .get("deleteAfterDays")
+            .and_then(Value::as_u64)
+            .filter(|&d| d > 0);
+        let abort_days = rule
+            .get("abortMultipartDays")
+            .and_then(Value::as_u64)
+            .filter(|&d| d > 0);
+        let ia_days = rule
+            .get("transitionIaDays")
+            .and_then(Value::as_u64)
+            .filter(|&d| d > 0);
+
+        if delete_days.is_none() && abort_days.is_none() && ia_days.is_none() {
+            return Err(format!("规则 “{id}” 至少需要配置一项动作（自动删除、清理未完成分片或转低频存储）。"));
+        }
+
+        let mut obj = serde_json::Map::new();
+        obj.insert("id".into(), json!(id));
+        obj.insert("enabled".into(), json!(enabled));
+        obj.insert("conditions".into(), json!({ "prefix": prefix }));
+
+        if let Some(days) = delete_days {
+            obj.insert(
+                "deleteObjectsTransition".into(),
+                json!({
+                    "condition": {
+                        "type": "Age",
+                        "maxAge": days.saturating_mul(86_400),
+                    }
+                }),
+            );
+        }
+        if let Some(days) = abort_days {
+            obj.insert(
+                "abortMultipartUploadsTransition".into(),
+                json!({
+                    "condition": {
+                        "type": "Age",
+                        "maxAge": days.saturating_mul(86_400),
+                    }
+                }),
+            );
+        }
+        if let Some(days) = ia_days {
+            obj.insert(
+                "storageClassTransitions".into(),
+                json!([{
+                    "condition": {
+                        "type": "Age",
+                        "maxAge": days.saturating_mul(86_400),
+                    },
+                    "storageClass": "InfrequentAccess",
+                }]),
+            );
+        }
+        cf_rules.push(Value::Object(obj));
+    }
+
+    request(
+        reqwest::Method::PUT,
+        &token,
+        &path,
+        Some(&json!({ "rules": cf_rules })),
+    )
+    .await?;
+    Ok(())
 }

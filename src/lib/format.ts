@@ -10,6 +10,22 @@ export function formatBytes(bytes: number): string {
 }
 
 let dateLocale = "zh-CN";
+const dateFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function getDateFormatter(locale: string): Intl.DateTimeFormat {
+  let formatter = dateFormatters.get(locale);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, {
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    });
+    dateFormatters.set(locale, formatter);
+  }
+  return formatter;
+}
 
 /** Kept in sync by the i18n provider before children render. */
 export function setDateLocale(locale: string): void {
@@ -21,13 +37,7 @@ export function formatDate(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "—";
 
-  return new Intl.DateTimeFormat(dateLocale, {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).format(date);
+  return getDateFormatter(dateLocale).format(date);
 }
 
 export function extensionOf(name: string): string {

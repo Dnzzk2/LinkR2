@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
 
 import { AsyncButton } from "@/components/AsyncButton";
@@ -30,12 +30,15 @@ export function BucketAliasDialog({
   const [alias, setAlias] = useState(currentAlias);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    setAlias(bucketAliasOf(connection, bucket) ?? "");
-    setError(null);
-  }, [open, connection, bucket]);
+  const resetKey = open ? `${connection?.id ?? ""}\0${bucket}\0${currentAlias}` : null;
+  const [prevResetKey, setPrevResetKey] = useState<string | null>(resetKey);
+  if (resetKey !== prevResetKey) {
+    setPrevResetKey(resetKey);
+    if (open) {
+      setAlias(currentAlias);
+      setError(null);
+    }
+  }
 
   async function saveAlias(nextValue: string) {
     if (busy || !connection || !bucket) return;

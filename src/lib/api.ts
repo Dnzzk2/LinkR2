@@ -98,6 +98,42 @@ export type CorsRule = {
   maxAgeSeconds?: number;
 };
 
+export type IncompleteUpload = {
+  key: string;
+  uploadId: string;
+  initiated: string;
+};
+
+export type LifecycleRule = {
+  id: string;
+  enabled: boolean;
+  prefix: string;
+  deleteAfterDays?: number | null;
+  abortMultipartDays?: number | null;
+  transitionIaDays?: number | null;
+};
+
+export type ObjectMetadata = {
+  key: string;
+  size: number;
+  etag?: string;
+  lastModified?: string;
+  contentType?: string;
+  cacheControl?: string;
+  contentDisposition?: string;
+  contentEncoding?: string;
+  storageClass?: string;
+  metadata: Record<string, string>;
+};
+
+export type ObjectMetadataInput = {
+  contentType?: string;
+  cacheControl?: string;
+  contentDisposition?: string;
+  contentEncoding?: string;
+  metadata?: Record<string, string>;
+};
+
 export const api = {
   authStatus: () => request<AuthStatus>("/api/auth/status"),
 
@@ -381,6 +417,38 @@ export const api = {
       connectionId,
     ),
 
+  getBucketLifecycle: (bucket: string, connectionId?: string) =>
+    request<{ rules: LifecycleRule[] }>(
+      `/api/buckets/${encodeURIComponent(bucket)}/lifecycle`,
+      undefined,
+      connectionId,
+    ),
+
+  putBucketLifecycle: (bucket: string, rules: LifecycleRule[], connectionId?: string) =>
+    request<{ ok: true; rules: LifecycleRule[] }>(
+      `/api/buckets/${encodeURIComponent(bucket)}/lifecycle`,
+      { method: "PUT", body: JSON.stringify({ rules }) },
+      connectionId,
+    ),
+
+  listMultipartUploads: (bucket: string, connectionId?: string) =>
+    request<{ uploads: IncompleteUpload[] }>(
+      `/api/buckets/${encodeURIComponent(bucket)}/multipart/uploads`,
+      undefined,
+      connectionId,
+    ),
+
+  abortAllMultipartUploads: (bucket: string, connectionId?: string) =>
+    request<{
+      ok: true;
+      aborted: number;
+      failed: Array<{ key: string; uploadId: string; error: string }>;
+    }>(
+      `/api/buckets/${encodeURIComponent(bucket)}/multipart/abort-all`,
+      { method: "POST" },
+      connectionId,
+    ),
+
   createBucket: (name: string, connectionId?: string) =>
     request<{ ok: boolean; name: string }>(
       "/api/buckets",
@@ -554,19 +622,21 @@ export const api = {
     ),
 
   headObject: (bucket: string, key: string, connectionId?: string) =>
-    request<{
-      key: string;
-      size: number;
-      etag?: string;
-      lastModified?: string;
-      contentType?: string;
-      cacheControl?: string;
-      contentDisposition?: string;
-      storageClass?: string;
-      metadata: Record<string, string>;
-    }>(
+    request<ObjectMetadata>(
       `/api/buckets/${encodeURIComponent(bucket)}/object/head${query({ key })}`,
       undefined,
+      connectionId,
+    ),
+
+  updateObjectMetadata: (
+    bucket: string,
+    key: string,
+    input: ObjectMetadataInput,
+    connectionId?: string,
+  ) =>
+    request<ObjectMetadata>(
+      `/api/buckets/${encodeURIComponent(bucket)}/object/metadata`,
+      { method: "PATCH", body: JSON.stringify({ key, ...input }) },
       connectionId,
     ),
 

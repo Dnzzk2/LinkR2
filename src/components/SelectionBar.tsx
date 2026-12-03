@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Copy, Download, FolderInput, Link2, Trash2, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { useLastValue } from "@/hooks/useLastValue";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/lib/i18n";
 
@@ -27,19 +28,18 @@ export function SelectionBar({
   const { t } = useI18n();
   const [mounted, setMounted] = useState(false);
   const [shown, setShown] = useState(false);
-  const [lastCount, setLastCount] = useState(0);
+  const displayCount = useLastValue(count > 0 ? count : null) ?? 0;
 
   useEffect(() => {
     if (count > 0) {
-      setLastCount(count);
       setMounted(true);
       const frame = requestAnimationFrame(() => setShown(true));
       return () => cancelAnimationFrame(frame);
     }
 
     setShown(false);
-    const timer = window.setTimeout(() => setMounted(false), 220);
-    return () => window.clearTimeout(timer);
+    const timer = setTimeout(() => setMounted(false), 220);
+    return () => clearTimeout(timer);
   }, [count]);
 
   if (!mounted) return null;
@@ -61,7 +61,7 @@ export function SelectionBar({
         )}
       >
         <span className="shrink-0 whitespace-nowrap pr-2 text-sm font-medium tabular-nums">
-          {t("已选 {count}", { count: count || lastCount })}
+          {t("已选 {count}", { count: count || displayCount })}
         </span>
         <span className="mx-1 h-4 w-px shrink-0 bg-border" aria-hidden="true" />
         <Button

@@ -10,10 +10,10 @@ export const CF_R2_S3_TOKEN_URL =
   "https://dash.cloudflare.com/?to=/:account/r2/api-tokens";
 
 /**
- * Prefilled Cloudflare Custom API Token template URL.
- * Pre-selects all permissions LinkR2 needs:
- * - Account Analytics: Read (official usage metrics)
- * - Workers R2 Storage: Edit (r2.dev public access, custom domains, CORS fallback)
+ * Prefilled Cloudflare User API Token template URL.
+ * Pre-selects all permissions LinkR2 needs for Single-Token mode:
+ * - Account Analytics: Read (official usage metrics & historical trends)
+ * - Workers R2 Storage: Edit (S3 key derivation, r2.dev, custom domains, lifecycle, CORS)
  * - Zone: Read & DNS: Edit (optional custom domain binding)
  */
 export const CF_API_TOKEN_TEMPLATE_URL = `https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=${encodeURIComponent(

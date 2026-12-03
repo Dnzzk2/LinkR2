@@ -39,7 +39,7 @@ export function VaultGate({ status, onUnlocked }: VaultGateProps) {
     );
   const [restoreMode, setRestoreMode] = useState(false);
   const [backupFileName, setBackupFileName] = useState("");
-  const [backupRaw, setBackupRaw] = useState("");
+  const backupRawRef = useRef("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -59,7 +59,7 @@ export function VaultGate({ status, onUnlocked }: VaultGateProps) {
     }
     try {
       const text = await file.text();
-      setBackupRaw(text);
+      backupRawRef.current = text;
       setBackupFileName(file.name);
     } catch {
       setError(t("读取备份文件失败。"));
@@ -98,7 +98,7 @@ export function VaultGate({ status, onUnlocked }: VaultGateProps) {
     if (busy || bioBusy) return;
 
     if (setup && restoreMode) {
-      if (!backupRaw) {
+      if (!backupRawRef.current) {
         setError(t("先选择一个加密备份文件（.json）。"));
         return;
       }
@@ -110,7 +110,7 @@ export function VaultGate({ status, onUnlocked }: VaultGateProps) {
       setBusy(true);
       setError(null);
       try {
-        const result = await api.restoreVaultBackup(backupRaw, password);
+        const result = await api.restoreVaultBackup(backupRawRef.current, password);
         await onUnlocked(result);
       } catch (cause) {
         const message = messageOf(cause);

@@ -29,9 +29,9 @@ const PreviewDialog = lazy(() =>
 import { UsageCenter } from "./components/UsageCenter";
 import {
   PreferencesPanel,
-  DEFAULT_QUOTA_POLICY,
   type PreferencesTab,
 } from "./components/PreferencesPanel";
+import { DEFAULT_QUOTA_POLICY } from "./lib/quotaPolicy";
 import { countResumable } from "./lib/upload";
 import { api } from "./lib/api";
 import { messageOf } from "./lib/format";
@@ -45,6 +45,7 @@ import { AppGate } from "./components/AppGate";
 import { BucketAccessDialog } from "./components/BucketAccessDialog";
 import { BucketAliasDialog } from "./components/BucketAliasDialog";
 import { BucketCorsDialog } from "./components/BucketCorsDialog";
+import { BucketMaintenanceDialog } from "./components/BucketMaintenanceDialog";
 import { bucketDisplayName, resolvePublicBaseUrl } from "./lib/paths";
 import { ConnectionFixDialog } from "./components/ConnectionFixDialog";
 import { AppHeader } from "./components/AppHeader";
@@ -87,6 +88,10 @@ export default function App() {
     connection: ConnectionInfo;
     bucket: string;
   } | null>(null);
+  const [bucketMaintenanceTarget, setBucketMaintenanceTarget] = useState<{
+    connection: ConnectionInfo;
+    bucket: string;
+  } | null>(null);
   const [bucketAliasTarget, setBucketAliasTarget] = useState<{
     connection: ConnectionInfo;
     bucket: string;
@@ -100,15 +105,16 @@ export default function App() {
   });
 
   const toggleSidebar = useCallback(() => {
-    setSidebarOpen((open) => {
-      try {
-        localStorage.setItem("r2lab.sidebar", open ? "closed" : "open");
-      } catch {
-        // Storage can be unavailable; the toggle still works for the session.
-      }
-      return !open;
-    });
+    setSidebarOpen((open) => !open);
   }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("r2lab.sidebar", sidebarOpen ? "open" : "closed");
+    } catch {
+      // Storage can be unavailable; the toggle still works for the session.
+    }
+  }, [sidebarOpen]);
   const [preferences, setPreferences] = useState<QuotaPolicy>(DEFAULT_QUOTA_POLICY);
   const [prefsTabRequest, setPrefsTabRequest] = useState<{
     tab: PreferencesTab;
@@ -289,6 +295,8 @@ export default function App() {
     openBucketEntry,
     handleConnectionSaved,
     testConnection,
+    credentialsRevision,
+    bumpCredentialsRevision,
   } = connectionsApi;
 
   const usage = useUsage({
@@ -300,6 +308,7 @@ export default function App() {
     setUsageSettings,
     view,
     t,
+    onCredentialsUpdated: bumpCredentialsRevision,
   });
   const {
     usageByConnection,
@@ -311,6 +320,14 @@ export default function App() {
     chooseUploadTarget,
     resetUsage,
   } = usage;
+
+  // Automatically re-sync usage whenever tokens or connection credentials change.
+  useEffect(() => {
+    if (credentialsRevision > 0 && connections.length > 0) {
+      void syncAllUsage(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [credentialsRevision]);
 
   const uploadsApi = useUploads({
     activeConnectionId,
@@ -363,6 +380,7 @@ export default function App() {
 
   const searchInput = useRef<HTMLInputElement>(null);
 
+  const shortcutRef = useRef<(event: KeyboardEvent) => void>(() => {});
   useEffect(() => {
     function handleShortcut(event: KeyboardEvent) {
       const target = event.target as HTMLElement | null;
@@ -420,10 +438,22 @@ export default function App() {
       }
     }
 
-    window.addEventListener("keydown", handleShortcut);
-    return () => window.removeEventListener("keydown", handleShortcut);
-  }, [activeConnectionId, bucket, listing, openPreview, prefix, preview, selected, view]);
+    shortcutRef.current = handleShortcut;
+  });
 
+  useEffect(() => {
+    const listener = (event: KeyboardEvent) => shortcutRef.current(event);
+    window.addEventListener("keydown", listener);
+    return () => window.removeEventListener("keydown", listener);
+  }, []);
+
+  const appEventsRef = useRef<{
+    onNavigateEvent: (event: Event) => void;
+    onQuickUploadDone: (event: Event) => void;
+  }>({
+    onNavigateEvent: () => {},
+    onQuickUploadDone: () => {},
+  });
   useEffect(() => {
     function onNavigateEvent(event: Event) {
       const detail = (
@@ -457,13 +487,19 @@ export default function App() {
       }
     }
 
-    window.addEventListener("linkr2:navigate", onNavigateEvent);
-    window.addEventListener("linkr2:quick-upload-done", onQuickUploadDone);
+    appEventsRef.current = { onNavigateEvent, onQuickUploadDone };
+  });
+
+  useEffect(() => {
+    const onNav = (event: Event) => appEventsRef.current.onNavigateEvent(event);
+    const onQuick = (event: Event) => appEventsRef.current.onQuickUploadDone(event);
+    window.addEventListener("linkr2:navigate", onNav);
+    window.addEventListener("linkr2:quick-upload-done", onQuick);
     return () => {
-      window.removeEventListener("linkr2:navigate", onNavigateEvent);
-      window.removeEventListener("linkr2:quick-upload-done", onQuickUploadDone);
+      window.removeEventListener("linkr2:navigate", onNav);
+      window.removeEventListener("linkr2:quick-upload-done", onQuick);
     };
-  }, [bucket, clearListingCache, handleQuickUploadItems, refresh]);
+  }, []);
 
   useEffect(() => {
     if (!activeConnectionId || suppressLocationSave.current) return;
@@ -476,7 +512,7 @@ export default function App() {
         view,
       }),
     );
-  }, [activeConnectionId, bucket, prefix, view]);
+  }, [activeConnectionId, bucket, prefix, view, suppressLocationSave]);
 
   useDocumentTitle(
     {
@@ -634,6 +670,9 @@ export default function App() {
         onToggleSidebar={toggleSidebar}
         onBucketAccess={(connection, bucket) => setBucketAccessTarget({ connection, bucket })}
         onBucketCors={(connection, bucket) => setBucketCorsTarget({ connection, bucket })}
+        onBucketMaintenance={(connection, bucket) =>
+          setBucketMaintenanceTarget({ connection, bucket })
+        }
         onBucketAlias={(connection, bucket) => setBucketAliasTarget({ connection, bucket })}
       />
       </div>
@@ -713,6 +752,7 @@ export default function App() {
                 setConnectionOpen(true);
               }}
               onUse={(connection) => void changeConnection(connection)}
+              refreshRevision={credentialsRevision}
             />
           ) : bucket ? (
             <FileBrowserView
@@ -770,6 +810,8 @@ export default function App() {
                 setEditingConnection(null);
                 setConnectionOpen(true);
               }}
+              onConfigureAnalytics={(connection) => setUsageSettings(connection)}
+              refreshRevision={credentialsRevision}
             />
           )}
           </div>
@@ -907,6 +949,13 @@ export default function App() {
         connection={bucketCorsTarget?.connection ?? null}
         bucket={bucketCorsTarget?.bucket ?? ""}
         onClose={() => setBucketCorsTarget(null)}
+      />
+
+      <BucketMaintenanceDialog
+        open={bucketMaintenanceTarget !== null}
+        connection={bucketMaintenanceTarget?.connection ?? null}
+        bucket={bucketMaintenanceTarget?.bucket ?? ""}
+        onClose={() => setBucketMaintenanceTarget(null)}
       />
 
       <BucketAliasDialog

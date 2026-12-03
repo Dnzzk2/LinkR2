@@ -5,11 +5,8 @@ import { Toaster } from "@/components/ui/sonner";
 import { ConnectionDialog } from "@/components/ConnectionDialog";
 import { Brand } from "@/components/Brand";
 import { GateSplitLayout } from "@/components/GateSplitLayout";
-import {
-  ONBOARDING_STEPS,
-  Onboarding,
-  type OnboardingStep,
-} from "@/components/Onboarding";
+import { Onboarding } from "@/components/Onboarding";
+import { ONBOARDING_STEPS, type OnboardingStep } from "@/lib/onboardingSteps";
 import { VaultGate } from "@/components/VaultGate";
 import { WindowDragStrip } from "@/components/WindowDragStrip";
 import { useI18n } from "@/lib/i18n";

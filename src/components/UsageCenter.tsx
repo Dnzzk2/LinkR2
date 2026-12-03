@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ArrowLeft,
+  CircleAlert,
   CircleHelp,
   Cloud,
   Copy,
@@ -72,6 +73,7 @@ type UsageCenterProps = {
   onSettings: (connection: ConnectionInfo) => void;
   onEditConnection?: (connection: ConnectionInfo) => void;
   onUse: (connection: ConnectionInfo) => void;
+  refreshRevision?: number;
 };
 
 type AccountTone = "pending" | "ok" | "warning" | "hard";
@@ -141,8 +143,10 @@ function formatPeriod(start: string | null, end: string | null, locale: string):
   return `${fmt.format(s)} – ${fmt.format(e)}`;
 }
 
+const ZH_COUNT_FORMAT = new Intl.NumberFormat("zh-CN");
+
 function formatCount(value: number): string {
-  return new Intl.NumberFormat("zh-CN").format(value);
+  return ZH_COUNT_FORMAT.format(value);
 }
 
 function formatUsagePercent(value: number): string {
@@ -251,6 +255,7 @@ type UsageDetailProps = {
   onSettings: (connection: ConnectionInfo) => void;
   onEditConnection?: (connection: ConnectionInfo) => void;
   onUse: (connection: ConnectionInfo) => void;
+  refreshRevision?: number;
 };
 
 function QuotaSummaryCard({
@@ -476,6 +481,7 @@ function UsageDetail({
                     type="button"
                     variant="ghost"
                     size="icon-xs"
+                    aria-label={t("复制账号 ID")}
                     className="-ml-1 text-muted-foreground"
                     onClick={() => void copyAccount()}
                   >
@@ -919,7 +925,7 @@ function AccountRow({
       className="group/row transition-colors hover:bg-muted/25"
       aria-current={activeConnection ? "true" : undefined}
     >
-      <div className={cn(boardGrid, "px-4 py-3")}>
+      <div className={cn(boardGrid, "px-5 py-3")}>
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
             <button
@@ -1025,11 +1031,13 @@ function AccountRow({
   );
 }
 
+const EMPTY_BUCKETS_BY_CONNECTION: Record<string, string[]> = {};
+
 export function UsageCenter({
   connections,
   activeConnectionId,
   activeBucket,
-  bucketsByConnection = {},
+  bucketsByConnection = EMPTY_BUCKETS_BY_CONNECTION,
   usages,
   errors,
   loading,
@@ -1041,6 +1049,7 @@ export function UsageCenter({
   onSettings,
   onEditConnection,
   onUse,
+  refreshRevision = 0,
 }: UsageCenterProps) {
   const { t } = useI18n();
   const [helpOpen, setHelpOpen] = useState(false);
@@ -1048,6 +1057,7 @@ export function UsageCenter({
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(() =>
     Object.keys(usages).length > 0 ? Date.now() : null,
   );
+  const [kpiRevealEpoch, setKpiRevealEpoch] = useState(0);
   const [now, setNow] = useState(() => Date.now());
   const wasLoading = useRef(loading);
 
@@ -1055,6 +1065,7 @@ export function UsageCenter({
     if (wasLoading.current && !loading) {
       setLastSyncedAt(Date.now());
       setNow(Date.now());
+      setKpiRevealEpoch((epoch) => epoch + 1);
     } else if (!lastSyncedAt && Object.keys(usages).length > 0) {
       setLastSyncedAt(Date.now());
     }
@@ -1090,7 +1101,7 @@ export function UsageCenter({
         active: items.some((connection) => connection.id === activeConnectionId),
       };
     });
-  }, [connections, usages, errors, activeConnectionId]);
+  }, [connections, usages, errors, activeConnectionId, activeBucket]);
 
   const bucketCountByGroup = useMemo(() => {
     const counts = new Map<string, number>();
@@ -1240,7 +1251,48 @@ export function UsageCenter({
         </Button>
       </PageHeader>
 
-      <div className="grid gap-4 md:grid-cols-3">
+      {(() => {
+        const errorGroups = groups.filter((group) => Boolean(group.error));
+        if (errorGroups.length === 0) return null;
+        const primaryConn = errorGroups[0].connections[0];
+        return (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/30 bg-destructive/6 px-5 py-3.5 text-sm"
+          >
+            <div className="flex min-w-0 flex-1 items-start gap-2.5">
+              <CircleAlert className="mt-0.5 size-4 shrink-0 text-destructive" />
+              <div className="min-w-0 space-y-0.5">
+                <p className="font-medium text-destructive">
+                  {t("检测到 {count} 个账号同步失败", { count: errorGroups.length })}
+                </p>
+                <p className="truncate text-xs text-muted-foreground">
+                  <span className="font-medium text-foreground/85">
+                    {accountTitle(errorGroups[0], t)}
+                  </span>
+                  {" · "}
+                  {errorGroups[0].error}
+                </p>
+              </div>
+            </div>
+            {onEditConnection && primaryConn ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => onEditConnection(primaryConn)}
+              >
+                {t("编辑连接")}
+              </Button>
+            ) : null}
+          </div>
+        );
+      })()}
+
+      <div
+        key={kpiRevealEpoch > 0 ? `kpi-${kpiRevealEpoch}` : "kpi-initial"}
+        className={cn("grid gap-4 md:grid-cols-3", kpiRevealEpoch > 0 && "data-refresh-in")}
+      >
         <SummaryKpiCard
           icon={<Database className="size-4 text-muted-foreground" />}
           label={t("存储")}
@@ -1292,6 +1344,7 @@ export function UsageCenter({
           accounts={groups.map((group) => ({
             key: group.key,
             label: accountTitle(group, t),
+            hasAnalyticsToken: group.connections.some((c) => c.hasAnalyticsToken),
             connection:
               group.connections.find((c) => c.hasAnalyticsToken) ??
               group.connections.find((c) => c.id === activeConnectionId) ??
@@ -1300,6 +1353,7 @@ export function UsageCenter({
           defaultAccountKey={
             (groups.find((g) => g.active) ?? groups[0]).key
           }
+          refreshRevision={refreshRevision}
           onConfigure={onSettings}
         />
       ) : null}
@@ -1315,13 +1369,13 @@ export function UsageCenter({
           ) : null}
         </div>
 
-        <div className="overview-card overflow-hidden rounded-lg">
+        <div className="overview-card overflow-hidden rounded-xl">
           <div className="overflow-x-auto">
             <div className="min-w-[740px]">
               <div
                 className={cn(
                   groups.length > 1 ? BOARD_GRID_MULTI : BOARD_GRID_SINGLE,
-                  "border-b border-border/60 bg-muted/20 px-4 py-2 text-[11px] font-medium text-muted-foreground",
+                  "border-b border-border/60 bg-muted/20 px-5 py-2 text-[11px] font-medium text-muted-foreground",
                 )}
               >
                 <span>{t("账号")}</span>

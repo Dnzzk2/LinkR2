@@ -37,12 +37,20 @@ export function useGlobalSearch({
   const globalSearchAbort = useRef<AbortController | null>(null);
   const searchCache = useRef(new Map<string, { state: GlobalSearchState; at: number }>());
 
-  // Leaving the folder invalidates the visible results and the confirm dialog.
-  useEffect(() => {
-    globalSearchAbort.current?.abort();
-    globalSearchAbort.current = null;
+  const locationKey = `${activeConnectionId}\0${bucket}\0${prefix}`;
+  const [prevLocationKey, setPrevLocationKey] = useState(locationKey);
+  if (locationKey !== prevLocationKey) {
+    setPrevLocationKey(locationKey);
     setGlobalSearch(null);
     setGlobalSearchConfirm(false);
+  }
+
+  // Leaving the folder aborts any in-flight search request.
+  useEffect(() => {
+    return () => {
+      globalSearchAbort.current?.abort();
+      globalSearchAbort.current = null;
+    };
   }, [activeConnectionId, bucket, prefix]);
 
   const patchResults = useCallback(

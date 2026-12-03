@@ -1,4 +1,4 @@
-import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 
 import type { BatchTransferResult } from "@/components/BatchTransferDialog";
 import { api } from "@/lib/api";
@@ -68,6 +68,42 @@ export function useFileActions({
   const lastPendingFolderDelete = useLastValue(pendingFolderDelete);
   const [folderDeleting, setFolderDeleting] = useState(false);
   const [folderDeleteError, setFolderDeleteError] = useState<string | null>(null);
+  const [busyKeys, setBusyKeys] = useState<Set<string>>(() => new Set());
+  const busyKeysRef = useRef<Set<string>>(new Set());
+  const busyFoldersRef = useRef<Set<string>>(new Set());
+
+  function lockKeys(keys: string[]): string[] {
+    const acquired: string[] = [];
+    for (const k of keys) {
+      if (!busyKeysRef.current.has(k)) {
+        busyKeysRef.current.add(k);
+        acquired.push(k);
+      }
+    }
+    if (acquired.length > 0) {
+      setBusyKeys(new Set(busyKeysRef.current));
+    }
+    return acquired;
+  }
+
+  function unlockKeys(keys: string[]) {
+    let changed = false;
+    for (const k of keys) {
+      if (busyKeysRef.current.delete(k)) changed = true;
+    }
+    if (changed) {
+      setBusyKeys(new Set(busyKeysRef.current));
+    }
+  }
+
+  function requestFolderDelete(folder: FolderEntry | null) {
+    if (folder && busyFoldersRef.current.has(folder.prefix)) {
+      notify(t("有文件正在移入该文件夹，请稍后再试。"), "warning");
+      return;
+    }
+    setPendingFolderDelete(folder);
+  }
+
   useEffect(() => {
     setFolderDeleteError(null);
   }, [pendingFolderDelete]);
@@ -466,6 +502,153 @@ export function useFileActions({
     }
   }
 
+  async function renameInline(
+    file: FileEntry,
+    nextNameRaw: string,
+    existingFiles?: FileEntry[],
+  ): Promise<boolean> {
+    if (!bucket) return false;
+    const nextName = nextNameRaw.trim();
+    if (!nextName || nextName === file.name) return true;
+    if (nextName.includes("/") || nextName === "." || nextName === "..") {
+      notify(t("文件名不能包含 /。"), "error");
+      return false;
+    }
+    const dir = file.key.slice(0, file.key.length - file.name.length);
+    const target = `${dir}${nextName}`;
+    if (existingFiles?.some((item) => item.key === target && item.key !== file.key)) {
+      notify(t("当前目录已存在同名文件。"), "warning");
+      return false;
+    }
+    if (lockKeys([file.key]).length === 0) {
+      return false;
+    }
+    try {
+      await api.copyObject(bucket, file.key, target, true, bucket);
+      if (activeConnectionId) {
+        logActivity({
+          type: "move",
+          connectionId: activeConnectionId,
+          bucket,
+          key: target,
+          size: file.size,
+        });
+      }
+      notify(t("已重命名为 {name}", { name: nextName }), "success");
+      setSelected((current) => {
+        if (!current.has(file.key)) return current;
+        const next = new Set(current);
+        next.delete(file.key);
+        next.add(target);
+        return next;
+      });
+      patchListing((listing) => {
+        if (listing.prefix !== prefix) return listing;
+        const files = listing.files.filter((item) => item.key !== file.key && item.key !== target);
+        const renamed: FileEntry = {
+          ...file,
+          key: target,
+          name: nextName,
+          lastModified: new Date().toISOString(),
+        };
+        return {
+          ...listing,
+          files: [...files, renamed].sort((a, b) => a.name.localeCompare(b.name)),
+        };
+      });
+      patchSearchResults((results) =>
+        results.map((item) =>
+          item.key === file.key ? { ...item, key: target, name: nextName } : item,
+        ),
+      );
+      return true;
+    } catch (cause) {
+      notify(messageOf(cause), "error");
+      return false;
+    } finally {
+      unlockKeys([file.key]);
+    }
+  }
+
+  async function moveFilesToFolder(files: FileEntry[], targetFolderPrefix: string): Promise<void> {
+    if (!bucket || files.length === 0) return;
+    const folderPrefix = targetFolderPrefix.endsWith("/")
+      ? targetFolderPrefix
+      : `${targetFolderPrefix}/`;
+    const candidates = files.filter((file) => `${folderPrefix}${file.name}` !== file.key);
+    if (candidates.length === 0) return;
+
+    const lockedKeys = lockKeys(candidates.map((file) => file.key));
+    if (lockedKeys.length === 0) return;
+    const lockedSet = new Set(lockedKeys);
+    const activeFiles = candidates.filter((file) => lockedSet.has(file.key));
+
+    busyFoldersRef.current.add(folderPrefix);
+    const folderLabel = folderPrefix.replace(/\/$/, "").split("/").pop() || folderPrefix;
+    if (activeFiles.length > 1) {
+      notify(
+        t("正在移动 {count} 个文件到 {folder}/…", {
+          count: activeFiles.length,
+          folder: folderLabel,
+        }),
+        "info",
+      );
+    }
+
+    const movedKeys: string[] = [];
+    let failed = 0;
+
+    try {
+      for (const file of activeFiles) {
+        const target = `${folderPrefix}${file.name}`;
+        try {
+          await api.copyObject(bucket, file.key, target, true, bucket);
+          movedKeys.push(file.key);
+          if (activeConnectionId) {
+            logActivity({
+              type: "move",
+              connectionId: activeConnectionId,
+              bucket,
+              key: target,
+              size: file.size,
+            });
+          }
+        } catch {
+          failed += 1;
+        }
+      }
+
+      if (movedKeys.length > 0) {
+        const movedSet = new Set(movedKeys);
+        setSelected((current) => {
+          const next = new Set(current);
+          for (const k of movedSet) next.delete(k);
+          return next;
+        });
+        patchListing((listing) => ({
+          ...listing,
+          files: listing.files.filter((item) => !movedSet.has(item.key)),
+        }));
+        patchSearchResults((results) => results.filter((item) => !movedSet.has(item.key)));
+        clearListingCache();
+        notify(
+          movedKeys.length === 1
+            ? t("已移动到 {folder}/", { folder: folderLabel })
+            : t("已移动 {count} 个文件到 {folder}/", {
+                count: movedKeys.length,
+                folder: folderLabel,
+              }),
+          failed > 0 ? "warning" : "success",
+        );
+      } else if (failed > 0) {
+        notify(t("移动失败，请重试。"), "error");
+      }
+    } finally {
+      busyFoldersRef.current.delete(folderPrefix);
+      unlockKeys(lockedKeys);
+    }
+  }
+
   return {
     copyMarkdown,
     shareTargets,
@@ -490,6 +673,9 @@ export function useFileActions({
     setMoveTarget,
     openMove,
     handleMove,
+    renameInline,
+    moveFilesToFolder,
+    busyKeys,
     copyTarget,
     setCopyTarget,
     openCopy,
@@ -507,7 +693,7 @@ export function useFileActions({
     confirmBatchDelete,
     pendingFolderDelete,
     lastPendingFolderDelete,
-    setPendingFolderDelete,
+    setPendingFolderDelete: requestFolderDelete,
     folderDeleting,
     folderDeleteError,
     confirmFolderDelete,

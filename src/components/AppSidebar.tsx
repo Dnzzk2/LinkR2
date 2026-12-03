@@ -5,6 +5,7 @@ import {
   FolderPlus,
   Gauge,
   Languages,
+  Layers,
   LayoutDashboard,
   Lock,
   MoreHorizontal,
@@ -106,6 +107,7 @@ type AppSidebarProps = {
   onToggleSidebar: () => void;
   onBucketAccess: (connection: ConnectionInfo, bucket: string) => void;
   onBucketCors: (connection: ConnectionInfo, bucket: string) => void;
+  onBucketMaintenance: (connection: ConnectionInfo, bucket: string) => void;
   onBucketAlias: (connection: ConnectionInfo, bucket: string) => void;
 };
 
@@ -138,6 +140,7 @@ export function AppSidebar({
   onToggleSidebar,
   onBucketAccess,
   onBucketCors,
+  onBucketMaintenance,
   onBucketAlias,
 }: AppSidebarProps) {
   const { locale, t, toggleLocale } = useI18n();
@@ -158,6 +161,7 @@ export function AppSidebar({
                   type="button"
                   variant="ghost"
                   size="icon-sm"
+                  aria-label={t("收起侧边栏")}
                   onClick={onToggleSidebar}
                   className="absolute top-1/2 right-1 -translate-y-1/2 text-muted-foreground"
                 >
@@ -355,6 +359,11 @@ export function AppSidebar({
                                       onSelect={() => onBucketCors(connection, item.name)}
                                     >
                                       <Shield /> {t("CORS 策略")}
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem
+                                      onSelect={() => onBucketMaintenance(connection, item.name)}
+                                    >
+                                      <Layers /> {t("生命周期与分片")}
                                     </DropdownMenuItem>
                                     <DropdownMenuSeparator />
                                     <DropdownMenuItem

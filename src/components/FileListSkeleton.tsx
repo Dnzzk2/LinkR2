@@ -19,15 +19,15 @@ export function FileListSkeleton({
       >
         {rows > 0 ? (
           <div className="loading-enter -mx-2 grid grid-cols-[repeat(auto-fill,108px)] justify-between gap-x-4 gap-y-5">
-            {Array.from({ length: Math.max(rows, 10) }, (_, index) => (
-              <div key={index} className="flex flex-col items-center">
+            {Array.from({ length: Math.max(rows, 10) }, (_, slot) => slot).map((slot) => (
+              <div key={`grid-skel-${slot}`} className="flex flex-col items-center">
                 <div className="rounded-xl p-2">
                   <div className="size-[92px] animate-pulse rounded-lg bg-muted/55" />
                 </div>
                 <div className="mt-1.5 flex w-full flex-col items-center gap-1.5">
                   <Skeleton
                     className="h-3"
-                    style={{ width: `${46 + ((index * 13) % 34)}%` }}
+                    style={{ width: `${46 + ((slot * 13) % 34)}%` }}
                   />
                   <Skeleton className="h-2.5 w-10" />
                 </div>

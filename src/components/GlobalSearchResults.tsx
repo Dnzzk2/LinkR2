@@ -37,8 +37,10 @@ export type GlobalSearchState = {
   error?: string;
 };
 
+const ZH_NUMBER_FORMAT = new Intl.NumberFormat("zh-CN");
+
 function number(value: number): string {
-  return new Intl.NumberFormat("zh-CN").format(value);
+  return ZH_NUMBER_FORMAT.format(value);
 }
 
 export function GlobalSearchResults({

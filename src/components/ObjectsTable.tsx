@@ -5,14 +5,18 @@ import { useVirtualRows } from "@/hooks/useVirtualRows";
 import { useI18n } from "@/lib/i18n";
 import {
   AlertCircle,
+  ArrowDown,
+  ArrowUp,
   CheckCircle2,
   Copy,
   Download,
   Eye,
   FileText,
+  FolderInput,
   FolderOpen,
   Info,
   Link2,
+  Loader2,
   MoreHorizontal,
   Pencil,
   RotateCcw,
@@ -66,12 +70,19 @@ import {
   VideoIcon,
 } from "./Icons";
 
+type FileSortField = "name" | "size" | "lastModified";
+type FileSortDir = "asc" | "desc";
+type SortState = { field: FileSortField; dir: FileSortDir } | null;
+
+const DRAG_MIME = "application/x-linkr2-keys";
+
 type ObjectsTableProps = {
   folders: FolderEntry[];
   files: FileEntry[];
   query: string;
   hasPrefix: boolean;
   selected: Set<string>;
+  onSelectSet?: (next: Set<string>) => void;
   onToggle: (key: string, selected: boolean) => void;
   onToggleAll: (selected: boolean, keys: string[]) => void;
   onOpenFolder: (prefix: string) => void;
@@ -84,6 +95,14 @@ type ObjectsTableProps = {
   onCopyLink: (file: FileEntry) => void;
   onCopyMarkdown: (file: FileEntry) => void;
   onDelete: (file: FileEntry) => void;
+  onDeleteSelected?: () => void;
+  onRenameInline?: (
+    file: FileEntry,
+    nextName: string,
+    existingFiles?: FileEntry[],
+  ) => Promise<boolean>;
+  onMoveToFolder?: (files: FileEntry[], targetFolderPrefix: string) => Promise<void>;
+  busyKeys?: Set<string>;
   onClearQuery: () => void;
   uploads?: UploadItem[];
   onCancelUpload?: (id: string) => void;
@@ -260,6 +279,7 @@ export function ObjectsTable({
   query,
   hasPrefix,
   selected,
+  onSelectSet,
   onToggle,
   onToggleAll,
   onOpenFolder,
@@ -272,31 +292,78 @@ export function ObjectsTable({
   onCopyLink,
   onCopyMarkdown,
   onDelete,
+  onDeleteSelected,
+  onRenameInline,
+  onMoveToFolder,
+  busyKeys,
   onClearQuery,
   uploads = [],
   onCancelUpload,
   onRetryUpload,
   onDismissUpload,
 }: ObjectsTableProps) {
+  const { t } = useI18n();
+  const [sort, setSort] = useState<SortState>(null);
+  const [renamingKey, setRenamingKey] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
+  const [renameBusy, setRenameBusy] = useState(false);
+  const [dropFolderPrefix, setDropFolderPrefix] = useState<string | null>(null);
+  const renameInputRef = useRef<HTMLInputElement>(null);
+  const renameLockRef = useRef(false);
+  const anchorFileKeyRef = useRef<string | null>(null);
+
+  function toggleSort(field: FileSortField) {
+    const firstDir: FileSortDir = field === "name" ? "asc" : "desc";
+    const secondDir: FileSortDir = firstDir === "asc" ? "desc" : "asc";
+    setSort((prev) => {
+      if (!prev || prev.field !== field) return { field, dir: firstDir };
+      if (prev.dir === firstDir) return { field, dir: secondDir };
+      return null;
+    });
+  }
+
   const normalized = query.trim().toLowerCase();
-  const visibleFolders = normalized
-    ? folders.filter((folder) => folder.name.toLowerCase().includes(normalized))
-    : folders;
-  const visibleFiles = normalized
-    ? files.filter((file) => file.name.toLowerCase().includes(normalized))
-    : files;
+  const visibleFolders = useMemo(() => {
+    const filtered = normalized
+      ? folders.filter((folder) => folder.name.toLowerCase().includes(normalized))
+      : folders;
+    return [...filtered].sort((a, b) =>
+      sort?.field === "name" && sort.dir === "desc"
+        ? b.name.localeCompare(a.name)
+        : a.name.localeCompare(b.name),
+    );
+  }, [folders, normalized, sort]);
+
+  const visibleFiles = useMemo(() => {
+    const filtered = normalized
+      ? files.filter((file) => file.name.toLowerCase().includes(normalized))
+      : files;
+    if (!sort) {
+      return [...filtered].sort((a, b) => a.name.localeCompare(b.name));
+    }
+    const mul = sort.dir === "asc" ? 1 : -1;
+    return [...filtered].sort((a, b) => {
+      if (sort.field === "size") return (a.size - b.size) * mul || a.name.localeCompare(b.name);
+      if (sort.field === "lastModified") {
+        const ta = a.lastModified ? Date.parse(a.lastModified) : 0;
+        const tb = b.lastModified ? Date.parse(b.lastModified) : 0;
+        return (ta - tb) * mul || a.name.localeCompare(b.name);
+      }
+      return a.name.localeCompare(b.name) * mul;
+    });
+  }, [files, normalized, sort]);
+
   const visibleUploads = normalized
     ? uploads.filter((upload) => upload.name.toLowerCase().includes(normalized))
     : uploads;
-  const { t } = useI18n();
-  const fileRows = [
-    ...visibleFiles.map((file) => ({ kind: "file" as const, file })),
-    ...visibleUploads.map((upload) => ({ kind: "upload" as const, upload })),
-  ].sort((left, right) => {
-    const leftName = left.kind === "file" ? left.file.name : left.upload.name;
-    const rightName = right.kind === "file" ? right.file.name : right.upload.name;
-    return leftName.localeCompare(rightName);
-  });
+
+  const fileRows = useMemo(
+    () => [
+      ...visibleUploads.map((upload) => ({ kind: "upload" as const, upload })),
+      ...visibleFiles.map((file) => ({ kind: "file" as const, file })),
+    ],
+    [visibleFiles, visibleUploads],
+  );
 
   // Upload rows are taller than the 40px file rows, so the list is only
   // windowed while no upload is in flight; otherwise every row is rendered.
@@ -325,17 +392,87 @@ export function ObjectsTable({
     [visibleFolders, visibleFiles],
   );
 
-  useEffect(() => {
-    if (focusedKey && !navigableItems.some((item) => item.id === focusedKey)) {
-      setFocusedKey(null);
-    }
-  }, [focusedKey, navigableItems]);
+  if (focusedKey && !navigableItems.some((item) => item.id === focusedKey)) {
+    setFocusedKey(null);
+  }
 
+  function startInlineRename(file: FileEntry) {
+    if (busyKeys?.has(file.key)) return;
+    if (!onRenameInline) {
+      onMove(file);
+      return;
+    }
+    renameLockRef.current = false;
+    setRenamingKey(file.key);
+    setRenameDraft(file.name);
+    requestAnimationFrame(() => {
+      const input = renameInputRef.current;
+      if (!input) return;
+      input.focus();
+      const dot = file.name.lastIndexOf(".");
+      if (dot > 0) input.setSelectionRange(0, dot);
+      else input.select();
+    });
+  }
+
+  async function commitInlineRename(file: FileEntry) {
+    if (renameLockRef.current) return;
+    const trimmed = renameDraft.trim();
+    if (!trimmed || trimmed === file.name || !onRenameInline) {
+      setRenamingKey(null);
+      return;
+    }
+    renameLockRef.current = true;
+    setRenameBusy(true);
+    try {
+      const ok = await onRenameInline(file, trimmed, files);
+      if (ok) setRenamingKey(null);
+    } finally {
+      renameLockRef.current = false;
+      setRenameBusy(false);
+    }
+  }
+
+  function handleFileRowClick(event: React.MouseEvent, file: FileEntry, rowId: string) {
+    if (renamingKey === file.key || busyKeys?.has(file.key)) return;
+    setFocusedKey(rowId);
+
+    const isMeta = event.metaKey || event.ctrlKey;
+    if (event.shiftKey && onSelectSet && anchorFileKeyRef.current) {
+      const anchorIdx = visibleFiles.findIndex((f) => f.key === anchorFileKeyRef.current);
+      const currentIdx = visibleFiles.findIndex((f) => f.key === file.key);
+      if (anchorIdx !== -1 && currentIdx !== -1) {
+        const [start, end] = anchorIdx < currentIdx ? [anchorIdx, currentIdx] : [currentIdx, anchorIdx];
+        const next = isMeta ? new Set(selected) : new Set<string>();
+        for (let i = start; i <= end; i += 1) {
+          next.add(visibleFiles[i].key);
+        }
+        onSelectSet(next);
+        return;
+      }
+    }
+
+    anchorFileKeyRef.current = file.key;
+    if (isMeta) {
+      onToggle(file.key, !selected.has(file.key));
+    } else if (onSelectSet) {
+      onSelectSet(new Set([file.key]));
+    }
+  }
+
+  const tableKeyDownRef = useRef<(event: KeyboardEvent) => void>(() => {});
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
+      if (renamingKey) return;
       const target = event.target as HTMLElement | null;
       if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
-      if (document.querySelector('[data-slot="dialog-content"]')) return;
+      if (
+        document.querySelector(
+          '[data-slot="dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="context-menu-content"]',
+        )
+      ) {
+        return;
+      }
 
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "a") {
         if (visibleFiles.length === 0) return;
@@ -362,18 +499,47 @@ export function ObjectsTable({
         if (nextItem) {
           setFocusedKey(nextItem.id);
           rowRefs.current.get(nextItem.id)?.scrollIntoView({ block: "nearest" });
+          if (onSelectSet) {
+            if (nextItem.kind === "file") {
+              if (event.shiftKey) {
+                const next = new Set(selected);
+                next.add(nextItem.file.key);
+                onSelectSet(next);
+              } else {
+                anchorFileKeyRef.current = nextItem.file.key;
+                onSelectSet(new Set([nextItem.file.key]));
+              }
+            } else if (!event.shiftKey) {
+              onSelectSet(new Set());
+            }
+          }
         }
         return;
       }
 
-      if (event.key === "Escape" && focusedKey) {
-        setFocusedKey(null);
+      if (event.key === "Escape") {
+        if (focusedKey) setFocusedKey(null);
+        if (selected.size > 0 && onSelectSet) onSelectSet(new Set());
         return;
       }
 
       const activeItem = focusedKey
         ? navigableItems.find((item) => item.id === focusedKey)
         : undefined;
+
+      if (event.key === "F2") {
+        const targetFile =
+          activeItem?.kind === "file"
+            ? activeItem.file
+            : selected.size === 1
+              ? visibleFiles.find((f) => f.key === [...selected][0])
+              : undefined;
+        if (targetFile) {
+          event.preventDefault();
+          startInlineRename(targetFile);
+        }
+        return;
+      }
 
       if (event.key === " ") {
         if (activeItem?.kind === "file") {
@@ -399,26 +565,36 @@ export function ObjectsTable({
         return;
       }
 
-      if ((event.key === "Backspace" || event.key === "Delete") && activeItem) {
-        event.preventDefault();
-        if (activeItem.kind === "folder") onDeleteFolder(activeItem.folder);
-        else onDelete(activeItem.file);
+      if (event.key === "Backspace" || event.key === "Delete") {
+        if (selected.size > 1 && onDeleteSelected) {
+          event.preventDefault();
+          onDeleteSelected();
+          return;
+        }
+        if (selected.size === 1) {
+          const onlyFile = visibleFiles.find((f) => f.key === [...selected][0]);
+          if (onlyFile) {
+            event.preventDefault();
+            onDelete(onlyFile);
+            return;
+          }
+        }
+        if (activeItem) {
+          event.preventDefault();
+          if (activeItem.kind === "folder") onDeleteFolder(activeItem.folder);
+          else onDelete(activeItem.file);
+        }
       }
     }
 
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [
-    focusedKey,
-    navigableItems,
-    onDelete,
-    onDeleteFolder,
-    onOpenFolder,
-    onPreview,
-    onToggleAll,
-    selected,
-    visibleFiles,
-  ]);
+    tableKeyDownRef.current = handleKeyDown;
+  });
+
+  useEffect(() => {
+    const listener = (event: KeyboardEvent) => tableKeyDownRef.current(event);
+    window.addEventListener("keydown", listener);
+    return () => window.removeEventListener("keydown", listener);
+  }, []);
 
   if (folders.length + files.length === 0 && visibleUploads.length === 0) {
     return (
@@ -457,6 +633,8 @@ export function ObjectsTable({
   const renderFileRow = (file: FileEntry) => {
     const rowId = `file:${file.key}`;
     const isFocused = focusedKey === rowId;
+    const isRenaming = renamingKey === file.key;
+    const isBusy = Boolean(busyKeys?.has(file.key));
     return (
             <ContextMenu key={file.key}>
               <ContextMenuTrigger asChild>
@@ -465,33 +643,83 @@ export function ObjectsTable({
                     if (el) rowRefs.current.set(rowId, el);
                     else rowRefs.current.delete(rowId);
                   }}
-                  onClick={() => setFocusedKey(rowId)}
-                  className={cn(
-                    "group/row border-b border-border/45 transition-colors last:border-0 hover:bg-muted/35 data-[state=selected]:bg-[var(--brand-soft)]/55",
-                    isFocused && "bg-muted/45",
-                  )}
-                  data-state={selected.has(file.key) ? "selected" : undefined}
-                >
-              <TableCell className="pl-3.5">
-                <Checkbox
-                  checked={selected.has(file.key)}
-                  onCheckedChange={(value) => onToggle(file.key, value === true)}
-                  aria-label={t("选择 {name}", { name: file.name })}
-                />
-              </TableCell>
-              <TableCell>
-                <button
-                  type="button"
-                  className="flex w-full min-w-0 cursor-pointer items-center gap-2.5 text-left"
-                  onClick={(event) => {
+                  draggable={Boolean(onMoveToFolder) && !isRenaming && !isBusy}
+                  onDragStart={(event) => {
+                    if (!onMoveToFolder || isRenaming || isBusy) return;
+                    const rawKeys = selected.has(file.key) ? [...selected] : [file.key];
+                    const keys = rawKeys.filter((k) => !busyKeys?.has(k));
+                    if (keys.length === 0) {
+                      event.preventDefault();
+                      return;
+                    }
+                    event.dataTransfer.setData(DRAG_MIME, JSON.stringify(keys));
+                    event.dataTransfer.effectAllowed = "move";
+                  }}
+                  onClick={(event) => handleFileRowClick(event, file, rowId)}
+                  onDoubleClick={(event) => {
+                    if (isRenaming || isBusy) return;
                     event.stopPropagation();
-                    setFocusedKey(rowId);
                     onPreview(file, visibleFiles);
                   }}
+                  className={cn(
+                    "group/row select-none border-b border-border/45 transition-colors last:border-0 hover:bg-muted/35 data-[state=selected]:bg-[var(--brand-soft)]/55",
+                    isFocused && !selected.has(file.key) && "bg-muted/45",
+                    isBusy && "pointer-events-none opacity-55",
+                  )}
+                  aria-busy={isBusy || undefined}
+                  data-state={selected.has(file.key) ? "selected" : undefined}
                 >
-                  <KindIcon name={file.name} />
-                  <span className="truncate text-sm">{file.name}</span>
-                </button>
+              <TableCell
+                className="pl-3.5"
+                onClick={(event) => event.stopPropagation()}
+                onDoubleClick={(event) => event.stopPropagation()}
+              >
+                {isBusy ? (
+                  <Loader2 className="size-4 animate-spin text-muted-foreground" aria-hidden="true" />
+                ) : (
+                  <Checkbox
+                    checked={selected.has(file.key)}
+                    onCheckedChange={(value) => {
+                      anchorFileKeyRef.current = file.key;
+                      onToggle(file.key, value === true);
+                    }}
+                    aria-label={t("选择 {name}", { name: file.name })}
+                  />
+                )}
+              </TableCell>
+              <TableCell>
+                {isRenaming ? (
+                  <div
+                    className="flex min-w-0 items-center gap-2.5"
+                    onClick={(event) => event.stopPropagation()}
+                    onDoubleClick={(event) => event.stopPropagation()}
+                  >
+                    <KindIcon name={file.name} />
+                    <input
+                      ref={renameInputRef}
+                      value={renameDraft}
+                      disabled={renameBusy}
+                      onChange={(event) => setRenameDraft(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") {
+                          event.preventDefault();
+                          void commitInlineRename(file);
+                        } else if (event.key === "Escape") {
+                          event.preventDefault();
+                          setRenamingKey(null);
+                        }
+                      }}
+                      onBlur={() => void commitInlineRename(file)}
+                      className="h-7 w-full min-w-0 rounded-md border border-ring bg-background px-2 text-sm text-foreground outline-none ring-2 ring-ring/30"
+                      aria-label={t("重命名")}
+                    />
+                  </div>
+                ) : (
+                  <div className="flex w-full min-w-0 items-center gap-2.5">
+                    <KindIcon name={file.name} />
+                    <span className="truncate text-sm">{file.name}</span>
+                  </div>
+                )}
               </TableCell>
               <TableCell className="text-right text-xs text-muted-foreground tabular-nums">
                 {formatBytes(file.size)}
@@ -499,7 +727,11 @@ export function ObjectsTable({
               <TableCell className="hidden text-xs text-muted-foreground tabular-nums sm:table-cell">
                 {formatDate(file.lastModified)}
               </TableCell>
-              <TableCell className="pr-3">
+              <TableCell
+                className="pr-3"
+                onClick={(event) => event.stopPropagation()}
+                onDoubleClick={(event) => event.stopPropagation()}
+              >
                 <div
                   className={cn(
                     "flex items-center justify-end gap-0.5 transition-opacity duration-150",
@@ -554,8 +786,13 @@ export function ObjectsTable({
                       <DropdownMenuItem onSelect={() => onPreview(file, visibleFiles)}>
                         <Eye /> {t("预览")}
                       </DropdownMenuItem>
+                      {onRenameInline ? (
+                        <DropdownMenuItem onSelect={() => startInlineRename(file)}>
+                          <Pencil /> {t("重命名")}
+                        </DropdownMenuItem>
+                      ) : null}
                       <DropdownMenuItem onSelect={() => onMove(file)}>
-                        <Pencil /> {t("重命名 / 移动")}
+                        <FolderInput /> {t(onRenameInline ? "移动到…" : "重命名 / 移动")}
                       </DropdownMenuItem>
                       <DropdownMenuItem onSelect={() => onCopy(file)}>
                         <Copy /> {t("复制到")}
@@ -587,8 +824,14 @@ export function ObjectsTable({
                   <Eye /> {t("预览")}
                   <ContextMenuShortcut>Space</ContextMenuShortcut>
                 </ContextMenuItem>
+                {onRenameInline ? (
+                  <ContextMenuItem onSelect={() => startInlineRename(file)}>
+                    <Pencil /> {t("重命名")}
+                    <ContextMenuShortcut>F2</ContextMenuShortcut>
+                  </ContextMenuItem>
+                ) : null}
                 <ContextMenuItem onSelect={() => onMove(file)}>
-                  <Pencil /> {t("重命名 / 移动")}
+                  <FolderInput /> {t(onRenameInline ? "移动到…" : "重命名 / 移动")}
                 </ContextMenuItem>
                 <ContextMenuItem onSelect={() => onCopy(file)}>
                   <Copy /> {t("复制到")}
@@ -613,6 +856,15 @@ export function ObjectsTable({
     );
   };
 
+  const sortIcon = (field: FileSortField) => {
+    if (!sort || sort.field !== field) return null;
+    return sort.dir === "asc" ? (
+      <ArrowUp className="size-3 shrink-0" />
+    ) : (
+      <ArrowDown className="size-3 shrink-0" />
+    );
+  };
+
   return (
     <div className="overflow-x-auto rounded-xl border border-border/80 bg-card">
       <Table>
@@ -627,9 +879,45 @@ export function ObjectsTable({
                 aria-label={t("全选当前列出的文件")}
               />
             </TableHead>
-            <TableHead className="text-xs font-medium text-muted-foreground">{t("名称")}</TableHead>
-            <TableHead className="w-20 text-right text-xs font-medium text-muted-foreground sm:w-24">{t("大小")}</TableHead>
-            <TableHead className="hidden w-32 text-xs font-medium text-muted-foreground sm:table-cell">{t("修改时间")}</TableHead>
+            <TableHead className="text-xs font-medium text-muted-foreground">
+              <button
+                type="button"
+                onClick={() => toggleSort("name")}
+                className={cn(
+                  "inline-flex cursor-pointer items-center gap-1 transition-colors hover:text-foreground",
+                  sort?.field === "name" && "text-foreground",
+                )}
+              >
+                {t("名称")}
+                {sortIcon("name")}
+              </button>
+            </TableHead>
+            <TableHead className="w-20 text-right text-xs font-medium text-muted-foreground sm:w-24">
+              <button
+                type="button"
+                onClick={() => toggleSort("size")}
+                className={cn(
+                  "ml-auto inline-flex cursor-pointer items-center gap-1 transition-colors hover:text-foreground",
+                  sort?.field === "size" && "text-foreground",
+                )}
+              >
+                {sortIcon("size")}
+                {t("大小")}
+              </button>
+            </TableHead>
+            <TableHead className="hidden w-32 text-xs font-medium text-muted-foreground sm:table-cell">
+              <button
+                type="button"
+                onClick={() => toggleSort("lastModified")}
+                className={cn(
+                  "inline-flex cursor-pointer items-center gap-1 transition-colors hover:text-foreground",
+                  sort?.field === "lastModified" && "text-foreground",
+                )}
+              >
+                {t("修改时间")}
+                {sortIcon("lastModified")}
+              </button>
+            </TableHead>
             <TableHead className="w-24 pr-3" />
           </TableRow>
         </TableHeader>
@@ -638,6 +926,7 @@ export function ObjectsTable({
           {visibleFolders.map((folder) => {
             const rowId = `folder:${folder.prefix}`;
             const isFocused = focusedKey === rowId;
+            const isDropTarget = dropFolderPrefix === folder.prefix;
             return (
             <ContextMenu key={folder.prefix}>
               <ContextMenuTrigger asChild>
@@ -646,25 +935,49 @@ export function ObjectsTable({
                     if (el) rowRefs.current.set(rowId, el);
                     else rowRefs.current.delete(rowId);
                   }}
-                  onClick={() => setFocusedKey(rowId)}
+                  onClick={() => {
+                    setFocusedKey(rowId);
+                    if (onSelectSet) onSelectSet(new Set());
+                  }}
+                  onDoubleClick={() => onOpenFolder(folder.prefix)}
+                  onDragOver={(event) => {
+                    if (!onMoveToFolder) return;
+                    if (!event.dataTransfer.types.includes(DRAG_MIME)) return;
+                    event.preventDefault();
+                    event.dataTransfer.dropEffect = "move";
+                    if (dropFolderPrefix !== folder.prefix) setDropFolderPrefix(folder.prefix);
+                  }}
+                  onDragLeave={() => {
+                    if (dropFolderPrefix === folder.prefix) setDropFolderPrefix(null);
+                  }}
+                  onDrop={(event) => {
+                    if (!onMoveToFolder) return;
+                    const raw = event.dataTransfer.getData(DRAG_MIME);
+                    setDropFolderPrefix(null);
+                    if (!raw) return;
+                    event.preventDefault();
+                    try {
+                      const keySet = new Set(JSON.parse(raw) as string[]);
+                      const targets = files.filter(
+                        (f) => keySet.has(f.key) && !busyKeys?.has(f.key),
+                      );
+                      if (targets.length > 0) void onMoveToFolder(targets, folder.prefix);
+                    } catch {
+                      // Ignore malformed drag payload
+                    }
+                  }}
                   className={cn(
-                    "group/row border-b border-border/45 transition-colors last:border-0 hover:bg-muted/35",
+                    "group/row select-none border-b border-border/45 transition-colors last:border-0 hover:bg-muted/35",
                     isFocused && "bg-muted/45",
+                    isDropTarget && "bg-[var(--brand-soft)]/75 ring-1 ring-inset ring-[var(--brand)]/50",
                   )}
                 >
               <TableCell className="pl-3.5" />
               <TableCell>
-                <button
-                  type="button"
-                  className="flex w-full min-w-0 cursor-pointer items-center gap-2.5 text-left"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    onOpenFolder(folder.prefix);
-                  }}
-                >
+                <div className="flex w-full min-w-0 items-center gap-2.5">
                   <FolderIcon size={16} className="shrink-0 text-muted-foreground" />
                   <span className="truncate text-sm font-medium">{folder.name}</span>
-                </button>
+                </div>
               </TableCell>
               <TableCell className="text-right text-xs text-muted-foreground">—</TableCell>
               <TableCell className="hidden text-xs text-muted-foreground sm:table-cell">—</TableCell>

@@ -42,13 +42,17 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
+import { api } from "@/lib/api";
 import { extensionOf, fileKind, formatBytes } from "@/lib/format";
+import { attachGridMarquee } from "@/lib/gridMarquee";
 import { useI18n } from "@/lib/i18n";
 import { resolveSpacedriveIcon } from "@/lib/spacedriveIcons";
-import { bumpThumbnailCacheEpoch, thumbnailUrl } from "@/lib/thumbnailCache";
+import { thumbnailUrl } from "@/lib/thumbnailCache";
 import { cn } from "@/lib/utils";
 import type { FileEntry, FolderEntry, UploadItem } from "@/types";
 import { FolderIcon } from "./Icons";
+
+const DRAG_MIME = "application/x-linkr2-keys";
 
 type ObjectsGridProps = {
   connectionId: string;
@@ -77,6 +81,8 @@ type ObjectsGridProps = {
   onMoveSelected?: () => void;
   onCopySelected?: () => void;
   onDeleteSelected?: () => void;
+  onMoveToFolder?: (files: FileEntry[], targetFolderPrefix: string) => Promise<void>;
+  busyKeys?: Set<string>;
   onClearQuery: () => void;
   uploads?: UploadItem[];
   onCancelUpload?: (id: string) => void;
@@ -105,11 +111,6 @@ type BatchSelectionActions = {
 
 const MAX_THUMB_BYTES = 25 * 1024 * 1024;
 const MAX_SVG_THUMB_BYTES = 512 * 1024;
-
-/** Bump local encrypted thumbnail epoch when the vault locks. */
-export function clearThumbnailCache(): void {
-  bumpThumbnailCacheEpoch();
-}
 
 function useThumbnailUrl(
   connectionId: string,
@@ -146,21 +147,162 @@ function useThumbnailUrl(
   return isThumbCandidate && visible ? thumbnailUrl(connectionId, bucket, file) : null;
 }
 
-function sameSet(left: Set<string>, right: Set<string>): boolean {
-  if (left.size !== right.size) return false;
-  for (const item of left) {
-    if (!right.has(item)) return false;
-  }
-  return true;
-}
-
 function extensionBadge(name: string): string {
   const ext = extensionOf(name);
   return ext ? ext.toUpperCase().slice(0, 5) : "FILE";
 }
 
+/** Module-level cache for lazy folder peeking previews (max 2 files per folder). */
+const folderPreviewCache = new Map<string, FileEntry[]>();
+const folderPreviewInflight = new Map<string, Promise<FileEntry[]>>();
+
+function pickFolderPreviewFiles(files: FileEntry[]): FileEntry[] {
+  if (files.length === 0) return [];
+  // Prefer images first so photo folders show rich thumbnails, then other files.
+  const images = files.filter((f) => fileKind(f.name) === "image");
+  const others = files.filter((f) => fileKind(f.name) !== "image");
+  return [...images, ...others].slice(0, 2);
+}
+
+function useFolderPreviewFiles(
+  connectionId: string,
+  bucket: string,
+  prefix: string,
+  tileRef: RefObject<HTMLDivElement | null>,
+): FileEntry[] {
+  const cacheKey = `${connectionId}:${bucket}:${prefix}`;
+  const [items, setItems] = useState<FileEntry[]>(
+    () => folderPreviewCache.get(cacheKey) ?? [],
+  );
+
+  useEffect(() => {
+    const cached = folderPreviewCache.get(cacheKey);
+    if (cached) {
+      setItems(cached);
+      return;
+    }
+    const node = tileRef.current;
+    if (!node) return;
+    let cancelled = false;
+
+    const load = () => {
+      let req = folderPreviewInflight.get(cacheKey);
+      if (!req) {
+        req = api
+          .objects(bucket, prefix, undefined, connectionId)
+          .then((listing) => {
+            const picked = pickFolderPreviewFiles(listing.files);
+            folderPreviewCache.set(cacheKey, picked);
+            return picked;
+          })
+          .catch(() => {
+            folderPreviewCache.set(cacheKey, []);
+            return [];
+          })
+          .finally(() => {
+            folderPreviewInflight.delete(cacheKey);
+          });
+        folderPreviewInflight.set(cacheKey, req);
+      }
+      void req.then((picked) => {
+        if (!cancelled) setItems(picked);
+      });
+    };
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          observer.disconnect();
+          load();
+        }
+      },
+      { rootMargin: "240px" },
+    );
+    observer.observe(node);
+
+    return () => {
+      cancelled = true;
+      observer.disconnect();
+    };
+  }, [cacheKey, bucket, prefix, connectionId, tileRef]);
+
+  return items;
+}
+
+function FolderPeekSheet({
+  connectionId,
+  bucket,
+  file,
+  position,
+}: {
+  connectionId: string;
+  bucket: string;
+  file?: FileEntry;
+  position: "left" | "right";
+}) {
+  const [imgFailed, setImgFailed] = useState(false);
+  const posClass =
+    position === "left"
+      ? "top-[9%] left-[11%] h-[54%] w-[46%] -rotate-[5deg] group-hover/item:-translate-y-1.5 group-hover/item:-rotate-[8deg]"
+      : "top-[12%] right-[10%] h-[50%] w-[45%] rotate-[3deg] group-hover/item:-translate-y-1 group-hover/item:rotate-[6deg]";
+
+  if (!file) {
+    return (
+      <div
+        aria-hidden="true"
+        className={cn(
+          "absolute rounded-[4px] bg-white/95 shadow-[0_1px_3px_rgba(15,35,70,0.12)] transition-transform duration-200 ease-[var(--ease-out-strong)] motion-reduce:transition-none",
+          posClass,
+        )}
+      />
+    );
+  }
+
+  const isImage = fileKind(file.name) === "image" && !imgFailed;
+  const badge = extensionBadge(file.name);
+
+  return (
+    <div
+      aria-hidden="true"
+      className={cn(
+        "absolute overflow-hidden rounded-[4px] bg-white p-[1.5px] shadow-[0_1px_4px_rgba(15,35,70,0.18)] transition-transform duration-200 ease-[var(--ease-out-strong)] motion-reduce:transition-none",
+        posClass,
+      )}
+    >
+      {isImage ? (
+        <img
+          src={thumbnailUrl(connectionId, bucket, file)}
+          alt=""
+          loading="lazy"
+          draggable={false}
+          onError={() => setImgFailed(true)}
+          className="h-full w-full rounded-[3px] object-cover"
+        />
+      ) : (
+        <div className="flex h-full w-full flex-col justify-between rounded-[3px] bg-gradient-to-b from-slate-50 to-slate-100/90 px-1.5 py-1 text-left">
+          <span className="truncate text-[7px] font-bold tracking-tight text-slate-600">
+            {badge}
+          </span>
+          <div className="space-y-[2px] opacity-40">
+            <div className="h-[2px] w-4/5 rounded-full bg-slate-400" />
+            <div className="h-[2px] w-3/5 rounded-full bg-slate-400" />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** Sculpted frosted sky-blue macOS folder silhouette inside the 92x92 jewel stage. */
-function UnifiedFolderArt() {
+function UnifiedFolderArt({
+  connectionId,
+  bucket,
+  previewFiles = [],
+}: {
+  connectionId: string;
+  bucket: string;
+  previewFiles?: FileEntry[];
+}) {
   return (
     <div className="relative h-[74px] w-[90px] drop-shadow-[0_4px_10px_rgba(15,23,42,0.12)] dark:drop-shadow-[0_6px_14px_rgba(0,0,0,0.42)]">
       {/* Back folder plate */}
@@ -170,20 +312,26 @@ function UnifiedFolderArt() {
         className="absolute inset-0 bg-gradient-to-b from-[#7cc4fa] to-[#4fa6f2] dark:from-[#4e9ce0] dark:to-[#3278be]"
       />
 
-      {/* Crisp white peeking sheets */}
-      <div
-        aria-hidden="true"
-        className="absolute top-[11%] left-[12%] h-[50%] w-[44%] -rotate-[4deg] rounded-[4px] bg-white/95 shadow-[0_1px_3px_rgba(15,35,70,0.12)] transition-transform duration-200 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-1 group-hover/item:-rotate-[6deg] motion-reduce:transition-none"
+      {/* Peeking real file thumbnails / file sheets (falls back to crisp white sheets) */}
+      <FolderPeekSheet
+        connectionId={connectionId}
+        bucket={bucket}
+        file={previewFiles[0]}
+        position="left"
       />
-      <div
-        aria-hidden="true"
-        className="absolute top-[13%] right-[11%] h-[48%] w-[44%] rotate-[2deg] rounded-[4px] bg-white shadow-[0_1px_3px_rgba(15,35,70,0.14)] transition-transform duration-200 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-0.5 group-hover/item:rotate-[4deg] motion-reduce:transition-none"
-      />
+      {previewFiles.length !== 1 ? (
+        <FolderPeekSheet
+          connectionId={connectionId}
+          bucket={bucket}
+          file={previewFiles[1]}
+          position="right"
+        />
+      ) : null}
 
       {/* Sculpted S-curve frosted front pocket */}
       <div
         style={{ clipPath: "url(#linkr2-folder-front)" }}
-        className="origin-bottom absolute inset-x-0 bottom-0 top-[21%] flex flex-col justify-end bg-gradient-to-b from-[#82c8fb]/90 via-[#57aef6]/95 to-[#3d96ea] px-2.5 pb-1.5 transition-transform duration-200 ease-[var(--ease-out-strong)] group-hover/item:[transform:perspective(680px)_rotateX(-7deg)] motion-reduce:group-hover/item:transform-none dark:from-[#5eaef0]/92 dark:via-[#3e8fd9]/96 dark:to-[#2b74be]"
+        className="origin-bottom absolute inset-x-0 bottom-0 top-[26%] flex flex-col justify-end bg-gradient-to-b from-[#82c8fb]/86 via-[#57aef6]/92 to-[#3d96ea] px-2.5 pb-1.5 transition-transform duration-200 ease-[var(--ease-out-strong)] group-hover/item:[transform:perspective(680px)_rotateX(-8deg)] motion-reduce:group-hover/item:transform-none dark:from-[#5eaef0]/88 dark:via-[#3e8fd9]/94 dark:to-[#2b74be]"
       >
         <svg
           viewBox="0 0 248 168"
@@ -485,16 +633,28 @@ function FileContextMenuItems({
 }
 
 function FolderGridTile({
+  connectionId,
+  bucket,
   folder,
   isFocused,
   itemRef,
+  isDropTarget,
+  onDragOverFolder,
+  onDragLeaveFolder,
+  onDropFiles,
   onSelectFolder,
   onContextFolder,
   onOpenFolder,
   onDeleteFolder,
 }: {
+  connectionId: string;
+  bucket: string;
   folder: FolderEntry;
   isFocused: boolean;
+  isDropTarget?: boolean;
+  onDragOverFolder?: (event: React.DragEvent<HTMLDivElement>) => void;
+  onDragLeaveFolder?: () => void;
+  onDropFiles?: (event: React.DragEvent<HTMLDivElement>) => void;
   itemRef: (el: HTMLDivElement | null) => void;
   onSelectFolder: (detail?: number) => void;
   onContextFolder: () => void;
@@ -502,15 +662,23 @@ function FolderGridTile({
   onDeleteFolder: (folder: FolderEntry) => void;
 }) {
   const { t } = useI18n();
+  const tileRef = useRef<HTMLDivElement | null>(null);
+  const previewFiles = useFolderPreviewFiles(connectionId, bucket, folder.prefix, tileRef);
 
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>
         <div
-          ref={itemRef}
+          ref={(el) => {
+            tileRef.current = el;
+            itemRef(el);
+          }}
           data-grid-item="true"
           role="button"
           tabIndex={0}
+          onDragOver={onDragOverFolder}
+          onDragLeave={onDragLeaveFolder}
+          onDrop={onDropFiles}
           onClick={(event) => {
             event.stopPropagation();
             onSelectFolder(event.detail);
@@ -531,14 +699,20 @@ function FolderGridTile({
           {/* Spacedrive-style compact 92x92 icon box with tight p-2 selection halo */}
           <div
             className={cn(
-              "relative flex items-center justify-center rounded-xl p-2 transition-colors duration-150",
-              isFocused
-                ? "bg-muted/85 ring-1 ring-foreground/15"
-                : "group-hover/item:bg-muted/45",
+              "relative flex items-center justify-center rounded-xl p-2 transition-[background-color,box-shadow,transform] duration-150",
+              isDropTarget
+                ? "scale-105 bg-[var(--brand-soft)]/80 ring-2 ring-[var(--brand)]/60"
+                : isFocused
+                  ? "bg-muted/85 ring-1 ring-foreground/15"
+                  : "group-hover/item:bg-muted/45",
             )}
           >
             <div className="flex h-[92px] w-[92px] items-center justify-center">
-              <UnifiedFolderArt />
+              <UnifiedFolderArt
+                connectionId={connectionId}
+                bucket={bucket}
+                previewFiles={previewFiles}
+              />
             </div>
           </div>
 
@@ -581,7 +755,10 @@ function FileGridTile({
   isSelected,
   selectedCount,
   isFocused,
+  isBusy,
   itemRef,
+  draggable,
+  onDragStartFile,
   onSelectFile,
   onContextFile,
   actions,
@@ -593,7 +770,10 @@ function FileGridTile({
   isSelected: boolean;
   selectedCount: number;
   isFocused: boolean;
+  isBusy?: boolean;
   itemRef: (el: HTMLDivElement | null) => void;
+  draggable?: boolean;
+  onDragStartFile?: (event: React.DragEvent<HTMLDivElement>) => void;
   onSelectFile: (event: MouseEvent<HTMLDivElement>) => void;
   onContextFile: () => void;
   actions: FileActionCallbacks;
@@ -604,19 +784,17 @@ function FileGridTile({
   const thumbUrl = useThumbnailUrl(connectionId, bucket, file, cardRef);
   const [imgLoaded, setImgLoaded] = useState(false);
   const [imgError, setImgError] = useState(false);
+  const [prevThumbUrl, setPrevThumbUrl] = useState(thumbUrl);
+  if (thumbUrl !== prevThumbUrl) {
+    setPrevThumbUrl(thumbUrl);
+    setImgLoaded(false);
+    setImgError(false);
+  }
 
   useEffect(() => {
-    if (!thumbUrl) {
-      setImgLoaded(false);
-      setImgError(false);
-      return;
-    }
-    setImgError(false);
     const el = imgRef.current;
-    if (el && el.complete && el.naturalWidth > 0) {
+    if (thumbUrl && el && el.complete && el.naturalWidth > 0) {
       setImgLoaded(true);
-    } else {
-      setImgLoaded(false);
     }
   }, [thumbUrl]);
 
@@ -631,11 +809,16 @@ function FileGridTile({
           data-grid-item="true"
           role="button"
           tabIndex={0}
+          aria-busy={isBusy || undefined}
+          draggable={draggable && !isBusy}
+          onDragStart={onDragStartFile}
           onClick={(event) => {
+            if (isBusy) return;
             event.stopPropagation();
             onSelectFile(event);
           }}
           onDoubleClick={(event) => {
+            if (isBusy) return;
             event.stopPropagation();
             actions.onPreview(file);
           }}
@@ -646,7 +829,10 @@ function FileGridTile({
               actions.onPreview(file);
             }
           }}
-          className="group/item relative flex cursor-default flex-col items-center text-center outline-none select-none"
+          className={cn(
+            "group/item relative flex cursor-default flex-col items-center text-center outline-none select-none transition-opacity",
+            isBusy && "pointer-events-none opacity-55",
+          )}
         >
           {/* Spacedrive-style compact 92x92 icon/thumb box with tight p-2 selection halo */}
           <div
@@ -867,6 +1053,8 @@ export function ObjectsGrid({
   onMoveSelected,
   onCopySelected,
   onDeleteSelected,
+  onMoveToFolder,
+  busyKeys,
   onClearQuery,
   uploads = [],
   onCancelUpload,
@@ -874,6 +1062,7 @@ export function ObjectsGrid({
   onDismissUpload,
 }: ObjectsGridProps) {
   const { t } = useI18n();
+  const [dropFolderPrefix, setDropFolderPrefix] = useState<string | null>(null);
   const normalized = query.trim().toLowerCase();
   const visibleFolders = normalized
     ? folders.filter((folder) => folder.name.toLowerCase().includes(normalized))
@@ -939,11 +1128,14 @@ export function ObjectsGrid({
   } | null>(null);
   const anchorFileKey = useRef<string | null>(null);
   const clickTimerRef = useRef<number | null>(null);
+  const suppressClickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const itemRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const gridAreaRef = useRef<HTMLDivElement | null>(null);
   const suppressNextClickRef = useRef(false);
   const latestSelectionRef = useRef({ selected, sortedFiles, onSelectSet });
-  latestSelectionRef.current = { selected, sortedFiles, onSelectSet };
+  useEffect(() => {
+    latestSelectionRef.current = { selected, sortedFiles, onSelectSet };
+  }, [selected, sortedFiles, onSelectSet]);
 
   const hasGridCanvas =
     folders.length + files.length + visibleUploads.length > 0 &&
@@ -956,7 +1148,25 @@ export function ObjectsGrid({
     }
   }
 
-  useEffect(() => cancelPendingClick, []);
+  function scheduleClearSuppressClick() {
+    if (suppressClickTimerRef.current !== null) {
+      clearTimeout(suppressClickTimerRef.current);
+    }
+    suppressClickTimerRef.current = setTimeout(() => {
+      suppressClickTimerRef.current = null;
+      suppressNextClickRef.current = false;
+    }, 60);
+  }
+
+  useEffect(() => {
+    return () => {
+      cancelPendingClick();
+      if (suppressClickTimerRef.current !== null) {
+        clearTimeout(suppressClickTimerRef.current);
+        suppressClickTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const navigableItems = useMemo(
     () => [
@@ -974,11 +1184,9 @@ export function ObjectsGrid({
     [visibleFolders, sortedFiles],
   );
 
-  useEffect(() => {
-    if (focusedKey && !navigableItems.some((item) => item.id === focusedKey)) {
-      setFocusedKey(null);
-    }
-  }, [focusedKey, navigableItems]);
+  if (focusedKey && !navigableItems.some((item) => item.id === focusedKey)) {
+    setFocusedKey(null);
+  }
 
   function clearFileSelection() {
     if (selected.size > 0) {
@@ -998,11 +1206,8 @@ export function ObjectsGrid({
     }, 180);
   }
 
-  function handleContextFolder(folder: FolderEntry) {
+  function handleContextFolder(_folder: FolderEntry) {
     cancelPendingClick();
-    clearFileSelection();
-    anchorFileKey.current = null;
-    setFocusedKey(`folder:${folder.prefix}`);
   }
 
   function handleOpenFolderNow(prefix: string) {
@@ -1015,13 +1220,8 @@ export function ObjectsGrid({
     onPreview(file, sortedFiles);
   }
 
-  function handleContextFile(file: FileEntry) {
+  function handleContextFile(_file: FileEntry) {
     cancelPendingClick();
-    setFocusedKey(`file:${file.key}`);
-    anchorFileKey.current = file.key;
-    if (!selected.has(file.key)) {
-      onSelectSet(new Set([file.key]));
-    }
   }
 
   function handleSelectFile(file: FileEntry, event: MouseEvent<HTMLDivElement>) {
@@ -1089,215 +1289,19 @@ export function ObjectsGrid({
     if (!scrollContainer) return;
     setMarqueePortalHost(scrollContainer);
 
-    let cleanupDrag: (() => void) | null = null;
-
-    const handlePointerDown = (event: PointerEvent) => {
-      if (event.button !== 0) return;
-      const scRect = scrollContainer.getBoundingClientRect();
-      if (
-        event.clientX >= scRect.left + scrollContainer.clientWidth ||
-        event.clientY >= scRect.top + scrollContainer.clientHeight
-      ) {
-        return;
-      }
-      if (
-        document.querySelector(
-          '[data-slot="dialog-content"], [data-slot="context-menu-content"], [data-slot="dropdown-menu-content"], [data-slot="select-content"], [data-slot="popover-content"]',
-        )
-      ) {
-        return;
-      }
-      const target = event.target as HTMLElement | null;
-      if (
-        target?.closest(
-          '[data-grid-item="true"], [data-grid-upload="true"], button, a, input, textarea, select, label, [role="button"], [role="tab"], [role="tablist"], [role="menuitem"], [role="checkbox"], [data-selection-bar="true"]',
-        )
-      ) {
-        return;
-      }
-
-      const activeEl = document.activeElement as HTMLElement | null;
-      if (
-        activeEl &&
-        (activeEl.tagName === "INPUT" ||
-          activeEl.tagName === "TEXTAREA" ||
-          activeEl.tagName === "SELECT")
-      ) {
-        activeEl.blur();
-      }
-      window.getSelection()?.removeAllRanges();
-      cancelPendingClick();
-
-      const startX = event.clientX - scRect.left + scrollContainer.scrollLeft;
-      const startY = event.clientY - scRect.top + scrollContainer.scrollTop;
-      const initialSelected = new Set(latestSelectionRef.current.selected);
-      const mode: "toggle" | "add" | "replace" =
-        event.metaKey || event.ctrlKey ? "toggle" : event.shiftKey ? "add" : "replace";
-
-      let active = false;
-      let lastClientX = event.clientX;
-      let lastClientY = event.clientY;
-      let lastEmitted = new Set(initialSelected);
-      let rafId: number | null = null;
-
-      const updateMarquee = () => {
-        const rect = scrollContainer.getBoundingClientRect();
-        const rawCurX = lastClientX - rect.left + scrollContainer.scrollLeft;
-        const rawCurY = lastClientY - rect.top + scrollContainer.scrollTop;
-        if (!active && Math.hypot(rawCurX - startX, rawCurY - startY) < 4) return;
-
-        if (!active) {
-          active = true;
-          setFocusedKey(null);
-          document.documentElement.classList.add("is-marquee-selecting");
-          window.getSelection()?.removeAllRanges();
-        }
-
-        const maxX = Math.max(0, scrollContainer.clientWidth - 1);
-        const maxY = Math.max(0, scrollContainer.scrollHeight - 1);
-        const curX = Math.max(0, Math.min(maxX, rawCurX));
-        const curY = Math.max(0, Math.min(maxY, rawCurY));
-        const left = Math.min(startX, curX);
-        const top = Math.min(startY, curY);
-        const right = Math.max(startX, curX);
-        const bottom = Math.max(startY, curY);
-        setMarqueeBox({
-          left,
-          top,
-          width: right - left,
-          height: bottom - top,
-        });
-
-        const viewLeft = rect.left + left - scrollContainer.scrollLeft;
-        const viewTop = rect.top + top - scrollContainer.scrollTop;
-        const viewRight = rect.left + right - scrollContainer.scrollLeft;
-        const viewBottom = rect.top + bottom - scrollContainer.scrollTop;
-
-        const { sortedFiles: liveFiles, onSelectSet: emitSelection } =
-          latestSelectionRef.current;
-        const hits: string[] = [];
-        for (const file of liveFiles) {
-          const el = itemRefs.current.get(`file:${file.key}`);
-          if (!el) continue;
-          const tile = el.getBoundingClientRect();
-          if (
-            tile.right >= viewLeft &&
-            tile.left <= viewRight &&
-            tile.bottom >= viewTop &&
-            tile.top <= viewBottom
-          ) {
-            hits.push(file.key);
-          }
-        }
-
-        let nextSelected: Set<string>;
-        if (mode === "replace") {
-          nextSelected = new Set(hits);
-        } else if (mode === "add") {
-          nextSelected = new Set(initialSelected);
-          for (const key of hits) nextSelected.add(key);
-        } else {
-          nextSelected = new Set(initialSelected);
-          for (const key of hits) {
-            if (initialSelected.has(key)) nextSelected.delete(key);
-            else nextSelected.add(key);
-          }
-        }
-
-        if (!sameSet(lastEmitted, nextSelected)) {
-          lastEmitted = nextSelected;
-          emitSelection(nextSelected);
-        }
-        anchorFileKey.current = hits.length > 0 ? hits[hits.length - 1] : null;
-      };
-
-      const tickScroll = () => {
-        if (active) {
-          const rect = scrollContainer.getBoundingClientRect();
-          const edge = 48;
-          let delta = 0;
-          if (lastClientY < rect.top + edge) {
-            delta = -Math.ceil(((rect.top + edge - lastClientY) / edge) * 14);
-          } else if (lastClientY > rect.bottom - edge) {
-            delta = Math.ceil(((lastClientY - (rect.bottom - edge)) / edge) * 14);
-          }
-          if (delta !== 0) {
-            const prevTop = scrollContainer.scrollTop;
-            scrollContainer.scrollTop += delta;
-            if (scrollContainer.scrollTop !== prevTop) {
-              updateMarquee();
-            }
-          }
-        }
-        rafId = window.requestAnimationFrame(tickScroll);
-      };
-
-      const onPointerMove = (moveEvent: PointerEvent) => {
-        lastClientX = moveEvent.clientX;
-        lastClientY = moveEvent.clientY;
-        updateMarquee();
-        if (active && rafId === null) {
-          rafId = window.requestAnimationFrame(tickScroll);
-        }
-      };
-
-      const cleanup = () => {
-        if (rafId !== null) {
-          window.cancelAnimationFrame(rafId);
-          rafId = null;
-        }
-        window.removeEventListener("pointermove", onPointerMove);
-        window.removeEventListener("pointerup", onPointerEnd);
-        window.removeEventListener("pointercancel", onPointerEnd);
-        window.removeEventListener("keydown", onEscapeCancel);
-        scrollContainer.removeEventListener("scroll", updateMarquee);
-        document.documentElement.classList.remove("is-marquee-selecting");
-        setMarqueeBox(null);
-        if (cleanupDrag === cleanup) cleanupDrag = null;
-      };
-
-      const onPointerEnd = () => {
-        if (active) {
-          suppressNextClickRef.current = true;
-          window.setTimeout(() => {
-            suppressNextClickRef.current = false;
-          }, 60);
-        } else if (mode === "replace") {
-          setFocusedKey(null);
-          anchorFileKey.current = null;
-          if (latestSelectionRef.current.selected.size > 0) {
-            latestSelectionRef.current.onSelectSet(new Set());
-          }
-        }
-        cleanup();
-      };
-
-      const onEscapeCancel = (keyEvent: KeyboardEvent) => {
-        if (keyEvent.key !== "Escape" || !active) return;
-        keyEvent.preventDefault();
-        latestSelectionRef.current.onSelectSet(initialSelected);
-        suppressNextClickRef.current = true;
-        window.setTimeout(() => {
-          suppressNextClickRef.current = false;
-        }, 60);
-        cleanup();
-      };
-
-      cleanupDrag = cleanup;
-      window.addEventListener("pointermove", onPointerMove);
-      window.addEventListener("pointerup", onPointerEnd);
-      window.addEventListener("pointercancel", onPointerEnd);
-      window.addEventListener("keydown", onEscapeCancel);
-      scrollContainer.addEventListener("scroll", updateMarquee, { passive: true });
-    };
-
-    scrollContainer.addEventListener("pointerdown", handlePointerDown);
-    return () => {
-      scrollContainer.removeEventListener("pointerdown", handlePointerDown);
-      cleanupDrag?.();
-    };
+    return attachGridMarquee(scrollContainer, {
+      latestSelectionRef,
+      itemRefs,
+      anchorFileKey,
+      suppressNextClickRef,
+      cancelPendingClick,
+      scheduleClearSuppressClick,
+      setFocusedKey,
+      setMarqueeBox,
+    });
   }, [hasGridCanvas]);
 
+  const gridKeyDownRef = useRef<(event: KeyboardEvent) => void>(() => {});
   useEffect(() => {
     function findVerticalNeighbor(
       currentId: string,
@@ -1367,7 +1371,13 @@ export function ObjectsGrid({
     function handleKeyDown(event: KeyboardEvent) {
       const target = event.target as HTMLElement | null;
       if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
-      if (document.querySelector('[data-slot="dialog-content"]')) return;
+      if (
+        document.querySelector(
+          '[data-slot="dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="context-menu-content"]',
+        )
+      ) {
+        return;
+      }
 
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "a") {
         if (sortedFiles.length === 0) return;
@@ -1475,20 +1485,14 @@ export function ObjectsGrid({
       }
     }
 
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [
-    focusedKey,
-    navigableItems,
-    onDelete,
-    onDeleteFolder,
-    onDeleteSelected,
-    onOpenFolder,
-    onPreview,
-    onSelectSet,
-    selected,
-    sortedFiles,
-  ]);
+    gridKeyDownRef.current = handleKeyDown;
+  });
+
+  useEffect(() => {
+    const listener = (event: KeyboardEvent) => gridKeyDownRef.current(event);
+    window.addEventListener("keydown", listener);
+    return () => window.removeEventListener("keydown", listener);
+  }, []);
 
   if (folders.length + files.length === 0 && visibleUploads.length === 0) {
     return (
@@ -1580,8 +1584,40 @@ export function ObjectsGrid({
           return (
             <FolderGridTile
               key={folder.prefix}
+              connectionId={connectionId}
+              bucket={bucket}
               folder={folder}
               isFocused={focusedKey === rowId}
+              isDropTarget={dropFolderPrefix === folder.prefix}
+              onDragOverFolder={(event) => {
+                if (!onMoveToFolder) return;
+                if (!event.dataTransfer.types.includes(DRAG_MIME)) return;
+                event.preventDefault();
+                event.dataTransfer.dropEffect = "move";
+                if (dropFolderPrefix !== folder.prefix) setDropFolderPrefix(folder.prefix);
+              }}
+              onDragLeaveFolder={() => {
+                if (dropFolderPrefix === folder.prefix) setDropFolderPrefix(null);
+              }}
+              onDropFiles={(event) => {
+                if (!onMoveToFolder) return;
+                const raw = event.dataTransfer.getData(DRAG_MIME);
+                setDropFolderPrefix(null);
+                if (!raw) return;
+                event.preventDefault();
+                try {
+                  const keySet = new Set(JSON.parse(raw) as string[]);
+                  const targets = files.filter(
+                    (f) => keySet.has(f.key) && !busyKeys?.has(f.key),
+                  );
+                  if (targets.length > 0) {
+                    folderPreviewCache.delete(`${connectionId}:${bucket}:${folder.prefix}`);
+                    void onMoveToFolder(targets, folder.prefix);
+                  }
+                } catch {
+                  // Ignore malformed drag payload
+                }
+              }}
               itemRef={(el) => {
                 if (el) itemRefs.current.set(rowId, el);
                 else itemRefs.current.delete(rowId);
@@ -1612,6 +1648,19 @@ export function ObjectsGrid({
               isSelected={selected.has(row.file.key)}
               selectedCount={selected.size}
               isFocused={focusedKey === `file:${row.file.key}`}
+              isBusy={Boolean(busyKeys?.has(row.file.key))}
+              draggable={Boolean(onMoveToFolder)}
+              onDragStartFile={(event) => {
+                if (!onMoveToFolder || busyKeys?.has(row.file.key)) return;
+                const rawKeys = selected.has(row.file.key) ? [...selected] : [row.file.key];
+                const keys = rawKeys.filter((k) => !busyKeys?.has(k));
+                if (keys.length === 0) {
+                  event.preventDefault();
+                  return;
+                }
+                event.dataTransfer.setData(DRAG_MIME, JSON.stringify(keys));
+                event.dataTransfer.effectAllowed = "move";
+              }}
               itemRef={(el) => {
                 const rowId = `file:${row.file.key}`;
                 if (el) itemRefs.current.set(rowId, el);
