@@ -343,11 +343,16 @@ export function OverviewPage({
   // Scope filters: both states carry a fill. The active chip sits on the page
   // surface in light (a filled secondary in dark) and keeps a hairline border,
   // so it reads as selected without the old dark outline.
+  //
+  // `font-medium` is shared by both states on purpose: bolding only the active
+  // chip changes its text metrics, so the chip the user just clicked (and every
+  // chip after it) jumps sideways. Selection is carried by the fill, border and
+  // shadow instead, which never touch layout.
   const filterChipClass = (active: boolean) =>
     cn(
-      "inline-flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-2 text-xs transition-colors",
+      "inline-flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-2 text-xs font-medium transition-colors",
       active
-        ? "border-border bg-background font-medium text-foreground shadow-sm dark:bg-secondary"
+        ? "border-border bg-background text-foreground shadow-sm dark:bg-secondary"
         : "border-transparent bg-muted/60 text-muted-foreground hover:bg-muted/80 hover:text-foreground",
     );
 

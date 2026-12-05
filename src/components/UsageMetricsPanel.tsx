@@ -423,10 +423,13 @@ export function UsageMetricsPanel({
                   key={value}
                   type="button"
                   aria-pressed={tab === value}
+                  // `font-medium` is shared by both states: bolding only the
+                  // active tab changes its text metrics, so the tab the user
+                  // just clicked (and the ones after it) jumps sideways.
                   className={cn(
-                    "h-8 rounded-md px-3 text-xs transition-colors",
+                    "h-8 rounded-md px-3 text-xs font-medium transition-colors",
                     tab === value
-                      ? "bg-secondary font-medium text-foreground"
+                      ? "bg-secondary text-foreground"
                       : "text-muted-foreground hover:text-foreground",
                   )}
                   onClick={() => setTab(value)}

@@ -323,10 +323,13 @@ export function PreferencesPanel({
               role="tab"
               aria-selected={active}
               onClick={() => selectTab(tab.id)}
+              // `font-medium` is shared by both states: bolding only the active
+              // tab changes its text metrics, so every tab after it shifts as
+              // the underline moves. The underline and colour carry selection.
               className={cn(
-                "relative -mb-px flex shrink-0 cursor-pointer items-center gap-2 border-b-2 py-2.5 text-sm transition-colors outline-none focus-visible:rounded-t-md focus-visible:bg-muted/50",
+                "relative -mb-px flex shrink-0 cursor-pointer items-center gap-2 border-b-2 py-2.5 text-sm font-medium transition-colors outline-none focus-visible:rounded-t-md focus-visible:bg-muted/50",
                 active
-                  ? "border-foreground font-medium text-foreground"
+                  ? "border-foreground text-foreground"
                   : "border-transparent text-muted-foreground hover:border-border hover:text-foreground",
               )}
             >
