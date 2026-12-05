@@ -304,7 +304,20 @@ async fn guard_local_request(request: Request, next: Next) -> Response {
             }
         }
     }
-    next.run(request).await
+    let mut response = next.run(request).await;
+    // Prevent WKWebView from serving stale cached index.html across app updates.
+    if response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|ct| ct.starts_with("text/html"))
+    {
+        response.headers_mut().insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("no-cache, no-store, must-revalidate"),
+        );
+    }
+    response
 }
 
 async fn not_found() -> Response {

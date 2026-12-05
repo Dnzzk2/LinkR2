@@ -148,5 +148,5 @@ docs/              Product spec and screenshots
 
 ## Font & License
 
-- **Font**: KingHwaOldSong (京華老宋体) is self-hosted in `public/fonts/KingHwaOldSong.woff2`. Please verify its license before commercial redistribution.
+- **Font**: Native system UI (`SF Pro Text` / `PingFang SC`) and monospace (`SF Mono`), with [Instrument Serif](public/fonts/OFL.txt) (SIL OFL) for display headlines.
 - **License**: [MIT](LICENSE)
