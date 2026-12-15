@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { AsyncButton } from "@/components/AsyncButton";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { InlineError } from "@/components/ui/error-state";
 import { Input } from "@/components/ui/input";
 import { useAnimatedHeight } from "@/hooks/useAnimatedHeight";
 import { useLastValue } from "@/hooks/useLastValue";
@@ -71,11 +72,7 @@ function MetadataEditorForm({
   const { t } = useI18n();
   return (
     <div className="space-y-3">
-      {error ? (
-        <div className="rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">
-          {error}
-        </div>
-      ) : null}
+      {error ? <InlineError>{error}</InlineError> : null}
 
       <div className="grid gap-2.5 sm:grid-cols-2">
         <div className="space-y-1">
@@ -446,17 +443,20 @@ export function DetailsDialog({
               </div>
 
               {error ? (
-                <div className="flex items-center justify-between gap-3 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
-                  <span className="min-w-0 break-all">{error}</span>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="xs"
-                    onClick={() => setAttempt((value) => value + 1)}
-                  >
-                    {t("重试")}
-                  </Button>
-                </div>
+                <InlineError
+                  action={
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      onClick={() => setAttempt((value) => value + 1)}
+                    >
+                      {t("重试")}
+                    </Button>
+                  }
+                >
+                  {error}
+                </InlineError>
               ) : null}
 
               <dl className="grid gap-2 sm:grid-cols-2">

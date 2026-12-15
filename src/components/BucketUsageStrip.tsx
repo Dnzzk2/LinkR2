@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowDownLeft, ArrowRight, ArrowUpRight, FolderOpen, HardDrive } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { ErrorBanner } from "@/components/ui/error-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api";
 import { BUCKET_USAGE_CACHE as usageCache } from "@/lib/bucketUsageCache";
@@ -270,12 +271,16 @@ export function BucketUsageStrip({
   return (
     <div>
       {error && !usage ? (
-        <div className="flex min-h-[116px] items-center justify-between gap-3 rounded-xl border border-destructive/30 bg-destructive/10 px-5 py-4 text-sm text-destructive">
-          <span>{error}</span>
-          <Button type="button" variant="outline" size="sm" onClick={() => void load(true)}>
-            {t("重试")}
-          </Button>
-        </div>
+        <ErrorBanner
+          title={t("无法获取存储桶用量")}
+          detail={error}
+          className="min-h-[116px]"
+          action={
+            <Button type="button" variant="outline" size="sm" onClick={() => void load(true)}>
+              {t("重试")}
+            </Button>
+          }
+        />
       ) : (
         <div className="overview-card grid divide-y divide-border/60 overflow-hidden sm:grid-cols-2 sm:divide-x sm:divide-y-0 lg:grid-cols-4">
           <div className="p-5">

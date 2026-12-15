@@ -13,6 +13,7 @@ import {
 
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { InlineError } from "@/components/ui/error-state";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -124,7 +125,7 @@ export function GlobalSearchResults({
       >
         <div className="overflow-hidden">
           {state.error ? (
-            <p className="px-4 py-3 text-sm text-destructive">{state.error}</p>
+            <InlineError className="mx-4 my-3">{state.error}</InlineError>
           ) : null}
         </div>
       </div>

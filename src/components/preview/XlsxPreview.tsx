@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { ErrorState } from "@/components/ui/error-state";
 import { useI18n } from "@/lib/i18n";
 
 const MAX_ROWS = 500;
@@ -69,9 +70,7 @@ export function XlsxPreview({ buffer }: { buffer: ArrayBuffer }) {
   }
   if (error) {
     return (
-      <div className="flex h-[65vh] items-center justify-center p-6">
-        <p className="text-sm text-destructive">{error}</p>
-      </div>
+      <ErrorState compact title={t("无法解析表格")} detail={error} className="h-[65vh]" />
     );
   }
   if (sheets.length === 0) {

@@ -271,8 +271,8 @@ const ZH: Record<string, string> = {
   "Search": "搜索",
   "24h": "24 小时",
   "7d": "7 天",
+  "14d": "14 天",
   "30d": "30 天",
-  "90d": "90 天",
   "Bucket": "存储桶",
   "Recorded by LinkR2": "由 LinkR2 记录",
   "recent": "条",
@@ -830,8 +830,8 @@ Object.assign(EN, {
 Object.assign(EN, {
   "24h": "24h",
   "7d": "7d",
+  "14d": "14d",
   "30d": "30d",
-  "90d": "90d",
   "本月": "This month",
   "其他操作 · {count}": "Other · {count}",
   "Bucket": "Bucket",
@@ -1392,7 +1392,7 @@ Object.assign(EN, {
   "存储容量变化与 Class A / Class B 请求趋势":
     "Storage growth alongside Class A & Class B request volume",
   "最近 7 天": "7d",
-  "最近 90 天": "90d",
+  "最近 14 天": "14d",
   "存储容量变化": "Storage capacity",
   "最新": "Latest",
   "峰值": "Peak",
@@ -1445,9 +1445,19 @@ Object.assign(EN, {
   "检测到 {count} 个账号同步失败": "Failed to sync {count} account(s)",
   "当前仅显示本地估算数据。配置 Cloudflare API Token 后可同步官方存储量、Class A/B 请求数与历史趋势。":
     "Showing local estimates only. Configure a Cloudflare API Token to sync official storage, Class A/B counts, and historical trends.",
-  "配置包含 Account Analytics: Read 权限的 Cloudflare API Token 后，即可查看最近 7 / 30 / 90 天的存储容量和请求趋势。":
-    "Configure a Cloudflare API Token with Account Analytics: Read to view 7 / 30 / 90 day storage and request trends.",
+  "配置包含 Account Analytics: Read 权限的 Cloudflare API Token 后，即可查看最近 7 / 14 / 30 天的存储容量和请求趋势。":
+    "Configure a Cloudflare API Token with Account Analytics: Read to view 7 / 14 / 30 day storage and request trends.",
   "无法获取历史趋势数据": "Could not load historical trends",
+  "复制错误信息": "Copy error details",
+  "无法加载监控数据": "Could not load metrics",
+  "无法加载概览数据": "Could not load overview",
+  "无法加载操作记录": "Could not load activity log",
+  "无法读取目录内容": "Could not load directory",
+  "无法获取存储桶用量": "Could not load bucket usage",
+  "无法预览该文件": "Could not preview this file",
+  "无法解析文档": "Could not parse document",
+  "无法解析表格": "Could not parse spreadsheet",
+  "无法解析压缩包": "Could not parse archive",
   "所选时间范围内暂无 R2 活动数据": "No R2 activity in this period",
   "新创建的存储桶或刚产生的请求在 Cloudflare 侧可能有短暂延迟，稍后刷新即可查看。":
     "Newly created buckets or recent requests may take a short time to appear in Cloudflare Analytics.",

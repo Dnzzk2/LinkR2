@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import {
   CheckCircle2,
-  CircleAlert,
   Clock,
   Layers,
   Plus,
@@ -16,6 +15,7 @@ import { SegmentedControl } from "@/components/SegmentedControl";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { InlineError } from "@/components/ui/error-state";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAnimatedHeight } from "@/hooks/useAnimatedHeight";
@@ -153,13 +153,7 @@ function MultipartTab({
 
       <div ref={contentHeightRef}>
       {error ? (
-        <div
-          role="alert"
-          className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/6 px-3 py-2.5 text-xs text-destructive"
-        >
-          <CircleAlert className="mt-0.5 size-3.5 shrink-0" />
-          <span className="min-w-0 break-all">{error}</span>
-        </div>
+        <InlineError>{error}</InlineError>
       ) : loading ? (
         <div className="space-y-2">
           <Skeleton className="h-12 w-full rounded-lg" />
@@ -522,15 +516,7 @@ export function BucketMaintenanceDialog({
               </Button>
             </div>
 
-            {lcError ? (
-              <div
-                role="alert"
-                className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/6 px-3 py-2.5 text-xs text-destructive"
-              >
-                <CircleAlert className="mt-0.5 size-3.5 shrink-0" />
-                <span className="min-w-0 break-all">{lcError}</span>
-              </div>
-            ) : null}
+            {lcError ? <InlineError>{lcError}</InlineError> : null}
 
             {lcLoading ? (
               <div className="space-y-2">

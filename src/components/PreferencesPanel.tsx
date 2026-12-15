@@ -10,6 +10,7 @@ import { toast } from "sonner";
 import { AsyncButton } from "./AsyncButton";
 import { SegmentedControl } from "./SegmentedControl";
 import { Button } from "@/components/ui/button";
+import { InlineError } from "@/components/ui/error-state";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Field,
@@ -617,15 +618,7 @@ export function PreferencesPanel({
                 />
               </div>
 
-              {error ? (
-                <div
-                  role="alert"
-                  aria-live="polite"
-                  className="border-t border-destructive/20 bg-destructive/[0.06] px-5 py-2.5 text-xs text-destructive"
-                >
-                  {error}
-                </div>
-              ) : null}
+              {error ? <InlineError flush>{error}</InlineError> : null}
 
               <SettingsCardFooter>
                 <p className="text-xs text-muted-foreground">

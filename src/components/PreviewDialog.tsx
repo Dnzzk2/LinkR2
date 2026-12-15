@@ -11,6 +11,7 @@ import { toast } from "sonner";
 
 import { AsyncButton } from "@/components/AsyncButton";
 import { Button } from "@/components/ui/button";
+import { ErrorState, InlineError } from "@/components/ui/error-state";
 import { useLastValue } from "@/hooks/useLastValue";
 import { logActivity } from "@/lib/activity";
 import { api, putFile } from "@/lib/api";
@@ -855,11 +856,7 @@ export function PreviewDialog({
             }
           >
             <div className="overflow-hidden">
-              {saveError ? (
-                <p className="rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">
-                  {saveError}
-                </p>
-              ) : null}
+              {saveError ? <InlineError>{saveError}</InlineError> : null}
             </div>
           </div>
 
@@ -901,17 +898,22 @@ export function PreviewDialog({
               {loading ? renderLoadingSkeleton() : null}
 
               {!loading && error ? (
-                <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
-                  <p className="text-sm text-destructive">{error}</p>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setAttempt((value) => value + 1)}
-                  >
-                    {t("重试")}
-                  </Button>
-                </div>
+                <ErrorState
+                  compact
+                  title={t("无法预览该文件")}
+                  detail={error}
+                  className="h-full"
+                  actions={
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setAttempt((value) => value + 1)}
+                    >
+                      {t("重试")}
+                    </Button>
+                  }
+                />
               ) : null}
 
               {!loading && !error && notice ? (

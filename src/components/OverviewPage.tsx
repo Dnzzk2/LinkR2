@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   ArrowRight,
-  CircleAlert,
   Clock,
   Cloud,
   FolderOpen,
@@ -14,6 +13,7 @@ import {
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { ErrorBanner, ErrorState } from "@/components/ui/error-state";
 import { MiddleTruncate } from "@/components/MiddleTruncate";
 import { BucketIcon } from "./Icons";
 import { PageHeader } from "./PageHeader";
@@ -387,12 +387,22 @@ export function OverviewPage({
         <div className="min-h-[60vh]" />
       ) : error ? (
         <Card className="overview-card">
-          <CardContent className="flex min-h-44 flex-col items-center justify-center gap-3 p-6 text-center">
-            <CircleAlert className="size-5 text-destructive" />
-            <p className="text-sm text-destructive">{error}</p>
-            <Button type="button" variant="outline" size="sm" onClick={() => setAttempt((value) => value + 1)}>
-              {t("Retry")}
-            </Button>
+          <CardContent className="p-0">
+            <ErrorState
+              title={t("无法加载概览数据")}
+              detail={error}
+              className="min-h-56"
+              actions={
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setAttempt((value) => value + 1)}
+                >
+                  {t("Retry")}
+                </Button>
+              }
+            />
           </CardContent>
         </Card>
       ) : overview ? (
@@ -412,34 +422,28 @@ export function OverviewPage({
             if (failing.length === 0) return null;
             const firstConn = connections.find((c) => c.id === failing[0]?.id);
             return (
-              <div
-                role="alert"
-                className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-destructive/30 bg-destructive/6 px-5 py-3.5 text-sm"
-              >
-                <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                  <CircleAlert className="mt-0.5 size-4 shrink-0 text-destructive" />
-                  <div className="min-w-0 space-y-0.5">
-                    <p className="font-medium text-destructive">
-                      {t("检测到 {count} 个连接异常，部分数据未能加载", { count: failing.length })}
-                    </p>
-                    <p className="truncate text-xs text-muted-foreground">
-                      <span className="font-medium text-foreground/85">{failing[0].name}</span>
-                      {" · "}
-                      {failing[0].error}
-                    </p>
-                  </div>
-                </div>
-                {firstConn ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => onOpenConnection(firstConn)}
-                  >
-                    {t("检查连接")}
-                  </Button>
-                ) : null}
-              </div>
+              <ErrorBanner
+                title={t("检测到 {count} 个连接异常，部分数据未能加载", { count: failing.length })}
+                detail={
+                  <>
+                    <span className="font-medium text-foreground/85">{failing[0].name}</span>
+                    {" · "}
+                    {failing[0].error}
+                  </>
+                }
+                action={
+                  firstConn ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => onOpenConnection(firstConn)}
+                    >
+                      {t("检查连接")}
+                    </Button>
+                  ) : null
+                }
+              />
             );
           })()}
 

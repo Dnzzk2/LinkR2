@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import {
   Activity,
-  AlertCircle,
   FolderOpen,
   FolderPlus,
   Globe2,
@@ -15,6 +14,7 @@ import {
 
 import { AsyncButton } from "@/components/AsyncButton";
 import { Button } from "@/components/ui/button";
+import { ErrorState } from "@/components/ui/error-state";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -526,13 +526,17 @@ export function FileBrowserView({
               onClearSelection={() => setSearchSelected(new Set())}
             />
           ) : error ? (
-            <div className="mt-4 flex items-center gap-3 rounded-lg bg-destructive/10 p-3 text-sm text-destructive">
-              <AlertCircle className="size-4 shrink-0" />
-              <span className="min-w-0 flex-1 select-text">{error}</span>
-              <Button type="button" variant="ghost" size="sm" onClick={() => refresh()}>
-                {t("重试")}
-              </Button>
-            </div>
+            <ErrorState
+              compact
+              title={t("无法读取目录内容")}
+              detail={error}
+              className="overview-card mt-4 min-h-60"
+              actions={
+                <Button type="button" variant="outline" size="sm" onClick={() => refresh()}>
+                  {t("重试")}
+                </Button>
+              }
+            />
           ) : listing && (listing.prefix === prefix || !showFileSkeleton) ? (
             <div
               key={`${connectionId}:${bucket}:${listing.prefix}`}

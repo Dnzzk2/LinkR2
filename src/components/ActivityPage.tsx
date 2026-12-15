@@ -4,7 +4,6 @@ import {
   ArrowUpRight,
   Check,
   CheckCircle2,
-  CircleAlert,
   Clock,
   Copy,
   RefreshCw,
@@ -18,6 +17,7 @@ import { MiddleTruncate } from "@/components/MiddleTruncate";
 import { PageHeader } from "@/components/PageHeader";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { Button } from "@/components/ui/button";
+import { ErrorBanner, InlineError } from "@/components/ui/error-state";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -296,21 +296,21 @@ export function ActivityPage({
       </PageHeader>
 
       {error ? (
-        <div className="overview-card flex items-center justify-between gap-3 px-5 py-3 text-sm">
-          <div className="flex min-w-0 items-center gap-2.5 text-destructive">
-            <CircleAlert className="size-4 shrink-0" />
-            <span className="truncate">{error}</span>
-          </div>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => void load(true)}
-            className="h-7 shrink-0 rounded-md px-2.5 text-xs"
-          >
-            {t("重试")}
-          </Button>
-        </div>
+        <ErrorBanner
+          title={t("无法加载操作记录")}
+          detail={error}
+          action={
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void load(true)}
+              className="h-7 shrink-0 rounded-md px-2.5 text-xs"
+            >
+              {t("重试")}
+            </Button>
+          }
+        />
       ) : null}
 
       <section className="overview-card overflow-hidden">
@@ -748,14 +748,14 @@ export function ActivityPage({
                                     </div>
 
                                     {isFailed && event.error ? (
-                                      <div className="rounded-md border border-destructive/20 bg-destructive/[0.06] px-2.5 py-2 text-destructive">
-                                        <p className="text-[11px] font-medium opacity-80">
+                                      <InlineError>
+                                        <span className="block text-[11px] font-medium opacity-75">
                                           {t("错误信息")}
-                                        </p>
-                                        <p className="mt-0.5 break-words font-mono text-[11.5px] leading-relaxed select-text">
+                                        </span>
+                                        <span className="mt-0.5 block break-words font-mono text-[11.5px] leading-relaxed">
                                           {event.error}
-                                        </p>
-                                      </div>
+                                        </span>
+                                      </InlineError>
                                     ) : null}
                                   </div>
 

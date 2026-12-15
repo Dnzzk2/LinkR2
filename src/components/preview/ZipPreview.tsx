@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 
+import { ErrorState } from "@/components/ui/error-state";
 import { formatBytes } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 
@@ -55,7 +56,11 @@ export function ZipPreview({ buffer }: { buffer: ArrayBuffer }) {
   }, [buffer, t]);
 
   if (loading) return <p className="p-6 text-sm text-muted-foreground">{t("解析压缩包…")}</p>;
-  if (error) return <p className="p-6 text-sm text-destructive">{error}</p>;
+  if (error) {
+    return (
+      <ErrorState compact title={t("无法解析压缩包")} detail={error} className="min-h-[40vh]" />
+    );
+  }
 
   return (
     <div className="max-h-[65vh] overflow-auto">

@@ -118,13 +118,14 @@ fn month_start_secs(now: u64) -> u64 {
 }
 
 /// Inclusive start of the queried window. `mtd` is month-to-date, which is what
-/// the quota panel reports; the rolling windows stay for short-term inspection.
+/// the quota panel reports; rolling windows cap at 30d because Cloudflare R2
+/// GraphQL adaptive analytics datasets reject ranges beyond ~31 days.
 fn window_start(range: &str, now: u64) -> u64 {
     match range {
         "24h" => now.saturating_sub(86_400),
         "7d" => now.saturating_sub(7 * 86_400),
+        "14d" => now.saturating_sub(14 * 86_400),
         "30d" => now.saturating_sub(30 * 86_400),
-        "90d" => now.saturating_sub(90 * 86_400),
         _ => month_start_secs(now),
     }
 }
@@ -133,8 +134,9 @@ pub fn parse_range(raw: Option<&str>) -> &'static str {
     match raw {
         Some("24h") => "24h",
         Some("7d") => "7d",
-        Some("30d") => "30d",
-        Some("90d") => "90d",
+        Some("14d") => "14d",
+        // Clamp any legacy 90d request to the 30d Cloudflare Analytics maximum.
+        Some("30d") | Some("90d") => "30d",
         _ => "mtd",
     }
 }
@@ -467,8 +469,11 @@ mod tests {
         assert_eq!((year, month, day), (2026, 3, 1));
         assert!(start <= now);
 
-        // Rolling windows are unaffected.
+        // Rolling windows are unaffected; 14d is supported and legacy 90d clamps to 30d.
         assert_eq!(super::window_start("7d", now), now - 7 * 86_400);
+        assert_eq!(super::window_start("14d", now), now - 14 * 86_400);
+        assert_eq!(super::parse_range(Some("14d")), "14d");
+        assert_eq!(super::parse_range(Some("90d")), "30d");
     }
 
     #[test]

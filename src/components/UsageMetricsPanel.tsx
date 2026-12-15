@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Maximize2, RefreshCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { ErrorState } from "@/components/ui/error-state";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -483,7 +484,7 @@ export function UsageMetricsPanel({
               <SegmentedControl
                 value={range}
                 onChange={setRange}
-                options={(["24h", "7d", "30d", "90d", "mtd"] as const).map((value) => ({
+                options={(["24h", "7d", "30d", "mtd"] as const).map((value) => ({
                   value,
                   label: value === "mtd" ? (locale === "zh" ? "本月" : "MTD") : t(value),
                 }))}
@@ -566,14 +567,29 @@ export function UsageMetricsPanel({
               </div>
             </div>
           ) : error ? (
-            <div className="flex w-full flex-col items-center justify-center gap-3 p-1.5 text-center" style={CHART_PLACEHOLDER}>
-              <p className="text-sm text-destructive">{error}</p>
-              {onConfigure ? (
-                <Button type="button" variant="outline" size="sm" onClick={onConfigure}>
-                  {t("配置 Analytics Token")}
-                </Button>
-              ) : null}
-            </div>
+            <ErrorState
+              compact
+              title={t("无法加载监控数据")}
+              detail={error}
+              style={CHART_PLACEHOLDER}
+              actions={
+                <>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setAttempt((value) => value + 1)}
+                  >
+                    {t("重试")}
+                  </Button>
+                  {onConfigure ? (
+                    <Button type="button" variant="outline" size="sm" onClick={onConfigure}>
+                      {t("配置 Analytics Token")}
+                    </Button>
+                  ) : null}
+                </>
+              }
+            />
           ) : points.length === 0 ? (
             <div className="flex w-full items-center justify-center p-1.5 text-sm text-muted-foreground" style={CHART_PLACEHOLDER}>
               {t("这个时间范围内没有数据。")}

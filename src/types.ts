@@ -197,7 +197,7 @@ export type FileKind =
   | "archive"
   | "other";
 
-export type UsageRange = "24h" | "7d" | "30d" | "90d" | "mtd";
+export type UsageRange = "24h" | "7d" | "14d" | "30d" | "mtd";
 
 export type UsageMetricsPoint = {
   t: string;

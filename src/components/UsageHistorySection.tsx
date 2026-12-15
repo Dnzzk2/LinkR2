@@ -1,7 +1,8 @@
 import { useEffect, useId, useMemo, useState } from "react";
-import { CircleAlert, Info, RefreshCw } from "lucide-react";
+import { Info, RefreshCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { ErrorState } from "@/components/ui/error-state";
 import {
   Select,
   SelectContent,
@@ -17,7 +18,7 @@ import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import type { ConnectionInfo, UsageMetrics } from "@/types";
 
-type HistoryRange = "7d" | "30d" | "90d";
+type HistoryRange = "7d" | "14d" | "30d";
 
 export type HistoryAccountOption = {
   key: string;
@@ -433,8 +434,8 @@ export function UsageHistorySection({
             onChange={setRange}
             options={[
               { value: "7d", label: "7d" },
+              { value: "14d", label: "14d" },
               { value: "30d", label: "30d" },
-              { value: "90d", label: "90d" },
             ]}
             ariaLabel={t("时间范围")}
           />
@@ -460,7 +461,7 @@ export function UsageHistorySection({
             {t("尚未配置 Cloudflare API Token")}
           </p>
           <p className="max-w-md text-xs text-muted-foreground">
-            {t("配置包含 Account Analytics: Read 权限的 Cloudflare API Token 后，即可查看最近 7 / 30 / 90 天的存储容量和请求趋势。")}
+            {t("配置包含 Account Analytics: Read 权限的 Cloudflare API Token 后，即可查看最近 7 / 14 / 30 天的存储容量和请求趋势。")}
           </p>
           <Button
             type="button"
@@ -473,34 +474,31 @@ export function UsageHistorySection({
           </Button>
         </div>
       ) : error ? (
-        <div
-          role="alert"
-          className="flex min-h-[430px] flex-col items-center justify-center gap-2.5 bg-destructive/5 px-5 py-10 text-center"
-        >
-          <CircleAlert className="size-5 text-destructive" />
-          <p className="text-sm font-medium text-destructive">
-            {t("无法获取历史趋势数据")}
-          </p>
-          <p className="max-w-md text-xs text-muted-foreground">{error}</p>
-          <div className="mt-1 flex items-center gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setAttempt((v) => v + 1)}
-            >
-              {t("重试")}
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => onConfigure(selected.connection)}
-            >
-              {t("检查 API Token")}
-            </Button>
-          </div>
-        </div>
+        <ErrorState
+          title={t("无法获取历史趋势数据")}
+          detail={error}
+          className="min-h-[430px]"
+          actions={
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setAttempt((v) => v + 1)}
+              >
+                {t("重试")}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => onConfigure(selected.connection)}
+              >
+                {t("检查 API Token")}
+              </Button>
+            </>
+          }
+        />
       ) : !loading && days.length === 0 ? (
         <div className="flex min-h-[430px] flex-col items-center justify-center gap-2 px-5 py-10 text-center">
           <Info className="size-5 text-muted-foreground" />

@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { AsyncButton } from "@/components/AsyncButton";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { Button } from "@/components/ui/button";
+import { InlineError } from "@/components/ui/error-state";
 import { Input } from "@/components/ui/input";
 import { useAnimatedHeight } from "@/hooks/useAnimatedHeight";
 import { api, type CorsRule } from "@/lib/api";
@@ -389,11 +390,7 @@ export function BucketCorsDialog({
               )}
             >
               <div className="overflow-hidden">
-                {error ? (
-                  <p className="rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">
-                    {error}
-                  </p>
-                ) : null}
+                {error ? <InlineError>{error}</InlineError> : null}
               </div>
             </div>
 

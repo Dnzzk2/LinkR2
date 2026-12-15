@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
+import { ErrorState } from "@/components/ui/error-state";
 import { useI18n } from "@/lib/i18n";
 
 export function DocxPreview({ buffer }: { buffer: ArrayBuffer }) {
@@ -56,7 +57,9 @@ export function DocxPreview({ buffer }: { buffer: ArrayBuffer }) {
           <p className="text-sm text-muted-foreground">{t("解析文档…")}</p>
         </div>
       ) : null}
-      {error ? <p className="text-sm text-destructive">{error}</p> : null}
+      {error ? (
+        <ErrorState compact title={t("无法解析文档")} detail={error} className="h-full" />
+      ) : null}
       <div ref={bodyRef} className="preview-docx" />
     </div>
   );

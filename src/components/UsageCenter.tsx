@@ -3,7 +3,6 @@ import {
   Activity,
   ArrowDownLeft,
   ArrowUpRight,
-  CircleAlert,
   Copy,
   HardDrive,
   Info,
@@ -14,6 +13,7 @@ import {
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { ErrorBanner } from "@/components/ui/error-state";
 import {
   Select,
   SelectContent,
@@ -786,36 +786,30 @@ export function UsageCenter({
         if (errorGroups.length === 0) return null;
         const primaryConn = errorGroups[0].connections[0];
         return (
-          <div
-            role="alert"
-            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/30 bg-destructive/6 px-5 py-3.5 text-sm"
-          >
-            <div className="flex min-w-0 flex-1 items-start gap-2.5">
-              <CircleAlert className="mt-0.5 size-4 shrink-0 text-destructive" />
-              <div className="min-w-0 space-y-0.5">
-                <p className="font-medium text-destructive">
-                  {t("检测到 {count} 个账号同步失败", { count: errorGroups.length })}
-                </p>
-                <p className="truncate text-xs text-muted-foreground">
-                  <span className="font-medium text-foreground/85">
-                    {accountTitle(errorGroups[0], t)}
-                  </span>
-                  {" · "}
-                  {errorGroups[0].error}
-                </p>
-              </div>
-            </div>
-            {onEditConnection && primaryConn ? (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => onEditConnection(primaryConn)}
-              >
-                {t("编辑连接")}
-              </Button>
-            ) : null}
-          </div>
+          <ErrorBanner
+            title={t("检测到 {count} 个账号同步失败", { count: errorGroups.length })}
+            detail={
+              <>
+                <span className="font-medium text-foreground/85">
+                  {accountTitle(errorGroups[0], t)}
+                </span>
+                {" · "}
+                {errorGroups[0].error}
+              </>
+            }
+            action={
+              onEditConnection && primaryConn ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => onEditConnection(primaryConn)}
+                >
+                  {t("编辑连接")}
+                </Button>
+              ) : null
+            }
+          />
         );
       })()}
       </div>

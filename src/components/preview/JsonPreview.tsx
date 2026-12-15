@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 
+import { InlineError } from "@/components/ui/error-state";
 import { useI18n } from "@/lib/i18n";
 
 const MAX_ENTRIES = 300;
@@ -75,9 +76,9 @@ export function JsonPreview({ text }: { text: string }) {
 
   if (parsed.error) {
     return (
-      <div className="p-5">
-        <p className="text-sm text-destructive">{parsed.error}</p>
-        <pre className="preview-code-fallback mt-3 max-h-[55vh] overflow-auto p-4 text-xs">
+      <div className="space-y-3 p-5">
+        <InlineError>{parsed.error}</InlineError>
+        <pre className="preview-code-fallback max-h-[55vh] overflow-auto p-4 text-xs">
           {text}
         </pre>
       </div>
