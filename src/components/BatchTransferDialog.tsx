@@ -143,7 +143,9 @@ export function BatchTransferDialog({
             <FieldDescription>
               {t("文件会保留原名，放进这个目录；同名文件会被覆盖。")}
             </FieldDescription>
-            {error ? <FieldError>{error}</FieldError> : null}
+            <FieldError reserveSpace>
+              {error ?? (samePlace && mode === "move" ? t("目标和源目录相同，移动没有意义。") : null)}
+            </FieldError>
           </Field>
 
           <p className="rounded-md bg-muted px-3 py-2 text-[11px] text-muted-foreground">
@@ -156,9 +158,6 @@ export function BatchTransferDialog({
                 : { total: count },
             )}
           </p>
-          {samePlace && mode === "move" ? (
-            <p className="text-[11px] text-destructive">{t("目标和源目录相同，移动没有意义。")}</p>
-          ) : null}
         </FieldGroup>
       </form>
     </Dialog>

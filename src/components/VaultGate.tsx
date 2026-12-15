@@ -17,6 +17,7 @@ import { errorCodeOf, messageOf } from "@/lib/format";
 import { settleSpinner } from "@/lib/timing";
 import type { ConnectionInfo, VaultStatus } from "@/types";
 import { cn } from "@/lib/utils";
+import { useAnimatedHeight } from "@/hooks/useAnimatedHeight";
 import { Brand } from "./Brand";
 
 type VaultGateProps = {
@@ -47,6 +48,7 @@ export function VaultGate({ status, onUnlocked }: VaultGateProps) {
   const [busy, setBusy] = useState(false);
   const [bioBusy, setBioBusy] = useState(false);
   const passwordInputRef = useRef<HTMLInputElement>(null);
+  const formHeightRef = useAnimatedHeight<HTMLFormElement>(260);
 
   async function handleBackupFileChange(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
@@ -177,7 +179,7 @@ export function VaultGate({ status, onUnlocked }: VaultGateProps) {
         </p>
       </div>
 
-      <form onSubmit={handleSubmit}>
+      <form ref={formHeightRef} onSubmit={handleSubmit}>
         <FieldGroup className="gap-4">
           {setup && restoreMode ? (
             <Field>
@@ -231,7 +233,7 @@ export function VaultGate({ status, onUnlocked }: VaultGateProps) {
               </Button>
             </div>
             {setup && !restoreMode ? <FieldDescription>{t("至少 8 位。")}</FieldDescription> : null}
-            {error ? <FieldError>{error}</FieldError> : null}
+            <FieldError reserveSpace>{error}</FieldError>
           </Field>
 
           {setup && !restoreMode ? (

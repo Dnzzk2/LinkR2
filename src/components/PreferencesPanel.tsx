@@ -1,18 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
+  ArrowUpRight,
   Check,
-  Gauge,
   RotateCcw,
   Save,
-  ShieldCheck,
-  SlidersHorizontal,
-  UploadCloud,
 } from "lucide-react";
 import { toast } from "sonner";
 
-import { Button } from "@/components/ui/button";
 import { AsyncButton } from "./AsyncButton";
-import { PageHeader } from "./PageHeader";
+import { SegmentedControl } from "./SegmentedControl";
+import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Field,
@@ -28,6 +25,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import type { ThemeMode } from "@/hooks/useTheme";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
@@ -39,6 +37,11 @@ import { cn } from "@/lib/utils";
 import { GeneralSettingsCard } from "./preferences/GeneralSettingsCard";
 import { QuickUploadCard } from "./preferences/QuickUploadCard";
 import { SettingRow } from "./preferences/SettingRow";
+import {
+  SettingsCardFooter,
+  SettingsSection,
+  SettingsSectionList,
+} from "./preferences/SettingsSection";
 import { VaultSecurityCard } from "./preferences/VaultSecurityCard";
 import type {
   ConnectionInfo,
@@ -106,23 +109,29 @@ function samePolicy(left: QuotaPolicy, right: QuotaPolicy): boolean {
   );
 }
 
-function CheckField({
+function CheckCell({
   id,
   label,
   description,
   checked,
   onCheckedChange,
+  className,
 }: {
   id: string;
   label: string;
   description: string;
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
+  className?: string;
 }) {
   return (
     <label
       htmlFor={id}
-      className="flex cursor-pointer items-start gap-3 rounded-lg border border-border/75 p-3 transition-colors hover:bg-muted/35"
+      className={cn(
+        "flex cursor-pointer items-start gap-3 px-5 py-3.5 transition-colors hover:bg-muted/30 dark:hover:bg-white/[0.025]",
+        checked && "bg-muted/35 dark:bg-white/[0.03]",
+        className,
+      )}
     >
       <Checkbox
         id={id}
@@ -131,7 +140,9 @@ function CheckField({
         className="mt-0.5"
       />
       <span className="min-w-0">
-        <span className="block text-sm font-medium leading-5">{label}</span>
+        <span className="block text-[13px] font-medium leading-5 text-foreground">
+          {label}
+        </span>
         <span className="mt-0.5 block text-xs leading-relaxed text-muted-foreground">
           {description}
         </span>
@@ -290,197 +301,209 @@ export function PreferencesPanel({
     }
   }
 
-  const tabs: Array<{
-    id: PreferencesTab;
-    label: string;
-    icon: typeof SlidersHorizontal;
-  }> = [
-    { id: "general", label: t("通用与存储"), icon: SlidersHorizontal },
-    { id: "quick-upload", label: t("快捷图床"), icon: UploadCloud },
-    { id: "quota", label: t("额度与策略"), icon: Gauge },
-    { id: "security", label: t("安全与备份"), icon: ShieldCheck },
-  ];
+  const tabOptions = useMemo(
+    () => [
+      { value: "general" as const, label: t("通用与存储") },
+      { value: "quick-upload" as const, label: t("快捷图床") },
+      { value: "quota" as const, label: t("额度与策略") },
+      { value: "security" as const, label: t("安全与备份") },
+    ],
+    [t],
+  );
+
+  const warnPct = Math.min(100, Math.max(1, Number(form.warningPercent) || 80));
+  const hardPct = Math.min(100, Math.max(warnPct, Number(form.hardPercent) || 100));
+  const earlyEnabled = hardPct < 100;
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        title={t("偏好设置")}
-        description={t("按模块配置桌面端外观、快捷图床、额度拦截策略与安全备份。")}
-      />
-
-      <div
-        role="tablist"
-        aria-label={t("偏好分类")}
-        className="flex items-center gap-3.5 overflow-x-auto border-b border-border/70 pb-px [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-      >
-        {tabs.map((tab) => {
-          const Icon = tab.icon;
-          const active = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => selectTab(tab.id)}
-              // `font-medium` is shared by both states: bolding only the active
-              // tab changes its text metrics, so every tab after it shifts as
-              // the underline moves. The underline and colour carry selection.
-              className={cn(
-                "relative -mb-px flex shrink-0 cursor-pointer items-center gap-2 border-b-2 py-2.5 text-sm font-medium transition-colors outline-none focus-visible:rounded-t-md focus-visible:bg-muted/50",
-                active
-                  ? "border-foreground text-foreground"
-                  : "border-transparent text-muted-foreground hover:border-border hover:text-foreground",
-              )}
-            >
-              <Icon className="size-4 shrink-0" />
-              <span>{tab.label}</span>
-            </button>
-          );
-        })}
+      <div className="flex items-center justify-between gap-3 overflow-x-auto border-b border-border/55 pb-4 [scrollbar-width:none] dark:border-white/[0.07] [&::-webkit-scrollbar]:hidden">
+        <SegmentedControl
+          value={activeTab}
+          options={tabOptions}
+          onChange={selectTab}
+          ariaLabel={t("偏好分类")}
+        />
       </div>
 
-      <div className="min-w-0 max-w-4xl">
-          {activeTab === "general" ? (
-            <GeneralSettingsCard
-              themeMode={themeMode}
-              onThemeModeChange={onThemeModeChange}
-              thumbStats={thumbStats}
-              clearingThumbs={clearingThumbs}
-              onClearThumbCache={() => void clearThumbCache()}
-            />
-          ) : activeTab === "quick-upload" ? (
-            <QuickUploadCard
-              connections={connections}
-              bucketsByConnection={bucketsByConnection}
-              onUploaded={onQuickUploaded}
-            />
-          ) : activeTab === "security" ? (
-            <VaultSecurityCard
-              vaultStatus={vaultStatus}
-              onVaultStatusChange={onVaultStatusChange}
-              onReloadWorkspace={onReloadWorkspace}
-            />
-          ) : (
-            <div className="divide-y divide-border/60">
-              <section className="space-y-6 pb-7">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="min-w-0 flex-1">
-                    <h2 className="text-base font-medium text-foreground">{t("额度策略")}</h2>
-                    <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                      {t("先选一个预设，再按需微调。预设只影响“达到阈值时”的行为，不会改变账号额度。")}
-                    </p>
-                  </div>
-                  <Button type="button" variant="outline" size="sm" onClick={onManageQuotas}>
-                    {t("管理账号额度")}
-                  </Button>
-                </div>
-                <div className="space-y-6">
-          <div className="grid gap-2.5 sm:grid-cols-3">
-            {(
-              [
-                ["observe", "只观察", "不阻止任何操作，只显示警告。"],
-                ["balanced", "均衡", "阻止上传和复制；浏览、下载、删除保持可用。"],
-                ["strict", "严格", "达到上限后阻止上传、复制、下载和浏览；删除仍可用。"],
-              ] as const
-            ).map(([name, title, description]) => {
-              const isActive = activePreset === name;
-              return (
-                <button
-                  key={name}
+      <div key={activeTab} className="view-enter min-w-0">
+        {activeTab === "general" ? (
+          <GeneralSettingsCard
+            themeMode={themeMode}
+            onThemeModeChange={onThemeModeChange}
+            thumbStats={thumbStats}
+            clearingThumbs={clearingThumbs}
+            onClearThumbCache={() => void clearThumbCache()}
+          />
+        ) : activeTab === "quick-upload" ? (
+          <QuickUploadCard
+            connections={connections}
+            bucketsByConnection={bucketsByConnection}
+            onUploaded={onQuickUploaded}
+          />
+        ) : activeTab === "security" ? (
+          <VaultSecurityCard
+            vaultStatus={vaultStatus}
+            onVaultStatusChange={onVaultStatusChange}
+            onReloadWorkspace={onReloadWorkspace}
+          />
+        ) : (
+          <SettingsSectionList>
+            <SettingsSection
+              title={t("额度策略")}
+              description={t("先选一个预设，再按需微调。预设只影响“达到阈值时”的行为，不会改变账号额度。")}
+            >
+              <div className="grid grid-cols-1 divide-y divide-border/60 sm:grid-cols-3 sm:divide-x sm:divide-y-0 dark:divide-white/[0.06]">
+                {(
+                  [
+                    ["observe", "只观察", "不阻止任何操作，只显示警告。"],
+                    ["balanced", "均衡", "阻止上传和复制；浏览、下载、删除保持可用。"],
+                    ["strict", "严格", "达到上限后阻止上传、复制、下载和浏览；删除仍可用。"],
+                  ] as const
+                ).map(([name, title, description]) => {
+                  const isActive = activePreset === name;
+                  return (
+                    <button
+                      key={name}
+                      type="button"
+                      onClick={() => applyPreset(name)}
+                      className={cn(
+                        "relative flex cursor-pointer flex-col items-stretch justify-start p-5 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60",
+                        isActive
+                          ? "bg-[radial-gradient(ellipse_75%_60%_at_50%_0%,rgba(15,23,42,0.045),transparent_75%)] dark:bg-[radial-gradient(ellipse_75%_60%_at_50%_0%,rgba(255,255,255,0.06),transparent_75%)]"
+                          : "hover:bg-muted/25 dark:hover:bg-white/[0.02]",
+                      )}
+                    >
+                      <span
+                        aria-hidden
+                        className={cn(
+                          "pointer-events-none absolute inset-x-0 top-0 h-[1.5px] bg-gradient-to-r from-transparent via-foreground/75 to-transparent transition-opacity duration-200",
+                          isActive ? "opacity-100" : "opacity-0",
+                        )}
+                      />
+                      <span className="flex w-full items-center justify-between gap-2 text-[13.5px] font-medium text-foreground">
+                        <span>{t(title)}</span>
+                        <span
+                          aria-hidden
+                          className={cn(
+                            "flex size-4 shrink-0 items-center justify-center rounded-full transition-opacity duration-150",
+                            isActive
+                              ? "bg-foreground text-background opacity-100"
+                              : "opacity-0",
+                          )}
+                        >
+                          <Check className="size-2.5 stroke-[2.5]" />
+                        </span>
+                      </span>
+                      <span className="mt-1.5 block text-xs leading-relaxed text-muted-foreground">
+                        {t(description)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <SettingsCardFooter>
+                <span className="text-xs text-muted-foreground">
+                  {t("每个账号的具体免费额度与告警线可在用量中心单独配置。")}
+                </span>
+                <Button
                   type="button"
-                  onClick={() => applyPreset(name)}
-                  className={cn(
-                    "relative cursor-pointer rounded-xl border p-3.5 text-left transition-[border-color,background-color,box-shadow,transform] duration-150 active:scale-[0.99]",
-                    isActive
-                      ? "border-foreground/30 bg-muted/50 shadow-xs"
-                      : "border-border/75 hover:border-border hover:bg-muted/30",
-                  )}
+                  variant="outline"
+                  size="sm"
+                  className="btn-toolbar-secondary h-8 gap-1.5 rounded-lg px-3 text-xs font-medium"
+                  onClick={onManageQuotas}
                 >
-                  <span className="flex items-center justify-between gap-2 text-sm font-medium">
-                    <span>{t(title)}</span>
-                    {isActive ? <Check className="size-3.5 text-foreground" /> : null}
-                  </span>
-                  <span className="mt-1 block text-xs leading-relaxed text-muted-foreground">
-                    {t(description)}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+                  {t("管理账号额度")}
+                  <ArrowUpRight className="size-3.5 text-muted-foreground" />
+                </Button>
+              </SettingsCardFooter>
+            </SettingsSection>
 
-          <div className="space-y-2">
-            <h3 className="text-sm font-medium">{t("达到硬上限时阻止")}</h3>
-            <div className="grid gap-2 sm:grid-cols-2">
-              <CheckField
-                id="block-uploads"
-                label={t("上传与新建文件")}
-                description={t("单文件上传、multipart、新建文件夹。")}
-                checked={form.blockUploads}
-                onCheckedChange={(checked) => update({ blockUploads: checked })}
-              />
-              <CheckField
-                id="block-copies"
-                label={t("复制与移动")}
-                description={t("复制对象和移动/重命名。")}
-                checked={form.blockCopies}
-                onCheckedChange={(checked) => update({ blockCopies: checked })}
-              />
-              <CheckField
-                id="block-downloads"
-                label={t("下载")}
-                description={t("阻止签发新的下载 URL；已签发的 URL 在到期前仍可用。")}
-                checked={form.blockDownloads}
-                onCheckedChange={(checked) => update({ blockDownloads: checked })}
-              />
-              <CheckField
-                id="block-lists"
-                label={t("浏览与列表")}
-                description={t("阻止列桶、列目录等 Class A 浏览操作。")}
-                checked={form.blockLists}
-                onCheckedChange={(checked) => update({ blockLists: checked })}
-              />
-            </div>
-            <p className="text-xs text-muted-foreground">
-              {t("删除对象和文件夹始终允许，避免额度锁死数据。")}
-            </p>
-          </div>
+            <SettingsSection
+              title={t("拦截范围与触发指标")}
+              description={t("决定触发硬上限后要拦截的操作类型，以及纳入统计的用量维度。")}
+            >
+              <div>
+                <div className="border-b border-border/60 bg-muted/30 px-5 py-2 text-[11px] font-medium text-muted-foreground select-none dark:border-white/[0.07] dark:bg-white/[0.03]">
+                  {t("达到硬上限时阻止")}
+                </div>
+                <div className="grid grid-cols-1 divide-y divide-border/55 sm:grid-cols-2 sm:divide-y-0 dark:divide-white/[0.06]">
+                  <CheckCell
+                    id="block-uploads"
+                    label={t("上传与新建文件")}
+                    description={t("单文件上传、multipart、新建文件夹。")}
+                    checked={form.blockUploads}
+                    onCheckedChange={(checked) => update({ blockUploads: checked })}
+                    className="sm:border-r sm:border-b sm:border-border/55 dark:sm:border-white/[0.06]"
+                  />
+                  <CheckCell
+                    id="block-copies"
+                    label={t("复制与移动")}
+                    description={t("复制对象和移动/重命名。")}
+                    checked={form.blockCopies}
+                    onCheckedChange={(checked) => update({ blockCopies: checked })}
+                    className="sm:border-b sm:border-border/55 dark:sm:border-white/[0.06]"
+                  />
+                  <CheckCell
+                    id="block-downloads"
+                    label={t("下载")}
+                    description={t("阻止签发新的下载 URL；已签发的 URL 在到期前仍可用。")}
+                    checked={form.blockDownloads}
+                    onCheckedChange={(checked) => update({ blockDownloads: checked })}
+                    className="sm:border-r sm:border-border/55 dark:sm:border-white/[0.06]"
+                  />
+                  <CheckCell
+                    id="block-lists"
+                    label={t("浏览与列表")}
+                    description={t("阻止列桶、列目录等 Class A 浏览操作。")}
+                    checked={form.blockLists}
+                    onCheckedChange={(checked) => update({ blockLists: checked })}
+                  />
+                </div>
 
-          <div className="space-y-2">
-            <h3 className="text-sm font-medium">{t("按哪些指标判断")}</h3>
-            <div className="grid gap-2 sm:grid-cols-3">
-              <CheckField
-                id="metric-storage"
-                label={t("存储")}
-                description={t("当前账号总存储量。")}
-                checked={form.blockOnStorage}
-                onCheckedChange={(checked) => update({ blockOnStorage: checked })}
-              />
-              <CheckField
-                id="metric-a"
-                label="Class A"
-                description={t("写入、列表等操作。")}
-                checked={form.blockOnClassA}
-                onCheckedChange={(checked) => update({ blockOnClassA: checked })}
-              />
-              <CheckField
-                id="metric-b"
-                label="Class B"
-                description={t("读取、下载等操作。")}
-                checked={form.blockOnClassB}
-                onCheckedChange={(checked) => update({ blockOnClassB: checked })}
-              />
-            </div>
-          </div>
+                <div className="border-y border-border/60 bg-muted/30 px-5 py-2 text-[11px] font-medium text-muted-foreground select-none dark:border-white/[0.07] dark:bg-white/[0.03]">
+                  {t("按哪些指标判断")}
+                </div>
+                <div className="grid grid-cols-1 divide-y divide-border/55 sm:grid-cols-3 sm:divide-x sm:divide-y-0 dark:divide-white/[0.06]">
+                  <CheckCell
+                    id="metric-storage"
+                    label={t("存储")}
+                    description={t("当前账号总存储量。")}
+                    checked={form.blockOnStorage}
+                    onCheckedChange={(checked) => update({ blockOnStorage: checked })}
+                  />
+                  <CheckCell
+                    id="metric-a"
+                    label="Class A"
+                    description={t("写入、列表等操作。")}
+                    checked={form.blockOnClassA}
+                    onCheckedChange={(checked) => update({ blockOnClassA: checked })}
+                  />
+                  <CheckCell
+                    id="metric-b"
+                    label="Class B"
+                    description={t("读取、下载等操作。")}
+                    checked={form.blockOnClassB}
+                    onCheckedChange={(checked) => update({ blockOnClassB: checked })}
+                  />
+                </div>
+              </div>
 
-          <div className="space-y-4 border-y border-border/60 py-5">
-            {(() => {
-              const warnPct = Math.min(100, Math.max(1, Number(form.warningPercent) || 80));
-              const hardPct = Math.min(100, Math.max(warnPct, Number(form.hardPercent) || 100));
-              const earlyEnabled = hardPct < 100;
-              return (
-                <>
-                  <div className="space-y-2">
+              <SettingsCardFooter className="py-2.5">
+                <span className="text-xs text-muted-foreground">
+                  {t("删除对象和文件夹始终允许，避免额度锁死数据。")}
+                </span>
+              </SettingsCardFooter>
+            </SettingsSection>
+
+            <SettingsSection
+              title={t("保护规则与兜底")}
+              description={t("调整预警线、提前止损比例，以及用量数据不可用时的默认行为。")}
+            >
+              <div className="divide-y divide-border/60 dark:divide-white/[0.06]">
+                <div className="space-y-5 p-5">
+                  <div className="space-y-2 rounded-lg border border-border/60 bg-muted/35 p-3.5 dark:border-white/[0.06] dark:bg-black/25">
                     <div className="flex items-center justify-between gap-2 text-xs">
                       <span className="font-medium text-foreground">{t("保护规则")}</span>
                       <span className="tabular-nums text-muted-foreground">
@@ -489,10 +512,10 @@ export function PreferencesPanel({
                     </div>
                     <div
                       aria-hidden="true"
-                      className="flex h-1.5 w-full overflow-hidden rounded-full bg-muted"
+                      className="flex h-1.5 w-full overflow-hidden rounded-full bg-black/[0.07] dark:bg-white/[0.08]"
                     >
                       <div
-                        className="h-full bg-foreground/20 transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                        className="h-full bg-foreground/25 transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
                         style={{ width: `${warnPct}%` }}
                       />
                       <div
@@ -524,7 +547,7 @@ export function PreferencesPanel({
                                 : {}),
                             })
                           }
-                          className="pr-8 tabular-nums"
+                          className="rounded-lg pr-8 tabular-nums"
                         />
                         <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-xs text-muted-foreground">
                           %
@@ -534,15 +557,11 @@ export function PreferencesPanel({
                         {t("达到这个比例后在用量中心显示注意；基于账号额度，例如 10 GB 的 80% 是 8 GB。")}
                       </FieldDescription>
                     </Field>
+
                     <Field>
                       <div className="flex items-center justify-between gap-3">
-                        <label
-                          htmlFor="early-block"
-                          className="cursor-pointer text-sm font-medium select-none"
-                        >
-                          {t("提前阻止")}
-                        </label>
-                        <Checkbox
+                        <FieldLabel htmlFor="early-block">{t("提前阻止")}</FieldLabel>
+                        <Switch
                           id="early-block"
                           checked={earlyEnabled}
                           onCheckedChange={(checked) =>
@@ -550,105 +569,115 @@ export function PreferencesPanel({
                           }
                         />
                       </div>
+                      <div
+                        className={cn(
+                          "relative transition-opacity duration-150",
+                          !earlyEnabled && "opacity-45",
+                        )}
+                      >
+                        <NumericInput
+                          min={form.warningPercent}
+                          max={100}
+                          fallback={Math.max(form.warningPercent, 90)}
+                          value={form.hardPercent}
+                          disabled={!earlyEnabled}
+                          onValueChange={(next) => update({ hardPercent: next })}
+                          className="rounded-lg pr-8 tabular-nums"
+                        />
+                        <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-xs text-muted-foreground">
+                          %
+                        </span>
+                      </div>
                       <FieldDescription>
                         {t("默认关闭：达到额度 100% 才阻止。开启后可提前止损。")}
                       </FieldDescription>
-                      <div
-                        className={cn(
-                          "grid transition-[grid-template-rows,opacity] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]",
-                          earlyEnabled
-                            ? "grid-rows-[1fr] opacity-100"
-                            : "grid-rows-[0fr] opacity-0",
-                        )}
-                      >
-                        <div className="overflow-hidden">
-                          <div className="mt-2 flex items-center gap-2">
-                            <span className="text-xs text-muted-foreground">{t("阻止于")}</span>
-                            <div className="relative w-24">
-                              <NumericInput
-                                min={form.warningPercent}
-                                max={100}
-                                fallback={Math.max(form.warningPercent, 90)}
-                                value={form.hardPercent}
-                                disabled={!earlyEnabled}
-                                onValueChange={(next) => update({ hardPercent: next })}
-                                className="h-8 pr-7 tabular-nums"
-                              />
-                              <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-xs text-muted-foreground">
-                                %
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
                     </Field>
                   </FieldGroup>
-                </>
-              );
-            })()}
-          </div>
-
-          <SettingRow
-            title={t("无法确认用量时")}
-            description={t("Analytics 不可用、本地扫描失败时使用。均衡预设默认允许，严格预设默认阻止。")}
-            control={
-              <Select
-                value={form.unknownUsage}
-                onValueChange={(value) =>
-                  update({ unknownUsage: value as QuotaPolicy["unknownUsage"] })
-                }
-              >
-                <SelectTrigger className="w-56">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="allow">{t("允许操作，只提示")}</SelectItem>
-                  <SelectItem value="block">{t("阻止可能产生费用的操作")}</SelectItem>
-                </SelectContent>
-              </Select>
-            }
-          />
-
-          {error ? <p className="text-sm text-destructive">{error}</p> : null}
-
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/50 pt-4">
-            <p className="text-xs text-muted-foreground">
-              {t("Cloudflare 不提供 R2 硬性 spend cap；这些规则只约束本应用发起的请求。")}
-            </p>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setForm({ ...DEFAULT_POLICY })}
-                disabled={saving}
-              >
-                <RotateCcw /> {t("恢复均衡默认")}
-              </Button>
-              <AsyncButton
-                type="button"
-                size="sm"
-                onClick={() => void save()}
-                busy={saving}
-                icon={<Save />}
-              >
-                {t("保存偏好")}
-              </AsyncButton>
-            </div>
-          </div>
                 </div>
-              </section>
 
-              <section className="pt-6">
-                <h2 className="text-sm font-medium text-foreground">{t("Cloudflare 侧边界")}</h2>
-                <ul className="mt-2 space-y-1.5 text-xs leading-relaxed text-muted-foreground">
-                  <li>{t("R2 免费额度按 Cloudflare 账号统计：10 GB 存储、100 万 Class A、1000 万 Class B / 月。")}</li>
-                  <li>{t("下载会产生 Class B；删除和恢复数据优先，不参与阻止规则。")}</li>
-                  <li>{t("其他 S3 客户端、Cloudflare 控制台和已签发的 presigned URL 不受这些偏好约束。")}</li>
-                </ul>
-              </section>
-            </div>
-          )}
+                <SettingRow
+                  title={t("无法确认用量时")}
+                  description={t("Analytics 不可用、本地扫描失败时使用。均衡预设默认允许，严格预设默认阻止。")}
+                  control={
+                    <Select
+                      value={form.unknownUsage}
+                      onValueChange={(value) =>
+                        update({ unknownUsage: value as QuotaPolicy["unknownUsage"] })
+                      }
+                    >
+                      <SelectTrigger className="w-56 rounded-lg">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="allow">{t("允许操作，只提示")}</SelectItem>
+                        <SelectItem value="block">{t("阻止可能产生费用的操作")}</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  }
+                />
+              </div>
+
+              {error ? (
+                <div
+                  role="alert"
+                  aria-live="polite"
+                  className="border-t border-destructive/20 bg-destructive/[0.06] px-5 py-2.5 text-xs text-destructive"
+                >
+                  {error}
+                </div>
+              ) : null}
+
+              <SettingsCardFooter>
+                <p className="text-xs text-muted-foreground">
+                  {t("Cloudflare 不提供 R2 硬性 spend cap；这些规则只约束本应用发起的请求。")}
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="btn-toolbar-secondary h-8 gap-1.5 rounded-lg px-3 text-xs font-medium"
+                    onClick={() => setForm({ ...DEFAULT_POLICY })}
+                    disabled={saving}
+                  >
+                    <RotateCcw className="size-3.5" />
+                    {t("恢复均衡默认")}
+                  </Button>
+                  <AsyncButton
+                    type="button"
+                    size="sm"
+                    className="btn-toolbar-primary h-8 gap-1.5 rounded-lg px-3.5 text-xs font-medium"
+                    onClick={() => void save()}
+                    busy={saving}
+                    icon={<Save className="size-3.5" />}
+                  >
+                    {t("保存偏好")}
+                  </AsyncButton>
+                </div>
+              </SettingsCardFooter>
+            </SettingsSection>
+
+            <SettingsSection
+              title={t("Cloudflare 侧边界")}
+              description={t("以下为 R2 平台侧计费与规则边界说明。")}
+            >
+              <ul className="space-y-2 px-5 py-4 text-xs leading-relaxed text-muted-foreground">
+                <li className="flex items-start gap-2">
+                  <span aria-hidden className="mt-1.5 size-1.5 shrink-0 rounded-full bg-muted-foreground/50" />
+                  <span>{t("R2 免费额度按 Cloudflare 账号统计：10 GB 存储、100 万 Class A、1000 万 Class B / 月。")}</span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <span aria-hidden className="mt-1.5 size-1.5 shrink-0 rounded-full bg-muted-foreground/50" />
+                  <span>{t("下载会产生 Class B；删除和恢复数据优先，不参与阻止规则。")}</span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <span aria-hidden className="mt-1.5 size-1.5 shrink-0 rounded-full bg-muted-foreground/50" />
+                  <span>{t("其他 S3 客户端、Cloudflare 控制台和已签发的 presigned URL 不受这些偏好约束。")}</span>
+                </li>
+              </ul>
+            </SettingsSection>
+          </SettingsSectionList>
+        )}
       </div>
     </div>
   );

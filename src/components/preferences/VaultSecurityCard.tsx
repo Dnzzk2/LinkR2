@@ -1,15 +1,21 @@
 import { useRef, useState, type ChangeEvent } from "react";
 import {
-  AlertTriangle,
   CheckCircle2,
   Download,
+  Fingerprint,
+  KeyRound,
   RotateCcw,
+  ShieldCheck,
   Upload,
 } from "lucide-react";
 import { toast } from "sonner";
 
 import { AsyncButton } from "@/components/AsyncButton";
 import { SettingRow } from "@/components/preferences/SettingRow";
+import {
+  SettingsSection,
+  SettingsSectionList,
+} from "@/components/preferences/SettingsSection";
 import { Button } from "@/components/ui/button";
 import {
   Field,
@@ -21,6 +27,7 @@ import { api } from "@/lib/api";
 import { messageOf } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 import { LOCATION_KEY } from "@/lib/location";
+import { cn } from "@/lib/utils";
 import type { VaultBackupVerifyResult, VaultStatus } from "@/types";
 
 type VaultSecurityCardProps = {
@@ -210,272 +217,366 @@ export function VaultSecurityCard({
     }
   }
 
+  const showBioDrawer = Boolean(bioPromptOpen && biometrics && !biometrics.enabled);
+  const showBackupDrawer = backupOpen !== null;
+
   return (
-    <div className="divide-y divide-border/60">
+    <SettingsSectionList>
       {biometrics?.supported ? (
-        <section className="pb-7">
-          <div>
-            <h2 className="text-base font-medium text-foreground">{t("解锁方式")}</h2>
-            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-              {t("配置本机快捷解锁方式，不改变底层主密码加密机制。")}
-            </p>
-          </div>
-
-          <div className="mt-4">
-            <SettingRow
-              title={t("Touch ID 解锁")}
-              description={
-                biometrics.enabled
-                  ? t("已开启，解锁密匙受 macOS 钥匙串保护（仅本机可用）")
-                  : t("开启后可在锁屏界面使用指纹快速解锁，仍保留主密码兜底")
-              }
-              control={
-                biometrics.enabled ? (
-                  <AsyncButton
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    busy={bioBusy}
-                    onClick={() => void disableBiometrics()}
-                  >
-                    {t("关闭")}
-                  </AsyncButton>
-                ) : (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setBioPromptOpen((v) => !v)}
-                  >
-                    {t(bioPromptOpen ? "取消" : "开启 Touch ID")}
-                  </Button>
-                )
-              }
-            >
-              {bioPromptOpen && !biometrics.enabled ? (
-                <div className="mt-4 flex flex-wrap items-end gap-2 rounded-lg bg-muted/30 p-4">
-                  <Field className="min-w-[200px] flex-1">
-                    <FieldLabel htmlFor="bio-current-pw">{t("验证当前主密码")}</FieldLabel>
-                    <Input
-                      id="bio-current-pw"
-                      type="password"
-                      value={bioPassword}
-                      onChange={(event) => setBioPassword(event.target.value)}
-                      disabled={bioBusy}
-                    />
-                  </Field>
-                  <AsyncButton
-                    type="button"
-                    size="sm"
-                    busy={bioBusy}
-                    onClick={() => void enableBiometrics()}
-                  >
-                    {t("验证并绑定指纹")}
-                  </AsyncButton>
-                </div>
-              ) : null}
-            </SettingRow>
-          </div>
-        </section>
-      ) : null}
-
-      <section className={biometrics?.supported ? "pt-7" : ""}>
-        <div className="flex items-center gap-1.5">
-          <AlertTriangle className="size-3.5 text-destructive/80" />
-          <h2 className="text-base font-medium text-destructive">{t("敏感安全操作")}</h2>
-        </div>
-        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-          {t("以下操作涉及主密码重加密或覆盖本机加密凭据，请谨慎执行并提前做好备份。")}
-        </p>
-
-        <div className="mt-4 divide-y divide-border/60">
+        <SettingsSection
+          title={t("解锁方式")}
+          description={t("配置本机快捷解锁方式，不改变底层主密码加密机制。")}
+        >
           <SettingRow
-            title={t("修改主密码")}
-            description={t("使用新密钥原子重加密所有 R2 凭据与 API Token")}
-            control={
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="border-destructive/30 text-destructive hover:bg-destructive/10 hover:text-destructive"
-                onClick={() => setPwOpen((v) => !v)}
-              >
-                {t(pwOpen ? "收起" : "修改主密码")}
-              </Button>
+            title={
+              <span className="inline-flex items-center gap-2">
+                <Fingerprint className="size-4 text-muted-foreground" />
+                <span>{t("Touch ID 解锁")}</span>
+                <span
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium",
+                    biometrics.enabled
+                      ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                      : "bg-muted text-muted-foreground",
+                  )}
+                >
+                  <span
+                    aria-hidden
+                    className={cn(
+                      "size-1.5 rounded-full",
+                      biometrics.enabled ? "bg-emerald-500" : "bg-muted-foreground/50",
+                    )}
+                  />
+                  {t(biometrics.enabled ? "已启用" : "未开启")}
+                </span>
+              </span>
             }
-          >
-            {pwOpen ? (
-              <div className="mt-4 space-y-3 rounded-lg bg-muted/30 p-4">
-                <FieldGroup className="grid gap-3 sm:grid-cols-3">
-                  <Field>
-                    <FieldLabel htmlFor="chpw-current">{t("当前主密码")}</FieldLabel>
-                    <Input
-                      id="chpw-current"
-                      type="password"
-                      value={currentPassword}
-                      onChange={(e) => setCurrentPassword(e.target.value)}
-                      disabled={pwBusy}
-                    />
-                  </Field>
-                  <Field>
-                    <FieldLabel htmlFor="chpw-new">{t("新主密码（≥8 位）")}</FieldLabel>
-                    <Input
-                      id="chpw-new"
-                      type="password"
-                      value={newPassword}
-                      onChange={(e) => setNewPassword(e.target.value)}
-                      disabled={pwBusy}
-                    />
-                  </Field>
-                  <Field>
-                    <FieldLabel htmlFor="chpw-confirm">{t("确认新主密码")}</FieldLabel>
-                    <Input
-                      id="chpw-confirm"
-                      type="password"
-                      value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
-                      disabled={pwBusy}
-                    />
-                  </Field>
-                </FieldGroup>
-                <div className="flex justify-end">
-                  <AsyncButton
-                    type="button"
-                    variant="destructive"
-                    size="sm"
-                    busy={pwBusy}
-                    onClick={() => void submitPasswordChange()}
-                  >
-                    {t("确认修改")}
-                  </AsyncButton>
-                </div>
-              </div>
-            ) : null}
-          </SettingRow>
-
-          <SettingRow
-            title={t("加密备份与恢复")}
-            description={t("导出带 SHA-256 完整性摘要的加密 JSON 备份；所有密钥仍保持密文态")}
+            description={
+              biometrics.enabled
+                ? t("已开启，解锁密匙受 macOS 钥匙串保护（仅本机可用）")
+                : t("开启后可在锁屏界面使用指纹快速解锁，仍保留主密码兜底")
+            }
             control={
-              <>
+              biometrics.enabled ? (
                 <AsyncButton
                   type="button"
                   variant="outline"
                   size="sm"
-                  busy={exportBusy}
-                  icon={<Download className="size-3.5" />}
-                  onClick={() => void handleExportBackup()}
+                  className="btn-toolbar-secondary h-8 rounded-lg px-3 text-xs font-medium"
+                  busy={bioBusy}
+                  onClick={() => void disableBiometrics()}
                 >
-                  {t("导出加密备份")}
+                  {t("关闭")}
                 </AsyncButton>
-                <Button
+              ) : (
+                <AsyncButton
                   type="button"
                   variant="outline"
                   size="sm"
-                  onClick={() => {
-                    setBackupOpen((v) => (v === "verify" ? null : "verify"));
-                    setVerifyResult(null);
-                  }}
+                  className="btn-toolbar-secondary h-8 rounded-lg px-3 text-xs font-medium"
+                  onClick={() => setBioPromptOpen((v) => !v)}
                 >
-                  {t("校验备份")}
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="border-destructive/30 text-destructive hover:bg-destructive/10 hover:text-destructive"
-                  onClick={() => {
-                    setBackupOpen((v) => (v === "restore" ? null : "restore"));
-                    setVerifyResult(null);
-                  }}
-                >
-                  <RotateCcw className="size-3.5" />
-                  {t("导入恢复")}
-                </Button>
-              </>
+                  {t(bioPromptOpen ? "取消" : "开启 Touch ID")}
+                </AsyncButton>
+              )
             }
-          >
-            {backupOpen ? (
-              <div className="mt-4 space-y-3 rounded-lg bg-muted/30 p-4">
-                <label className="flex cursor-pointer items-center justify-between gap-3 rounded-md border border-dashed border-border bg-muted/20 px-3 py-2 text-xs hover:bg-muted/40">
-                  <span className="min-w-0 truncate text-foreground">
-                    {backupName || t("点击选择备份 JSON 文件")}
-                  </span>
-                  <span className="inline-flex shrink-0 items-center gap-1 text-muted-foreground">
-                    <Upload className="size-3.5" />
-                    {t("选择文件")}
-                  </span>
-                  <input
-                    type="file"
-                    accept=".json,application/json"
-                    className="sr-only"
-                    disabled={backupBusy}
-                    onChange={(event) => void handleBackupPick(event)}
-                  />
-                </label>
+          />
 
-                <FieldGroup className="grid gap-3 sm:grid-cols-2">
-                  <Field>
-                    <FieldLabel htmlFor="bk-pw">{t("备份文件主密码")}</FieldLabel>
-                    <Input
-                      id="bk-pw"
-                      type="password"
-                      value={backupPassword}
-                      onChange={(e) => setBackupPassword(e.target.value)}
-                      disabled={backupBusy}
+          <div
+            className={cn(
+              "grid transition-[grid-template-rows,opacity] duration-200 ease-[var(--ease-out-strong)] motion-reduce:transition-none",
+              showBioDrawer
+                ? "grid-rows-[1fr] opacity-100"
+                : "pointer-events-none grid-rows-[0fr] opacity-0",
+            )}
+            aria-hidden={!showBioDrawer}
+          >
+            <div className="overflow-hidden">
+              <div className="flex flex-wrap items-end gap-3 border-t border-border/60 bg-muted/35 px-5 py-4 dark:border-white/[0.07] dark:bg-black/30">
+                <Field className="min-w-[200px] flex-1">
+                  <FieldLabel htmlFor="bio-current-pw">{t("验证当前主密码")}</FieldLabel>
+                  <Input
+                    id="bio-current-pw"
+                    type="password"
+                    tabIndex={showBioDrawer ? 0 : -1}
+                    value={bioPassword}
+                    onChange={(event) => setBioPassword(event.target.value)}
+                    disabled={bioBusy}
+                    className="rounded-lg"
+                  />
+                </Field>
+                <AsyncButton
+                  type="button"
+                  size="sm"
+                  className="btn-toolbar-primary h-9 rounded-lg px-3.5 text-xs font-medium"
+                  busy={bioBusy}
+                  onClick={() => void enableBiometrics()}
+                >
+                  {t("验证并绑定指纹")}
+                </AsyncButton>
+              </div>
+            </div>
+          </div>
+        </SettingsSection>
+      ) : null}
+
+      <SettingsSection
+        title={t("加密备份与恢复")}
+        description={t("导出或校验带 SHA-256 完整性摘要的加密 JSON 备份，所有凭据始终保持密文态。")}
+      >
+        <div className="divide-y divide-border/60 dark:divide-white/[0.06]">
+          <SettingRow
+            title={t("导出加密备份")}
+            description={t("将全部连接凭据与配置打包为本地加密 JSON 文件，便于换机或容灾备份。")}
+            control={
+              <AsyncButton
+                type="button"
+                variant="outline"
+                size="sm"
+                className="btn-toolbar-secondary h-8 gap-1.5 rounded-lg px-3 text-xs font-medium"
+                busy={exportBusy}
+                icon={<Download className="size-3.5" />}
+                onClick={() => void handleExportBackup()}
+              >
+                {t("导出加密备份")}
+              </AsyncButton>
+            }
+          />
+
+          <div>
+            <SettingRow
+              title={t("校验或导入恢复")}
+              description={t("校验备份完整性与连接数，或从已有加密备份覆盖恢复（恢复前自动保留旧库快照）。")}
+              control={
+                <>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className={cn(
+                      "btn-toolbar-secondary h-8 gap-1.5 rounded-lg px-3 text-xs font-medium",
+                      backupOpen === "verify" && "ring-1 ring-foreground/20",
+                    )}
+                    onClick={() => {
+                      setBackupOpen((v) => (v === "verify" ? null : "verify"));
+                      setVerifyResult(null);
+                    }}
+                  >
+                    <ShieldCheck className="size-3.5" />
+                    {t("校验备份")}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className={cn(
+                      "h-8 gap-1.5 rounded-lg border-destructive/30 px-3 text-xs font-medium text-destructive hover:bg-destructive/10 hover:text-destructive",
+                      backupOpen === "restore" && "bg-destructive/10",
+                    )}
+                    onClick={() => {
+                      setBackupOpen((v) => (v === "restore" ? null : "restore"));
+                      setVerifyResult(null);
+                    }}
+                  >
+                    <RotateCcw className="size-3.5" />
+                    {t("导入恢复")}
+                  </Button>
+                </>
+              }
+            />
+
+            <div
+              className={cn(
+                "grid transition-[grid-template-rows,opacity] duration-200 ease-[var(--ease-out-strong)] motion-reduce:transition-none",
+                showBackupDrawer
+                  ? "grid-rows-[1fr] opacity-100"
+                  : "pointer-events-none grid-rows-[0fr] opacity-0",
+              )}
+              aria-hidden={!showBackupDrawer}
+            >
+              <div className="overflow-hidden">
+                <div className="space-y-3 border-t border-border/60 bg-muted/35 px-5 py-4 dark:border-white/[0.07] dark:bg-black/30">
+                  <label className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-dashed border-border bg-background/70 px-3 py-2 text-xs transition-colors hover:bg-muted/50 dark:border-white/[0.12]">
+                    <span className="min-w-0 truncate text-foreground">
+                      {backupName || t("点击选择备份 JSON 文件")}
+                    </span>
+                    <span className="inline-flex shrink-0 items-center gap-1 text-muted-foreground">
+                      <Upload className="size-3.5" />
+                      {t("选择文件")}
+                    </span>
+                    <input
+                      type="file"
+                      accept=".json,application/json"
+                      className="sr-only"
+                      disabled={backupBusy || !showBackupDrawer}
+                      onChange={(event) => void handleBackupPick(event)}
                     />
-                  </Field>
-                  {backupOpen === "restore" ? (
+                  </label>
+
+                  <FieldGroup className="grid gap-3 sm:grid-cols-2">
                     <Field>
+                      <FieldLabel htmlFor="bk-pw">{t("备份文件主密码")}</FieldLabel>
+                      <Input
+                        id="bk-pw"
+                        type="password"
+                        tabIndex={showBackupDrawer ? 0 : -1}
+                        value={backupPassword}
+                        onChange={(e) => setBackupPassword(e.target.value)}
+                        disabled={backupBusy}
+                        className="rounded-lg"
+                      />
+                    </Field>
+                    <Field
+                      className={cn(
+                        "transition-opacity duration-150",
+                        backupOpen !== "restore" && "opacity-40",
+                      )}
+                    >
                       <FieldLabel htmlFor="bk-cur-pw">{t("当前主密码确认")}</FieldLabel>
                       <Input
                         id="bk-cur-pw"
                         type="password"
+                        tabIndex={backupOpen === "restore" ? 0 : -1}
                         value={restoreCurrentPassword}
                         onChange={(e) => setRestoreCurrentPassword(e.target.value)}
-                        disabled={backupBusy}
+                        disabled={backupBusy || backupOpen !== "restore"}
+                        className="rounded-lg"
                       />
                     </Field>
+                  </FieldGroup>
+
+                  {verifyResult ? (
+                    <div className="flex items-center gap-2 rounded-lg bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-400">
+                      <CheckCircle2 className="size-4 shrink-0" />
+                      <span>
+                        {t("校验成功：{count} 个连接（格式 {format}）", {
+                          count: verifyResult.connectionCount,
+                          format: verifyResult.format,
+                        })}
+                      </span>
+                    </div>
                   ) : null}
-                </FieldGroup>
 
-                {verifyResult ? (
-                  <div className="flex items-center gap-2 rounded-md bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-400">
-                    <CheckCircle2 className="size-4 shrink-0" />
-                    <span>
-                      {t("校验成功：{count} 个连接（格式 {format}）", {
-                        count: verifyResult.connectionCount,
-                        format: verifyResult.format,
-                      })}
-                    </span>
+                  <div className="flex justify-end gap-2">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-8 rounded-lg px-3 text-xs"
+                      onClick={() => setBackupOpen(null)}
+                      disabled={backupBusy}
+                    >
+                      {t("取消")}
+                    </Button>
+                    <AsyncButton
+                      type="button"
+                      variant={backupOpen === "restore" ? "destructive" : "default"}
+                      size="sm"
+                      className="h-8 rounded-lg px-3.5 text-xs font-medium"
+                      busy={backupBusy}
+                      onClick={() => void runBackupAction()}
+                    >
+                      {t(backupOpen === "verify" ? "开始校验" : "确认恢复（将保留旧库快照）")}
+                    </AsyncButton>
                   </div>
-                ) : null}
-
-                <div className="flex justify-end gap-2">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setBackupOpen(null)}
-                    disabled={backupBusy}
-                  >
-                    {t("取消")}
-                  </Button>
-                  <AsyncButton
-                    type="button"
-                    variant={backupOpen === "restore" ? "destructive" : "default"}
-                    size="sm"
-                    busy={backupBusy}
-                    onClick={() => void runBackupAction()}
-                  >
-                    {t(backupOpen === "verify" ? "开始校验" : "确认恢复（将保留旧库快照）")}
-                  </AsyncButton>
                 </div>
               </div>
-            ) : null}
-          </SettingRow>
+            </div>
+          </div>
         </div>
-      </section>
-    </div>
+      </SettingsSection>
+
+      <SettingsSection
+        tone="danger"
+        title={t("主密码与重加密")}
+        description={t("修改主密码将使用新密钥原子重加密本机全部 R2 凭据与 API Token，操作前建议先导出备份。")}
+      >
+        <SettingRow
+          title={
+            <span className="inline-flex items-center gap-2">
+              <KeyRound className="size-4 text-destructive/80" />
+              <span>{t("修改主密码")}</span>
+            </span>
+          }
+          description={t("使用新密钥原子重加密所有 R2 凭据与 API Token")}
+          control={
+            <AsyncButton
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 rounded-lg border-destructive/30 px-3 text-xs font-medium text-destructive hover:bg-destructive/10 hover:text-destructive"
+              onClick={() => setPwOpen((v) => !v)}
+            >
+              {t(pwOpen ? "收起" : "修改主密码")}
+            </AsyncButton>
+          }
+        />
+
+        <div
+          className={cn(
+            "grid transition-[grid-template-rows,opacity] duration-200 ease-[var(--ease-out-strong)] motion-reduce:transition-none",
+            pwOpen
+              ? "grid-rows-[1fr] opacity-100"
+              : "pointer-events-none grid-rows-[0fr] opacity-0",
+          )}
+          aria-hidden={!pwOpen}
+        >
+          <div className="overflow-hidden">
+            <div className="space-y-3 border-t border-border/60 bg-muted/35 px-5 py-4 dark:border-white/[0.07] dark:bg-black/30">
+              <FieldGroup className="grid gap-3 sm:grid-cols-3">
+                <Field>
+                  <FieldLabel htmlFor="chpw-current">{t("当前主密码")}</FieldLabel>
+                  <Input
+                    id="chpw-current"
+                    type="password"
+                    tabIndex={pwOpen ? 0 : -1}
+                    value={currentPassword}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                    disabled={pwBusy}
+                    className="rounded-lg"
+                  />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="chpw-new">{t("新主密码（≥8 位）")}</FieldLabel>
+                  <Input
+                    id="chpw-new"
+                    type="password"
+                    tabIndex={pwOpen ? 0 : -1}
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    disabled={pwBusy}
+                    className="rounded-lg"
+                  />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="chpw-confirm">{t("确认新主密码")}</FieldLabel>
+                  <Input
+                    id="chpw-confirm"
+                    type="password"
+                    tabIndex={pwOpen ? 0 : -1}
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    disabled={pwBusy}
+                    className="rounded-lg"
+                  />
+                </Field>
+              </FieldGroup>
+              <div className="flex justify-end">
+                <AsyncButton
+                  type="button"
+                  variant="destructive"
+                  size="sm"
+                  className="h-8 rounded-lg px-3.5 text-xs font-medium"
+                  busy={pwBusy}
+                  onClick={() => void submitPasswordChange()}
+                >
+                  {t("确认修改")}
+                </AsyncButton>
+              </div>
+            </div>
+          </div>
+        </div>
+      </SettingsSection>
+    </SettingsSectionList>
   );
 }

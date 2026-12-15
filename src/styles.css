@@ -31,55 +31,81 @@
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  --font-heading: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, "PingFang SC", monospace;
+  --font-brand: "Space Grotesk", "Space Grotesk Fallback", -apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif;
 }
 
 :root {
-  --radius: 0.625rem;
+  /* Console Bento & Frosted Glass system (taste/console-bento). */
+  --radius: 0.75rem;
 
   /* Motion tokens: one curve per role. */
-  --ease-out: cubic-bezier(0, 0, 0.58, 1);
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
   --ease-out-strong: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-in: cubic-bezier(0.42, 0, 1, 1);
-  --ease-in-out: cubic-bezier(0.42, 0, 0.58, 1);
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
   --ease-overshoot: cubic-bezier(0.34, 1.56, 0.64, 1);
   --ease-spring: var(--ease-out-strong);
-  --duration-xs: 120ms;
-  --duration-sm: 180ms;
+  --duration-xs: 150ms;
+  --duration-sm: 200ms;
   --duration-md: 280ms;
   --duration-lg: 420ms;
   --default-transition-duration: var(--duration-xs);
   --default-transition-timing-function: var(--ease-out);
 
-  --background: oklch(0.992 0.002 255);
-  --foreground: oklch(0.155 0.01 258);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.155 0.01 258);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.155 0.01 258);
-  --primary: oklch(0.19 0.012 258);
-  --primary-foreground: oklch(0.985 0.002 255);
-  --secondary: oklch(0.962 0.005 255);
-  --secondary-foreground: oklch(0.205 0.01 258);
-  --muted: oklch(0.962 0.005 255);
-  --muted-foreground: oklch(0.51 0.012 255);
-  --accent: oklch(0.955 0.008 255);
-  --accent-foreground: oklch(0.19 0.012 258);
-  --brand: oklch(0.52 0.13 255);
-  --destructive: oklch(0.577 0.22 26);
-  --border: oklch(0.908 0.007 255);
-  --input: oklch(0.908 0.007 255);
-  --ring: oklch(0.66 0.045 255);
-  --chart-1: oklch(0.56 0.14 255);
-  --chart-2: oklch(0.62 0.12 184);
-  --chart-3: oklch(0.45 0.09 228);
-  --chart-4: oklch(0.78 0.15 84);
-  --chart-5: oklch(0.72 0.16 55);
-  /* Series ramp shared by every in-app chart (Overview, Usage). */
-  --chart-series-1: oklch(0.52 0.13 255);
-  --chart-series-2: oklch(0.68 0.1 255);
-  --chart-series-3: oklch(0.8 0.07 255);
+  /* Light frosted-glass & telemetry bento surfaces. */
+  --background: #f5f6f9;
+  --foreground: #16181d;
+  --card: #ffffff;
+  --card-foreground: #16181d;
+  --popover: rgba(255, 255, 255, 0.94);
+  --popover-foreground: #16181d;
+  --primary: #16181d;
+  --primary-foreground: #ffffff;
+  --secondary: #f2f4f8;
+  --secondary-foreground: #16181d;
+  --muted: #eef0f4;
+  --muted-foreground: #646b78;
+  --accent: rgba(15, 23, 42, 0.055);
+  --accent-foreground: #16181d;
+  --brand: #2563eb;
+  --destructive: #dc2626;
+  --border: rgba(15, 23, 42, 0.075);
+  --input: rgba(15, 23, 42, 0.09);
+  --ring: #2563eb;
+  --chart-1: #3b6de8;
+  --chart-2: #f59e0b;
+  --chart-3: #10b981;
+  --chart-4: #8b5cf6;
+  --chart-5: #ec4899;
+  /* Semantic trio across Storage (cobalt), Class A writes (amber), Class B reads (emerald). */
+  --accent-storage: #2563eb;
+  --accent-storage-soft: rgba(37, 99, 235, 0.1);
+  --accent-write: #d97706;
+  --accent-write-soft: rgba(217, 119, 6, 0.11);
+  --accent-read: #059669;
+  --accent-read-soft: rgba(5, 150, 105, 0.1);
+  /* Series ramp shared by Activity charts (Class A amber, Class B emerald). */
+  --chart-series-1: #f59e0b;
+  --chart-series-2: #10b981;
+  --chart-series-3: #3b6de8;
+
+  /* Glass & Bento custom surfaces */
+  --glass-shell-bg:
+    radial-gradient(circle at 8% 8%, rgba(160, 206, 236, 0.52) 0%, transparent 42%),
+    radial-gradient(circle at 92% 88%, rgba(164, 222, 194, 0.48) 0%, transparent 44%),
+    linear-gradient(135deg, #d7e4ef 0%, #e9edf3 52%, #dcebe3 100%);
+  --glass-sidebar-bg: rgba(255, 255, 255, 0.56);
+  --glass-stage-bg: rgba(246, 247, 250, 0.9);
+  --glass-pill-bg: rgba(255, 255, 255, 0.84);
+  --glass-rim: rgba(255, 255, 255, 0.92);
+  --glass-border: rgba(255, 255, 255, 0.88);
+  --bento-well-bg: #f2f4f8;
+  --kpi-pill-bg: #edf4ff;
+  --kpi-pill-fg: #2563eb;
+  --status-ok: #22c55e;
 }
 
 @supports (animation-timing-function: linear(0, 1)) {
@@ -89,28 +115,66 @@
 }
 
 .dark {
-  --background: oklch(0.142 0.007 258);
-  --foreground: oklch(0.968 0.004 255);
-  --card: oklch(0.185 0.008 258);
-  --card-foreground: oklch(0.968 0.004 255);
-  --popover: oklch(0.185 0.008 258);
-  --popover-foreground: oklch(0.968 0.004 255);
-  --primary: oklch(0.945 0.006 255);
-  --primary-foreground: oklch(0.17 0.009 258);
-  --secondary: oklch(0.235 0.009 258);
-  --secondary-foreground: oklch(0.968 0.004 255);
-  --muted: oklch(0.235 0.009 258);
-  --muted-foreground: oklch(0.69 0.012 255);
-  --accent: oklch(0.255 0.011 258);
-  --accent-foreground: oklch(0.968 0.004 255);
-  --brand: oklch(0.84 0.065 252);
-  --chart-series-1: oklch(0.84 0.065 252);
-  --chart-series-2: oklch(0.66 0.1 252);
-  --chart-series-3: oklch(0.5 0.09 252);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(0.95 0.01 255 / 11%);
-  --input: oklch(0.95 0.01 255 / 15%);
-  --ring: oklch(0.64 0.06 252);
+  /* Linear-inspired nocturnal smoked-glass & obsidian Bento surfaces. */
+  --background: #0c0d10;
+  --foreground: #f7f8f8;
+  --card: #141519;
+  --card-foreground: #f7f8f8;
+  --popover: rgba(20, 21, 25, 0.96);
+  --popover-foreground: #f7f8f8;
+  --primary: #f2f3f5;
+  --primary-foreground: #08090a;
+  --secondary: #1b1d22;
+  --secondary-foreground: #f7f8f8;
+  --muted: #181a1f;
+  --muted-foreground: #8a8f98;
+  --accent: rgba(255, 255, 255, 0.065);
+  --accent-foreground: #f7f8f8;
+  --brand: #7c8cff;
+  --accent-storage: #60a5fa;
+  --accent-storage-soft: rgba(96, 165, 250, 0.14);
+  --accent-write: #fbbf24;
+  --accent-write-soft: rgba(251, 191, 36, 0.14);
+  --accent-read: #34d399;
+  --accent-read-soft: rgba(52, 211, 153, 0.14);
+  --chart-series-1: #f59e0b;
+  --chart-series-2: #34d399;
+  --chart-series-3: #60a5fa;
+  --destructive: #eb5757;
+  --border: rgba(255, 255, 255, 0.075);
+  --input: rgba(255, 255, 255, 0.1);
+  --ring: #5e6ad2;
+
+  /* Linear-restrained pure monochrome obsidian dark mode (no gradient haze). */
+  --glass-shell-bg: #08090a;
+  --glass-sidebar-bg: #0c0d10;
+  --glass-stage-bg: #101114;
+  --glass-pill-bg: #181a1f;
+  --glass-rim: rgba(255, 255, 255, 0.05);
+  --glass-border: rgba(255, 255, 255, 0.065);
+  /* Recessed well is DARKER than card so subcards visibly float in dark mode. */
+  --bento-well-bg: #0b0c0f;
+  --kpi-pill-bg: rgba(94, 106, 210, 0.16);
+  --kpi-pill-fg: #93a4ff;
+  --status-ok: #27c966;
+}
+
+@font-face {
+  font-family: "Space Grotesk Fallback";
+  src: local("SF Pro Display"), local("Helvetica Neue"), local("Arial");
+  size-adjust: 102%;
+  ascent-override: 94%;
+  descent-override: 24%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "Instrument Serif Fallback";
+  src: local("Georgia"), local("Times New Roman");
+  size-adjust: 86%;
+  ascent-override: 106%;
+  descent-override: 28%;
+  line-gap-override: 0%;
 }
 
 @font-face {
@@ -118,7 +182,7 @@
   src: url("/fonts/InstrumentSerif-Regular.woff2") format("woff2");
   font-style: normal;
   font-weight: 400;
-  font-display: swap;
+  font-display: optional;
 }
 
 @font-face {
@@ -126,11 +190,20 @@
   src: url("/fonts/InstrumentSerif-Italic.woff2") format("woff2");
   font-style: italic;
   font-weight: 400;
-  font-display: swap;
+  font-display: optional;
 }
 
 .font-display {
-  font-family: "Instrument Serif", Georgia, "Times New Roman", serif;
+  font-family: "Instrument Serif", "Instrument Serif Fallback", "Songti SC", "STSong", Georgia, "Times New Roman", serif;
+}
+
+.font-heading {
+  font-family: var(--font-heading);
+}
+
+.font-brand {
+  font-family: var(--font-brand);
+  font-feature-settings: "ss02", "ss03";
 }
 
 @layer base {
@@ -620,6 +693,47 @@ html.theme-changing *::after {
   --tw-ease: var(--ease-in);
 }
 
+@keyframes workspace-gate-exit {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+}
+
+@keyframes workspace-slide-in-left {
+  from {
+    opacity: 0;
+    transform: translateX(-42px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes workspace-slide-in-right {
+  from {
+    opacity: 0;
+    transform: translateX(46px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.workspace-enter-left {
+  animation: workspace-slide-in-left 460ms var(--ease-out-strong) 40ms both;
+}
+
+.workspace-enter-right {
+  animation: workspace-slide-in-right 480ms var(--ease-out-strong) 60ms both;
+}
+
 /* The file list crossfades when it changes; other page regions do not. */
 .file-list {
   view-transition-name: file-list;
@@ -629,22 +743,58 @@ html.theme-changing *::after {
   animation: none;
 }
 
-/* Locking/unlocking the vault crossfades the app as a single layer. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+}
+
+/* Unlocking the vault: the gate recedes while the floating glass sidebar slides
+   in from the left and the main stage card slides in from the right. */
 html.auth-transition .file-list {
   view-transition-name: none;
 }
 
+html.auth-transition .app-sidebar-wrap:not([aria-hidden="true"]) {
+  view-transition-name: workspace-sidebar;
+}
+
+html.auth-transition .app-main {
+  view-transition-name: workspace-stage;
+}
+
+html.auth-transition::view-transition-group(root) {
+  z-index: 1;
+}
+
 html.auth-transition::view-transition-old(root) {
-  animation: motion-fade-out var(--duration-sm) var(--ease-in) both;
+  animation: workspace-gate-exit 220ms var(--ease-in) both;
 }
 
 html.auth-transition::view-transition-new(root) {
-  animation: motion-fade-in var(--duration-md) var(--ease-out) both;
+  animation: motion-fade-in 260ms var(--ease-out) both;
 }
 
-::view-transition-old(root),
-::view-transition-new(root) {
+html.auth-transition::view-transition-group(workspace-sidebar) {
   animation: none;
+  z-index: 2;
+}
+
+html.auth-transition::view-transition-group(workspace-stage) {
+  animation: none;
+  z-index: 3;
+}
+
+html.auth-transition::view-transition-old(workspace-sidebar),
+html.auth-transition::view-transition-old(workspace-stage) {
+  display: none;
+}
+
+html.auth-transition::view-transition-new(workspace-sidebar) {
+  animation: workspace-slide-in-left 460ms var(--ease-out-strong) 40ms both;
+}
+
+html.auth-transition::view-transition-new(workspace-stage) {
+  animation: workspace-slide-in-right 480ms var(--ease-out-strong) 60ms both;
 }
 
 ::view-transition-group(file-list) {
@@ -658,25 +808,32 @@ html.auth-transition::view-transition-new(root) {
 ::view-transition-old(file-list),
 ::view-transition-new(file-list) {
   height: auto;
-  animation-duration: 200ms;
-  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* Silky spatial depth zoom for folder drill-in / drill-out */
+/* Old directory exits cleanly on the GPU while new cards run their own live
+   staggered entrance choreography (no double-scaling or snapshot freeze). */
+::view-transition-old(file-list) {
+  animation: motion-fade-out 150ms cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+
+::view-transition-new(file-list) {
+  animation: none;
+}
+
 html.folder-nav-in::view-transition-old(file-list) {
-  animation: folder-zoom-out-fade 200ms cubic-bezier(0.32, 0.72, 0, 1) both;
+  animation: folder-zoom-out-fade 165ms cubic-bezier(0.32, 0.72, 0, 1) both;
 }
 
 html.folder-nav-in::view-transition-new(file-list) {
-  animation: folder-zoom-in-emerge 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: none;
 }
 
 html.folder-nav-out::view-transition-old(file-list) {
-  animation: folder-recede-fade 200ms cubic-bezier(0.32, 0.72, 0, 1) both;
+  animation: folder-recede-fade 165ms cubic-bezier(0.32, 0.72, 0, 1) both;
 }
 
 html.folder-nav-out::view-transition-new(file-list) {
-  animation: folder-return-settle 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: none;
 }
 
 /* GPU-only silky List <-> Grid cross-morph (zero blur jank) */
@@ -695,18 +852,7 @@ html.view-mode-swap::view-transition-new(file-list) {
   }
   to {
     opacity: 0;
-    transform: scale(1.032);
-  }
-}
-
-@keyframes folder-zoom-in-emerge {
-  from {
-    opacity: 0;
-    transform: scale(0.96);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
+    transform: scale(1.028);
   }
 }
 
@@ -717,19 +863,58 @@ html.view-mode-swap::view-transition-new(file-list) {
   }
   to {
     opacity: 0;
-    transform: scale(0.965);
+    transform: scale(0.972);
   }
 }
 
-@keyframes folder-return-settle {
+/* Per-card GPU-composited staggered entrance for file & folder grid tiles.
+   `backwards` holds the initial state during stagger delay and releases the
+   compositor layer on finish so text stays crisp and drag-and-drop stays clean. */
+@keyframes file-tile-enter {
   from {
     opacity: 0;
-    transform: scale(1.032);
+    transform: translate3d(0, 14px, 0) scale(0.955);
   }
   to {
     opacity: 1;
-    transform: scale(1);
+    transform: translate3d(0, 0, 0) scale(1);
   }
+}
+
+@keyframes file-tile-drill-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.935);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes file-tile-drill-out {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -6px, 0) scale(1.035);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.file-tile-enter {
+  animation: file-tile-enter 380ms cubic-bezier(0.16, 1, 0.3, 1) var(--tile-delay, 0ms) backwards;
+}
+
+[data-nav="in"] .file-tile-enter {
+  animation-name: file-tile-drill-in;
+  animation-duration: 360ms;
+}
+
+[data-nav="out"] .file-tile-enter {
+  animation-name: file-tile-drill-out;
+  animation-duration: 340ms;
 }
 
 @keyframes view-swap-out {
@@ -765,14 +950,12 @@ html.view-mode-swap::view-transition-new(file-list) {
   html.view-mode-swap::view-transition-new(file-list) {
     animation: none !important;
   }
-}
 
-::view-transition-old(file-list) {
-  animation: motion-fade-out var(--duration-xs) var(--ease-in) both;
-}
-
-::view-transition-new(file-list) {
-  animation: motion-fade-in var(--duration-sm) var(--ease-out) both;
+  .file-tile-enter,
+  [data-nav="in"] .file-tile-enter,
+  [data-nav="out"] .file-tile-enter {
+    animation: motion-fade-in 140ms var(--ease-out) 0ms backwards;
+  }
 }
 
 @keyframes motion-fade-in {
@@ -936,23 +1119,23 @@ html.view-mode-swap::view-transition-new(file-list) {
   }
 }
 :root {
-  --brand-soft: #edf3fc;
-  --brand-muted: #7ca6e8;
-  --heat-1: #edf3fc;
-  --heat-2: #cfe0f7;
-  --heat-3: #9dbdeb;
-  --heat-4: #5c8bd4;
-  --heat-5: #2f5f9e;
+  --brand-soft: rgba(0, 98, 209, 0.08);
+  --brand-muted: #5294e2;
+  --heat-1: #ebf3fe;
+  --heat-2: #c5defa;
+  --heat-3: #84b8f4;
+  --heat-4: #3684e0;
+  --heat-5: #0062d1;
 }
 
 .dark {
-  --brand-soft: #1b2534;
-  --brand-muted: #7ca6e8;
-  --heat-1: #1b2534;
-  --heat-2: #1f3550;
-  --heat-3: #2c4f7a;
-  --heat-4: #4b78b8;
-  --heat-5: #7ca6e8;
+  --brand-soft: rgba(82, 168, 255, 0.12);
+  --brand-muted: #52a8ff;
+  --heat-1: #132235;
+  --heat-2: #1a3554;
+  --heat-3: #224c7a;
+  --heat-4: #3274bf;
+  --heat-5: #52a8ff;
 }
 
 @keyframes overview-rise {
@@ -994,10 +1177,240 @@ html.view-mode-swap::view-transition-new(file-list) {
   }
 }
 
-.overview-card {
-  border: 1px solid var(--border);
-  background-color: var(--card);
-  box-shadow: none;
+.overview-card,
+.bento-card {
+  border: 1px solid rgba(15, 23, 42, 0.075);
+  background-color: rgba(255, 255, 255, 0.94);
+  background-image: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.98) 0%,
+    rgba(248, 250, 252, 0.72) 100%
+  );
+  border-radius: 15px;
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.035),
+    0 6px 20px -8px rgba(15, 23, 42, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.98);
+}
+
+.dark .overview-card,
+.dark .bento-card {
+  border-color: rgba(255, 255, 255, 0.07);
+  background-color: #141519;
+  /* Linear-style top-center 1px specular light catch + subtle top-down sheen */
+  background-image:
+    linear-gradient(
+      90deg,
+      transparent 10%,
+      rgba(255, 255, 255, 0.13) 50%,
+      transparent 90%
+    ),
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.026) 0%,
+      rgba(255, 255, 255, 0) 72px
+    );
+  background-size:
+    100% 1px,
+    100% 72px;
+  background-position:
+    top center,
+    top center;
+  background-repeat: no-repeat;
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.28),
+    0 8px 24px -10px rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+/* Frosted-glass outer desktop shell & dual floating sheets */
+.app-shell {
+  background: var(--glass-shell-bg);
+}
+
+.glass-sidebar {
+  background: var(--glass-sidebar-bg);
+  backdrop-filter: blur(24px) saturate(165%);
+  -webkit-backdrop-filter: blur(24px) saturate(165%);
+  border: 1px solid var(--glass-border);
+  box-shadow:
+    0 6px 24px rgba(15, 23, 42, 0.055),
+    inset 0 1px 1px var(--glass-rim);
+}
+
+.dark .glass-sidebar {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-color: rgba(255, 255, 255, 0.06);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.glass-stage {
+  background: var(--glass-stage-bg);
+  backdrop-filter: blur(22px) saturate(150%);
+  -webkit-backdrop-filter: blur(22px) saturate(150%);
+  border: 1px solid var(--glass-border);
+  box-shadow:
+    0 8px 28px rgba(15, 23, 42, 0.065),
+    inset 0 1px 1px var(--glass-rim);
+}
+
+.dark .glass-stage {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-color: rgba(255, 255, 255, 0.075);
+  background-image: linear-gradient(
+    90deg,
+    transparent 14%,
+    rgba(255, 255, 255, 0.11) 50%,
+    transparent 86%
+  );
+  background-size: 100% 1px;
+  background-position: top center;
+  background-repeat: no-repeat;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035);
+}
+
+.glass-pill {
+  background: var(--glass-pill-bg);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--glass-border);
+  box-shadow:
+    0 2px 7px rgba(15, 23, 42, 0.055),
+    inset 0 1px 1px var(--glass-rim);
+}
+
+button.glass-pill:hover {
+  background: rgba(255, 255, 255, 0.98);
+}
+
+.dark .glass-pill {
+  box-shadow:
+    0 2px 8px rgba(0, 0, 0, 0.28),
+    inset 0 1px 0 var(--glass-rim);
+}
+
+.dark button.glass-pill:hover {
+  background: #232732;
+}
+
+/* Sculpted primary & secondary action pills for page headers (h-8 / rounded-lg):
+   crisp ink + frosted card surface in light mode, restrained smoked-chrome in dark mode. */
+.btn-toolbar-primary {
+  background: #18181b;
+  color: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.12);
+}
+
+.btn-toolbar-primary:hover {
+  background: #27272a;
+}
+
+.dark .btn-toolbar-primary {
+  background: rgba(255, 255, 255, 0.11);
+  color: #f7f8f8;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 1px 3px rgba(0, 0, 0, 0.35);
+}
+
+.dark .btn-toolbar-primary:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.btn-toolbar-secondary {
+  background: rgba(255, 255, 255, 0.78);
+  color: var(--foreground);
+  border: 1px solid rgba(15, 23, 42, 0.085);
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+
+.btn-toolbar-secondary:hover {
+  background: rgba(255, 255, 255, 0.98);
+  border-color: rgba(15, 23, 42, 0.13);
+}
+
+.dark .btn-toolbar-secondary {
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(247, 248, 248, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.dark .btn-toolbar-secondary:hover {
+  background: rgba(255, 255, 255, 0.085);
+  color: #f7f8f8;
+  border-color: rgba(255, 255, 255, 0.13);
+}
+
+.bento-well {
+  background: var(--bento-well-bg);
+  border: 1px solid transparent;
+  border-radius: 13px;
+  padding: 5px;
+}
+
+.dark .bento-well {
+  border-color: rgba(255, 255, 255, 0.04);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.5);
+}
+
+.bento-subcard {
+  background: var(--card);
+  border: 1px solid transparent;
+  border-radius: 10px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+}
+
+.dark .bento-subcard {
+  background: #17191e;
+  border-color: rgba(255, 255, 255, 0.065);
+  box-shadow:
+    0 1px 3px rgba(0, 0, 0, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.bento-icon-badge {
+  background: var(--card);
+  border: 1px solid rgba(15, 23, 42, 0.07);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+}
+
+.dark .bento-icon-badge {
+  background: #1d2027;
+  border-color: rgba(255, 255, 255, 0.09);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+.kpi-pill {
+  background: var(--kpi-pill-bg);
+  border: 1px solid transparent;
+  color: var(--kpi-pill-fg);
+}
+
+.dark .kpi-pill {
+  border-color: rgba(147, 164, 255, 0.2);
+}
+
+.chart-hatch {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent 0 5px,
+    rgba(15, 23, 42, 0.028) 5px 6px
+  );
+}
+
+.dark .chart-hatch {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent 0 5px,
+    rgba(255, 255, 255, 0.03) 5px 6px
+  );
 }
 
 .activity-tip {
@@ -1054,7 +1467,9 @@ html.view-mode-swap::view-transition-new(file-list) {
     transition: none;
   }
 
-  .view-enter {
+  .view-enter,
+  .workspace-enter-left,
+  .workspace-enter-right {
     animation: none;
   }
 
@@ -1068,23 +1483,30 @@ html[data-tauri] .app-sidebar-header {
   display: flex;
 }
 
-/* Gate screens (setup/unlock/boot) clear the traffic lights without pushing
-   their content past the bottom edge. */
+/* Gate screens (setup/unlock/boot) sit inside one unified floating glass sheet. */
 html[data-tauri] .app-gate {
-  --gate-inset: 2.5rem;
-  padding-top: calc(1.5rem + var(--gate-inset));
+  --gate-inset: 0px;
 }
 
-/* When the sidebar is collapsed the traffic lights sit over the main header,
-   so that header needs the same inset. */
-html[data-tauri] .app-main[data-collapsed="true"] > header {
-  /* 24px start + 52px of buttons + 16px gap. */
-  padding-left: calc(var(--traffic-lights-width, 52px) + 40px);
-}
-
-/* Follow the sidebar's width animation instead of jumping. */
+/* Keep the header inner rail aligned with main content (`max-w-6xl mx-auto px-8`),
+   while ensuring the first control always clears the macOS traffic lights by ~21px
+   when the sidebar is collapsed. */
 html[data-tauri] .app-main > header {
+  container-type: inline-size;
+}
+
+html[data-tauri] .app-main > header .app-header-inner {
   transition: padding-left 200ms var(--ease-out);
+}
+
+html[data-tauri] .app-main[data-collapsed="true"] > header .app-header-inner {
+  /* Traffic lights sit at x=32 (width ~60px); stage inner edge starts at x=11,
+     so traffic lights end at ~81px inside the header. Leave ~21px breathing room
+     on narrower windows, and snap onto the centered max-w-6xl rail on wider ones. */
+  padding-left: max(
+    2rem,
+    calc(var(--traffic-lights-width, 60px) + 42px - max(0px, (100cqi - 72rem) / 2))
+  );
 }
 
 html[data-tauri] .app-drag-region {
@@ -1199,6 +1621,3 @@ html[data-tauri] .app-drag-region {
     animation: none;
   }
 }
-
-
-

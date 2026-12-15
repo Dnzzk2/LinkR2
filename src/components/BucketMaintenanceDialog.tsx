@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useAnimatedHeight } from "@/hooks/useAnimatedHeight";
 import { api, type IncompleteUpload, type LifecycleRule } from "@/lib/api";
 import { formatDate, messageOf } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
@@ -56,6 +57,7 @@ function MultipartTab({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [clearingAll, setClearingAll] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const contentHeightRef = useAnimatedHeight<HTMLDivElement>(240);
 
   useEffect(() => {
     if (!open || !connectionId || !bucket) return;
@@ -123,6 +125,19 @@ function MultipartTab({
           {t("上传中断产生的残留分片不会显示在文件列表里，但仍会占用存储额度。")}
         </p>
         <div className="flex shrink-0 items-center gap-2">
+          {uploads.length > 0 ? (
+            <AsyncButton
+              type="button"
+              variant="destructive"
+              size="xs"
+              className="tabular-nums"
+              busy={clearingAll}
+              onClick={() => void abortAll()}
+            >
+              <Trash2 />
+              {t("一键清理全部（{count}）", { count: uploads.length })}
+            </AsyncButton>
+          ) : null}
           <Button
             type="button"
             variant="outline"
@@ -133,21 +148,10 @@ function MultipartTab({
             <RefreshCw className={loading ? "animate-spin" : undefined} />
             {t("重新扫描")}
           </Button>
-          {uploads.length > 0 ? (
-            <AsyncButton
-              type="button"
-              variant="destructive"
-              size="xs"
-              busy={clearingAll}
-              onClick={() => void abortAll()}
-            >
-              <Trash2 />
-              {t("一键清理全部（{count}）", { count: uploads.length })}
-            </AsyncButton>
-          ) : null}
         </div>
       </div>
 
+      <div ref={contentHeightRef}>
       {error ? (
         <div
           role="alert"
@@ -172,7 +176,7 @@ function MultipartTab({
           </p>
         </div>
       ) : (
-        <div className="max-h-72 divide-y divide-border/60 overflow-y-auto rounded-lg border border-border/70">
+        <div className="app-scroll max-h-72 divide-y divide-border/60 overflow-y-auto rounded-lg border border-border/70">
           {uploads.map((item) => (
             <div
               key={item.uploadId}
@@ -206,6 +210,7 @@ function MultipartTab({
           ))}
         </div>
       )}
+      </div>
     </div>
   );
 }
@@ -330,6 +335,7 @@ export function BucketMaintenanceDialog({
   const [lcSaving, setLcSaving] = useState(false);
   const [lcError, setLcError] = useState<string | null>(null);
   const [lcAttempt, setLcAttempt] = useState(0);
+  const tabHeightRef = useAnimatedHeight<HTMLDivElement>(260);
 
   const connectionId = connection?.id ?? "";
   const hasCfToken = Boolean(connection?.hasAnalyticsToken);
@@ -408,7 +414,7 @@ export function BucketMaintenanceDialog({
       }}
       className="sm:max-w-2xl"
       footer={
-        <div className="flex w-full items-center justify-end gap-2">
+        <div className="flex w-full items-center justify-between gap-2">
           <Button type="button" variant="outline" onClick={onClose} disabled={lcSaving}>
             {t("关闭")}
           </Button>
@@ -443,6 +449,7 @@ export function BucketMaintenanceDialog({
           ) : null}
         </div>
 
+        <div ref={tabHeightRef}>
         {tab === "multipart" ? (
           <MultipartTab bucket={bucket} connectionId={connectionId} open={open} />
         ) : !hasCfToken ? (
@@ -539,7 +546,7 @@ export function BucketMaintenanceDialog({
                 </p>
               </div>
             ) : (
-              <div className="max-h-72 space-y-2.5 overflow-y-auto pr-0.5">
+              <div className="app-scroll max-h-72 space-y-2.5 overflow-y-auto pr-0.5">
                 {rules.map((rule) => (
                   <LifecycleRuleCard
                     key={rule._uid}
@@ -552,6 +559,7 @@ export function BucketMaintenanceDialog({
             )}
           </div>
         )}
+        </div>
       </div>
     </Dialog>
   );

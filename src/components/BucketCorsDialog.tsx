@@ -6,6 +6,7 @@ import { AsyncButton } from "@/components/AsyncButton";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useAnimatedHeight } from "@/hooks/useAnimatedHeight";
 import { api, type CorsRule } from "@/lib/api";
 import { messageOf } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
@@ -106,6 +107,7 @@ export function BucketCorsDialog({
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const bodyHeightRef = useAnimatedHeight<HTMLDivElement>(260);
 
   useEffect(() => {
     if (!open || !connection || !bucket) return;
@@ -309,7 +311,7 @@ export function BucketCorsDialog({
         </div>
       }
     >
-      <div className="space-y-4">
+      <div ref={bodyHeightRef} className="space-y-4">
         {loading ? (
           <div className="space-y-4" aria-label={t("读取中…")}>
             <div className="flex items-center justify-between gap-2">
@@ -380,11 +382,20 @@ export function BucketCorsDialog({
               />
             </div>
 
-            {error ? (
-              <p className="rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">
-                {error}
-              </p>
-            ) : null}
+            <div
+              className={cn(
+                "grid transition-[grid-template-rows,opacity] duration-[var(--duration-sm)] ease-[var(--ease-out-strong)] motion-reduce:transition-none",
+                error ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
+              )}
+            >
+              <div className="overflow-hidden">
+                {error ? (
+                  <p className="rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                    {error}
+                  </p>
+                ) : null}
+              </div>
+            </div>
 
             {mode === "json" ? (
               <div className="space-y-1.5">
@@ -403,7 +414,7 @@ export function BucketCorsDialog({
                 </p>
               </div>
             ) : (
-              <div className="max-h-[55vh] space-y-3 overflow-y-auto pr-1">
+              <div className="app-scroll max-h-[55vh] space-y-3 overflow-y-auto pr-1">
                 {rules.length === 0 ? (
                   <div className="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border py-8 text-center">
                     <Shield className="size-5 text-muted-foreground" />

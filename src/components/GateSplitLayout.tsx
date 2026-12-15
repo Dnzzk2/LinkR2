@@ -30,24 +30,24 @@ export function GateSplitLayout({
   const { locale, toggleLocale } = useI18n();
 
   return (
-    <div className="app-gate relative min-h-dvh bg-background p-3 sm:p-4 md:p-6">
-      <div className="absolute top-4 right-4 z-30 flex items-center gap-1">
-        {topRight}
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="gap-1.5 text-muted-foreground hover:bg-transparent hover:text-foreground"
-          onClick={toggleLocale}
-          aria-label={locale === "zh" ? "Switch to English" : "切换到中文"}
-        >
-          <Languages />
-          {locale === "zh" ? "EN" : "中文"}
-        </Button>
-      </div>
+    <div className="app-gate app-shell relative min-h-dvh p-2.5 sm:p-3">
+      <div className="glass-stage relative grid min-h-[calc(100dvh-1.25rem-var(--gate-inset,0px))] overflow-hidden rounded-[20px] p-2.5 sm:min-h-[calc(100dvh-1.5rem-var(--gate-inset,0px))] md:grid-cols-[1.02fr_0.98fr] md:gap-4">
+        <div className="absolute top-4 right-4 z-30 flex items-center gap-1">
+          {topRight}
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="min-w-16 justify-center gap-1.5 rounded-full text-muted-foreground hover:text-foreground"
+            onClick={toggleLocale}
+            aria-label={locale === "zh" ? "Switch to English" : "切换到中文"}
+          >
+            <Languages />
+            {locale === "zh" ? "EN" : "中文"}
+          </Button>
+        </div>
 
-      <div className="grid gap-4 md:min-h-[calc(100dvh-3rem-var(--gate-inset,0px))] md:grid-cols-[1.02fr_0.98fr] md:gap-8">
-        <div className="relative h-64 overflow-hidden rounded-[24px] bg-black md:h-auto">
+        <div className="relative h-64 overflow-hidden rounded-[14px] bg-black md:h-auto">
           <ButterflyEffect
             src={BUTTERFLY_VIDEO}
             poster={BUTTERFLY_POSTER}
@@ -71,7 +71,7 @@ export function GateSplitLayout({
           </div>
         </div>
 
-        <main className="flex flex-col justify-center px-2 py-6 sm:px-4 md:px-8 lg:px-16">
+        <main className="flex flex-col justify-center px-4 py-8 sm:px-6 md:px-10 lg:px-14">
           <div className="mx-auto w-full max-w-md">{children}</div>
         </main>
       </div>

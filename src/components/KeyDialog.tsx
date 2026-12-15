@@ -121,7 +121,7 @@ export function KeyDialog({
               aria-invalid={Boolean(error)}
             />
             {hint ? <FieldDescription>{hint}</FieldDescription> : null}
-            {error ? <FieldError>{error}</FieldError> : null}
+            <FieldError reserveSpace>{error}</FieldError>
           </Field>
         </FieldGroup>
       </form>

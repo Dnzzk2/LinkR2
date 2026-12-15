@@ -102,10 +102,10 @@ export function useUsage({
   }, [routingStrategy]);
 
   useEffect(() => {
-    if (view === "usage" && connections.length > 0) {
+    if (connections.length > 0 && (view === "usage" || Object.keys(usageByConnection).length === 0)) {
       void syncAllUsage();
     }
-    // Only re-run when entering the panel or the connection set changes.
+    // Sync once on initial connection load (cached) and whenever entering Usage.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view, connections.length]);
 

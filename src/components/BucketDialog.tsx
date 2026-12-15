@@ -96,7 +96,7 @@ export function BucketDialog({
             <p className="text-[11px] text-muted-foreground">
               {t("小写字母、数字和连字符，3-63 位。创建后不能改名。")}
             </p>
-            {error ? <FieldError>{error}</FieldError> : null}
+            <FieldError reserveSpace>{error}</FieldError>
           </Field>
           <p className="text-[11px] text-muted-foreground">
             {t("创建和删除存储桶需要 Admin Read & Write 权限的 Token。")}

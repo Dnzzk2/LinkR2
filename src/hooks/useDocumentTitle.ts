@@ -41,13 +41,15 @@ export function useDocumentTitle(input: DocumentTitleInput, t: Translate) {
           ? "预览"
           : view === "usage"
             ? "用量与监控"
-            : view === "preferences"
-              ? "偏好设置"
-              : bucket
-                ? prefix
-                  ? `${bucket} / ${prefix.replace(/\/+$/, "").split("/").pop()}`
-                  : bucket
-                : "概览";
+            : view === "activity"
+              ? "操作记录"
+              : view === "preferences"
+                ? "偏好设置"
+                : bucket
+                  ? prefix
+                    ? `${bucket} / ${prefix.replace(/\/+$/, "").split("/").pop()}`
+                    : bucket
+                  : "概览";
     document.title = `${runningUploads > 0 ? `↑${runningUploads} · ` : ""}${t(title)} - LinkR2`;
   }, [
     usageDialogOpen,

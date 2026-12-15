@@ -117,7 +117,7 @@ export function BucketAliasDialog({
             <FieldDescription>
               {t("仅用于本地界面展示，不会修改 R2 真实桶名、外链路径或访问权限。留空保存即可恢复原名。")}
             </FieldDescription>
-            {error ? <FieldError>{error}</FieldError> : null}
+            <FieldError reserveSpace>{error}</FieldError>
           </Field>
         </FieldGroup>
       </form>

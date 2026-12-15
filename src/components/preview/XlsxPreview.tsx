@@ -60,9 +60,27 @@ export function XlsxPreview({ buffer }: { buffer: ArrayBuffer }) {
     };
   }, [buffer, t]);
 
-  if (loading) return <p className="p-6 text-sm text-muted-foreground">{t("解析表格…")}</p>;
-  if (error) return <p className="p-6 text-sm text-destructive">{error}</p>;
-  if (sheets.length === 0) return <p className="p-6 text-sm text-muted-foreground">{t("没有工作表。")}</p>;
+  if (loading) {
+    return (
+      <div className="flex h-[65vh] items-center justify-center p-6">
+        <p className="text-sm text-muted-foreground">{t("解析表格…")}</p>
+      </div>
+    );
+  }
+  if (error) {
+    return (
+      <div className="flex h-[65vh] items-center justify-center p-6">
+        <p className="text-sm text-destructive">{error}</p>
+      </div>
+    );
+  }
+  if (sheets.length === 0) {
+    return (
+      <div className="flex h-[65vh] items-center justify-center p-6">
+        <p className="text-sm text-muted-foreground">{t("没有工作表。")}</p>
+      </div>
+    );
+  }
 
   const sheet = sheets[active];
   const header = sheet.rows[0] ?? [];
@@ -78,6 +96,7 @@ export function XlsxPreview({ buffer }: { buffer: ArrayBuffer }) {
               type="button"
               variant={index === active ? "secondary" : "ghost"}
               size="xs"
+              className={index === active ? undefined : "border border-transparent"}
               onClick={() => setActive(index)}
             >
               {item.name}

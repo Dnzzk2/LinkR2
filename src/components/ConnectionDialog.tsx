@@ -26,6 +26,7 @@ import { cn } from "@/lib/utils";
 import type { ConnectionInfo, ConnectionInput } from "@/types";
 import { AsyncButton } from "./AsyncButton";
 import { Dialog } from "./Dialog";
+import { useAnimatedHeight } from "@/hooks/useAnimatedHeight";
 
 type ConnectionDialogProps = {
   open: boolean;
@@ -60,6 +61,7 @@ export function ConnectionDialog({
   const [helpOpen, setHelpOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const authModeHeightRef = useAnimatedHeight<HTMLDivElement>(260);
   const { t } = useI18n();
   const [busy, setBusy] = useState(false);
 
@@ -250,7 +252,7 @@ export function ConnectionDialog({
                     {t("已配置")}
                   </Badge>
                 </div>
-                <Button
+                <AsyncButton
                   type="button"
                   variant="ghost"
                   size="xs"
@@ -262,7 +264,7 @@ export function ConnectionDialog({
                   }}
                 >
                   {editingS3Keys ? t("取消更换") : t("更换密钥")}
-                </Button>
+                </AsyncButton>
               </div>
 
               <div
@@ -329,7 +331,7 @@ export function ConnectionDialog({
                         {t("清除")}
                       </Button>
                     ) : null}
-                    <Button
+                    <AsyncButton
                       type="button"
                       variant="ghost"
                       size="xs"
@@ -344,7 +346,7 @@ export function ConnectionDialog({
                         : hasSavedCfToken
                           ? t("更换")
                           : t("配置")}
-                    </Button>
+                    </AsyncButton>
                   </div>
                 </div>
 
@@ -414,111 +416,113 @@ export function ConnectionDialog({
                 />
               </div>
 
-              {authMode === "single" ? (
-                <Field className="sm:col-span-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <FieldLabel htmlFor="connection-cf-token">
-                      Cloudflare API Token
-                    </FieldLabel>
-                    <button
-                      type="button"
-                      onClick={() => void openExternalUrl(CF_API_TOKEN_TEMPLATE_URL)}
-                      className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-medium text-[var(--brand)] hover:underline"
-                    >
-                      {t("一键前往 Cloudflare 生成")}
-                      <ExternalLink className="size-3" />
-                    </button>
-                  </div>
-                  <Input
-                    id="connection-cf-token"
-                    type="password"
-                    value={analyticsToken}
-                    onChange={(event) => setAnalyticsToken(event.target.value)}
-                    placeholder={t("粘贴生成的 Cloudflare API Token")}
-                    autoComplete="off"
-                    disabled={busy}
-                  />
-                  <p className="text-[11px] leading-relaxed text-muted-foreground text-pretty">
-                    {t(
-                      "点击上方链接已预选好全部权限（R2 Storage、Analytics、Zone、DNS），直接点击生成即可。保存时自动派生 S3 凭据，单 Token 覆盖全部功能。",
-                    )}
-                  </p>
-                </Field>
-              ) : (
-                <>
-                  <Field>
-                    <div className="flex items-center justify-between gap-2">
-                      <FieldLabel htmlFor="connection-access">Access Key ID</FieldLabel>
-                      <button
-                        type="button"
-                        onClick={() => void openExternalUrl(CF_R2_S3_TOKEN_URL)}
-                        className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-medium text-[var(--brand)] hover:underline"
-                      >
-                        {t("前往获取")}
-                        <ExternalLink className="size-3" />
-                      </button>
-                    </div>
-                    <Input
-                      id="connection-access"
-                      value={accessKeyId}
-                      onChange={(event) => setAccessKeyId(event.target.value)}
-                      autoComplete="off"
-                      spellCheck={false}
-                      disabled={busy}
-                    />
-                  </Field>
+              <div ref={authModeHeightRef} className="sm:col-span-2">
+                <div className="grid gap-3.5 sm:grid-cols-2">
+                  {authMode === "single" ? (
+                    <Field className="sm:col-span-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <FieldLabel htmlFor="connection-cf-token">
+                          Cloudflare API Token
+                        </FieldLabel>
+                        <button
+                          type="button"
+                          onClick={() => void openExternalUrl(CF_API_TOKEN_TEMPLATE_URL)}
+                          className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-medium text-[var(--brand)] hover:underline"
+                        >
+                          {t("一键前往 Cloudflare 生成")}
+                          <ExternalLink className="size-3" />
+                        </button>
+                      </div>
+                      <Input
+                        id="connection-cf-token"
+                        type="password"
+                        value={analyticsToken}
+                        onChange={(event) => setAnalyticsToken(event.target.value)}
+                        placeholder={t("粘贴生成的 Cloudflare API Token")}
+                        autoComplete="off"
+                        disabled={busy}
+                      />
+                      <p className="text-[11px] leading-relaxed text-muted-foreground text-pretty">
+                        {t(
+                          "点击上方链接已预选好全部权限（R2 Storage、Analytics、Zone、DNS），直接点击生成即可。保存时自动派生 S3 凭据，单 Token 覆盖全部功能。",
+                        )}
+                      </p>
+                    </Field>
+                  ) : (
+                    <>
+                      <Field>
+                        <div className="flex items-center justify-between gap-2">
+                          <FieldLabel htmlFor="connection-access">Access Key ID</FieldLabel>
+                          <button
+                            type="button"
+                            onClick={() => void openExternalUrl(CF_R2_S3_TOKEN_URL)}
+                            className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-medium text-[var(--brand)] hover:underline"
+                          >
+                            {t("前往获取")}
+                            <ExternalLink className="size-3" />
+                          </button>
+                        </div>
+                        <Input
+                          id="connection-access"
+                          value={accessKeyId}
+                          onChange={(event) => setAccessKeyId(event.target.value)}
+                          autoComplete="off"
+                          spellCheck={false}
+                          disabled={busy}
+                        />
+                      </Field>
 
-                  <Field>
-                    <FieldLabel htmlFor="connection-secret">Secret Access Key</FieldLabel>
-                    <Input
-                      id="connection-secret"
-                      type="password"
-                      value={secretAccessKey}
-                      onChange={(event) => setSecretAccessKey(event.target.value)}
-                      autoComplete="off"
-                      disabled={busy}
-                    />
-                  </Field>
+                      <Field>
+                        <FieldLabel htmlFor="connection-secret">Secret Access Key</FieldLabel>
+                        <Input
+                          id="connection-secret"
+                          type="password"
+                          value={secretAccessKey}
+                          onChange={(event) => setSecretAccessKey(event.target.value)}
+                          autoComplete="off"
+                          disabled={busy}
+                        />
+                      </Field>
 
-                  <Field className="sm:col-span-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <FieldLabel htmlFor="connection-cf-token">
-                        {t("Cloudflare API Token（可选）")}
-                      </FieldLabel>
-                      <button
-                        type="button"
-                        onClick={() => void openExternalUrl(CF_API_TOKEN_TEMPLATE_URL)}
-                        className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-medium text-[var(--brand)] hover:underline"
-                      >
-                        {t("前往 Cloudflare 创建")}
-                        <ExternalLink className="size-3" />
-                      </button>
-                    </div>
-                    <Input
-                      id="connection-cf-token"
-                      type="password"
-                      value={analyticsToken}
-                      onChange={(event) => setAnalyticsToken(event.target.value)}
-                      placeholder={t("粘贴生成的 Cloudflare API Token")}
-                      autoComplete="off"
-                      disabled={busy}
-                    />
-                    <p className="text-[11px] leading-relaxed text-muted-foreground text-pretty">
-                      {t(
-                        "配置包含 Account Analytics: Read 与 Workers R2 Storage 权限的 Token，解锁用量统计、公开域名与 CORS。",
-                      )}
-                    </p>
-                  </Field>
-                </>
-              )}
+                      <Field className="sm:col-span-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <FieldLabel htmlFor="connection-cf-token">
+                            {t("Cloudflare API Token（可选）")}
+                          </FieldLabel>
+                          <button
+                            type="button"
+                            onClick={() => void openExternalUrl(CF_API_TOKEN_TEMPLATE_URL)}
+                            className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-medium text-[var(--brand)] hover:underline"
+                          >
+                            {t("前往 Cloudflare 创建")}
+                            <ExternalLink className="size-3" />
+                          </button>
+                        </div>
+                        <Input
+                          id="connection-cf-token"
+                          type="password"
+                          value={analyticsToken}
+                          onChange={(event) => setAnalyticsToken(event.target.value)}
+                          placeholder={t("粘贴生成的 Cloudflare API Token")}
+                          autoComplete="off"
+                          disabled={busy}
+                        />
+                        <p className="text-[11px] leading-relaxed text-muted-foreground text-pretty">
+                          {t(
+                            "配置包含 Account Analytics: Read 与 Workers R2 Storage 权限的 Token，解锁用量统计、公开域名与 CORS。",
+                          )}
+                        </p>
+                      </Field>
+                    </>
+                  )}
+                </div>
+              </div>
             </>
           )}
 
-          {error ? (
-            <div className="sm:col-span-2">
-              <FieldError>{error}</FieldError>
-            </div>
-          ) : null}
+          <div className="sm:col-span-2">
+            <FieldError reserveSpace>{error}</FieldError>
+          </div>
 
           <div className="divide-y divide-border/60 border-t border-border/60 sm:col-span-2">
             {/* Help disclosure */}

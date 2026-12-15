@@ -67,6 +67,37 @@ export function useVaultSession({
   const [bootError, setBootError] = useState<string | null>(null);
   const [locking, setLocking] = useState(false);
   const [onboardingActive, setOnboardingActive] = useState(false);
+  const [workspaceEntering, setWorkspaceEntering] = useState(false);
+
+  const runWorkspaceEntrance = useCallback((apply: () => void) => {
+    const triggerFallback = () => {
+      apply();
+      if (prefersReducedMotion) return;
+      setWorkspaceEntering(true);
+      window.setTimeout(() => setWorkspaceEntering(false), 600);
+    };
+
+    const doc = document as Document & {
+      startViewTransition?: (callback: () => void) => {
+        finished: Promise<unknown>;
+      };
+    };
+
+    if (supportsViewTransition && !prefersReducedMotion && doc.startViewTransition) {
+      document.documentElement.classList.add("auth-transition");
+      try {
+        const transition = doc.startViewTransition(apply);
+        transition.finished.finally(() => {
+          document.documentElement.classList.remove("auth-transition");
+        });
+      } catch {
+        document.documentElement.classList.remove("auth-transition");
+        triggerFallback();
+      }
+    } else {
+      triggerFallback();
+    }
+  }, []);
 
   const bootstrap = useCallback(async () => {
     setBooting(true);
@@ -222,25 +253,10 @@ export function useVaultSession({
       });
     };
 
-    const doc = document as Document & {
-      startViewTransition?: (callback: () => void) => {
-        finished: Promise<unknown>;
-      };
-    };
     // Vault setup -> Onboarding shares the persistent GateSplitLayout canvas,
     // so skip full-document ViewTransition to avoid cross-fading the video.
-    if (!willOnboard && supportsViewTransition && !prefersReducedMotion) {
-      document.documentElement.classList.add("auth-transition");
-      try {
-        const transition = doc.startViewTransition?.(applyUnlock);
-        if (!transition) applyUnlock();
-        transition?.finished.finally(() => {
-          document.documentElement.classList.remove("auth-transition");
-        });
-      } catch {
-        document.documentElement.classList.remove("auth-transition");
-        applyUnlock();
-      }
+    if (!willOnboard) {
+      runWorkspaceEntrance(applyUnlock);
     } else {
       applyUnlock();
     }
@@ -256,7 +272,11 @@ export function useVaultSession({
     } catch {
       // The main screen will retry on next boot.
     }
-    setOnboardingActive(false);
+    runWorkspaceEntrance(() => {
+      flushSync(() => {
+        setOnboardingActive(false);
+      });
+    });
   }
 
   return {
@@ -267,6 +287,7 @@ export function useVaultSession({
     locking,
     onboardingActive,
     setOnboardingActive,
+    workspaceEntering,
     bootstrap,
     logout,
     enterApp,

@@ -1,10 +1,15 @@
-import { useState } from "react";
 import { ExternalLink, Trash2 } from "lucide-react";
 
 import { AsyncButton } from "@/components/AsyncButton";
+import { Brand } from "@/components/Brand";
 import { GitHubIcon } from "@/components/Icons";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { SettingRow } from "@/components/preferences/SettingRow";
+import {
+  SettingsCardFooter,
+  SettingsSection,
+  SettingsSectionList,
+} from "@/components/preferences/SettingsSection";
 import { Button } from "@/components/ui/button";
 import type { ThemeMode } from "@/hooks/useTheme";
 import { formatBytes } from "@/lib/format";
@@ -28,34 +33,19 @@ export function GeneralSettingsCard({
   onClearThumbCache,
 }: GeneralSettingsCardProps) {
   const { locale, setLocale, t } = useI18n();
-  const [defaultView, setDefaultView] = useState<"list" | "grid">(() => {
-    try {
-      return localStorage.getItem("linkr2:file-view") === "list" ? "list" : "grid";
-    } catch {
-      return "grid";
-    }
-  });
 
-  function updateDefaultView(next: "list" | "grid") {
-    setDefaultView(next);
-    try {
-      localStorage.setItem("linkr2:file-view", next);
-    } catch {
-      // Ignore storage errors
-    }
-  }
+  const usedPercent =
+    thumbStats && thumbStats.maxBytes > 0
+      ? Math.min(100, (thumbStats.bytes / thumbStats.maxBytes) * 100)
+      : 0;
 
   return (
-    <div className="divide-y divide-border/60">
-      <section className="pb-7">
-        <div>
-          <h2 className="text-base font-medium text-foreground">{t("外观与默认视图")}</h2>
-          <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-            {t("配置应用主题、界面语言以及进入存储桶时的默认展示方式。")}
-          </p>
-        </div>
-
-        <div className="mt-4 divide-y divide-border/50">
+    <SettingsSectionList>
+      <SettingsSection
+        title={t("外观与语言")}
+        description={t("配置应用主题与界面显示语言，切换后立即生效。")}
+      >
+        <div className="divide-y divide-border/60 dark:divide-white/[0.06]">
           <SettingRow
             title={t("主题")}
             description={t("跟随系统或手动切换浅色、深色外观。")}
@@ -88,55 +78,14 @@ export function GeneralSettingsCard({
               />
             }
           />
-
-          <SettingRow
-            title={t("默认文件视图")}
-            description={t("打开存储桶时默认使用的文件展示模式。")}
-            control={
-              <SegmentedControl
-                value={defaultView}
-                onChange={updateDefaultView}
-                ariaLabel={t("视图切换")}
-                options={[
-                  { value: "list", label: t("列表") },
-                  { value: "grid", label: t("网格") },
-                ]}
-              />
-            }
-          />
         </div>
-      </section>
+      </SettingsSection>
 
-      <section className="py-7">
+      <SettingsSection
+        title={t("缓存与清理")}
+        description={t("清理本地缓存不会影响 R2 云端文件，下次浏览网格视图时按需重新生成。")}
+      >
         <SettingRow
-          title={t("关于 LinkR2")}
-          description={t("本地优先的 Cloudflare R2 桌面控制台 · 版本 v0.1.0 · 单 Rust 后端")}
-          control={
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="gap-1.5"
-              onClick={() => void openExternalUrl(GITHUB_REPO_URL)}
-            >
-              <GitHubIcon />
-              {t("GitHub 仓库")}
-              <ExternalLink className="size-3.5 text-muted-foreground" />
-            </Button>
-          }
-        />
-      </section>
-
-      <section className="pt-7">
-        <div>
-          <h2 className="text-base font-medium text-foreground">{t("缓存与清理")}</h2>
-          <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-            {t("清理本地缓存不会影响 R2 云端文件，但下次浏览网格视图时需要重新生成缩略图。")}
-          </p>
-        </div>
-
-        <SettingRow
-          className="mt-4"
           title={t("本地缩略图缓存")}
           description={t(
             "网格图片会先压缩为最大 256px 缩略图并使用主密码密钥加密落盘；删除、覆盖、移动或远端失效时自动清理，超过 {days} 天或 {limit} 自动淘汰。",
@@ -145,24 +94,10 @@ export function GeneralSettingsCard({
               limit: formatBytes(thumbStats?.maxBytes ?? 50 * 1024 * 1024),
             },
           )}
-          control={
-            <AsyncButton
-              type="button"
-              variant="outline"
-              size="sm"
-              className="gap-1.5"
-              onClick={onClearThumbCache}
-              busy={clearingThumbs}
-              disabled={!thumbStats || thumbStats.count === 0}
-              icon={<Trash2 />}
-            >
-              {t("清理缓存")}
-            </AsyncButton>
-          }
         >
-          <div className="mt-3.5 space-y-1.5">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-medium text-foreground">
+          <div className="mt-4 space-y-2 rounded-lg border border-border/60 bg-muted/35 p-3.5 dark:border-white/[0.06] dark:bg-black/25">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="font-medium text-foreground tabular-nums">
                 {thumbStats
                   ? t("{count} 张缩略图 · {used} / {max}", {
                       count: thumbStats.count,
@@ -171,30 +106,78 @@ export function GeneralSettingsCard({
                     })
                   : t("读取中…")}
               </span>
-              {thumbStats ? (
-                <span className="tabular-nums text-muted-foreground">
-                  {t("上限 {entries} 张", { entries: thumbStats.maxEntries })}
-                </span>
-              ) : null}
+              <span className="tabular-nums text-muted-foreground">
+                {thumbStats
+                  ? t("上限 {entries} 张", { entries: thumbStats.maxEntries })
+                  : "—"}
+              </span>
             </div>
             <div
               aria-hidden="true"
-              className="h-1.5 w-full overflow-hidden rounded-full bg-muted"
+              className="h-1.5 w-full overflow-hidden rounded-full bg-black/[0.07] dark:bg-white/[0.08]"
             >
               <div
                 className="h-full rounded-full bg-foreground/70 transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
-                style={{
-                  width: `${
-                    thumbStats && thumbStats.maxBytes > 0
-                      ? Math.min(100, (thumbStats.bytes / thumbStats.maxBytes) * 100)
-                      : 0
-                  }%`,
-                }}
+                style={{ width: `${usedPercent}%` }}
               />
             </div>
           </div>
         </SettingRow>
-      </section>
-    </div>
+
+        <SettingsCardFooter>
+          <span className="text-xs text-muted-foreground tabular-nums">
+            {t("加密落盘 · 自动保留 {days} 天", {
+              days: thumbStats?.maxAgeDays ?? 14,
+            })}
+          </span>
+          <AsyncButton
+            type="button"
+            variant="outline"
+            size="sm"
+            className="btn-toolbar-secondary h-8 gap-1.5 rounded-lg px-3 text-xs font-medium"
+            onClick={onClearThumbCache}
+            busy={clearingThumbs}
+            disabled={!thumbStats || thumbStats.count === 0}
+            icon={<Trash2 className="size-3.5" />}
+          >
+            {t("清理缓存")}
+          </AsyncButton>
+        </SettingsCardFooter>
+      </SettingsSection>
+
+      <SettingsSection
+        title={t("关于 LinkR2")}
+        description={t("本地优先的 Cloudflare R2 桌面控制台，所有密钥仅在设备本地加密存储。")}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+          <div className="flex min-w-0 items-center gap-3">
+            <Brand iconOnly />
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-semibold text-foreground">LinkR2</span>
+                <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+                  v0.1.0
+                </span>
+              </div>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                {t("单 Rust 后端 · 本地加密保险库")}
+              </p>
+            </div>
+          </div>
+
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="btn-toolbar-secondary h-8 gap-1.5 rounded-lg px-3 text-xs font-medium"
+            onClick={() => void openExternalUrl(GITHUB_REPO_URL)}
+          >
+            <GitHubIcon />
+            {t("GitHub 仓库")}
+            <ExternalLink className="size-3 text-muted-foreground" />
+          </Button>
+        </div>
+      </SettingsSection>
+    </SettingsSectionList>
   );
 }

@@ -24,12 +24,12 @@ export function FileListSkeleton({
                 <div className="rounded-xl p-2">
                   <div className="size-[92px] animate-pulse rounded-lg bg-muted/55" />
                 </div>
-                <div className="mt-1.5 flex w-full flex-col items-center gap-1.5">
+                <div className="mt-2 flex w-full flex-col items-center gap-1">
                   <Skeleton
-                    className="h-3"
+                    className="my-0.5 h-3.5"
                     style={{ width: `${46 + ((slot * 13) % 34)}%` }}
                   />
-                  <Skeleton className="h-2.5 w-10" />
+                  <Skeleton className="my-0.5 h-3 w-10" />
                 </div>
               </div>
             ))}

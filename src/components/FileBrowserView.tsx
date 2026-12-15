@@ -1,16 +1,19 @@
-import { useEffect, useState, type RefObject } from "react";
-import { createPortal, flushSync } from "react-dom";
+import { useCallback, useEffect, useState, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import {
+  Activity,
   AlertCircle,
-  ArrowLeft,
   FolderOpen,
   FolderPlus,
   Globe2,
+  RefreshCw,
   Search,
+  Settings2,
   Upload,
   X,
 } from "lucide-react";
 
+import { AsyncButton } from "@/components/AsyncButton";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -25,19 +28,16 @@ import { UsageMetricsPanel } from "@/components/UsageMetricsPanel";
 import { preloadPreview } from "@/lib/preload";
 import { GlobalSearchResults } from "@/components/GlobalSearchResults";
 import { ObjectsGrid } from "@/components/ObjectsGrid";
-import { ObjectsTable } from "@/components/ObjectsTable";
 import { PageHeader } from "@/components/PageHeader";
-import { SegmentedControl } from "@/components/SegmentedControl";
 import { useI18n } from "@/lib/i18n";
 import { notify } from "@/lib/notify";
 import { bucketDisplayName } from "@/lib/paths";
-import { prefersReducedMotion, supportsViewTransition } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import type { UseFileActionsApi } from "@/hooks/useFileActions";
 import type { UseGlobalSearchApi } from "@/hooks/useGlobalSearch";
 import type { UseListingApi } from "@/hooks/useListing";
 import type { UseUploadsApi } from "@/hooks/useUploads";
-import type { ConnectionInfo, FileEntry } from "@/types";
+import type { ConnectionInfo, FileEntry, Usage } from "@/types";
 
 type SelectionApi = {
   selected: Set<string>;
@@ -50,7 +50,6 @@ type FileBrowserViewProps = {
   connectionId: string;
   activeConnection?: ConnectionInfo | null;
   bucketTab: "files" | "usage";
-  onBucketTabChange: (next: "files" | "usage") => void;
   browser: UseListingApi;
   search: UseGlobalSearchApi;
   uploads: UseUploadsApi;
@@ -75,7 +74,6 @@ export function FileBrowserView({
   connectionId,
   activeConnection = null,
   bucketTab,
-  onBucketTabChange,
   browser,
   search,
   uploads,
@@ -92,45 +90,20 @@ export function FileBrowserView({
   onOpenUsageSettings,
 }: FileBrowserViewProps) {
   const { t } = useI18n();
-  const [viewMode, setViewMode] = useState<"list" | "grid">(() => {
-    try {
-      return localStorage.getItem("linkr2:file-view") === "list" ? "list" : "grid";
-    } catch {
-      return "grid";
-    }
-  });
   const [searchFocused, setSearchFocused] = useState(false);
-
-  function changeViewMode(next: "list" | "grid") {
-    if (next === viewMode) return;
-    try {
-      localStorage.setItem("linkr2:file-view", next);
-    } catch {
-      // Ignore storage failures
-    }
-    const doc = document as Document & {
-      startViewTransition?: (callback: () => void) => {
-        finished?: Promise<unknown>;
-      };
-    };
-    if (supportsViewTransition && !prefersReducedMotion && doc.startViewTransition) {
-      const root = document.documentElement;
-      root.classList.remove("folder-nav-in", "folder-nav-out", "view-mode-swap");
-      root.classList.add("view-mode-swap");
-      try {
-        const transition = doc.startViewTransition(() => {
-          flushSync(() => setViewMode(next));
-        });
-        transition?.finished?.finally(() => {
-          root.classList.remove("view-mode-swap");
-        });
-        return;
-      } catch {
-        root.classList.remove("view-mode-swap");
-      }
-    }
-    setViewMode(next);
-  }
+  const [usageRefreshTick, setUsageRefreshTick] = useState(0);
+  const [usageMeta, setUsageMeta] = useState<{
+    source?: Usage["source"];
+    loading: boolean;
+  }>({ loading: false });
+  const handleUsageStateChange = useCallback(
+    (next: { source?: Usage["source"]; loading: boolean }) => {
+      setUsageMeta((prev) =>
+        prev.source === next.source && prev.loading === next.loading ? prev : next,
+      );
+    },
+    [],
+  );
 
   const {
     bucket,
@@ -138,6 +111,7 @@ export function FileBrowserView({
     query,
     setQuery,
     listing,
+    navDirection,
     loading,
     loadingMore,
     error,
@@ -227,7 +201,6 @@ export function FileBrowserView({
     openMove,
     openCopy,
     openShare,
-    renameInline,
     moveFilesToFolder,
     busyKeys,
     setBatchTransfer,
@@ -253,38 +226,69 @@ export function FileBrowserView({
     classB: 10_000_000,
   };
   const displayBucket = bucketDisplayName(activeConnection, bucket);
-  // Bucket usage subtitle: the account label adds context, but not when it is
-  // the same string as the bucket itself ("Mem · Mem" says nothing).
   const usageSubtitle = (() => {
     const label = activeConnection?.accountLabel?.trim() || activeConnection?.name || "";
-    return label && label !== displayBucket ? `${label} · ${displayBucket}` : displayBucket;
+    const parts = [label && label !== displayBucket ? label : null];
+    if (usageMeta.source === "cloudflare") {
+      parts.push(t("Cloudflare Analytics"));
+    } else if (usageMeta.source === "local") {
+      parts.push(t("本地扫描 + 账本"));
+    }
+    return parts.filter(Boolean).join(" · ");
   })();
+
+  const itemCountLabel =
+    listing && listing.prefix === prefix
+      ? `${t(
+          listing.folders.length === 1 ? "{count} folder" : "{count} folders",
+          { count: listing.folders.length },
+        )} · ${t(
+          listing.files.length === 1 ? "{count} file" : "{count} files",
+          { count: listing.files.length },
+        )}`
+      : null;
 
   return (
     <>
-          <PageHeader
-            title={t(bucketTab === "usage" ? "桶内用量" : "文件")}
-            description={
-              bucketTab === "usage" ? (
-                usageSubtitle
-              ) : listing && listing.prefix === prefix ? (
-                `${t(
-                  listing.folders.length === 1 ? "{count} folder" : "{count} folders",
-                  { count: listing.folders.length },
-                )} · ${t(
-                  listing.files.length === 1 ? "{count} file" : "{count} files",
-                  { count: listing.files.length },
-                )}`
-              ) : (
-                <span
-                  className="inline-block h-3.5 w-28 animate-pulse rounded-full bg-muted align-middle"
-                  aria-label={t("读取中…")}
+          {bucketTab === "usage" ? (
+            <PageHeader
+              metaIcon={<Activity className="size-3.5" />}
+              meta={usageSubtitle || undefined}
+            >
+              {onOpenUsageSettings ? (
+                <button
+                  type="button"
+                  onClick={onOpenUsageSettings}
+                  className="btn-toolbar-secondary inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors"
+                >
+                  <Settings2 className="size-3.5 text-muted-foreground" />
+                  <span>{t("设置")}</span>
+                </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => setUsageRefreshTick((n) => n + 1)}
+                disabled={usageMeta.loading}
+                className="btn-toolbar-primary inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={cn("size-3.5", usageMeta.loading && "animate-spin")}
                 />
-              )
-            }
-          >
-              {bucketTab === "files" ? (
-                <>
+                <span>{t("刷新")}</span>
+              </button>
+            </PageHeader>
+          ) : (
+            <PageHeader
+              metaIcon={<FolderOpen className="size-3.5" />}
+              meta={
+                itemCountLabel ?? (
+                  <span
+                    className="inline-block h-3.5 w-24 animate-pulse rounded-full bg-muted align-middle"
+                    aria-label={t("读取中…")}
+                  />
+                )
+              }
+            >
               <div className="relative">
                 <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
                 <Input
@@ -298,7 +302,7 @@ export function FileBrowserView({
                   }}
                   placeholder={t("筛选或搜索…")}
                   aria-label={t("搜索文件")}
-                  className="h-8 w-40 pr-7 pl-8 text-xs md:w-52"
+                  className="h-8 w-44 rounded-lg bg-card/80 pr-7 pl-8 text-xs shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:bg-white/[0.04] md:w-52"
                   onKeyDown={(event) => {
                     if (event.key === "Enter") {
                       event.preventDefault();
@@ -361,34 +365,36 @@ export function FileBrowserView({
                 ) : null}
               </div>
 
-              <SegmentedControl
-                value={viewMode}
-                options={[
-                  { value: "list", label: t("列表") },
-                  { value: "grid", label: t("网格") },
-                ]}
-                onChange={changeViewMode}
-                ariaLabel={t("视图切换")}
-              />
-
-              <Button
+              <button
                 type="button"
-                variant="outline"
-                size="icon-sm"
-                className="h-8 w-8"
                 aria-label={t("新建文件夹")}
                 title={t("新建文件夹")}
                 onClick={openFolderDialog}
+                className="btn-toolbar-secondary inline-flex size-8 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:text-foreground"
               >
                 <FolderPlus className="size-4" />
-              </Button>
+              </button>
+
+              <button
+                type="button"
+                aria-label={t("刷新文件")}
+                title={t("刷新文件")}
+                aria-busy={loading}
+                onClick={() => refresh(true)}
+                className="btn-toolbar-secondary inline-flex size-8 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:text-foreground"
+              >
+                <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
+              </button>
 
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <Button type="button" size="sm">
-                    <Upload />
-                    {t("上传")}
-                  </Button>
+                  <button
+                    type="button"
+                    className="btn-toolbar-primary inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors"
+                  >
+                    <Upload className="size-3.5" />
+                    <span>{t("上传")}</span>
+                  </button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-56">
                   <DropdownMenuItem onSelect={() => fileInput.current?.click()}>
@@ -429,34 +435,25 @@ export function FileBrowserView({
                 hidden
                 onChange={(event) => void handleZipInput(event)}
               />
-                </>
-              ) : (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => onBucketTabChange("files")}
-                >
-                  <ArrowLeft />
-                  {t("返回文件")}
-                </Button>
-              )}
-          </PageHeader>
+            </PageHeader>
+          )}
 
           {bucketTab === "usage" ? (
-            <div className="space-y-6">
+            <div className="mt-5 space-y-5">
               <BucketUsageStrip
                 connectionId={connectionId}
                 bucket={bucket}
                 quota={quota}
                 mode="expanded"
-                onConfigure={onOpenUsageSettings}
+                refreshRevision={usageRefreshTick}
+                onStateChange={handleUsageStateChange}
               />
               <UsageMetricsPanel
                 connectionId={connectionId}
                 buckets={[bucket]}
                 lockedBucket={bucket}
                 quotaStorage={quota.storageGB * 1024 * 1024 * 1024}
+                refreshRevision={usageRefreshTick}
                 onConfigure={onOpenUsageSettings}
               />
             </div>
@@ -490,11 +487,20 @@ export function FileBrowserView({
               )
             : null}
 
-          {resumableCount > 0 ? (
-            <p className="mt-3 text-xs text-muted-foreground">
-              {t("有 {count} 个未完成的上传。重新选择同一个文件继续。", { count: resumableCount })}
-            </p>
-          ) : null}
+          <div
+            className={cn(
+              "grid transition-[grid-template-rows,opacity] duration-[var(--duration-sm)] ease-[var(--ease-out-strong)] motion-reduce:transition-none",
+              resumableCount > 0 ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
+            )}
+          >
+            <div className="overflow-hidden">
+              {resumableCount > 0 ? (
+                <p className="mt-3 text-xs text-muted-foreground">
+                  {t("有 {count} 个未完成的上传。重新选择同一个文件继续。", { count: resumableCount })}
+                </p>
+              ) : null}
+            </div>
+          </div>
 
           {globalSearch ? (
             <GlobalSearchResults
@@ -527,117 +533,84 @@ export function FileBrowserView({
                 {t("重试")}
               </Button>
             </div>
-          ) : listing && listing.prefix === prefix ? (
+          ) : listing && (listing.prefix === prefix || !showFileSkeleton) ? (
             <div
-              key={`${connectionId}:${bucket}:${prefix}`}
-              aria-busy={loading}
+              key={`${connectionId}:${bucket}:${listing.prefix}`}
+              data-nav={navDirection}
+              aria-busy={loading || listing.prefix !== prefix}
               onPointerEnter={preloadPreview}
               className={cn(
-                "file-list mt-4 flex flex-1 flex-col",
-                (!supportsViewTransition || prefersReducedMotion) &&
-                  "animate-list-enter",
+                "file-list mt-4 flex flex-1 flex-col transition-opacity duration-150",
+                listing.prefix !== prefix && "pointer-events-none opacity-80",
               )}
             >
-              {viewMode === "grid" ? (
-                <ObjectsGrid
-                  connectionId={connectionId}
-                  bucket={bucket}
-                  publicBaseUrl={publicBaseUrl}
-                  folders={listing.folders}
-                  files={listing.files}
-                  query={query}
-                  hasPrefix={prefix.length > 0}
-                  selected={selected}
-                  onSelectSet={setSelected}
-                  onToggle={toggleSelected}
-                  onToggleAll={toggleAllSelected}
-                  onOpenFolder={openFolder}
-                  onDeleteFolder={setPendingFolderDelete}
-                  onDetails={setDetailsFile}
-                  onPreview={setPreview}
-                  onMove={openMove}
-                  onCopy={openCopy}
-                  onDownload={(file) => void downloadFile(file)}
-                  onCopyLink={(file) => openShare([file])}
-                  onCopyMarkdown={(file) => void copyMarkdown(file, publicBaseUrl)}
-                  onDelete={setPendingDelete}
-                  onDownloadSelected={onDownloadSelected}
-                  onShareSelected={() =>
-                    openShare(listing.files.filter((file) => selected.has(file.key)))
-                  }
-                  onMoveSelected={() =>
-                    setBatchTransfer({
-                      mode: "move",
-                      files: listing.files.filter((file) => selected.has(file.key)),
-                    })
-                  }
-                  onCopySelected={() =>
-                    setBatchTransfer({
-                      mode: "copy",
-                      files: listing.files.filter((file) => selected.has(file.key)),
-                    })
-                  }
-                  onDeleteSelected={openBatchDelete}
-                  onMoveToFolder={moveFilesToFolder}
-                  busyKeys={busyKeys}
-                  onClearQuery={() => setQuery("")}
-                  uploads={visibleUploads}
-                  onCancelUpload={cancelUpload}
-                  onRetryUpload={(upload) => void retryUpload(upload)}
-                  onDismissUpload={(id) =>
-                    setUploads((current) => current.filter((item) => item.id !== id))
-                  }
-                />
-              ) : (
-                <ObjectsTable
-                  folders={listing.folders}
-                  files={listing.files}
-                  query={query}
-                  hasPrefix={prefix.length > 0}
-                  selected={selected}
-                  onSelectSet={setSelected}
-                  onToggle={toggleSelected}
-                  onToggleAll={toggleAllSelected}
-                  onOpenFolder={openFolder}
-                  onDeleteFolder={setPendingFolderDelete}
-                  onDetails={setDetailsFile}
-                  onPreview={setPreview}
-                  onMove={openMove}
-                  onCopy={openCopy}
-                  onDownload={(file) => void downloadFile(file)}
-                  onCopyLink={(file) => openShare([file])}
-                  onCopyMarkdown={(file) => void copyMarkdown(file, publicBaseUrl)}
-                  onDelete={setPendingDelete}
-                  onDeleteSelected={openBatchDelete}
-                  onRenameInline={renameInline}
-                  onMoveToFolder={moveFilesToFolder}
-                  busyKeys={busyKeys}
-                  onClearQuery={() => setQuery("")}
-                  uploads={visibleUploads}
-                  onCancelUpload={cancelUpload}
-                  onRetryUpload={(upload) => void retryUpload(upload)}
-                  onDismissUpload={(id) =>
-                    setUploads((current) => current.filter((item) => item.id !== id))
-                  }
-                />
-              )}
+              <ObjectsGrid
+                connectionId={connectionId}
+                bucket={bucket}
+                publicBaseUrl={publicBaseUrl}
+                folders={listing.folders}
+                files={listing.files}
+                query={query}
+                hasPrefix={prefix.length > 0}
+                selected={selected}
+                onSelectSet={setSelected}
+                onToggle={toggleSelected}
+                onToggleAll={toggleAllSelected}
+                onOpenFolder={openFolder}
+                onDeleteFolder={setPendingFolderDelete}
+                onDetails={setDetailsFile}
+                onPreview={setPreview}
+                onMove={openMove}
+                onCopy={openCopy}
+                onDownload={(file) => void downloadFile(file)}
+                onCopyLink={(file) => openShare([file])}
+                onCopyMarkdown={(file) => void copyMarkdown(file, publicBaseUrl)}
+                onDelete={setPendingDelete}
+                onDownloadSelected={onDownloadSelected}
+                onShareSelected={() =>
+                  openShare(listing.files.filter((file) => selected.has(file.key)))
+                }
+                onMoveSelected={() =>
+                  setBatchTransfer({
+                    mode: "move",
+                    files: listing.files.filter((file) => selected.has(file.key)),
+                  })
+                }
+                onCopySelected={() =>
+                  setBatchTransfer({
+                    mode: "copy",
+                    files: listing.files.filter((file) => selected.has(file.key)),
+                  })
+                }
+                onDeleteSelected={openBatchDelete}
+                onMoveToFolder={moveFilesToFolder}
+                busyKeys={busyKeys}
+                onClearQuery={() => setQuery("")}
+                uploads={visibleUploads}
+                onCancelUpload={cancelUpload}
+                onRetryUpload={(upload) => void retryUpload(upload)}
+                onDismissUpload={(id) =>
+                  setUploads((current) => current.filter((item) => item.id !== id))
+                }
+              />
             </div>
           ) : loading ? (
-            <FileListSkeleton rows={showFileSkeleton ? 6 : 0} viewMode={viewMode} />
+            <FileListSkeleton rows={showFileSkeleton ? 6 : 0} viewMode="grid" />
           ) : null}
 
           {listing?.nextToken ? (
             <div className="mt-3 flex flex-col items-center gap-2">
               <div ref={loadMoreRef} className="h-px w-full" aria-hidden />
-              <Button
+              <AsyncButton
                 type="button"
                 variant="secondary"
                 size="sm"
+                busy={loadingMore}
+                spinnerDelay={0}
                 onClick={() => void loadMore()}
-                disabled={loadingMore}
               >
-                {t(loadingMore ? "加载中…" : "加载更多")}
-              </Button>
+                {t("加载更多")}
+              </AsyncButton>
             </div>
           ) : null}
             </>

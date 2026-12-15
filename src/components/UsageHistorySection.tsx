@@ -211,11 +211,15 @@ function OpsBarChart({
   accessor,
   dateFormat,
   numberFormat,
+  barColorClass = "bg-[var(--accent-write)]/75",
+  barHoverClass = "bg-[var(--accent-write)]",
 }: {
   days: DailyBucket[];
   accessor: (day: DailyBucket) => number;
   dateFormat: Intl.DateTimeFormat;
   numberFormat: Intl.NumberFormat;
+  barColorClass?: string;
+  barHoverClass?: string;
 }) {
   const { t } = useI18n();
   const [hover, setHover] = useState<{
@@ -259,7 +263,7 @@ function OpsBarChart({
       >
         <div
           className={cn(
-            "flex h-28 items-end",
+            "chart-hatch flex h-28 items-end rounded-xl px-2 pt-2 pb-1",
             days.length > 45 ? "gap-[1.5px]" : "gap-[3px]",
           )}
           aria-hidden="true"
@@ -271,12 +275,12 @@ function OpsBarChart({
               <span
                 key={day.date}
                 className={cn(
-                  "min-w-0 flex-1 rounded-[2px] transition-colors duration-150",
+                  "min-w-0 flex-1 rounded-[3px] transition-colors duration-150",
                   hover?.index === index
-                    ? "bg-[var(--brand)]"
+                    ? barHoverClass
                     : val <= 0
                       ? "bg-muted"
-                      : "bg-[var(--brand-muted)]",
+                      : barColorClass,
                 )}
                 style={{ height: `${pct}%` }}
               />
@@ -399,11 +403,11 @@ export function UsageHistorySection({
   if (!selected) return null;
 
   return (
-    <section className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <section className="overview-card overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 px-5 py-3.5">
         <div>
-          <h2 className="text-sm font-medium text-foreground">{t("历史趋势")}</h2>
-          <p className="text-xs text-muted-foreground">
+          <h2 className="text-[13px] font-semibold text-foreground">{t("历史趋势")}</h2>
+          <p className="text-[11px] text-muted-foreground">
             {t("存储容量变化与 Class A / Class B 请求趋势")}
           </p>
         </div>
@@ -428,9 +432,9 @@ export function UsageHistorySection({
             value={range}
             onChange={setRange}
             options={[
-              { value: "7d", label: t("最近 7 天") },
-              { value: "30d", label: t("最近 30 天") },
-              { value: "90d", label: t("最近 90 天") },
+              { value: "7d", label: "7d" },
+              { value: "30d", label: "30d" },
+              { value: "90d", label: "90d" },
             ]}
             ariaLabel={t("时间范围")}
           />
@@ -450,7 +454,7 @@ export function UsageHistorySection({
       </div>
 
       {!selected.hasAnalyticsToken ? (
-        <div className="overview-card flex flex-col items-center justify-center gap-2.5 rounded-xl px-5 py-10 text-center">
+        <div className="flex min-h-[430px] flex-col items-center justify-center gap-2.5 px-5 py-10 text-center">
           <Info className="size-5 text-muted-foreground" />
           <p className="text-sm font-medium text-foreground">
             {t("尚未配置 Cloudflare API Token")}
@@ -471,7 +475,7 @@ export function UsageHistorySection({
       ) : error ? (
         <div
           role="alert"
-          className="flex flex-col items-center justify-center gap-2.5 rounded-xl border border-destructive/30 bg-destructive/5 px-5 py-10 text-center"
+          className="flex min-h-[430px] flex-col items-center justify-center gap-2.5 bg-destructive/5 px-5 py-10 text-center"
         >
           <CircleAlert className="size-5 text-destructive" />
           <p className="text-sm font-medium text-destructive">
@@ -498,7 +502,7 @@ export function UsageHistorySection({
           </div>
         </div>
       ) : !loading && days.length === 0 ? (
-        <div className="overview-card flex flex-col items-center justify-center gap-2 rounded-xl px-5 py-10 text-center">
+        <div className="flex min-h-[430px] flex-col items-center justify-center gap-2 px-5 py-10 text-center">
           <Info className="size-5 text-muted-foreground" />
           <p className="text-sm font-medium text-foreground">
             {t("所选时间范围内暂无 R2 活动数据")}
@@ -519,12 +523,12 @@ export function UsageHistorySection({
       ) : (
         <div
           key={revealEpoch > 0 ? `history-${revealEpoch}` : "history-initial"}
-          className={cn("space-y-4", revealEpoch > 0 && "data-refresh-in")}
+          className={cn("divide-y divide-border/60", revealEpoch > 0 && "data-refresh-in")}
         >
-          <div className="overview-card rounded-xl p-5">
+          <div className="p-5">
             <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
               <div className="flex flex-wrap items-baseline gap-2">
-                <h3 className="text-sm font-medium text-foreground">{t("存储容量变化")}</h3>
+                <h3 className="text-[13px] font-medium text-foreground">{t("存储容量变化")}</h3>
                 {!loading && storageDelta !== null ? (
                   <span className="text-xs font-medium text-foreground/85 tabular-nums">
                     {storageDelta >= 0 ? "↑" : "↓"} {formatBytes(Math.abs(storageDelta))}
@@ -556,25 +560,31 @@ export function UsageHistorySection({
             </div>
 
             {loading ? (
-              <Skeleton className="h-36 w-full rounded-md" />
+              <div>
+                <Skeleton className="h-36 w-full rounded-md" />
+                <div className="mt-2.5 flex justify-between">
+                  <Skeleton className="h-3.5 w-14" />
+                  <Skeleton className="h-3.5 w-14" />
+                </div>
+              </div>
             ) : (
               <StorageAreaChart days={days} dateFormat={dateFormat} />
             )}
           </div>
 
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <div className="overview-card rounded-xl p-5">
-              <div className="mb-3 flex items-baseline justify-between gap-2">
+          <div className="grid grid-cols-1 divide-y divide-border/60 lg:grid-cols-2 lg:divide-x lg:divide-y-0">
+            <div className="p-5">
+              <div className="mb-3 flex min-h-10 items-baseline justify-between gap-2">
                 <div>
-                  <h3 className="text-sm font-medium text-foreground">{t("Class A 请求趋势")}</h3>
-                  <p className="text-xs text-muted-foreground">{t("写入与列表")}</p>
+                  <h3 className="text-[13px] font-medium text-foreground">{t("Class A 请求趋势")}</h3>
+                  <p className="text-[11px] text-muted-foreground">{t("写入与列表")}</p>
                 </div>
                 {!loading && days.length > 0 ? (
                   <div className="text-right tabular-nums">
-                    <p className="text-sm font-semibold text-foreground">
+                    <span className="inline-block rounded-full bg-[var(--accent-write-soft)] px-2.5 py-0.5 text-xs font-medium text-[var(--accent-write)]">
                       {numberFormat.format(totalClassA)}
-                    </p>
-                    <p className="text-[11px] text-muted-foreground">
+                    </span>
+                    <p className="mt-1 text-[11px] text-muted-foreground">
                       {t("日均 {value}", {
                         value: numberFormat.format(Math.round(totalClassA / daySpan)),
                       })}
@@ -584,29 +594,37 @@ export function UsageHistorySection({
               </div>
 
               {loading ? (
-                <Skeleton className="h-28 w-full rounded-md" />
+                <div>
+                  <Skeleton className="h-28 w-full rounded-md" />
+                  <div className="mt-2.5 flex justify-between">
+                    <Skeleton className="h-3.5 w-14" />
+                    <Skeleton className="h-3.5 w-14" />
+                  </div>
+                </div>
               ) : (
                 <OpsBarChart
                   days={days}
                   accessor={(d) => d.classA}
                   dateFormat={dateFormat}
                   numberFormat={numberFormat}
+                  barColorClass="bg-[var(--accent-write)]/65"
+                  barHoverClass="bg-[var(--accent-write)]"
                 />
               )}
             </div>
 
-            <div className="overview-card rounded-xl p-5">
-              <div className="mb-3 flex items-baseline justify-between gap-2">
+            <div className="p-5">
+              <div className="mb-3 flex min-h-10 items-baseline justify-between gap-2">
                 <div>
-                  <h3 className="text-sm font-medium text-foreground">{t("Class B 请求趋势")}</h3>
-                  <p className="text-xs text-muted-foreground">{t("读取与下载")}</p>
+                  <h3 className="text-[13px] font-medium text-foreground">{t("Class B 请求趋势")}</h3>
+                  <p className="text-[11px] text-muted-foreground">{t("读取与下载")}</p>
                 </div>
                 {!loading && days.length > 0 ? (
                   <div className="text-right tabular-nums">
-                    <p className="text-sm font-semibold text-foreground">
+                    <span className="inline-block rounded-full bg-[var(--accent-read-soft)] px-2.5 py-0.5 text-xs font-medium text-[var(--accent-read)]">
                       {numberFormat.format(totalClassB)}
-                    </p>
-                    <p className="text-[11px] text-muted-foreground">
+                    </span>
+                    <p className="mt-1 text-[11px] text-muted-foreground">
                       {t("日均 {value}", {
                         value: numberFormat.format(Math.round(totalClassB / daySpan)),
                       })}
@@ -616,13 +634,21 @@ export function UsageHistorySection({
               </div>
 
               {loading ? (
-                <Skeleton className="h-28 w-full rounded-md" />
+                <div>
+                  <Skeleton className="h-28 w-full rounded-md" />
+                  <div className="mt-2.5 flex justify-between">
+                    <Skeleton className="h-3.5 w-14" />
+                    <Skeleton className="h-3.5 w-14" />
+                  </div>
+                </div>
               ) : (
                 <OpsBarChart
                   days={days}
                   accessor={(d) => d.classB}
                   dateFormat={dateFormat}
                   numberFormat={numberFormat}
+                  barColorClass="bg-[var(--accent-read)]/65"
+                  barHoverClass="bg-[var(--accent-read)]"
                 />
               )}
             </div>

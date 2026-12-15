@@ -1,6 +1,12 @@
-import type { ComponentProps, ReactNode } from "react";
+import {
+  useLayoutEffect,
+  useRef,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 
 import { Button } from "@/components/ui/button";
+import { prefersReducedMotion } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import { useDelayedFlag } from "@/lib/useDelayedFlag";
 import { Spinner } from "./Spinner";
@@ -11,6 +17,7 @@ const MIN_DELAY = 400;
 const MIN_VISIBLE = 700;
 /** Match the spin to the hold, so a shown spinner always completes a turn. */
 const SPIN = "[&_svg]:[animation-duration:700ms]";
+const WIDTH_EASE = "cubic-bezier(0.2, 0.8, 0.2, 1)";
 
 type AsyncButtonProps = ComponentProps<typeof Button> & {
   busy?: boolean;
@@ -25,6 +32,7 @@ export function AsyncButton({
   disabled,
   children,
   className,
+  style,
   onClick,
   ...props
 }: AsyncButtonProps) {
@@ -36,17 +44,75 @@ export function AsyncButton({
     Math.max(spinnerDelay, MIN_DELAY),
     MIN_VISIBLE,
   );
+  const activeBusy = busy || showSpinner;
   const hasIcon = Boolean(icon);
+
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const lockedWidthRef = useRef<number | null>(null);
+  const prevWidthRef = useRef<number | null>(null);
+  const widthAnimRef = useRef<Animation | null>(null);
+
+  // Hold the button's exact pressed width while busy (even if a caller alters
+  // children mid-flight), and ease smoothly to any settled label of another
+  // length so neighbouring controls glide instead of jumping.
+  useLayoutEffect(() => {
+    const el = buttonRef.current;
+    if (!el) return;
+
+    if (activeBusy) {
+      if (lockedWidthRef.current === null) {
+        const measured = prevWidthRef.current ?? el.getBoundingClientRect().width;
+        if (measured > 0) {
+          lockedWidthRef.current = measured;
+          el.style.width = `${measured}px`;
+        }
+      }
+      return;
+    }
+
+    const from =
+      widthAnimRef.current
+        ? el.getBoundingClientRect().width
+        : (lockedWidthRef.current ?? prevWidthRef.current);
+    lockedWidthRef.current = null;
+    widthAnimRef.current?.cancel();
+    widthAnimRef.current = null;
+    el.style.width = "";
+
+    const natural = el.getBoundingClientRect().width;
+    prevWidthRef.current = natural;
+
+    if (
+      from === null ||
+      Math.abs(from - natural) < 1 ||
+      prefersReducedMotion
+    ) {
+      return;
+    }
+
+    const anim = el.animate(
+      [{ width: `${from}px` }, { width: `${natural}px` }],
+      { duration: 240, easing: WIDTH_EASE },
+    );
+    widthAnimRef.current = anim;
+    anim.finished
+      .then(() => {
+        if (widthAnimRef.current === anim) widthAnimRef.current = null;
+      })
+      .catch(() => {});
+  });
 
   return (
     <Button
+      ref={buttonRef}
       {...props}
       disabled={disabled}
-      aria-disabled={busy || showSpinner || disabled || undefined}
-      aria-busy={busy || showSpinner || undefined}
-      className={cn("relative", className)}
+      aria-disabled={activeBusy || disabled || undefined}
+      aria-busy={activeBusy || undefined}
+      style={style}
+      className={cn("relative overflow-hidden", className)}
       onClick={(event) => {
-        if (busy || showSpinner) {
+        if (activeBusy) {
           event.preventDefault();
           return;
         }

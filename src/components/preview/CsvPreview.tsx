@@ -15,9 +15,11 @@ export function CsvPreview({
   const { t } = useI18n();
   const [rows, setRows] = useState<string[][]>([]);
   const [truncated, setTruncated] = useState(false);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     let cancelled = false;
+    setLoading(true);
     // Parsed on demand: a CSV preview is rare enough that it should not pull
     // papaparse into the preview chunk for every other file type.
     void import("papaparse")
@@ -38,14 +40,29 @@ export function CsvPreview({
           setTruncated(false);
           setRows([]);
         }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
       });
     return () => {
       cancelled = true;
     };
   }, [text, delimiter]);
 
+  if (loading) {
+    return (
+      <div className="flex h-[65vh] items-center justify-center p-6">
+        <p className="text-sm text-muted-foreground">{t("解析表格…")}</p>
+      </div>
+    );
+  }
+
   if (rows.length === 0) {
-    return <p className="p-6 text-sm text-muted-foreground">{t("没有可展示的数据。")}</p>;
+    return (
+      <div className="flex h-[65vh] items-center justify-center p-6">
+        <p className="text-sm text-muted-foreground">{t("没有可展示的数据。")}</p>
+      </div>
+    );
   }
 
   const [header, ...body] = rows;

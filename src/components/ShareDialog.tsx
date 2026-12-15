@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { Check, Copy, Globe, Link2 } from "lucide-react";
 
+import { AsyncButton } from "./AsyncButton";
 import { Button } from "@/components/ui/button";
+import { useAnimatedHeight } from "@/hooks/useAnimatedHeight";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -74,6 +76,7 @@ export function ShareDialog({
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  const resultsHeightRef = useAnimatedHeight<HTMLDivElement>(260);
   const filesKey = files.map((f) => f.key).join("\0");
   const resetKey = open ? filesKey : null;
   const [prevResetKey, setPrevResetKey] = useState<string | null>(resetKey);
@@ -159,9 +162,16 @@ export function ShareDialog({
           <Button type="button" variant="outline" onClick={onClose}>
             {t("关闭")}
           </Button>
-          <Button type="button" onClick={() => void generate()} disabled={busy || files.length === 0}>
-            <Link2 /> {t(busy ? "生成中…" : "生成链接")}
-          </Button>
+          <AsyncButton
+            type="button"
+            busy={busy}
+            spinnerDelay={0}
+            icon={<Link2 />}
+            onClick={() => void generate()}
+            disabled={files.length === 0}
+          >
+            {t("生成链接")}
+          </AsyncButton>
         </div>
       }
     >
@@ -179,7 +189,7 @@ export function ShareDialog({
               {files.length > 1 ? (
                 <button
                   type="button"
-                  className="text-[11px] text-muted-foreground underline underline-offset-2 hover:text-foreground"
+                  className="min-w-[4.5rem] text-right text-[11px] text-muted-foreground underline underline-offset-2 hover:text-foreground"
                   onClick={() =>
                     void copy(
                       files.map((file) => buildPublicUrl(publicBaseUrl, file.key)).join("\n"),
@@ -191,7 +201,7 @@ export function ShareDialog({
                 </button>
               ) : null}
             </div>
-            <div className="max-h-40 space-y-1.5 overflow-y-auto">
+            <div className="app-scroll max-h-40 space-y-1.5 overflow-y-auto">
               {files.slice(0, 50).map((file) => {
                 const publicUrl = buildPublicUrl(publicBaseUrl, file.key);
                 const isImage = fileKind(file.name) === "image";
@@ -220,19 +230,29 @@ export function ShareDialog({
                         type="button"
                         variant="ghost"
                         size="xs"
-                        className="h-6 px-1.5 text-[10px]"
+                        className="relative h-6 px-1.5 text-[10px]"
                         onClick={() => void copy(markdown, mdId)}
                       >
-                        {copied === mdId ? <Check className="size-3" /> : "MD"}
+                        <span className={copied === mdId ? "opacity-0" : undefined}>MD</span>
+                        {copied === mdId ? (
+                          <span className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                            <Check className="size-3" />
+                          </span>
+                        ) : null}
                       </Button>
                       <Button
                         type="button"
                         variant="ghost"
                         size="xs"
-                        className="h-6 px-1.5 text-[10px]"
+                        className="relative h-6 px-1.5 text-[10px]"
                         onClick={() => void copy(html, htmlId)}
                       >
-                        {copied === htmlId ? <Check className="size-3" /> : "HTML"}
+                        <span className={copied === htmlId ? "opacity-0" : undefined}>HTML</span>
+                        {copied === htmlId ? (
+                          <span className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                            <Check className="size-3" />
+                          </span>
+                        ) : null}
                       </Button>
                       <Button
                         type="button"
@@ -287,18 +307,25 @@ export function ShareDialog({
           )}
         </div>
 
-        {error ? <p className="text-xs text-destructive">{error}</p> : null}
+        <p
+          role={error ? "alert" : undefined}
+          aria-live="polite"
+          className="min-h-4 text-xs leading-4 text-destructive"
+        >
+          {error}
+        </p>
 
+        <div ref={resultsHeightRef} className="space-y-4">
         {generated.length > 0 ? (
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
               <p className="text-xs font-medium">{t("本次生成")}</p>
               <button
                 type="button"
-                className="text-[11px] text-muted-foreground underline underline-offset-2 hover:text-foreground"
+                className="min-w-[4.5rem] text-right text-[11px] text-muted-foreground underline underline-offset-2 hover:text-foreground"
                 onClick={() => void copy(generated.map((item) => item.url).join("\n"), "all")}
               >
-                {t("全部复制")}
+                {copied === "all" ? t("已复制") : t("全部复制")}
               </button>
             </div>
             {generated.map((item) => (
@@ -307,7 +334,7 @@ export function ShareDialog({
                   <p className="truncate text-xs">{item.name}</p>
                   <p className="truncate font-mono text-[10px] text-muted-foreground">{item.url}</p>
                 </div>
-                <span className="shrink-0 text-[10px] text-muted-foreground">
+                <span className="min-w-[6.5ch] shrink-0 text-right text-[10px] text-muted-foreground tabular-nums">
                   {remainingText(item.expiresAt)}
                 </span>
                 <Button
@@ -336,7 +363,9 @@ export function ShareDialog({
                     className={`flex items-center gap-2 rounded-md px-2 py-1.5 text-[11px] ${expired ? "opacity-50" : ""}`}
                   >
                     <span className="min-w-0 flex-1 truncate">{item.name}</span>
-                    <span className="shrink-0 text-muted-foreground">{remainingText(item.expiresAt)}</span>
+                    <span className="min-w-[6.5ch] shrink-0 text-right text-muted-foreground tabular-nums">
+                      {remainingText(item.expiresAt)}
+                    </span>
                     <Button
                       type="button"
                       variant="ghost"
@@ -353,6 +382,7 @@ export function ShareDialog({
             </div>
           </div>
         ) : null}
+        </div>
 
         <p className="rounded-md bg-muted px-3 py-2 text-[11px] text-muted-foreground">
           {t("预签名链接在过期前一直有效，无法撤销；需要立即失效只能轮换 Access Key。")}

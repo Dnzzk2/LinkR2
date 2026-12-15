@@ -49,9 +49,13 @@ export function DocxPreview({ buffer }: { buffer: ArrayBuffer }) {
   }, [buffer, t]);
 
   return (
-    <div className="max-h-[65vh] overflow-auto bg-muted/40 p-4">
+    <div className="relative h-full max-h-[65vh] min-h-[65vh] overflow-auto bg-muted/40 p-4">
       <div ref={styleRef} />
-      {loading ? <p className="text-sm text-muted-foreground">{t("解析文档…")}</p> : null}
+      {loading ? (
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+          <p className="text-sm text-muted-foreground">{t("解析文档…")}</p>
+        </div>
+      ) : null}
       {error ? <p className="text-sm text-destructive">{error}</p> : null}
       <div ref={bodyRef} className="preview-docx" />
     </div>

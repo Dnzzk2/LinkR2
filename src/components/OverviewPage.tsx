@@ -1,24 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
-  Archive,
+  ArrowRight,
   CircleAlert,
+  Clock,
   Cloud,
-  Copy,
   FolderOpen,
-  FolderPlus,
   Info,
-  Move,
-  Pencil,
   Plus,
   RefreshCw,
   Search,
-  Trash2,
   Upload,
-  Download,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { MiddleTruncate } from "@/components/MiddleTruncate";
 import { BucketIcon } from "./Icons";
 import { PageHeader } from "./PageHeader";
 import { useAnimatedHeight } from "@/hooks/useAnimatedHeight";
@@ -31,6 +27,11 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import {
+  ACTIVITY_META,
+  ACTIVITY_TONE_STYLES,
+  activityTargetLabel,
+} from "@/lib/activityMeta";
 import { api } from "@/lib/api";
 import {
   getCachedEvents,
@@ -48,53 +49,11 @@ import type { ConnectionTone } from "@/lib/connectionStatus";
 import { CONNECTION_TONE_LABEL, connectionTone } from "@/lib/connectionStatus";
 import type {
   ActivityEvent,
-  ActivityType,
   ConnectionHealth,
   ConnectionInfo,
   ConnectionIssue,
   Overview,
 } from "@/types";
-
-const ACTIVITY_META: Record<
-  ActivityType,
-  {
-    label: string;
-    Icon: typeof Upload;
-  }
-> = {
-  upload: {
-    label: "上传",
-    Icon: Upload,
-  },
-  download: {
-    label: "下载",
-    Icon: Download,
-  },
-  archive: {
-    label: "打包下载",
-    Icon: Archive,
-  },
-  delete: {
-    label: "删除",
-    Icon: Trash2,
-  },
-  mkdir: {
-    label: "新建文件夹",
-    Icon: FolderPlus,
-  },
-  rename: {
-    label: "重命名",
-    Icon: Pencil,
-  },
-  copy: {
-    label: "复制",
-    Icon: Copy,
-  },
-  move: {
-    label: "移动",
-    Icon: Move,
-  },
-};
 
 const OVERVIEW_DATE_FORMATS = {
   zh: new Intl.DateTimeFormat("zh-CN", { month: "short", day: "numeric" }),
@@ -109,6 +68,41 @@ function statusLabel(tone: ConnectionTone, t: (key: string) => string): string {
   return t(CONNECTION_TONE_LABEL[tone]);
 }
 
+function formatCompactTime(
+  iso: string,
+  locale: "zh" | "en",
+  t: (key: string) => string,
+): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "—";
+  const now = new Date();
+  const diffSec = Math.floor((now.getTime() - date.getTime()) / 1000);
+  if (diffSec >= 0 && diffSec < 60) return t("刚刚");
+  if (diffSec >= 60 && diffSec < 3600) {
+    const mins = Math.floor(diffSec / 60);
+    return locale === "zh" ? `${mins} 分钟前` : `${mins}m ago`;
+  }
+  const sameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate();
+  if (sameDay) {
+    return date.toLocaleTimeString(locale === "zh" ? "zh-CN" : "en", {
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    });
+  }
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  const isYesterday =
+    date.getFullYear() === yesterday.getFullYear() &&
+    date.getMonth() === yesterday.getMonth() &&
+    date.getDate() === yesterday.getDate();
+  if (isYesterday) return t("昨天");
+  return (locale === "zh" ? OVERVIEW_DATE_FORMATS.zh : OVERVIEW_DATE_FORMATS.en).format(date);
+}
+
 export function OverviewPage({
   connections,
   health,
@@ -116,6 +110,7 @@ export function OverviewPage({
   onOpenConnection,
   onAddConnection,
   onConfigureAnalytics,
+  onViewAllActivity,
   refreshRevision = 0,
   notice,
   issues,
@@ -127,6 +122,7 @@ export function OverviewPage({
   onOpenConnection: (connection: ConnectionInfo) => void;
   onAddConnection: () => void;
   onConfigureAnalytics?: (connection: ConnectionInfo) => void;
+  onViewAllActivity?: () => void;
   refreshRevision?: number;
   /** Workspace-level guidance rendered right under the page header. */
   notice?: ReactNode;
@@ -327,18 +323,11 @@ export function OverviewPage({
     0,
   );
   const dateFormat = locale === "zh" ? OVERVIEW_DATE_FORMATS.zh : OVERVIEW_DATE_FORMATS.en;
-  const updatedAt = overview
-    ? new Date(overview.asOf).toLocaleString(locale === "zh" ? "zh-CN" : "en", {
-        month: "short",
-        day: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-        hour12: false,
-      })
-    : "";
   const number = locale === "zh" ? OVERVIEW_NUMBER_FORMATS.zh : OVERVIEW_NUMBER_FORMATS.en;
 
   const bucketsHeightRef = useAnimatedHeight<HTMLDivElement>();
+  const noticeHeightRef = useAnimatedHeight<HTMLDivElement>(240);
+  const eventsHeightRef = useAnimatedHeight<HTMLDivElement>(260);
 
   // Scope filters: both states carry a fill. The active chip sits on the page
   // surface in light (a filled secondary in dark) and keeps a hairline border,
@@ -357,35 +346,40 @@ export function OverviewPage({
     );
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <PageHeader
-        title={t("Overview")}
-        description={t("Your Cloudflare R2 storage at a glance.")}
+        metaIcon={<Clock className="size-3.5" />}
+        meta={
+          overview ? (
+            `30d · ${new Date(overview.asOf).toLocaleTimeString(
+              locale === "zh" ? "zh-CN" : "en",
+              { hour: "2-digit", minute: "2-digit", hour12: false },
+            )}`
+          ) : (
+            <span className="inline-block h-3 w-16 animate-pulse rounded-full bg-muted align-middle" />
+          )
+        }
       >
-        <span className="hidden text-xs text-muted-foreground sm:inline">
-          {overview
-            ? `${t("Last 30 days")} · ${new Date(overview.asOf).toLocaleTimeString(
-                locale === "zh" ? "zh-CN" : "en",
-                { hour: "2-digit", minute: "2-digit", hour12: false },
-              )}`
-            : ""}
-        </span>
-        <Button
+        <button
           type="button"
-          variant="outline"
-          size="sm"
           onClick={() => setAttempt((value) => value + 1)}
           disabled={loading}
+          className="btn-toolbar-secondary inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors disabled:opacity-50"
         >
-          <RefreshCw className={loading ? "animate-spin" : undefined} />
-          {t("Refresh")}
-        </Button>
-        <Button type="button" size="sm" onClick={onAddConnection}>
-          <Plus /> {t("Add connection")}
-        </Button>
+          <RefreshCw className={cn("size-3.5 text-muted-foreground", loading && "animate-spin")} />
+          <span>{t("Refresh")}</span>
+        </button>
+        <button
+          type="button"
+          onClick={onAddConnection}
+          className="btn-toolbar-primary inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors"
+        >
+          <Plus className="size-3.5" />
+          <span>{t("Add connection")}</span>
+        </button>
       </PageHeader>
 
-      {notice}
+      <div ref={noticeHeightRef}>{notice}</div>
 
       {showSkeleton && !overview ? (
         <OverviewSkeleton />
@@ -413,14 +407,14 @@ export function OverviewPage({
           }
         >
           {(() => {
-            if (loading || notice) return null;
+            if (notice) return null;
             const failing = overview.connections.filter((item) => Boolean(item.error));
             if (failing.length === 0) return null;
             const firstConn = connections.find((c) => c.id === failing[0]?.id);
             return (
               <div
                 role="alert"
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/30 bg-destructive/6 px-5 py-3.5 text-sm"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-destructive/30 bg-destructive/6 px-5 py-3.5 text-sm"
               >
                 <div className="flex min-w-0 flex-1 items-start gap-2.5">
                   <CircleAlert className="mt-0.5 size-4 shrink-0 text-destructive" />
@@ -449,42 +443,52 @@ export function OverviewPage({
             );
           })()}
 
-          <div className="overview-card grid grid-cols-2 divide-y rounded-xl sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+          <div className="bento-card grid grid-cols-2 divide-y divide-border/60 sm:grid-cols-4 sm:divide-x sm:divide-y-0">
             {[
-              { label: t("Connections"), value: String(overview.connections.length), note: t("Configured R2 connections"), Icon: Cloud, hint: undefined as string | undefined },
-              { label: t("Buckets"), value: number.format(overview.totals.buckets), note: t("Across all connections"), Icon: BucketIcon, hint: undefined as string | undefined },
-              { label: t("Objects"), value: overview.totals.objects === null ? "—" : number.format(overview.totals.objects), note: overview.totals.objects === null ? t("Not available") : t("Tracked objects"), Icon: FolderOpen, hint: undefined as string | undefined },
-              { label: t("Current storage"), value: overview.totals.storageBytes === null ? "—" : formatBytes(overview.totals.storageBytes), note: overview.totals.storageBytes === null ? t("Not available") : t("Latest snapshot"), Icon: Upload, hint: `${t("Updated at")} ${updatedAt}` },
-            ].map(({ label, value, note, Icon, hint }) => (
-              <div key={String(label)} className="min-w-0 p-5 transition-colors hover:bg-muted/20">
-                <div className="flex items-center gap-1.5">
-                  <Icon className="size-3.5 text-muted-foreground" />
-                  <p className="text-xs text-muted-foreground">{label}</p>
-                  {hint ? (
-                    <button
-                      type="button"
-                      aria-label={hint}
-                      className="group relative inline-flex cursor-default items-center rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-                    >
-                      <Info className="size-3 text-muted-foreground/60" />
-                      <span className="pointer-events-none absolute bottom-full left-1/2 z-30 mb-2 w-max max-w-56 translate-y-1 -translate-x-1/2 rounded-md bg-foreground px-2 py-1 text-xs leading-snug text-background opacity-0 shadow-lg transition-[opacity,translate] duration-150 ease-[var(--ease-out)] group-hover:translate-y-0 group-hover:opacity-100 group-focus-visible:translate-y-0 group-focus-visible:opacity-100">
-                        {hint}
-                      </span>
-                    </button>
-                  ) : null}
+              {
+                label: t("Connections"),
+                value: String(overview.connections.length),
+                Icon: Cloud,
+                tint: "bg-[var(--accent-read-soft)] text-[var(--accent-read)]",
+              },
+              {
+                label: t("Buckets"),
+                value: number.format(overview.totals.buckets),
+                Icon: BucketIcon,
+                tint: "bg-[var(--accent-write-soft)] text-[var(--accent-write)]",
+              },
+              {
+                label: t("Objects"),
+                value: overview.totals.objects === null ? "—" : number.format(overview.totals.objects),
+                Icon: FolderOpen,
+                tint: "bg-violet-500/10 text-violet-600 dark:text-violet-400",
+              },
+              {
+                label: t("Current storage"),
+                value: overview.totals.storageBytes === null ? "—" : formatBytes(overview.totals.storageBytes),
+                Icon: Upload,
+                tint: "bg-[var(--accent-storage-soft)] text-[var(--accent-storage)]",
+              },
+            ].map(({ label, value, Icon, tint }) => (
+              <div key={String(label)} className="min-w-0 px-6 py-5">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className={cn("flex size-6 shrink-0 items-center justify-center rounded-[7px]", tint)}>
+                    <Icon className="size-3.5" />
+                  </span>
+                  <p className="truncate text-xs font-medium text-muted-foreground">{label}</p>
                 </div>
-                <p className="mt-2 truncate text-2xl font-semibold tracking-tight tabular-nums">{value}</p>
-                <p className="mt-0.5 truncate text-xs text-muted-foreground">{note}</p>
+                <p className="font-heading mt-3 truncate text-[22px] font-semibold leading-[1.2] tracking-[-0.025em] tabular-nums">
+                  {value}
+                </p>
               </div>
             ))}
           </div>
 
-          {!loading &&
-          !notice &&
+          {!notice &&
           overview.connections.every((item) => !item.error) &&
           connections.length > 0 &&
           overview.totals.accountsWithAnalytics === 0 ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/25 px-5 py-3.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border/70 bg-muted/25 px-5 py-3.5 text-xs">
               <div className="flex min-w-0 flex-1 items-start gap-2.5">
                 <Info className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
                 <div className="min-w-0 space-y-0.5">
@@ -507,13 +511,12 @@ export function OverviewPage({
                 </Button>
               ) : null}
             </div>
-          ) : !loading &&
-            !notice &&
+          ) : !notice &&
             overview.totals.accountsWithAnalytics > 0 &&
             overview.totals.storageBytes === null &&
             overview.totals.objects === null &&
             overview.connections.every((item) => !item.error) ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/25 px-5 py-3.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border/70 bg-muted/25 px-5 py-3.5 text-xs">
               <div className="flex min-w-0 flex-1 items-start gap-2.5">
                 <Info className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
                 <div className="min-w-0 space-y-0.5">
@@ -538,10 +541,10 @@ export function OverviewPage({
             </div>
           ) : null}
 
-          <section className="space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+          <section className="overview-card overflow-hidden" ref={bucketsHeightRef}>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 px-5 py-3">
               <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-                <h2 className="text-sm font-medium text-foreground">{t("Buckets")}</h2>
+                <h2 className="text-[13px] font-semibold text-foreground">{t("Buckets")}</h2>
                 <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                   <button
                     type="button"
@@ -599,9 +602,9 @@ export function OverviewPage({
               </div>
             </div>
 
-            <div className="overview-card overflow-hidden rounded-xl" ref={bucketsHeightRef}>
+            <div>
               <div className="grid grid-cols-[minmax(0,1.6fr)_84px_104px_20px] items-center gap-3 border-b border-border/60 bg-muted/20 px-5 py-2 text-[11px] font-medium text-muted-foreground sm:grid-cols-[minmax(0,1.6fr)_96px_112px_104px_20px]">
-                <span>{t("Bucket")}</span>
+                <span>{t("名称")}</span>
                 <span className="text-right">{t("Objects")}</span>
                 <span className="text-right">{t("存储")}</span>
                 <span className="hidden text-right sm:block">{t("创建于")}</span>
@@ -661,20 +664,19 @@ export function OverviewPage({
 
           <div
             className={cn(
-              "grid grid-cols-1 items-start gap-4",
+              "grid grid-cols-1 items-start gap-5",
               showStorageBreakdown && "lg:grid-cols-2",
             )}
           >
-            <Card className="overview-card flex flex-col rounded-xl">
-              <CardHeader className="px-5 pb-3">
+            <Card className="overview-card flex flex-col">
+              <CardHeader className="px-6 pb-3">
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <CardTitle className="text-sm font-medium">{t("Activity")}</CardTitle>
-                    <CardDescription className="text-xs">{t("Last 30 days")}</CardDescription>
+                    <CardTitle className="text-sm font-semibold">{t("Activity")}</CardTitle>
+                    <CardDescription className="font-mono text-[11px]">30d</CardDescription>
                   </div>
-                  <span className="text-sm font-semibold text-foreground tabular-nums">
-                    {number.format(activityTotal)}{" "}
-                    <span className="text-xs font-normal text-muted-foreground">{t("operations")}</span>
+                  <span className="kpi-pill rounded-full px-2.5 py-1 text-xs font-medium tabular-nums">
+                    {number.format(activityTotal)} {t("operations")}
                   </span>
                 </div>
               </CardHeader>
@@ -702,7 +704,7 @@ export function OverviewPage({
                     });
                   }}
                 >
-                  <div className="flex h-40 items-end gap-[3px]">
+                  <div className="chart-hatch flex h-40 items-end gap-[3px] rounded-xl px-2 pt-3 pb-1">
                     {activity.map((day, index) => {
                       const height =
                         day.count === 0 ? 0 : Math.max(4, (day.count / maxActivity) * 100);
@@ -776,14 +778,14 @@ export function OverviewPage({
             </Card>
 
             {showStorageBreakdown ? (
-              <Card className="overview-card flex flex-col justify-between rounded-xl">
+              <Card className="overview-card flex flex-col justify-between">
                 <CardHeader className="px-5 pb-2">
                   <div className="flex items-baseline justify-between gap-2">
                     <div>
-                      <CardTitle className="text-sm font-medium">{t("Storage by bucket")}</CardTitle>
+                      <CardTitle className="text-sm font-semibold">{t("Storage by bucket")}</CardTitle>
                       <CardDescription className="text-xs">{t("Storage distribution across buckets")}</CardDescription>
                     </div>
-                    <span className="text-sm font-semibold tabular-nums text-foreground">
+                    <span className="kpi-pill rounded-full px-2.5 py-1 text-xs font-medium tabular-nums">
                       {formatBytes(totalBucketStorage)}
                     </span>
                   </div>
@@ -820,19 +822,19 @@ export function OverviewPage({
             ) : null}
           </div>
 
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <Card className="overview-card flex flex-col justify-between rounded-xl">
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+            <Card className="overview-card flex flex-col justify-between">
               <CardHeader className="flex items-start justify-between gap-2 px-5 pb-2">
                 <div>
-                  <CardTitle className="text-sm font-medium">{t("存储趋势")}</CardTitle>
-                  <CardDescription className="text-xs">{t("最近 30 天")}</CardDescription>
+                  <CardTitle className="text-sm font-semibold">{t("存储趋势")}</CardTitle>
+                  <CardDescription className="font-mono text-[11px]">30d</CardDescription>
                 </div>
                 {storageDelta !== null ? (
-                  <span className="flex items-baseline gap-1 text-xs font-medium text-foreground/85 tabular-nums">
+                  <span className="kpi-pill inline-flex items-baseline gap-1 rounded-full px-2.5 py-1 text-xs font-medium tabular-nums">
                     <span>{storageDelta >= 0 ? "↑" : "↓"}</span>
                     <span>{formatBytes(Math.abs(storageDelta))}</span>
                     {storagePercent !== null ? (
-                      <span className="text-muted-foreground">({storageDelta >= 0 ? "+" : ""}{storagePercent.toFixed(1)}%)</span>
+                      <span className="opacity-80">({storageDelta >= 0 ? "+" : ""}{storagePercent.toFixed(1)}%)</span>
                     ) : null}
                   </span>
                 ) : null}
@@ -957,14 +959,14 @@ export function OverviewPage({
               </CardContent>
             </Card>
 
-            <Card className="overview-card flex flex-col justify-between rounded-xl">
+            <Card className="overview-card flex flex-col justify-between">
               <CardHeader className="flex items-start justify-between gap-2 px-5 pb-2">
                 <div>
-                  <CardTitle className="text-sm font-medium">{t("对象数趋势")}</CardTitle>
-                  <CardDescription className="text-xs">{t("最近 30 天")}</CardDescription>
+                  <CardTitle className="text-sm font-semibold">{t("对象数趋势")}</CardTitle>
+                  <CardDescription className="font-mono text-[11px]">30d</CardDescription>
                 </div>
                 {objectsDelta !== null ? (
-                  <span className="text-xs font-medium text-foreground/85 tabular-nums">
+                  <span className="kpi-pill rounded-full px-2.5 py-1 text-xs font-medium tabular-nums">
                     {objectsDelta >= 0 ? "+" : "−"}
                     {number.format(Math.abs(objectsDelta))}
                   </span>
@@ -995,7 +997,7 @@ export function OverviewPage({
                         });
                       }}
                     >
-                      <div className="flex h-24 items-end gap-[3px]" aria-hidden>
+                      <div className="chart-hatch flex h-24 items-end gap-[3px] rounded-xl px-2 pt-2 pb-1" aria-hidden>
                         {objectsSeries.map((point, index) => (
                           <span
                             key={point.date}
@@ -1038,15 +1040,15 @@ export function OverviewPage({
             </Card>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <Card className="overview-card flex flex-col rounded-xl">
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+            <Card className="overview-card flex flex-col">
               <CardHeader className="px-5 pb-2">
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <CardTitle className="text-sm font-medium">{t("API Requests")}</CardTitle>
+                    <CardTitle className="text-sm font-semibold">{t("API Requests")}</CardTitle>
                     <CardDescription className="text-xs">{t("Requests by operation · Last 30 days")}</CardDescription>
                   </div>
-                  <span className="text-xs text-muted-foreground">{t("Top 5")}</span>
+                  <span className="kpi-pill rounded-full px-2.5 py-0.5 text-[11px] font-medium">{t("Top 5")}</span>
                 </div>
               </CardHeader>
               <CardContent className="flex flex-1 flex-col gap-3 px-5">
@@ -1101,76 +1103,116 @@ export function OverviewPage({
               </CardContent>
             </Card>
 
-            <Card className="overview-card flex flex-col rounded-xl">
-              <CardHeader className="px-5 pb-2">
-                <div className="flex items-center justify-between gap-2">
+            <Card className="overview-card flex flex-col">
+              <CardHeader className="px-5 pb-3">
+                <div className="flex items-start justify-between gap-2">
                   <div>
-                    <CardTitle className="text-sm font-medium">{t("Recent Operations")}</CardTitle>
+                    <CardTitle className="text-sm font-semibold">{t("Recent Operations")}</CardTitle>
                     <CardDescription className="text-xs">{t("Recorded by LinkR2")}</CardDescription>
                   </div>
-                  <span className="text-xs text-muted-foreground tabular-nums">{events.length} {t("recent")}</span>
+                  {onViewAllActivity ? (
+                    <button
+                      type="button"
+                      onClick={onViewAllActivity}
+                      className="group inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+                    >
+                      <span>{t("查看全部")}</span>
+                      <ArrowRight className="size-3 transition-transform group-hover:translate-x-0.5" />
+                    </button>
+                  ) : (
+                    <span className="text-xs text-muted-foreground tabular-nums">
+                      {events.length} {t("recent")}
+                    </span>
+                  )}
                 </div>
               </CardHeader>
               <CardContent className="flex flex-1 flex-col px-5">
-                {events.length === 0 ? (
-                  <div className="flex flex-1 flex-col items-center justify-center gap-2 py-8 text-center">
-                    <span className="flex size-9 items-center justify-center rounded-lg bg-muted text-muted-foreground">
-                      <Activity className="size-4" />
-                    </span>
-                    <p className="text-sm text-muted-foreground">{t("暂无操作记录")}</p>
-                    <p className="max-w-56 text-xs leading-relaxed text-muted-foreground/80">
-                      {t("上传、下载、删除、移动等操作会记录在这里。")}
-                    </p>
-                  </div>
-                ) : (
-                  <div className="space-y-1">
-                    {events.slice(0, 6).map((event) => {
-                    const meta = ACTIVITY_META[event.type] ?? ACTIVITY_META.move;
-                    const Icon = meta.Icon;
-                    const targetLabel =
-                      event.type === "archive"
-                        ? t("打包 {count} 个文件", { count: event.count ?? 0 })
-                        : event.key || event.bucket;
-                    return (
-                      <div key={event.id} className="-mx-1.5 flex items-center gap-2.5 rounded-lg px-1.5 py-2 transition-colors hover:bg-muted/35">
-                        <span
-                          title={t(meta.label)}
-                          className={cn(
-                            "flex size-7 shrink-0 items-center justify-center rounded-md",
-                            event.status === "failed"
-                              ? "bg-destructive/10 text-destructive"
-                              : "bg-muted/70 text-muted-foreground",
-                          )}
-                        >
-                          <Icon className="size-3.5" />
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate text-sm font-medium text-foreground" title={targetLabel}>
-                            {targetLabel}
-                          </span>
-                          <span className="mt-0.5 block truncate text-xs text-muted-foreground tabular-nums">
-                            {t(meta.label)} ·{" "}
-                            {event.type === "archive" && event.size
-                              ? `${formatBytes(event.size)} · `
-                              : ""}
-                            {event.bucket} · {formatDate(event.at)}
-                          </span>
-                        </span>
-                        <span
-                          className={cn(
-                            "shrink-0 text-xs",
-                            event.status === "failed"
-                              ? "font-medium text-destructive"
-                              : "text-muted-foreground/80",
-                          )}
-                        >
-                          {event.status === "failed" ? t("Failed") : t("Success")}
-                        </span>
+                {(() => {
+                  const recentEvents = events.slice(0, 7);
+                  const failedCount = recentEvents.filter((item) => item.status === "failed").length;
+                  return (
+                    <>
+                      <div ref={eventsHeightRef} className="flex flex-1 flex-col">
+                        {recentEvents.length === 0 ? (
+                          <div className="flex min-h-[240px] flex-1 flex-col items-center justify-center gap-2 py-8 text-center">
+                            <span className="flex size-9 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                              <Activity className="size-4" />
+                            </span>
+                            <p className="text-sm font-medium text-muted-foreground">{t("暂无操作记录")}</p>
+                            <p className="max-w-56 text-xs leading-relaxed text-muted-foreground/80">
+                              {t("上传、下载、删除、移动等操作会记录在这里。")}
+                            </p>
+                          </div>
+                        ) : (
+                          <div className="divide-y divide-border/50 border-t border-border/60">
+                            {recentEvents.map((event) => {
+                              const meta = ACTIVITY_META[event.type] ?? ACTIVITY_META.move;
+                              const tone = ACTIVITY_TONE_STYLES[meta.tone];
+                              const targetLabel = activityTargetLabel(event, t);
+                              const isFailed = event.status === "failed";
+                              return (
+                                <div
+                                  key={event.id}
+                                  className="-mx-2 grid h-11 grid-cols-[76px_minmax(0,1fr)_auto] items-center gap-x-3 rounded-lg px-2 transition-colors hover:bg-muted/35"
+                                >
+                                  <span className="flex min-w-0 items-center">
+                                    <span
+                                      className={cn(
+                                        "inline-flex max-w-full items-center truncate rounded-md border px-2 py-0.5 text-[11px] font-medium leading-tight",
+                                        tone.badgeClass,
+                                      )}
+                                    >
+                                      {t(meta.label)}
+                                    </span>
+                                  </span>
+                                  <MiddleTruncate
+                                    text={targetLabel}
+                                    className="text-[13px] font-medium text-foreground"
+                                  />
+                                  <span className="flex shrink-0 items-center justify-end gap-2.5">
+                                    {isFailed ? (
+                                      <span className="inline-flex items-center rounded-[5px] border border-destructive/20 bg-destructive/10 px-1.5 py-0.5 text-[10.5px] font-medium leading-none text-destructive">
+                                        {t("失败")}
+                                      </span>
+                                    ) : (
+                                      <span
+                                        title={event.bucket}
+                                        className="hidden max-w-24 truncate rounded-[5px] bg-muted/70 px-1.5 py-0.5 font-mono text-[11px] leading-tight text-muted-foreground sm:inline-flex"
+                                      >
+                                        {event.bucket}
+                                      </span>
+                                    )}
+                                    <time
+                                      dateTime={event.at}
+                                      title={formatDate(event.at)}
+                                      className="min-w-[44px] text-right font-mono text-[11px] text-muted-foreground/75 tabular-nums"
+                                    >
+                                      {formatCompactTime(event.at, locale, t)}
+                                    </time>
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
-                    );
-                    })}
-                  </div>
-                )}
+                      {recentEvents.length > 0 ? (
+                        <div className="mt-auto flex items-baseline justify-between border-t border-border/60 pt-3 text-xs text-muted-foreground select-none">
+                          <span>{t("最近 {count} 条操作", { count: recentEvents.length })}</span>
+                          {failedCount > 0 ? (
+                            <span className="font-medium text-destructive tabular-nums">
+                              {t("{count} 条失败", { count: failedCount })}
+                            </span>
+                          ) : (
+                            <span className="font-mono text-xs text-muted-foreground/85">
+                              {t("全部成功")}
+                            </span>
+                          )}
+                        </div>
+                      ) : null}
+                    </>
+                  );
+                })()}
               </CardContent>
             </Card>
           </div>
@@ -1183,77 +1225,85 @@ export function OverviewPage({
 function OverviewSkeleton() {
   return (
     <div className="space-y-6" aria-hidden>
-      <div className="overview-card grid grid-cols-2 divide-y rounded-xl sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+      <div className="bento-card grid grid-cols-2 divide-y divide-border/60 sm:grid-cols-4 sm:divide-x sm:divide-y-0">
         {Array.from({ length: 4 }, (_, index) => (
-          <div key={index} className="space-y-2 p-5">
-            <div className="h-2.5 w-16 animate-pulse rounded-full bg-muted" />
-            <div className="h-6 w-20 animate-pulse rounded-md bg-muted" />
-            <div className="h-2 w-24 animate-pulse rounded-full bg-muted" />
+          <div key={index} className="px-6 py-5">
+            <div className="flex items-center gap-2">
+              <div className="size-6 shrink-0 animate-pulse rounded-[7px] bg-muted" />
+              <div className="h-3 w-16 animate-pulse rounded-full bg-muted" />
+            </div>
+            <div className="mt-3 h-[26px] w-20 animate-pulse rounded-md bg-muted" />
           </div>
         ))}
       </div>
 
-      <div className="space-y-2.5">
-        <div className="flex items-center justify-between gap-2">
+      <section className="overview-card overflow-hidden">
+        <div className="flex items-center justify-between gap-2 border-b border-border/60 px-5 py-3">
           <div className="flex items-center gap-2">
-            <div className="h-4 w-16 animate-pulse rounded bg-muted" />
+            <div className="h-4 w-14 animate-pulse rounded bg-muted" />
             <div className="h-6 w-24 animate-pulse rounded-md bg-muted" />
           </div>
-          <div className="h-7 w-44 animate-pulse rounded-md bg-muted" />
+          <div className="h-7 w-48 animate-pulse rounded-md bg-muted" />
         </div>
-        <div className="overview-card overflow-hidden rounded-lg">
-          <div className="h-8 border-b border-border/60 bg-muted/20" />
-          <div className="divide-y divide-border/50">
-            {Array.from({ length: 3 }, (_, row) => (
-              <div key={row} className="flex items-center justify-between px-3.5 py-2.5">
-                <div className="h-3.5 w-32 animate-pulse rounded bg-muted" />
-                <div className="flex items-center gap-8">
-                  <div className="h-3 w-10 animate-pulse rounded bg-muted" />
-                  <div className="h-3 w-14 animate-pulse rounded bg-muted" />
-                </div>
+        <div className="h-8 border-b border-border/60 bg-muted/20" />
+        <div className="divide-y divide-border/50">
+          {Array.from({ length: 3 }, (_, row) => (
+            <div key={row} className="flex items-center justify-between px-5 py-3">
+              <div className="h-4 w-36 animate-pulse rounded bg-muted" />
+              <div className="flex items-center gap-8">
+                <div className="h-3.5 w-10 animate-pulse rounded bg-muted" />
+                <div className="h-3.5 w-14 animate-pulse rounded bg-muted" />
               </div>
-            ))}
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <div className="overview-card p-6">
+        <div className="flex items-start justify-between gap-2">
+          <div className="space-y-1.5">
+            <div className="h-4 w-20 animate-pulse rounded bg-muted" />
+            <div className="h-3 w-10 animate-pulse rounded bg-muted" />
           </div>
+          <div className="h-6 w-24 animate-pulse rounded-full bg-muted" />
+        </div>
+        <div className="mt-4 flex h-40 items-end gap-[3px] rounded-xl bg-muted/20 px-2 pt-3 pb-1">
+          {Array.from({ length: 30 }, (_, cell) => (
+            <div
+              key={cell}
+              className="flex-1 animate-pulse rounded-[2px] bg-muted"
+              style={{ height: `${18 + ((cell * 29) % 72)}%` }}
+            />
+          ))}
+        </div>
+        <div className="mt-3 flex items-center justify-between">
+          <div className="h-3 w-32 animate-pulse rounded-full bg-muted" />
+          <div className="h-3 w-20 animate-pulse rounded-full bg-muted" />
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <div className="overview-card rounded-xl p-5">
-          <div className="h-3 w-20 animate-pulse rounded-full bg-muted" />
-          <div className="mt-5 grid grid-cols-[repeat(30,minmax(0,1fr))] gap-[2px]">
-            {Array.from({ length: 30 }, (_, cell) => (
-              <div key={cell} className="h-6 animate-pulse rounded-[2px] bg-muted" />
-            ))}
-          </div>
-          <div className="mt-3 h-2 w-full animate-pulse rounded-full bg-muted" />
-        </div>
-        <div className="overview-card rounded-xl p-5">
-          <div className="h-3 w-24 animate-pulse rounded-full bg-muted" />
-          <div className="mt-5 space-y-3.5">
-            {Array.from({ length: 3 }, (_, row) => (
-              <div key={row} className="space-y-1.5">
-                <div className="h-2.5 w-2/3 animate-pulse rounded-full bg-muted" />
-                <div className="h-1.5 w-full animate-pulse rounded-full bg-muted" />
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+        {[0, 1].map((idx) => (
+          <div key={idx} className="overview-card p-6">
+            <div className="flex items-start justify-between">
+              <div className="space-y-1.5">
+                <div className="h-4 w-24 animate-pulse rounded bg-muted" />
+                <div className="h-3 w-10 animate-pulse rounded bg-muted" />
               </div>
-            ))}
+              <div className="h-6 w-16 animate-pulse rounded-full bg-muted" />
+            </div>
+            <div className="mt-4 h-28 animate-pulse rounded-xl bg-muted/60" />
+            <div className="mt-2.5 flex justify-between">
+              <div className="h-3 w-14 animate-pulse rounded bg-muted" />
+              <div className="h-3 w-12 animate-pulse rounded bg-muted" />
+            </div>
           </div>
-        </div>
+        ))}
       </div>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <div className="overview-card rounded-xl p-5">
-          <div className="h-3 w-20 animate-pulse rounded-full bg-muted" />
-          <div className="mt-5 h-24 animate-pulse rounded-lg bg-muted" />
-        </div>
-        <div className="overview-card rounded-xl p-5">
-          <div className="h-3 w-20 animate-pulse rounded-full bg-muted" />
-          <div className="mt-5 h-24 animate-pulse rounded-lg bg-muted" />
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <div className="overview-card rounded-xl p-5">
-          <div className="h-3 w-24 animate-pulse rounded-full bg-muted" />
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+        <div className="overview-card p-6">
+          <div className="h-4 w-24 animate-pulse rounded bg-muted" />
           <div className="mt-4 h-6 w-24 animate-pulse rounded-md bg-muted" />
           <div className="mt-5 space-y-4">
             {Array.from({ length: 5 }, (_, row) => (
@@ -1264,16 +1314,14 @@ function OverviewSkeleton() {
             ))}
           </div>
         </div>
-        <div className="overview-card rounded-xl p-5">
-          <div className="h-3 w-24 animate-pulse rounded-full bg-muted" />
-          <div className="mt-5 space-y-3">
-            {Array.from({ length: 6 }, (_, row) => (
-              <div key={row} className="flex items-center gap-3">
-                <div className="size-6 shrink-0 animate-pulse rounded-md bg-muted" />
-                <div className="flex-1 space-y-1.5">
-                  <div className="h-2.5 w-2/3 animate-pulse rounded-full bg-muted" />
-                  <div className="h-2 w-1/3 animate-pulse rounded-full bg-muted" />
-                </div>
+        <div className="overview-card p-6">
+          <div className="h-4 w-28 animate-pulse rounded bg-muted" />
+          <div className="mt-5 divide-y divide-border/50 border-t border-border/60">
+            {Array.from({ length: 7 }, (_, row) => (
+              <div key={row} className="grid h-11 grid-cols-[76px_minmax(0,1fr)_auto] items-center gap-3">
+                <div className="h-5 w-14 animate-pulse rounded-md bg-muted" />
+                <div className="h-3.5 w-3/4 animate-pulse rounded bg-muted" />
+                <div className="h-3 w-11 animate-pulse rounded bg-muted" />
               </div>
             ))}
           </div>

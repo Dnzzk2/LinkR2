@@ -481,13 +481,15 @@ export function PreviewDialog({
     }
     if (kind === "video") {
       return (
-        <video
-          className="max-h-[65vh] w-full rounded-lg bg-black"
-          src={url ?? undefined}
-          controls
-          playsInline
-          preload="metadata"
-        />
+        <div className="flex h-[65vh] w-full items-center justify-center rounded-lg bg-black">
+          <video
+            className="h-full w-full rounded-lg object-contain"
+            src={url ?? undefined}
+            controls
+            playsInline
+            preload="metadata"
+          />
+        </div>
       );
     }
     if (kind === "audio") {
@@ -748,9 +750,37 @@ export function PreviewDialog({
               </div>
             ) : null}
 
-            <div className="ml-auto flex items-center gap-1">
+            <div className="ml-auto flex shrink-0 items-center gap-1">
+              {publicBaseUrl ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
+                  onClick={copyPublicUrl}
+                >
+                  <Globe className="size-3.5" />
+                  {t("复制公开链接")}
+                </Button>
+              ) : null}
+
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label={t("复制内容")}
+                title={t("复制内容")}
+                disabled={!isTextKind || text === null}
+                aria-hidden={!isTextKind}
+                tabIndex={isTextKind ? undefined : -1}
+                className={!isTextKind ? "pointer-events-none invisible" : undefined}
+                onClick={copyContent}
+              >
+                <Clipboard />
+              </Button>
+
               {hasGallery ? (
-                <div className="mr-1 flex items-center rounded-md border border-border/70 bg-muted/30 p-0.5">
+                <div className="ml-1 flex items-center rounded-md border border-border/70 bg-muted/30 p-0.5">
                   <Button
                     type="button"
                     variant="ghost"
@@ -764,7 +794,7 @@ export function PreviewDialog({
                   >
                     <ChevronLeft className="size-3.5" />
                   </Button>
-                  <span className="px-1.5 text-[11px] font-medium tabular-nums text-muted-foreground">
+                  <span className="min-w-[6ch] px-1.5 text-center text-[11px] font-medium tabular-nums text-muted-foreground">
                     {currentIndex + 1} / {files.length}
                   </span>
                   <Button
@@ -782,66 +812,56 @@ export function PreviewDialog({
                   </Button>
                 </div>
               ) : null}
-
-              {publicBaseUrl ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
-                  onClick={copyPublicUrl}
-                >
-                  <Globe className="size-3.5" />
-                  {t("复制公开链接")}
-                </Button>
-              ) : null}
-
-              {isTextKind ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={t("复制内容")}
-                  title={t("复制内容")}
-                  disabled={text === null}
-                  onClick={copyContent}
-                >
-                  <Clipboard />
-                </Button>
-              ) : null}
-
             </div>
           </div>
 
-          {confirmDiscard ? (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs">
-              <span>{t("有未保存的修改，确定放弃吗？")}</span>
-              <div className="flex items-center gap-2">
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="outline"
-                  onClick={() => setConfirmDiscard(false)}
-                >
-                  {t("继续编辑")}
-                </Button>
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="destructive"
-                  onClick={discardAndClose}
-                >
-                  {t("放弃修改")}
-                </Button>
-              </div>
+          <div
+            className={
+              "grid transition-[grid-template-rows,opacity] duration-[var(--duration-sm)] ease-[var(--ease-out-strong)] motion-reduce:transition-none " +
+              (confirmDiscard ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0")
+            }
+          >
+            <div className="overflow-hidden">
+              {confirmDiscard ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs">
+                  <span>{t("有未保存的修改，确定放弃吗？")}</span>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      onClick={() => setConfirmDiscard(false)}
+                    >
+                      {t("继续编辑")}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="destructive"
+                      onClick={discardAndClose}
+                    >
+                      {t("放弃修改")}
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
             </div>
-          ) : null}
+          </div>
 
-          {saveError ? (
-            <p className="rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">
-              {saveError}
-            </p>
-          ) : null}
+          <div
+            className={
+              "grid transition-[grid-template-rows,opacity] duration-[var(--duration-sm)] ease-[var(--ease-out-strong)] motion-reduce:transition-none " +
+              (saveError ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0")
+            }
+          >
+            <div className="overflow-hidden">
+              {saveError ? (
+                <p className="rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                  {saveError}
+                </p>
+              ) : null}
+            </div>
+          </div>
 
           <div className="flex flex-col gap-3 sm:flex-row">
             <div

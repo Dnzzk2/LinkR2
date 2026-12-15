@@ -129,14 +129,14 @@ export function SegmentedControl<T extends string>({
       role="group"
       aria-label={ariaLabel}
       className={cn(
-        "relative inline-flex h-8 w-fit items-center rounded-md border border-border/70 bg-muted/30 p-0.5",
+        "relative inline-flex h-8 w-fit items-center rounded-lg border border-black/[0.05] bg-black/[0.04] p-0.5 dark:border-white/[0.06] dark:bg-white/[0.045]",
         className,
       )}
     >
       <span
         ref={pillRef}
         aria-hidden
-        className="pointer-events-none absolute top-0.5 left-0 h-7 rounded bg-background shadow-sm"
+        className="pointer-events-none absolute top-0.5 left-0 h-[26px] rounded-[9px] bg-card shadow-[0_1px_3px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.95)] dark:bg-[#1e2027] dark:ring-1 dark:ring-white/[0.08] dark:shadow-[0_1px_4px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.1)]"
       />
       {options.map((option) => {
         const active = option.value === value;
@@ -147,7 +147,7 @@ export function SegmentedControl<T extends string>({
             data-active={active}
             aria-pressed={active}
             className={cn(
-              "relative h-7 rounded px-2.5 text-xs whitespace-nowrap transition-colors",
+              "relative h-[26px] rounded-[9px] px-3 text-xs font-medium whitespace-nowrap transition-colors",
               active ? "text-foreground" : "text-muted-foreground hover:text-foreground",
             )}
             onClick={() => onChange(option.value)}

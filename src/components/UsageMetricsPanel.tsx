@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Maximize2, RefreshCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -83,7 +83,7 @@ function MetricChart({
   const barWidth = Math.max(1.5, plotWidth / count - 2);
 
   return (
-    <div className="relative">
+    <div className="chart-hatch relative rounded-xl p-1.5">
       <svg
         viewBox={`0 0 ${width} ${height}`}
         className="h-auto w-full"
@@ -232,8 +232,8 @@ function MetricChart({
             x2={x(hover)}
             y1={top}
             y2={top + plotHeight}
-            stroke="var(--chart-series-1)"
-            strokeOpacity="0.35"
+            stroke="var(--foreground)"
+            strokeOpacity="0.2"
           />
         ) : null}
         {hover !== null && points[hover]
@@ -287,15 +287,19 @@ export function UsageMetricsPanel({
   buckets,
   quotaStorage,
   lockedBucket,
+  refreshRevision = 0,
+  accountSelector,
   onConfigure,
 }: {
   connectionId: string;
   buckets: string[];
   quotaStorage: number;
   lockedBucket?: string;
+  refreshRevision?: number;
+  accountSelector?: ReactNode;
   onConfigure?: () => void;
 }) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const [range, setRange] = useState<UsageRange>("30d");
   const [bucket, setBucket] = useState(lockedBucket || "all");
   const [tab, setTab] = useState<Tab>("storage");
@@ -309,10 +313,8 @@ export function UsageMetricsPanel({
   const options = useMemo(() => [...new Set(buckets.filter(Boolean))], [buckets]);
 
   useEffect(() => {
-    if (lockedBucket) {
-      setBucket(lockedBucket);
-    }
-  }, [lockedBucket]);
+    setBucket(lockedBucket || "all");
+  }, [connectionId, lockedBucket]);
 
   useEffect(() => {
     if (!connectionId) return;
@@ -333,22 +335,22 @@ export function UsageMetricsPanel({
     return () => {
       cancelled = true;
     };
-  }, [connectionId, range, bucket, attempt]);
+  }, [connectionId, range, bucket, attempt, refreshRevision]);
 
   const points = metrics?.points ?? [];
   const series: Series[] =
     tab === "storage"
-      ? [{ label: t("存储"), color: "var(--chart-series-1)", value: (point) => point.storageBytes }]
+      ? [{ label: t("存储"), color: "var(--accent-storage)", value: (point) => point.storageBytes }]
       : tab === "objects"
-        ? [{ label: t("对象数"), color: "var(--chart-series-2)", value: (point) => point.objectCount }]
+        ? [{ label: t("对象数"), color: "var(--brand)", value: (point) => point.objectCount }]
         : tab === "operations"
           ? [
-              { label: "Class A", color: "var(--chart-series-1)", value: (point) => point.classA },
-              { label: "Class B", color: "var(--chart-series-2)", value: (point) => point.classB },
+              { label: "Class A", color: "var(--accent-write)", value: (point) => point.classA },
+              { label: "Class B", color: "var(--accent-read)", value: (point) => point.classB },
             ]
           : [
-              { label: t("上传"), color: "var(--chart-series-1)", value: (point) => point.bytesUpload },
-              { label: t("下载"), color: "var(--chart-series-2)", value: (point) => point.bytesDownload },
+              { label: t("上传"), color: "var(--accent-write)", value: (point) => point.bytesUpload },
+              { label: t("下载"), color: "var(--accent-read)", value: (point) => point.bytesDownload },
             ];
 
   const formatter = tab === "storage" || tab === "bandwidth" ? formatBytes : formatNumber;
@@ -414,10 +416,10 @@ export function UsageMetricsPanel({
 
   return (
     <div className="space-y-4">
-      <Card className="gap-0 overflow-hidden py-0">
-        <CardHeader className="border-b border-border/60 px-5 py-3.5 [.border-b]:pb-3.5">
+      <Card className="overview-card gap-0 overflow-hidden py-0">
+        <CardHeader className="border-b border-border/60 px-5 py-3 [.border-b]:pb-3">
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex flex-wrap gap-1">
+            <div className="flex flex-wrap items-center gap-1">
               {TABS.map((value) => (
                 <button
                   key={value}
@@ -427,9 +429,9 @@ export function UsageMetricsPanel({
                   // active tab changes its text metrics, so the tab the user
                   // just clicked (and the ones after it) jumps sideways.
                   className={cn(
-                    "h-8 rounded-md px-3 text-xs font-medium transition-colors",
+                    "h-7 cursor-pointer rounded-md px-2.5 text-xs font-medium transition-colors",
                     tab === value
-                      ? "bg-secondary text-foreground"
+                      ? "bg-foreground/[0.08] text-foreground dark:bg-white/[0.09]"
                       : "text-muted-foreground hover:text-foreground",
                   )}
                   onClick={() => setTab(value)}
@@ -447,31 +449,24 @@ export function UsageMetricsPanel({
               ))}
             </div>
 
-            <div className="ml-auto flex flex-wrap items-center gap-2">
-              {tab === "operations" ? (
-                <SegmentedControl
-                  value={rate ? "rate" : "count"}
-                  onChange={(next) => setRate(next === "rate")}
-                  options={[
-                    { value: "count", label: t("计数") },
-                    { value: "rate", label: t("速率") },
-                  ]}
-                  ariaLabel={t("显示方式")}
-                />
-              ) : null}
+            {tab === "operations" ? (
               <SegmentedControl
-                value={range}
-                onChange={setRange}
-                options={(["24h", "7d", "30d", "90d", "mtd"] as const).map((value) => ({
-                  value,
-                  label: value === "mtd" ? t("本月") : t(value),
-                }))}
-                ariaLabel={t("时间范围")}
+                value={rate ? "rate" : "count"}
+                onChange={(next) => setRate(next === "rate")}
+                options={[
+                  { value: "count", label: t("计数") },
+                  { value: "rate", label: t("速率") },
+                ]}
+                ariaLabel={t("显示方式")}
               />
+            ) : null}
 
-              {options.length > 0 && !lockedBucket ? (
+            <div className="ml-auto flex flex-wrap items-center gap-1.5">
+              {accountSelector}
+
+              {options.length > 1 && !lockedBucket ? (
                 <Select value={bucket} onValueChange={setBucket}>
-                  <SelectTrigger size="sm" className="h-8 w-36 py-0 text-xs" aria-label={t("Bucket")}>
+                  <SelectTrigger size="sm" className="h-7 w-32 py-0 text-xs" aria-label={t("Bucket")}>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -485,81 +480,93 @@ export function UsageMetricsPanel({
                 </Select>
               ) : null}
 
+              <SegmentedControl
+                value={range}
+                onChange={setRange}
+                options={(["24h", "7d", "30d", "90d", "mtd"] as const).map((value) => ({
+                  value,
+                  label: value === "mtd" ? (locale === "zh" ? "本月" : "MTD") : t(value),
+                }))}
+                ariaLabel={t("时间范围")}
+              />
+
               <Button
                 type="button"
                 variant="ghost"
-                size="icon-sm"
+                size="icon-xs"
+                className="size-7 text-muted-foreground hover:text-foreground"
                 aria-label={t("刷新")}
                 title={t("刷新")}
                 onClick={() => setAttempt((value) => value + 1)}
                 disabled={loading}
               >
-                <RefreshCw className={loading ? "animate-spin" : undefined} />
+                <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
               </Button>
               <Button
                 type="button"
                 variant="ghost"
-                size="icon-sm"
+                size="icon-xs"
+                className="size-7 text-muted-foreground hover:text-foreground"
                 aria-label={t("全屏")}
                 title={t("全屏")}
                 onClick={() => setFullscreen(true)}
                 disabled={!metrics}
               >
-                <Maximize2 />
+                <Maximize2 className="size-3.5" />
               </Button>
             </div>
           </div>
         </CardHeader>
 
-        {loading && !metrics ? (
-          <div className="grid grid-cols-2 divide-y border-b border-border/60 bg-muted/20 sm:grid-cols-4 sm:divide-x sm:divide-y-0">
-            {Array.from({ length: 4 }, (_, idx) => (
-              <div key={idx} className="space-y-1.5 px-5 py-3">
-                <Skeleton className="h-3 w-16" />
-                <Skeleton className="h-4 w-20" />
-              </div>
-            ))}
-          </div>
-        ) : summaryItems.length > 0 ? (
-          <div className="grid grid-cols-2 divide-y border-b border-border/60 bg-muted/20 sm:grid-cols-4 sm:divide-x sm:divide-y-0">
-            {summaryItems.map((item) => (
-              <div key={item.label} className="min-w-0 px-5 py-3">
-                <p className="truncate text-xs text-muted-foreground">{item.label}</p>
-                <p className="mt-0.5 truncate text-sm font-semibold tracking-tight text-foreground tabular-nums">
-                  {item.value}
-                </p>
-              </div>
-            ))}
-          </div>
-        ) : null}
+        <div className="grid grid-cols-2 divide-y border-b border-border/60 bg-muted/20 sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+          {loading && !metrics
+            ? Array.from({ length: 4 }, (_, idx) => (
+                <div key={idx} className="min-w-0 px-5 py-3">
+                  <Skeleton className="my-0.5 h-3 w-16" />
+                  <Skeleton className="mt-1.5 h-4 w-20" />
+                </div>
+              ))
+            : summaryItems.length > 0
+              ? summaryItems.map((item) => (
+                  <div key={item.label} className="min-w-0 px-5 py-3">
+                    <p className="truncate text-xs leading-4 text-muted-foreground">{item.label}</p>
+                    <p className="mt-0.5 truncate text-sm leading-5 font-semibold tracking-tight text-foreground tabular-nums">
+                      {item.value}
+                    </p>
+                  </div>
+                ))
+              : Array.from({ length: 4 }, (_, idx) => (
+                  <div key={idx} className="min-w-0 px-5 py-3">
+                    <p className="truncate text-xs leading-4 text-muted-foreground">—</p>
+                    <p className="mt-0.5 truncate text-sm leading-5 font-semibold tracking-tight text-muted-foreground/60 tabular-nums">
+                      —
+                    </p>
+                  </div>
+                ))}
+        </div>
 
         <CardContent className="px-5 py-4">
-          {!loading && !error && points.length > 0 && series.length > 1 ? (
-            <div className="mb-2 flex flex-wrap items-center justify-end gap-x-4 gap-y-1 text-xs text-muted-foreground">
-              {series.map((item) => (
-                <span key={item.label} className="inline-flex items-center gap-1.5">
-                  <span className="size-2 rounded-full" style={{ backgroundColor: item.color }} />
-                  <span>{item.label}</span>
-                  {rate ? <span className="opacity-70">/s</span> : null}
-                </span>
-              ))}
-            </div>
-          ) : null}
+          <div className="mb-2 flex min-h-4 flex-wrap items-center justify-end gap-x-4 gap-y-1 text-xs leading-4 text-muted-foreground">
+            {!loading && !error && points.length > 0 && series.length > 1
+              ? series.map((item) => (
+                  <span key={item.label} className="inline-flex items-center gap-1.5">
+                    <span className="size-2 rounded-full" style={{ backgroundColor: item.color }} />
+                    <span>{item.label}</span>
+                    {rate ? <span className="opacity-70">/s</span> : null}
+                  </span>
+                ))
+              : null}
+          </div>
           {loading ? (
-            <div className="flex w-full flex-col justify-between py-2" style={CHART_PLACEHOLDER} aria-busy="true">
-              <div className="space-y-5">
-                {Array.from({ length: 4 }, (_, idx) => (
-                  <Skeleton key={idx} className="h-px w-full opacity-60" />
-                ))}
-              </div>
-              <Skeleton className="h-36 w-full rounded-lg opacity-65" />
-              <div className="flex justify-between">
+            <div className="flex w-full flex-col justify-between gap-2 p-1.5" style={CHART_PLACEHOLDER} aria-busy="true">
+              <Skeleton className="min-h-0 w-full flex-1 rounded-lg opacity-65" />
+              <div className="flex shrink-0 justify-between">
                 <Skeleton className="h-3 w-20" />
                 <Skeleton className="h-3 w-20" />
               </div>
             </div>
           ) : error ? (
-            <div className="flex w-full flex-col items-center justify-center gap-3 text-center" style={CHART_PLACEHOLDER}>
+            <div className="flex w-full flex-col items-center justify-center gap-3 p-1.5 text-center" style={CHART_PLACEHOLDER}>
               <p className="text-sm text-destructive">{error}</p>
               {onConfigure ? (
                 <Button type="button" variant="outline" size="sm" onClick={onConfigure}>
@@ -568,7 +575,7 @@ export function UsageMetricsPanel({
               ) : null}
             </div>
           ) : points.length === 0 ? (
-            <div className="flex w-full items-center justify-center text-sm text-muted-foreground" style={CHART_PLACEHOLDER}>
+            <div className="flex w-full items-center justify-center p-1.5 text-sm text-muted-foreground" style={CHART_PLACEHOLDER}>
               {t("这个时间范围内没有数据。")}
             </div>
           ) : (

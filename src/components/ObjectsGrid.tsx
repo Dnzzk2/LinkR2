@@ -1,8 +1,10 @@
 import {
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type MouseEvent,
   type ReactNode,
   type RefObject,
@@ -111,22 +113,42 @@ type BatchSelectionActions = {
 
 const MAX_THUMB_BYTES = 25 * 1024 * 1024;
 const MAX_SVG_THUMB_BYTES = 512 * 1024;
+const EAGER_THUMB_COUNT = 24;
+
+/**
+ * Decelerating wave stagger for initial grid reveal: early tiles ripple in
+ * crisply (~24ms apart) and tighten smoothly so large folders finish fast.
+ */
+function tileEnterDelayMs(index: number): number {
+  if (index <= 0) return 0;
+  if (index >= 18) return 240;
+  const t = index / 18;
+  return Math.round((1 - (1 - t) * (1 - t)) * 240);
+}
 
 function useThumbnailUrl(
   connectionId: string,
   bucket: string,
   file: FileEntry,
   cardRef: RefObject<HTMLDivElement | null>,
+  eager = false,
 ): string | null {
   const ext = extensionOf(file.name);
   const isThumbCandidate =
     fileKind(file.name) === "image" &&
     (ext === "svg" ? file.size <= MAX_SVG_THUMB_BYTES : file.size <= MAX_THUMB_BYTES);
-  const [visible, setVisible] = useState(false);
+  const [visible, setVisible] = useState(eager);
 
   useEffect(() => {
+    if (!isThumbCandidate) {
+      setVisible(false);
+      return;
+    }
+    if (eager) {
+      setVisible(true);
+      return;
+    }
     setVisible(false);
-    if (!isThumbCandidate) return;
     const node = cardRef.current;
     if (!node) return;
 
@@ -142,7 +164,7 @@ function useThumbnailUrl(
     observer.observe(node);
 
     return () => observer.disconnect();
-  }, [bucket, cardRef, connectionId, file.key, isThumbCandidate]);
+  }, [bucket, cardRef, connectionId, eager, file.key, isThumbCandidate]);
 
   return isThumbCandidate && visible ? thumbnailUrl(connectionId, bucket, file) : null;
 }
@@ -241,24 +263,43 @@ function FolderPeekSheet({
   position: "left" | "right";
 }) {
   const [imgFailed, setImgFailed] = useState(false);
+  const [imgLoaded, setImgLoaded] = useState(false);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const thumbSrc = file && fileKind(file.name) === "image"
+    ? thumbnailUrl(connectionId, bucket, file)
+    : null;
+  const [prevSrc, setPrevSrc] = useState(thumbSrc);
+  if (thumbSrc !== prevSrc) {
+    setPrevSrc(thumbSrc);
+    setImgFailed(false);
+    setImgLoaded(false);
+  }
+
+  useEffect(() => {
+    const el = imgRef.current;
+    if (thumbSrc && el && el.complete && el.naturalWidth > 0) {
+      setImgLoaded(true);
+    }
+  }, [thumbSrc]);
+
   const posClass =
     position === "left"
-      ? "top-[9%] left-[11%] h-[54%] w-[46%] -rotate-[5deg] group-hover/item:-translate-y-1.5 group-hover/item:-rotate-[8deg]"
-      : "top-[12%] right-[10%] h-[50%] w-[45%] rotate-[3deg] group-hover/item:-translate-y-1 group-hover/item:rotate-[6deg]";
+      ? "top-[9%] left-[11%] h-[64%] w-[47%] -rotate-[5deg] group-hover/item:-translate-y-1.5 group-hover/item:-rotate-[8deg]"
+      : "top-[12%] right-[10%] h-[60%] w-[45%] rotate-[3.5deg] group-hover/item:-translate-y-1 group-hover/item:rotate-[6.5deg]";
 
   if (!file) {
     return (
       <div
         aria-hidden="true"
         className={cn(
-          "absolute rounded-[4px] bg-white/95 shadow-[0_1px_3px_rgba(15,35,70,0.12)] transition-transform duration-200 ease-[var(--ease-out-strong)] motion-reduce:transition-none",
+          "absolute rounded-[5px] border border-white/80 bg-gradient-to-b from-white/95 to-sky-50/90 shadow-[0_2px_6px_rgba(15,35,70,0.14)] transition-transform duration-200 ease-[var(--ease-out-strong)] motion-reduce:transition-none dark:border-white/30 dark:from-white/85 dark:to-slate-200/75",
           posClass,
         )}
       />
     );
   }
 
-  const isImage = fileKind(file.name) === "image" && !imgFailed;
+  const isImage = Boolean(thumbSrc) && !imgFailed;
   const badge = extensionBadge(file.name);
 
   return (
@@ -271,12 +312,18 @@ function FolderPeekSheet({
     >
       {isImage ? (
         <img
-          src={thumbnailUrl(connectionId, bucket, file)}
+          ref={imgRef}
+          src={thumbSrc!}
           alt=""
           loading="lazy"
+          decoding="async"
           draggable={false}
+          onLoad={() => setImgLoaded(true)}
           onError={() => setImgFailed(true)}
-          className="h-full w-full rounded-[3px] object-cover"
+          className={cn(
+            "h-full w-full rounded-[3px] object-cover transition-opacity duration-250 ease-[var(--ease-out)]",
+            imgLoaded ? "opacity-100" : "opacity-0",
+          )}
         />
       ) : (
         <div className="flex h-full w-full flex-col justify-between rounded-[3px] bg-gradient-to-b from-slate-50 to-slate-100/90 px-1.5 py-1 text-left">
@@ -293,7 +340,7 @@ function FolderPeekSheet({
   );
 }
 
-/** Sculpted frosted sky-blue macOS folder silhouette inside the 92x92 jewel stage. */
+/** Sculpted frosted liquid-glass sky-blue macOS folder silhouette inside the 92x92 jewel stage. */
 function UnifiedFolderArt({
   connectionId,
   bucket,
@@ -303,16 +350,43 @@ function UnifiedFolderArt({
   bucket: string;
   previewFiles?: FileEntry[];
 }) {
+  const uid = useId();
+  const rimGradId = `${uid}-rim`;
+  const bevelGradId = `${uid}-bevel`;
+  const backRimGradId = `${uid}-back-rim`;
+
   return (
-    <div className="relative h-[74px] w-[90px] drop-shadow-[0_4px_10px_rgba(15,23,42,0.12)] dark:drop-shadow-[0_6px_14px_rgba(0,0,0,0.42)]">
-      {/* Back folder plate */}
+    <div className="relative h-[74px] w-[90px] drop-shadow-[0_7px_14px_rgba(37,99,235,0.18)] drop-shadow-[0_2px_4px_rgba(15,23,42,0.08)] dark:drop-shadow-[0_10px_18px_rgba(0,0,0,0.52)] dark:drop-shadow-[0_2px_6px_rgba(56,149,248,0.18)]">
+      {/* Back folder plate with deeper cerulean gradient & top tab specular rim */}
       <div
         aria-hidden="true"
         style={{ clipPath: "url(#linkr2-folder-back)" }}
-        className="absolute inset-0 bg-gradient-to-b from-[#7cc4fa] to-[#4fa6f2] dark:from-[#4e9ce0] dark:to-[#3278be]"
-      />
+        className="absolute inset-0 bg-gradient-to-b from-[#55b0fb] via-[#348fed] to-[#216fd4] dark:from-[#3d89d8] dark:via-[#2667b3] dark:to-[#18457f]"
+      >
+        {/* Subtle recessed pocket cavity shadow behind the peeking sheets */}
+        <div className="pointer-events-none absolute inset-x-0 top-[22%] bottom-0 bg-gradient-to-b from-[#0b2a5b]/20 via-transparent to-[#071f47]/22 dark:from-black/32 dark:to-black/35" />
+        <svg
+          viewBox="0 0 248 204"
+          preserveAspectRatio="none"
+          className="pointer-events-none absolute inset-0 h-full w-full"
+        >
+          <defs>
+            <linearGradient id={backRimGradId} x1="0" y1="0" x2="1" y2="0.4">
+              <stop offset="0%" stopColor="rgba(255,255,255,0.68)" />
+              <stop offset="48%" stopColor="rgba(255,255,255,0.34)" />
+              <stop offset="100%" stopColor="rgba(255,255,255,0.14)" />
+            </linearGradient>
+          </defs>
+          <path
+            d="M 1.5 29 Q 1.5 1.5 20 1.5 L 84 1.5 C 102.6 1.5 110.2 21.8 127.6 21.8 L 228 21.8 Q 246.5 21.8 246.5 45"
+            fill="none"
+            stroke={`url(#${backRimGradId})`}
+            strokeWidth="2.2"
+          />
+        </svg>
+      </div>
 
-      {/* Peeking real file thumbnails / file sheets (falls back to crisp white sheets) */}
+      {/* Peeking real file thumbnails / file sheets (softly refracted behind the frosted glass pocket) */}
       <FolderPeekSheet
         connectionId={connectionId}
         bucket={bucket}
@@ -328,27 +402,69 @@ function UnifiedFolderArt({
         />
       ) : null}
 
-      {/* Sculpted S-curve frosted front pocket */}
+      {/* Soft cast shadow directly behind the front glass lip to separate glass from inner sheets */}
+      <div
+        aria-hidden="true"
+        style={{ clipPath: "url(#linkr2-folder-front)" }}
+        className="pointer-events-none absolute inset-x-0 top-[24.5%] bottom-0 bg-gradient-to-b from-[#0d3572]/18 via-transparent to-transparent blur-[1px] dark:from-black/35"
+      />
+
+      {/* Sculpted S-curve liquid-glass front pocket */}
       <div
         style={{ clipPath: "url(#linkr2-folder-front)" }}
-        className="origin-bottom absolute inset-x-0 bottom-0 top-[26%] flex flex-col justify-end bg-gradient-to-b from-[#82c8fb]/86 via-[#57aef6]/92 to-[#3d96ea] px-2.5 pb-1.5 transition-transform duration-200 ease-[var(--ease-out-strong)] group-hover/item:[transform:perspective(680px)_rotateX(-8deg)] motion-reduce:group-hover/item:transform-none dark:from-[#5eaef0]/88 dark:via-[#3e8fd9]/94 dark:to-[#2b74be]"
+        className="origin-bottom absolute inset-x-0 bottom-0 top-[26%] flex flex-col justify-end overflow-hidden bg-[linear-gradient(168deg,rgba(224,244,255,0.58)_0%,rgba(128,200,255,0.44)_36%,rgba(62,155,245,0.54)_74%,rgba(40,128,234,0.68)_100%)] px-2.5 pb-1.5 backdrop-blur-[8px] backdrop-saturate-[190%] transition-transform duration-200 ease-[var(--ease-out-strong)] group-hover/item:[transform:perspective(680px)_rotateX(-11deg)] motion-reduce:group-hover/item:transform-none dark:bg-[linear-gradient(168deg,rgba(168,218,255,0.34)_0%,rgba(78,154,234,0.36)_40%,rgba(38,106,192,0.52)_76%,rgba(24,80,158,0.68)_100%)]"
       >
+        {/* Diagonal liquid-glass specular sheen (brightens softly when tilted on hover) */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 bg-[linear-gradient(132deg,rgba(255,255,255,0.54)_0%,rgba(255,255,255,0.18)_28%,rgba(255,255,255,0.03)_50%,rgba(255,255,255,0)_64%)] opacity-90 transition-opacity duration-200 group-hover/item:opacity-100 dark:bg-[linear-gradient(132deg,rgba(255,255,255,0.28)_0%,rgba(255,255,255,0.08)_28%,rgba(255,255,255,0.01)_52%,rgba(255,255,255,0)_64%)]"
+        />
+
+        {/* Bottom caustic light-transmission glow (light pooling inside the glass slab edge) */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_78%_48%_at_50%_104%,rgba(204,240,255,0.54)_0%,rgba(147,212,255,0.18)_48%,transparent_76%)] dark:bg-[radial-gradient(ellipse_78%_48%_at_50%_104%,rgba(134,205,255,0.3)_0%,rgba(96,170,245,0.1)_48%,transparent_76%)]"
+        />
+
+        {/* Full-perimeter refractive glass rim + chamfered inner thickness lip */}
         <svg
           viewBox="0 0 248 168"
           preserveAspectRatio="none"
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 h-full w-full"
         >
+          <defs>
+            <linearGradient id={rimGradId} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="rgba(255,255,255,0.95)" />
+              <stop offset="32%" stopColor="rgba(255,255,255,0.44)" />
+              <stop offset="76%" stopColor="rgba(218,242,255,0.26)" />
+              <stop offset="100%" stopColor="rgba(218,244,255,0.72)" />
+            </linearGradient>
+            <linearGradient id={bevelGradId} x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stopColor="rgba(255,255,255,0)" />
+              <stop offset="16%" stopColor="rgba(255,255,255,0.36)" />
+              <stop offset="68%" stopColor="rgba(255,255,255,0.22)" />
+              <stop offset="100%" stopColor="rgba(255,255,255,0)" />
+            </linearGradient>
+          </defs>
           <path
-            d="M 0 18.5 Q 0 0 18.6 0 L 81.8 0 C 100.4 0 107.9 19.3 125.2 19.3 L 229.4 19.3 Q 248 19.3 248 37.8"
+            d="M 1.5 19.5 Q 1.5 1.5 19.6 1.5 L 81.8 1.5 C 100.4 1.5 107.9 20.8 125.2 20.8 L 228.4 20.8 Q 246.5 20.8 246.5 38.8 L 246.5 146.5 Q 246.5 166.5 228.4 166.5 L 19.6 166.5 Q 1.5 166.5 1.5 146.5 Z"
             fill="none"
-            stroke="rgba(255,255,255,0.58)"
-            strokeWidth="1.8"
+            stroke={`url(#${rimGradId})`}
+            strokeWidth="2.4"
+          />
+          <path
+            d="M 4 21 Q 4 5.7 20 5.7 L 81.5 5.7 C 99.2 5.7 106.8 25 124.8 25 L 228 25 Q 244 25 244 40"
+            fill="none"
+            stroke={`url(#${bevelGradId})`}
+            strokeWidth="2"
           />
         </svg>
-        <div className="space-y-[2.5px]" aria-hidden="true">
-          <div className="h-px bg-black/8 shadow-[0_1px_0_rgba(255,255,255,0.22)]" />
-          <div className="h-px bg-black/8 shadow-[0_1px_0_rgba(255,255,255,0.22)]" />
+
+        {/* Subtle micro-etched glass grooves */}
+        <div className="relative space-y-[2.5px] opacity-75" aria-hidden="true">
+          <div className="h-px bg-[#0c3a75]/[0.08] shadow-[0_1px_0_rgba(255,255,255,0.36)] dark:bg-black/20 dark:shadow-[0_1px_0_rgba(255,255,255,0.18)]" />
+          <div className="h-px bg-[#0c3a75]/[0.08] shadow-[0_1px_0_rgba(255,255,255,0.36)] dark:bg-black/20 dark:shadow-[0_1px_0_rgba(255,255,255,0.18)]" />
         </div>
       </div>
     </div>
@@ -506,7 +622,7 @@ function FinderFileArt({
         <div
           aria-hidden="true"
           className={cn(
-            "flex h-[76px] w-[84px] flex-col items-center justify-center gap-1 rounded-[10px] border border-border/70 bg-muted/50 text-muted-foreground transition-opacity duration-150 dark:border-white/10 dark:bg-muted/35",
+            "flex h-[76px] w-[84px] flex-col items-center justify-center gap-1 rounded-[10px] border border-border/70 bg-muted/50 text-muted-foreground transition-opacity duration-250 ease-[var(--ease-out)] dark:border-white/10 dark:bg-muted/35",
             showImage && !imgLoaded && "animate-pulse bg-muted/65",
             showImage && imgLoaded && "opacity-0",
           )}
@@ -548,8 +664,8 @@ function FinderFileArt({
           onLoad={onLoad}
           onError={onError}
           className={cn(
-            "absolute inset-0 m-auto max-h-full max-w-full rounded-[7px] object-contain drop-shadow-[0_2px_8px_rgba(15,23,42,0.10)] transition-opacity duration-200 dark:drop-shadow-[0_4px_12px_rgba(0,0,0,0.4)]",
-            imgLoaded ? "opacity-100" : "opacity-0",
+            "absolute inset-0 m-auto max-h-full max-w-full rounded-[7px] object-contain drop-shadow-[0_2px_8px_rgba(15,23,42,0.10)] transition-[opacity,transform] duration-300 ease-[var(--ease-out-strong)] motion-reduce:transition-opacity dark:drop-shadow-[0_4px_12px_rgba(0,0,0,0.4)]",
+            imgLoaded ? "scale-100 opacity-100" : "scale-[0.96] opacity-0",
           )}
         />
       ) : null}
@@ -636,6 +752,7 @@ function FolderGridTile({
   connectionId,
   bucket,
   folder,
+  enterDelayMs = 0,
   isFocused,
   itemRef,
   isDropTarget,
@@ -650,6 +767,7 @@ function FolderGridTile({
   connectionId: string;
   bucket: string;
   folder: FolderEntry;
+  enterDelayMs?: number;
   isFocused: boolean;
   isDropTarget?: boolean;
   onDragOverFolder?: (event: React.DragEvent<HTMLDivElement>) => void;
@@ -662,6 +780,7 @@ function FolderGridTile({
   onDeleteFolder: (folder: FolderEntry) => void;
 }) {
   const { t } = useI18n();
+  const [lockedDelayMs] = useState(enterDelayMs);
   const tileRef = useRef<HTMLDivElement | null>(null);
   const previewFiles = useFolderPreviewFiles(connectionId, bucket, folder.prefix, tileRef);
 
@@ -676,6 +795,7 @@ function FolderGridTile({
           data-grid-item="true"
           role="button"
           tabIndex={0}
+          style={{ "--tile-delay": `${lockedDelayMs}ms` } as CSSProperties}
           onDragOver={onDragOverFolder}
           onDragLeave={onDragLeaveFolder}
           onDrop={onDropFiles}
@@ -694,17 +814,17 @@ function FolderGridTile({
               onOpenFolder(folder.prefix);
             }
           }}
-          className="group/item relative flex cursor-default flex-col items-center text-center outline-none select-none"
+          className="file-tile-enter group/item relative flex cursor-default flex-col items-center text-center outline-none select-none"
         >
           {/* Spacedrive-style compact 92x92 icon box with tight p-2 selection halo */}
           <div
             className={cn(
-              "relative flex items-center justify-center rounded-xl p-2 transition-[background-color,box-shadow,transform] duration-150",
+              "relative flex items-center justify-center rounded-xl p-2 transition-[background-color,box-shadow,transform] duration-200 ease-[var(--ease-out-strong)] motion-reduce:transform-none",
               isDropTarget
                 ? "scale-105 bg-[var(--brand-soft)]/80 ring-2 ring-[var(--brand)]/60"
                 : isFocused
-                  ? "bg-muted/85 ring-1 ring-foreground/15"
-                  : "group-hover/item:bg-muted/45",
+                  ? "bg-muted/85 ring-1 ring-foreground/15 group-hover/item:-translate-y-0.5 group-active/item:scale-[0.97]"
+                  : "group-hover/item:-translate-y-0.5 group-hover/item:bg-muted/45 group-active/item:scale-[0.97]",
             )}
           >
             <div className="flex h-[92px] w-[92px] items-center justify-center">
@@ -752,6 +872,8 @@ function FileGridTile({
   connectionId,
   bucket,
   file,
+  enterDelayMs = 0,
+  eagerThumb = false,
   isSelected,
   selectedCount,
   isFocused,
@@ -767,6 +889,8 @@ function FileGridTile({
   connectionId: string;
   bucket: string;
   file: FileEntry;
+  enterDelayMs?: number;
+  eagerThumb?: boolean;
   isSelected: boolean;
   selectedCount: number;
   isFocused: boolean;
@@ -779,9 +903,10 @@ function FileGridTile({
   actions: FileActionCallbacks;
   batchActions: BatchSelectionActions;
 }) {
+  const [lockedDelayMs] = useState(enterDelayMs);
   const cardRef = useRef<HTMLDivElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
-  const thumbUrl = useThumbnailUrl(connectionId, bucket, file, cardRef);
+  const thumbUrl = useThumbnailUrl(connectionId, bucket, file, cardRef, eagerThumb);
   const [imgLoaded, setImgLoaded] = useState(false);
   const [imgError, setImgError] = useState(false);
   const [prevThumbUrl, setPrevThumbUrl] = useState(thumbUrl);
@@ -810,6 +935,7 @@ function FileGridTile({
           role="button"
           tabIndex={0}
           aria-busy={isBusy || undefined}
+          style={{ "--tile-delay": `${lockedDelayMs}ms` } as CSSProperties}
           draggable={draggable && !isBusy}
           onDragStart={onDragStartFile}
           onClick={(event) => {
@@ -830,14 +956,14 @@ function FileGridTile({
             }
           }}
           className={cn(
-            "group/item relative flex cursor-default flex-col items-center text-center outline-none select-none transition-opacity",
+            "file-tile-enter group/item relative flex cursor-default flex-col items-center text-center outline-none select-none transition-opacity",
             isBusy && "pointer-events-none opacity-55",
           )}
         >
           {/* Spacedrive-style compact 92x92 icon/thumb box with tight p-2 selection halo */}
           <div
             className={cn(
-              "relative flex items-center justify-center rounded-xl p-2 transition-colors duration-150",
+              "relative flex items-center justify-center rounded-xl p-2 transition-[background-color,box-shadow,transform] duration-200 ease-[var(--ease-out-strong)] group-hover/item:-translate-y-0.5 group-active/item:scale-[0.97] motion-reduce:transform-none",
               isSelected
                 ? "bg-muted/85 ring-1 ring-foreground/15"
                 : isFocused
@@ -933,16 +1059,19 @@ function UploadProgressGlyph({
 
 function UploadGridTile({
   upload,
+  enterDelayMs = 0,
   onCancel,
   onRetry,
   onDismiss,
 }: {
   upload: UploadItem;
+  enterDelayMs?: number;
   onCancel?: (id: string) => void;
   onRetry?: (upload: UploadItem) => void;
   onDismiss?: (id: string) => void;
 }) {
   const { t } = useI18n();
+  const [lockedDelayMs] = useState(enterDelayMs);
   const statusText =
     upload.status === "uploading"
       ? `${Math.round(upload.progress * 100)}%`
@@ -957,7 +1086,8 @@ function UploadGridTile({
       data-grid-upload="true"
       aria-busy={upload.status === "uploading"}
       title={upload.error}
-      className="relative flex flex-col items-center text-center"
+      style={{ "--tile-delay": `${lockedDelayMs}ms` } as CSSProperties}
+      className="file-tile-enter relative flex flex-col items-center text-center"
     >
       <div className="absolute top-2 right-2 z-20 flex items-center gap-0.5">
         {upload.status === "uploading" && onCancel ? (
@@ -998,17 +1128,19 @@ function UploadGridTile({
         ) : null}
       </div>
 
-      <div
-        className={cn(
-          "relative flex aspect-[1.2/1] w-full flex-col items-center justify-center gap-1.5 rounded-[14px] bg-muted/45 ring-1 ring-border/70",
-          upload.status === "error" && "bg-destructive/5 ring-destructive/40",
-          upload.status === "done" && "bg-emerald-500/5 ring-emerald-500/35",
-        )}
-      >
-        <UploadProgressGlyph progress={upload.progress} status={upload.status} />
-        <span className="text-[11px] font-medium tabular-nums text-muted-foreground">
-          {statusText}
-        </span>
+      <div className="rounded-xl p-2">
+        <div
+          className={cn(
+            "relative flex size-[92px] flex-col items-center justify-center gap-1.5 rounded-[14px] bg-muted/45 ring-1 ring-border/70",
+            upload.status === "error" && "bg-destructive/5 ring-destructive/40",
+            upload.status === "done" && "bg-emerald-500/5 ring-emerald-500/35",
+          )}
+        >
+          <UploadProgressGlyph progress={upload.progress} status={upload.status} />
+          <span className="text-[11px] font-medium tabular-nums text-muted-foreground">
+            {statusText}
+          </span>
+        </div>
       </div>
 
       <div className="mt-2 w-full min-w-0 px-0.5">
@@ -1063,6 +1195,12 @@ export function ObjectsGrid({
 }: ObjectsGridProps) {
   const { t } = useI18n();
   const [dropFolderPrefix, setDropFolderPrefix] = useState<string | null>(null);
+  // Stagger only during the initial directory reveal; tiles mounted later
+  // (after clearing a filter, loading more pages, or starting an upload) appear immediately.
+  const hasMountedRef = useRef(false);
+  useEffect(() => {
+    hasMountedRef.current = true;
+  }, []);
   const normalized = query.trim().toLowerCase();
   const visibleFolders = normalized
     ? folders.filter((folder) => folder.name.toLowerCase().includes(normalized))
@@ -1579,7 +1717,7 @@ export function ObjectsGrid({
 
       {/* Spacedrive-style jewel grid: -mx-2 aligns column 1 icon left edge strictly with PageHeader */}
       <div className="-mx-2 grid grid-cols-[repeat(auto-fill,108px)] justify-between gap-x-4 gap-y-5">
-        {visibleFolders.map((folder) => {
+        {visibleFolders.map((folder, index) => {
           const rowId = `folder:${folder.prefix}`;
           return (
             <FolderGridTile
@@ -1587,6 +1725,7 @@ export function ObjectsGrid({
               connectionId={connectionId}
               bucket={bucket}
               folder={folder}
+              enterDelayMs={hasMountedRef.current ? 0 : tileEnterDelayMs(index)}
               isFocused={focusedKey === rowId}
               isDropTarget={dropFolderPrefix === folder.prefix}
               onDragOverFolder={(event) => {
@@ -1630,11 +1769,14 @@ export function ObjectsGrid({
           );
         })}
 
-        {fileRows.slice(0, renderLimit).map((row) =>
-          row.kind === "upload" ? (
+        {fileRows.slice(0, renderLimit).map((row, rowIndex) => {
+          const tileIndex = visibleFolders.length + rowIndex;
+          const enterDelayMs = hasMountedRef.current ? 0 : tileEnterDelayMs(tileIndex);
+          return row.kind === "upload" ? (
             <UploadGridTile
               key={`upload-${row.upload.id}`}
               upload={row.upload}
+              enterDelayMs={enterDelayMs}
               onCancel={onCancelUpload}
               onRetry={onRetryUpload}
               onDismiss={onDismissUpload}
@@ -1645,6 +1787,8 @@ export function ObjectsGrid({
               connectionId={connectionId}
               bucket={bucket}
               file={row.file}
+              enterDelayMs={enterDelayMs}
+              eagerThumb={tileIndex < EAGER_THUMB_COUNT}
               isSelected={selected.has(row.file.key)}
               selectedCount={selected.size}
               isFocused={focusedKey === `file:${row.file.key}`}
@@ -1671,8 +1815,8 @@ export function ObjectsGrid({
               actions={fileActions}
               batchActions={batchActions}
             />
-          ),
-        )}
+          );
+        })}
       </div>
 
       {renderLimit < fileRows.length ? (

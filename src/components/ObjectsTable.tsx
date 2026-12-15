@@ -710,7 +710,7 @@ export function ObjectsTable({
                         }
                       }}
                       onBlur={() => void commitInlineRename(file)}
-                      className="h-7 w-full min-w-0 rounded-md border border-ring bg-background px-2 text-sm text-foreground outline-none ring-2 ring-ring/30"
+                      className="h-6 w-full min-w-0 rounded-md border border-ring bg-background px-2 text-sm text-foreground outline-none ring-2 ring-ring/30"
                       aria-label={t("重命名")}
                     />
                   </div>

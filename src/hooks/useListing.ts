@@ -28,6 +28,7 @@ export function useListing({ activeConnectionId, t, onMutate }: ListingInput) {
   const [bucket, setBucket] = useState("");
   const [prefix, setPrefix] = useState("");
   const [listing, setListing] = useState<Listing | null>(null);
+  const [navDirection, setNavDirection] = useState<"enter" | "in" | "out">("enter");
   const [loadId, setLoadId] = useState(0);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -111,7 +112,7 @@ export function useListing({ activeConnectionId, t, onMutate }: ListingInput) {
     ) {
       if (nextPrefix.startsWith(prev.prefix) && nextPrefix.length > prev.prefix.length) {
         navClass = "folder-nav-in";
-      } else if (prev.prefix.startsWith(nextPrefix) && prev.prefix.length < nextPrefix.length) {
+      } else if (prev.prefix.startsWith(nextPrefix) && prev.prefix.length > nextPrefix.length) {
         navClass = "folder-nav-out";
       } else {
         const prevDepth = prev.prefix.split("/").filter(Boolean).length;
@@ -119,10 +120,17 @@ export function useListing({ activeConnectionId, t, onMutate }: ListingInput) {
         navClass = nextDepth >= prevDepth ? "folder-nav-in" : "folder-nav-out";
       }
     }
+    const nextDirection: "enter" | "in" | "out" =
+      navClass === "folder-nav-in"
+        ? "in"
+        : navClass === "folder-nav-out"
+          ? "out"
+          : "enter";
 
     const update = () => {
       flushSync(() => {
         setListing(data);
+        setNavDirection(nextDirection);
         setLoadId((value) => value + 1);
         setLoading(false);
       });
@@ -163,9 +171,10 @@ export function useListing({ activeConnectionId, t, onMutate }: ListingInput) {
     const cacheKey = listingCacheKey(activeConnectionId, bucket, prefix);
     const cached = listingCache.current.get(cacheKey);
     if (cached) {
-      setListing(cached);
-      setLoadId((value) => value + 1);
-      setLoading(false);
+      setError(null);
+      void Promise.resolve().then(() => {
+        if (!cancelled) commitListing(cached);
+      });
       return () => {
         cancelled = true;
       };
@@ -270,6 +279,7 @@ export function useListing({ activeConnectionId, t, onMutate }: ListingInput) {
     setPrefix,
     listing,
     setListing,
+    navDirection,
     loadId,
     loading,
     loadingMore,

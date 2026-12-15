@@ -22,6 +22,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { formatBytes, formatDate } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
 import type { FileEntry } from "@/types";
 import { FileIcon } from "./Icons";
 
@@ -115,43 +116,61 @@ export function GlobalSearchResults({
         </div>
       </div>
 
-      {state.error ? (
-        <p className="px-4 py-3 text-sm text-destructive">{state.error}</p>
-      ) : null}
+      <div
+        className={cn(
+          "grid transition-[grid-template-rows,opacity] duration-[var(--duration-sm)] ease-[var(--ease-out-strong)] motion-reduce:transition-none",
+          state.error ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
+        )}
+      >
+        <div className="overflow-hidden">
+          {state.error ? (
+            <p className="px-4 py-3 text-sm text-destructive">{state.error}</p>
+          ) : null}
+        </div>
+      </div>
 
-      {state.results.length > 0 ? (
-        <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2">
-          <Checkbox
-            checked={
-              selected.size === 0
-                ? false
-                : selected.size === state.results.length
-                  ? true
-                  : "indeterminate"
-            }
-            onCheckedChange={(value) => onToggleAll(value === true)}
-            aria-label={t("全选当前列出的文件")}
-          />
-          <span className="text-xs text-muted-foreground">
-            {selected.size > 0
-              ? t("已选 {count} 项", { count: number(selected.size) })
-              : t("全选")}
-          </span>
-          {selected.size > 0 ? (
-            <div className="ml-auto flex items-center gap-1.5">
-              <Button type="button" variant="outline" size="sm" onClick={onDownloadSelected}>
-                <Download /> {t("下载")}
-              </Button>
-              <Button type="button" variant="outline" size="sm" onClick={onDeleteSelected}>
-                <Trash2 /> {t("删除")}
-              </Button>
-              <Button type="button" variant="ghost" size="sm" onClick={onClearSelection}>
-                {t("清空选择")}
-              </Button>
+      <div
+        className={cn(
+          "grid transition-[grid-template-rows,opacity] duration-[var(--duration-sm)] ease-[var(--ease-out-strong)] motion-reduce:transition-none",
+          state.results.length > 0 ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
+        )}
+      >
+        <div className="overflow-hidden">
+          {state.results.length > 0 ? (
+            <div className="flex min-h-12 flex-wrap items-center gap-2 border-b border-border px-4 py-2">
+              <Checkbox
+                checked={
+                  selected.size === 0
+                    ? false
+                    : selected.size === state.results.length
+                      ? true
+                      : "indeterminate"
+                }
+                onCheckedChange={(value) => onToggleAll(value === true)}
+                aria-label={t("全选当前列出的文件")}
+              />
+              <span className="min-w-[8ch] text-xs text-muted-foreground tabular-nums">
+                {selected.size > 0
+                  ? t("已选 {count} 项", { count: number(selected.size) })
+                  : t("全选")}
+              </span>
+              {selected.size > 0 ? (
+                <div className="ml-auto flex items-center gap-1.5">
+                  <Button type="button" variant="outline" size="sm" onClick={onDownloadSelected}>
+                    <Download /> {t("下载")}
+                  </Button>
+                  <Button type="button" variant="outline" size="sm" onClick={onDeleteSelected}>
+                    <Trash2 /> {t("删除")}
+                  </Button>
+                  <Button type="button" variant="ghost" size="sm" onClick={onClearSelection}>
+                    {t("清空选择")}
+                  </Button>
+                </div>
+              ) : null}
             </div>
           ) : null}
         </div>
-      ) : null}
+      </div>
 
       {state.results.length > 0 ? (
         <div className="app-scroll max-h-[60vh] divide-y divide-border overflow-y-auto">

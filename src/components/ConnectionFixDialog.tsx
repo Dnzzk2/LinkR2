@@ -4,6 +4,7 @@ import { ArrowUpRight, KeyRound, ShieldCheck } from "lucide-react";
 import { Dialog } from "@/components/Dialog";
 import { AsyncButton } from "@/components/AsyncButton";
 import { Button } from "@/components/ui/button";
+import { useAnimatedHeight } from "@/hooks/useAnimatedHeight";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { useI18n } from "@/lib/i18n";
@@ -48,6 +49,7 @@ export function ConnectionFixDialog({
   const [bucketName, setBucketName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const panelHeightRef = useAnimatedHeight<HTMLDivElement>(260);
   const [retrying, setRetrying] = useState(false);
 
   const open = connection !== null;
@@ -105,15 +107,17 @@ export function ConnectionFixDialog({
       }}
       footer={
         <div className="flex w-full items-center justify-between gap-3">
-          <Button
+          <AsyncButton
             type="button"
             variant="outline"
             size="sm"
-            disabled={busy || retrying}
+            busy={retrying}
+            spinnerDelay={0}
+            disabled={busy}
             onClick={() => void retry()}
           >
-            {retrying ? t("正在检测…") : t("重新检测")}
-          </Button>
+            {t("重新检测")}
+          </AsyncButton>
           <div className="flex items-center gap-2">
             <Button
               type="button"
@@ -123,19 +127,19 @@ export function ConnectionFixDialog({
             >
               {t("取消")}
             </Button>
-            {mode === "bucket" ? (
-              <AsyncButton
-                type="button"
-                busy={busy}
-                onClick={() => void applyBucket()}
-              >
-                {t("保存并打开")}
-              </AsyncButton>
-            ) : (
-              <Button type="button" onClick={onEditCredentials}>
-                {t("重新填写凭证")}
-              </Button>
-            )}
+            <AsyncButton
+              type="button"
+              busy={mode === "bucket" && busy}
+              onClick={() => {
+                if (mode === "bucket") {
+                  void applyBucket();
+                } else {
+                  onEditCredentials();
+                }
+              }}
+            >
+              {t(mode === "bucket" ? "保存并打开" : "重新填写凭证")}
+            </AsyncButton>
           </div>
         </div>
       }
@@ -193,7 +197,7 @@ export function ConnectionFixDialog({
           </button>
         </div>
 
-        <div className="fix-panel">
+        <div ref={panelHeightRef} className="fix-panel">
           <div key={mode} className="animate-list-enter">
             {mode === "bucket" ? (
               <div className="space-y-3">
@@ -261,11 +265,7 @@ export function ConnectionFixDialog({
           </div>
         </div>
 
-        {error ? (
-          <div className="animate-list-enter">
-            <FieldError>{error}</FieldError>
-          </div>
-        ) : null}
+        <FieldError reserveSpace>{error}</FieldError>
       </div>
     </Dialog>
   );

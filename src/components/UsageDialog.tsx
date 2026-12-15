@@ -240,7 +240,7 @@ export function UsageDialog({
       footer={
         <div className="flex w-full flex-wrap items-center justify-between gap-2">
           {connection?.hasAnalyticsToken ? (
-            <Button
+            <AsyncButton
               type="button"
               variant="outline"
               size="sm"
@@ -251,7 +251,7 @@ export function UsageDialog({
               disabled={saving || loading}
             >
               {t(clearToken ? "保存后清除 Token" : "清除 Token")}
-            </Button>
+            </AsyncButton>
           ) : null}
           <div className="ml-auto flex gap-2">
             <Button type="button" variant="outline" onClick={onClose} disabled={saving}>
@@ -302,7 +302,7 @@ export function UsageDialog({
           </AsyncButton>
         </div>
 
-        {error ? <FieldError>{error}</FieldError> : null}
+        <FieldError reserveSpace>{error}</FieldError>
 
         {usage ? (
           <div className="space-y-3">
@@ -347,6 +347,12 @@ export function UsageDialog({
                 <div className="h-2 w-full animate-pulse rounded-full bg-muted" />
               </div>
             ))}
+            {!connection?.hasAnalyticsToken ? (
+              <div className="space-y-1.5 pt-0.5">
+                <span className="block h-3.5 w-full animate-pulse rounded bg-muted" />
+                <span className="block h-3.5 w-2/3 animate-pulse rounded bg-muted" />
+              </div>
+            ) : null}
           </div>
         )}
 

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
+  Activity,
   Cloud,
   Gauge,
   LayoutDashboard,
@@ -19,7 +20,7 @@ import { cn } from "@/lib/utils";
 import type { ConnectionInfo } from "@/types";
 import { BucketIcon } from "./Icons";
 
-export type PalettePage = "overview" | "usage" | "preferences";
+export type PalettePage = "overview" | "usage" | "activity" | "preferences";
 
 type Item = {
   id: string;
@@ -83,6 +84,16 @@ export function CommandPalette({
         icon: <Gauge className="size-3.5" />,
         run: () => {
           onNavigate("usage");
+          onClose();
+        },
+      },
+      {
+        id: "page-activity",
+        group: t("页面"),
+        label: t("操作记录"),
+        icon: <Activity className="size-3.5" />,
+        run: () => {
+          onNavigate("activity");
           onClose();
         },
       },
@@ -181,7 +192,7 @@ export function CommandPalette({
       }}
     >
       <DialogContent
-        className="gap-0 overflow-hidden p-0 shadow-lg sm:max-w-lg"
+        className="top-[14vh] translate-y-0 gap-0 overflow-hidden p-0 shadow-lg sm:max-w-lg"
         aria-describedby={undefined}
         showCloseButton={false}
       >
@@ -219,7 +230,7 @@ export function CommandPalette({
           </kbd>
         </div>
 
-        <div ref={listRef} className="app-scroll max-h-80 overflow-y-auto p-1.5">
+        <div ref={listRef} className="app-scroll h-80 overflow-y-auto p-1.5">
           {visible.length === 0 ? (
             <p className="px-3 py-8 text-center text-xs text-muted-foreground">
               {t("没有匹配结果")}

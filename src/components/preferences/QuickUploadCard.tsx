@@ -3,12 +3,16 @@ import { Clipboard, Copy, ImagePlus, Save } from "lucide-react";
 import { toast } from "sonner";
 
 import { AsyncButton } from "@/components/AsyncButton";
+import { MiddleTruncate } from "@/components/MiddleTruncate";
 import { SettingRow } from "@/components/preferences/SettingRow";
+import {
+  SettingsCardFooter,
+  SettingsSection,
+  SettingsSectionList,
+} from "@/components/preferences/SettingsSection";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import {
   Field,
-  FieldDescription,
   FieldGroup,
   FieldLabel,
 } from "@/components/ui/field";
@@ -21,10 +25,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
+import { useAnimatedHeight } from "@/hooks/useAnimatedHeight";
 import { api } from "@/lib/api";
 import { formatBytes, messageOf } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 import { bucketDisplayName } from "@/lib/paths";
+import { cn } from "@/lib/utils";
 import type { ConnectionInfo, QuickUploadConfig, QuickUploadItem } from "@/types";
 
 const DEFAULT_QUICK_UPLOAD: QuickUploadConfig = {
@@ -58,6 +65,7 @@ export function QuickUploadCard({
   const { t } = useI18n();
   const [form, setForm] = useState<QuickUploadConfig>(DEFAULT_QUICK_UPLOAD);
   const [history, setHistory] = useState<QuickUploadItem[]>([]);
+  const historyHeightRef = useAnimatedHeight<HTMLDivElement>(260);
   const [loaded, setLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -174,40 +182,23 @@ export function QuickUploadCard({
     }
   }
 
-  return (
-    <div className="divide-y divide-border/60">
-      <section className="space-y-5 pb-7">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0 flex-1">
-            <h2 className="text-base font-medium text-foreground">
-              {t("快捷图床与剪贴板上传")}
-            </h2>
-            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-              {t("通过全局快捷键或菜单栏图标一键上传剪贴板截图/文件，可选去 EXIF、缩放与转码并自动写入外链。")}
-            </p>
-          </div>
-          <AsyncButton
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => void runClipboardUpload()}
-            busy={uploading}
-            disabled={!loaded || !form.enabled || connections.length === 0}
-            icon={<Clipboard className="size-3.5" />}
-          >
-            {t("立即上传剪贴板")}
-          </AsyncButton>
-        </div>
+  const isJpeg = form.outputFormat === "jpeg";
 
-        <div className="divide-y divide-border/50 border-y border-border/50 py-1">
+  return (
+    <SettingsSectionList>
+      <SettingsSection
+        title={t("快捷图床与剪贴板上传")}
+        description={t("通过全局快捷键或菜单栏图标一键上传剪贴板截图/文件，自动写入外链。")}
+      >
+        <div className="divide-y divide-border/60 dark:divide-white/[0.06]">
           <SettingRow
             title={t("启用快捷图床")}
             description={t("允许通过菜单栏弹窗或剪贴板一键上传图片与文件。")}
             control={
-              <Checkbox
+              <Switch
                 aria-label={t("启用快捷图床")}
                 checked={form.enabled}
-                onCheckedChange={(v) => update({ enabled: v === true })}
+                onCheckedChange={(v) => update({ enabled: v })}
               />
             }
           />
@@ -215,10 +206,10 @@ export function QuickUploadCard({
             title={t("上传前抹除照片 EXIF / GPS 元数据")}
             description={t("自动剥离拍摄设备、时间与地理位置等敏感元数据。")}
             control={
-              <Checkbox
+              <Switch
                 aria-label={t("上传前抹除照片 EXIF / GPS 元数据")}
                 checked={form.stripExif}
-                onCheckedChange={(v) => update({ stripExif: v === true })}
+                onCheckedChange={(v) => update({ stripExif: v })}
               />
             }
           />
@@ -226,167 +217,217 @@ export function QuickUploadCard({
             title={t("启用全局快捷键")}
             description={t("在任意应用中按下快捷键即可直接上传当前剪贴板内容。")}
             control={
-              <Checkbox
-                aria-label={t("启用全局快捷键")}
-                checked={form.shortcutEnabled}
-                onCheckedChange={(v) => update({ shortcutEnabled: v === true })}
-              />
+              <div className="flex items-center gap-3">
+                <Select
+                  value={form.shortcut}
+                  onValueChange={(value) => update({ shortcut: value })}
+                  disabled={!form.shortcutEnabled}
+                >
+                  <SelectTrigger
+                    size="sm"
+                    className={cn(
+                      "h-8 w-36 rounded-lg font-mono text-xs transition-opacity",
+                      !form.shortcutEnabled && "opacity-45",
+                    )}
+                    aria-label={t("全局快捷键")}
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {SHORTCUT_OPTIONS.map((combo) => (
+                      <SelectItem key={combo} value={combo} className="font-mono text-xs">
+                        {combo}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Switch
+                  aria-label={t("启用全局快捷键")}
+                  checked={form.shortcutEnabled}
+                  onCheckedChange={(v) => update({ shortcutEnabled: v })}
+                />
+              </div>
             }
           />
         </div>
 
-        <FieldGroup className="grid gap-4 sm:grid-cols-2">
-          <Field>
-            <FieldLabel>{t("目标连接")}</FieldLabel>
-            <Select
-              value={selectedConnection?.id || ""}
-              onValueChange={(value) => {
-                const nextConn = connections.find((c) => c.id === value);
-                update({
-                  connectionId: value,
-                  bucket: nextConn?.bucket || "",
-                });
-              }}
-              disabled={connections.length === 0}
-            >
-              <SelectTrigger>
-                <SelectValue placeholder={t("选择 R2 连接")} />
-              </SelectTrigger>
-              <SelectContent>
-                {connections.map((conn) => (
-                  <SelectItem key={conn.id} value={conn.id}>
-                    {conn.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Field>
+        <SettingsCardFooter>
+          <span className="text-xs text-muted-foreground">
+            {t("可直接测试当前剪贴板内容上传并复制链接。")}
+          </span>
+          <AsyncButton
+            type="button"
+            variant="outline"
+            size="sm"
+            className="btn-toolbar-secondary h-8 gap-1.5 rounded-lg px-3 text-xs font-medium"
+            onClick={() => void runClipboardUpload()}
+            busy={uploading}
+            disabled={!loaded || !form.enabled || connections.length === 0}
+            icon={<Clipboard className="size-3.5" />}
+          >
+            {t("立即上传剪贴板")}
+          </AsyncButton>
+        </SettingsCardFooter>
+      </SettingsSection>
 
-          <Field>
-            <FieldLabel>{t("目标存储桶")}</FieldLabel>
-            {selectedConnection?.bucket ? (
-              <Input value={bucketDisplayName(selectedConnection, selectedConnection.bucket)} disabled />
-            ) : bucketOptions.length > 0 ? (
+      <SettingsSection
+        title={t("目标与路径")}
+        description={t("配置快捷上传的默认连接、存储桶与对象命名模板。")}
+      >
+        <div className="p-5">
+          <FieldGroup className="grid gap-4 sm:grid-cols-2">
+            <Field>
+              <FieldLabel>{t("目标连接")}</FieldLabel>
               <Select
-                value={form.bucket}
-                onValueChange={(value) => update({ bucket: value })}
+                value={selectedConnection?.id || ""}
+                onValueChange={(value) => {
+                  const nextConn = connections.find((c) => c.id === value);
+                  update({
+                    connectionId: value,
+                    bucket: nextConn?.bucket || "",
+                  });
+                }}
+                disabled={connections.length === 0}
               >
-                <SelectTrigger>
-                  <SelectValue placeholder={t("选择目标桶")} />
+                <SelectTrigger className="w-full rounded-lg">
+                  <SelectValue placeholder={t("选择 R2 连接")} />
                 </SelectTrigger>
                 <SelectContent>
-                  {bucketOptions.map((name) => (
-                    <SelectItem key={name} value={name}>
-                      {selectedConnection ? bucketDisplayName(selectedConnection, name) : name}
+                  {connections.map((conn) => (
+                    <SelectItem key={conn.id} value={conn.id}>
+                      {conn.name}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
-            ) : (
-              <Input
-                value={form.bucket}
-                onChange={(event) => update({ bucket: event.target.value })}
-                placeholder={t("例如 images")}
-              />
-            )}
-          </Field>
+            </Field>
 
-          <Field>
-            <FieldLabel htmlFor="qu-prefix">{t("固定前缀目录")}</FieldLabel>
-            <Input
-              id="qu-prefix"
-              value={form.prefix}
-              onChange={(event) => update({ prefix: event.target.value })}
-              placeholder="uploads/"
-            />
-          </Field>
-
-          <Field>
-            <FieldLabel htmlFor="qu-template">{t("对象路径模板")}</FieldLabel>
-            <Input
-              id="qu-template"
-              value={form.pathTemplate}
-              onChange={(event) => update({ pathTemplate: event.target.value })}
-              placeholder="{yyyy}/{mm}/{hash8}.{ext}"
-            />
-            <FieldDescription className="truncate font-mono text-[11px]">
-              {t("示例：{path}", { path: previewPath })}
-            </FieldDescription>
-          </Field>
-
-          <Field>
-            <FieldLabel>{t("图片输出格式")}</FieldLabel>
-            <Select
-              value={form.outputFormat}
-              onValueChange={(value) =>
-                update({ outputFormat: value as QuickUploadConfig["outputFormat"] })
-              }
-            >
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="original">{t("保持原格式（仍可去 EXIF）")}</SelectItem>
-                <SelectItem value="webp">{t("无损 WebP")}</SelectItem>
-                <SelectItem value="jpeg">{t("JPEG 压缩")}</SelectItem>
-              </SelectContent>
-            </Select>
-          </Field>
-
-          <Field>
-            <FieldLabel>{t("复制链接格式")}</FieldLabel>
-            <Select
-              value={form.linkFormat}
-              onValueChange={(value) =>
-                update({ linkFormat: value as QuickUploadConfig["linkFormat"] })
-              }
-            >
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="markdown">Markdown ![alt](url)</SelectItem>
-                <SelectItem value="url">{t("纯直链 URL")}</SelectItem>
-                <SelectItem value="html">HTML &lt;img&gt;</SelectItem>
-              </SelectContent>
-            </Select>
-          </Field>
-
-          <Field>
-            <FieldLabel htmlFor="qu-max-width">{t("最大宽度（像素，0 为不缩放）")}</FieldLabel>
-            <NumericInput
-              id="qu-max-width"
-              min={0}
-              max={8192}
-              fallback={0}
-              value={form.maxWidth}
-              onValueChange={(next) => update({ maxWidth: next })}
-              className="tabular-nums"
-            />
-          </Field>
-
-          <Field>
-            <FieldLabel>{t("全局快捷键")}</FieldLabel>
-            <Select
-              value={form.shortcut}
-              onValueChange={(value) => update({ shortcut: value })}
-              disabled={!form.shortcutEnabled}
-            >
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {SHORTCUT_OPTIONS.map((combo) => (
-                  <SelectItem key={combo} value={combo}>
-                    {combo}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Field>
-
-          {form.outputFormat === "jpeg" ? (
             <Field>
+              <FieldLabel>{t("目标存储桶")}</FieldLabel>
+              {selectedConnection?.bucket ? (
+                <Input
+                  value={bucketDisplayName(selectedConnection, selectedConnection.bucket)}
+                  disabled
+                  className="rounded-lg"
+                />
+              ) : bucketOptions.length > 0 ? (
+                <Select
+                  value={form.bucket}
+                  onValueChange={(value) => update({ bucket: value })}
+                >
+                  <SelectTrigger className="w-full rounded-lg">
+                    <SelectValue placeholder={t("选择目标桶")} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {bucketOptions.map((name) => (
+                      <SelectItem key={name} value={name}>
+                        {selectedConnection ? bucketDisplayName(selectedConnection, name) : name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              ) : (
+                <Input
+                  value={form.bucket}
+                  onChange={(event) => update({ bucket: event.target.value })}
+                  placeholder={t("例如 images")}
+                  className="rounded-lg"
+                />
+              )}
+            </Field>
+
+            <Field>
+              <FieldLabel htmlFor="qu-prefix">{t("固定前缀目录")}</FieldLabel>
+              <Input
+                id="qu-prefix"
+                value={form.prefix}
+                onChange={(event) => update({ prefix: event.target.value })}
+                placeholder="uploads/"
+                className="rounded-lg"
+              />
+            </Field>
+
+            <Field>
+              <FieldLabel htmlFor="qu-template">{t("对象路径模板")}</FieldLabel>
+              <Input
+                id="qu-template"
+                value={form.pathTemplate}
+                onChange={(event) => update({ pathTemplate: event.target.value })}
+                placeholder="{yyyy}/{mm}/{hash8}.{ext}"
+                className="rounded-lg font-mono text-xs"
+              />
+            </Field>
+          </FieldGroup>
+        </div>
+
+        <SettingsCardFooter className="py-2.5">
+          <div className="flex min-w-0 flex-1 items-center gap-2 text-xs">
+            <span className="shrink-0 text-muted-foreground">{t("路径预览")}</span>
+            <code className="min-w-0 truncate rounded-md border border-border/60 bg-background/70 px-2 py-0.5 font-mono text-[11.5px] text-foreground dark:border-white/[0.08]">
+              {previewPath}
+            </code>
+          </div>
+        </SettingsCardFooter>
+      </SettingsSection>
+
+      <SettingsSection
+        title={t("图片处理与外链")}
+        description={t("控制转码格式、压缩质量、尺寸缩放及自动复制到剪贴板的链接格式。")}
+      >
+        <div className="p-5">
+          <FieldGroup className="grid gap-4 sm:grid-cols-2">
+            <Field>
+              <FieldLabel>{t("图片输出格式")}</FieldLabel>
+              <Select
+                value={form.outputFormat}
+                onValueChange={(value) =>
+                  update({ outputFormat: value as QuickUploadConfig["outputFormat"] })
+                }
+              >
+                <SelectTrigger className="w-full rounded-lg">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="original">{t("保持原格式（仍可去 EXIF）")}</SelectItem>
+                  <SelectItem value="webp">{t("无损 WebP")}</SelectItem>
+                  <SelectItem value="jpeg">{t("JPEG 压缩")}</SelectItem>
+                </SelectContent>
+              </Select>
+            </Field>
+
+            <Field>
+              <FieldLabel>{t("复制链接格式")}</FieldLabel>
+              <Select
+                value={form.linkFormat}
+                onValueChange={(value) =>
+                  update({ linkFormat: value as QuickUploadConfig["linkFormat"] })
+                }
+              >
+                <SelectTrigger className="w-full rounded-lg">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="markdown">Markdown ![alt](url)</SelectItem>
+                  <SelectItem value="url">{t("纯直链 URL")}</SelectItem>
+                  <SelectItem value="html">HTML &lt;img&gt;</SelectItem>
+                </SelectContent>
+              </Select>
+            </Field>
+
+            <Field>
+              <FieldLabel htmlFor="qu-max-width">{t("最大宽度（像素，0 为不缩放）")}</FieldLabel>
+              <NumericInput
+                id="qu-max-width"
+                min={0}
+                max={8192}
+                fallback={0}
+                value={form.maxWidth}
+                onValueChange={(next) => update({ maxWidth: next })}
+                className="rounded-lg tabular-nums"
+              />
+            </Field>
+
+            <Field className={cn("transition-opacity duration-150", !isJpeg && "opacity-45")}>
               <FieldLabel htmlFor="qu-quality">{t("JPEG 压缩质量（50–95）")}</FieldLabel>
               <NumericInput
                 id="qu-quality"
@@ -394,20 +435,22 @@ export function QuickUploadCard({
                 max={95}
                 fallback={82}
                 value={form.quality}
+                disabled={!isJpeg}
                 onValueChange={(next) => update({ quality: next })}
-                className="tabular-nums"
+                className="rounded-lg tabular-nums"
               />
             </Field>
-          ) : null}
-        </FieldGroup>
+          </FieldGroup>
+        </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/50 pt-4">
+        <SettingsCardFooter>
           <p className="text-xs text-muted-foreground">
             {t("保存后立即同步全局快捷键与默认上传目标。")}
           </p>
           <AsyncButton
             type="button"
             size="sm"
+            className="btn-toolbar-primary h-8 gap-1.5 rounded-lg px-3.5 text-xs font-medium"
             onClick={() => void save()}
             busy={saving}
             disabled={!loaded}
@@ -415,45 +458,53 @@ export function QuickUploadCard({
           >
             {t("保存图床配置")}
           </AsyncButton>
-        </div>
-      </section>
+        </SettingsCardFooter>
+      </SettingsSection>
 
-      {history.length > 0 ? (
-        <section className="pt-7">
-          <div>
-            <h2 className="text-base font-medium text-foreground">{t("最近快捷上传")}</h2>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {t("本次会话最近快捷上传（最多保留 20 条）")}
-            </p>
-          </div>
-          <div className="mt-3 max-h-56 divide-y divide-border/50 overflow-y-auto">
-            {history.slice(0, 8).map((item) => (
-              <div
-                key={item.id}
-                className="flex items-center justify-between gap-3 py-2.5 text-xs"
-              >
-                <div className="flex min-w-0 items-center gap-2">
-                  <ImagePlus className="size-3.5 shrink-0 text-muted-foreground" />
-                  <span className="truncate font-medium text-foreground">{item.key}</span>
-                  <span className="shrink-0 tabular-nums text-muted-foreground">
-                    {formatBytes(item.size)}
-                  </span>
-                </div>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="xs"
-                  className="h-6 shrink-0 gap-1 px-2"
-                  onClick={() => void copyLink(item.formattedLink)}
+      <div
+        ref={historyHeightRef}
+        className={history.length > 0 ? "pt-7" : "border-t-0!"}
+      >
+        {history.length > 0 ? (
+          <SettingsSection
+            title={t("最近快捷上传")}
+            description={t("本次会话最近快捷上传（最多保留 20 条）")}
+            className="py-0"
+          >
+            <div className="app-scroll max-h-60 divide-y divide-border/55 overflow-y-auto dark:divide-white/[0.06]">
+              {history.slice(0, 8).map((item) => (
+                <div
+                  key={item.id}
+                  className="flex items-center justify-between gap-3 px-5 py-2.5 text-xs transition-colors hover:bg-muted/35"
                 >
-                  <Copy className="size-3" />
-                  {t("复制")}
-                </Button>
-              </div>
-            ))}
-          </div>
-        </section>
-      ) : null}
-    </div>
+                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                    <ImagePlus className="size-3.5 shrink-0 text-muted-foreground" />
+                    <MiddleTruncate
+                      text={item.key}
+                      className="text-[13px] font-medium text-foreground"
+                    />
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2.5">
+                    <span className="tabular-nums text-muted-foreground">
+                      {formatBytes(item.size)}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      className="h-6 shrink-0 gap-1 rounded-md px-2"
+                      onClick={() => void copyLink(item.formattedLink)}
+                    >
+                      <Copy className="size-3" />
+                      {t("复制")}
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </SettingsSection>
+        ) : null}
+      </div>
+    </SettingsSectionList>
   );
 }

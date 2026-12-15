@@ -17,22 +17,26 @@ const CODE_LINES: Array<{ indent: number; width: string }> = [
   { indent: 0, width: "22%" },
 ];
 
-export function CodeSkeleton() {
+export function CodeSkeleton({ lines = 12 }: { lines?: number }) {
+  const count = Math.max(1, Math.min(28, lines));
   return (
-    <div className="space-y-2 p-4 font-mono" aria-hidden="true">
-      {CODE_LINES.map((line, index) => (
-        <div key={index} className="flex items-center gap-4">
-          <div className="h-3 w-5 shrink-0 animate-pulse rounded bg-muted-foreground/10" />
-          <div
-            className="h-3.5 animate-pulse rounded bg-muted-foreground/15"
-            style={{
-              width: line.width,
-              marginLeft: `${line.indent * 1.25}rem`,
-              animationDelay: `${index * 35}ms`,
-            }}
-          />
-        </div>
-      ))}
+    <div className="space-y-1.5 p-4 font-mono" aria-hidden="true">
+      {Array.from({ length: count }, (_, index) => {
+        const line = CODE_LINES[index % CODE_LINES.length];
+        return (
+          <div key={index} className="flex h-[18px] items-center gap-4">
+            <div className="h-3 w-5 shrink-0 animate-pulse rounded bg-muted-foreground/10" />
+            <div
+              className="h-3.5 animate-pulse rounded bg-muted-foreground/15"
+              style={{
+                width: line.width,
+                marginLeft: `${line.indent * 1.25}rem`,
+                animationDelay: `${(index % 12) * 35}ms`,
+              }}
+            />
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -80,7 +84,7 @@ export function CodeBlock({
   }, [code, language, dark]);
 
   if (!html && !failed) {
-    return <CodeSkeleton />;
+    return <CodeSkeleton lines={code.split("\n").length} />;
   }
 
   if (!html) {

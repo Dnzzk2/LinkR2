@@ -12,6 +12,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { useAnimatedHeight } from "@/hooks/useAnimatedHeight";
 import { api } from "@/lib/api";
 import { messageOf } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
@@ -56,6 +57,7 @@ export function BucketAccessDialog({
   const [newDomain, setNewDomain] = useState("");
   const [selectedZoneId, setSelectedZoneId] = useState("");
   const [manualOpen, setManualOpen] = useState(false);
+  const accessHeightRef = useAnimatedHeight<HTMLDivElement>(260);
   const [manualUrl, setManualUrl] = useState("");
 
   useEffect(() => {
@@ -228,7 +230,7 @@ export function BucketAccessDialog({
         </Button>
       }
     >
-      <div className="divide-y divide-border/60">
+      <div ref={accessHeightRef} className="divide-y divide-border/60">
         {loading ? (
           <div className="space-y-5 py-1" aria-label={t("读取 Cloudflare 域名状态…")}>
             <div className="flex items-center justify-between gap-4">
@@ -311,7 +313,7 @@ export function BucketAccessDialog({
                         <Copy />
                       </Button>
                       {isManagedActive ? (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-foreground/8 px-2 py-0.5 text-[11px] font-medium text-foreground">
+                        <span className="inline-flex h-6 min-w-[4.75rem] items-center justify-center gap-1 rounded-full bg-foreground/8 px-2 text-[11px] font-medium text-foreground">
                           <Check className="size-3" />
                           {t("当前直链")}
                         </span>
@@ -320,6 +322,7 @@ export function BucketAccessDialog({
                           type="button"
                           size="xs"
                           variant="outline"
+                          className="min-w-[4.75rem]"
                           disabled={savingUrl}
                           onClick={() => void saveBucketUrl(managedUrl)}
                         >
@@ -337,7 +340,7 @@ export function BucketAccessDialog({
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-sm font-medium text-foreground">{t("自定义域名")}</h3>
                 {zones.length > 0 ? (
-                  <Button
+                  <AsyncButton
                     type="button"
                     variant="ghost"
                     size="xs"
@@ -346,7 +349,7 @@ export function BucketAccessDialog({
                   >
                     <Plus className="size-3.5" />
                     {bindOpen ? t("取消") : t("绑定域名")}
-                  </Button>
+                  </AsyncButton>
                 ) : null}
               </div>
 
@@ -448,7 +451,7 @@ export function BucketAccessDialog({
                             <Copy />
                           </Button>
                           {isActive ? (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-foreground/8 px-2 py-0.5 text-[11px] font-medium text-foreground">
+                            <span className="inline-flex h-6 min-w-[4.75rem] items-center justify-center gap-1 rounded-full bg-foreground/8 px-2 text-[11px] font-medium text-foreground">
                               <Check className="size-3" />
                               {t("当前直链")}
                             </span>
@@ -457,6 +460,7 @@ export function BucketAccessDialog({
                               type="button"
                               size="xs"
                               variant="outline"
+                              className="min-w-[4.75rem]"
                               disabled={savingUrl || busy}
                               onClick={() => void saveBucketUrl(url)}
                             >
@@ -525,18 +529,16 @@ export function BucketAccessDialog({
                     disabled={savingUrl || !manualOpen}
                     className="h-8 text-xs"
                   />
-                  {currentBucketUrl ? (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      className="h-8 px-2 text-xs text-muted-foreground hover:text-destructive"
-                      disabled={savingUrl}
-                      onClick={() => void saveBucketUrl("")}
-                    >
-                      {t("清除")}
-                    </Button>
-                  ) : null}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="h-8 px-2 text-xs text-muted-foreground hover:text-destructive"
+                    disabled={savingUrl || !currentBucketUrl}
+                    onClick={() => void saveBucketUrl("")}
+                  >
+                    {t("清除")}
+                  </Button>
                   <AsyncButton
                     type="button"
                     size="sm"

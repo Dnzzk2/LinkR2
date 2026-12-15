@@ -11,6 +11,7 @@ import {
 
 import { Toaster } from "@/components/ui/sonner";
 import { cn } from "@/lib/utils";
+import { ActivityPage } from "./components/ActivityPage";
 import { OverviewPage } from "./components/OverviewPage";
 import { CommandPalette, type PalettePage } from "./components/CommandPalette";
 import { DetailsDialog } from "./components/DetailsDialog";
@@ -123,6 +124,7 @@ export default function App() {
   const { theme, mode, setMode, cycleMode } = useTheme();
   const { selected, setSelected, toggleSelected, toggleAllSelected } = useSelection();
   const [usageSettings, setUsageSettings] = useState<ConnectionInfo | null>(null);
+  const [usageHelpOpen, setUsageHelpOpen] = useState(false);
   const [preview, setPreview] = useState<FileEntry | null>(null);
   const [previewList, setPreviewList] = useState<FileEntry[]>([]);
   const [detailsFile, setDetailsFile] = useState<FileEntry | null>(null);
@@ -204,6 +206,7 @@ export default function App() {
 
   useEffect(() => {
     setBucketTab("files");
+    if (view !== "usage") setUsageHelpOpen(false);
   }, [activeConnectionId, bucket, view]);
 
   const changeBucketTab = useCallback(
@@ -460,13 +463,23 @@ export default function App() {
         event as CustomEvent<string | { view?: AppView; tab?: PreferencesTab }>
       ).detail;
       if (typeof detail === "string") {
-        if (detail === "preferences" || detail === "usage" || detail === "objects") {
+        if (
+          detail === "preferences" ||
+          detail === "usage" ||
+          detail === "activity" ||
+          detail === "objects"
+        ) {
           setView(detail);
         }
         return;
       }
       if (detail && typeof detail === "object") {
-        if (detail.view === "preferences" || detail.view === "usage" || detail.view === "objects") {
+        if (
+          detail.view === "preferences" ||
+          detail.view === "usage" ||
+          detail.view === "activity" ||
+          detail.view === "objects"
+        ) {
           setView(detail.view);
         }
         if (detail.tab) {
@@ -540,7 +553,7 @@ export default function App() {
   }
 
   function goToCrumb(index: number) {
-  const segments = prefix.split("/").filter(Boolean);
+    const segments = prefix.split("/").filter(Boolean);
     const next =
       index < 0
         ? ""
@@ -612,6 +625,19 @@ export default function App() {
     classB: 10_000_000,
   };
 
+  const [viewAnimState, setViewAnimState] = useState<{
+    ready: boolean;
+    lastView: AppView;
+    switched: boolean;
+  }>({ ready: false, lastView: view, switched: false });
+  const workspaceReady =
+    Boolean(session.vault?.unlocked) && !session.onboardingActive && connections.length > 0;
+  if (workspaceReady !== viewAnimState.ready) {
+    setViewAnimState({ ready: workspaceReady, lastView: view, switched: false });
+  } else if (workspaceReady && view !== viewAnimState.lastView) {
+    setViewAnimState({ ready: true, lastView: view, switched: true });
+  }
+
   const segments = prefix.split("/").filter(Boolean);
   return (
     <AppGate
@@ -626,7 +652,7 @@ export default function App() {
     >
       <div
       className={cn(
-        "app-shell relative flex h-dvh overflow-hidden bg-background text-foreground",
+        "app-shell relative flex h-dvh overflow-hidden text-foreground md:p-2.5",
         locking && "pointer-events-none",
       )}
       onDragEnter={handleDragEnter}
@@ -638,8 +664,9 @@ export default function App() {
         aria-hidden={!sidebarOpen}
         inert={!sidebarOpen}
         className={cn(
-          "hidden md:block absolute inset-y-0 left-0 z-0 w-60",
+          "app-sidebar-wrap hidden md:block absolute inset-y-2.5 left-2.5 z-0 w-60",
           !sidebarOpen && "pointer-events-none",
+          session.workspaceEntering && sidebarOpen && "workspace-enter-left",
         )}
       >
       <AppSidebar
@@ -664,6 +691,7 @@ export default function App() {
         setPendingBucketDelete={setPendingBucketDelete}
         openOverview={openOverview}
         openBucketEntry={openBucketEntry}
+        onSelectConnection={changeConnection}
         toggleConnectionGroup={toggleConnectionGroup}
         testConnection={testConnection}
         logout={logout}
@@ -674,14 +702,17 @@ export default function App() {
           setBucketMaintenanceTarget({ connection, bucket })
         }
         onBucketAlias={(connection, bucket) => setBucketAliasTarget({ connection, bucket })}
+        usages={usageByConnection}
+        warningPercent={preferences.warningPercent}
       />
       </div>
 
       <main
         data-collapsed={sidebarOpen ? undefined : "true"}
         className={cn(
-          "app-main relative z-10 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background transition-[margin-left] duration-250 ease-[var(--ease-out)] motion-reduce:transition-none",
-          sidebarOpen ? "md:ml-60" : "md:ml-0",
+          "app-main glass-stage relative z-10 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden transition-[margin-left] duration-250 ease-[var(--ease-out)] motion-reduce:transition-none md:rounded-2xl",
+          sidebarOpen ? "md:ml-[250px]" : "md:ml-0",
+          session.workspaceEntering && "workspace-enter-right",
         )}
       >
         <AppHeader
@@ -690,11 +721,18 @@ export default function App() {
           view={view}
           setView={setView}
           bucket={bucket}
+          bucketTab={bucketTab}
+          onBucketTabChange={changeBucketTab}
           changeBucket={changeBucket}
           segments={segments}
           goToCrumb={goToCrumb}
           setCommandOpen={setCommandOpen}
           connections={connections}
+          connectionHealth={connectionHealth}
+          connectionIssues={connectionIssues}
+          onOpenOverview={openOverview}
+          onOpenUsageHelp={() => setUsageHelpOpen(true)}
+          onFixConnection={openFix}
           activeConnectionId={activeConnectionId}
           changeConnection={changeConnection}
           buckets={buckets}
@@ -705,18 +743,20 @@ export default function App() {
           onToggleSidebar={toggleSidebar}
         />
 
-        <div className="app-scroll relative min-h-0 flex-1 overflow-y-auto">
+        <div className="app-scroll relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
           <div
             className={cn(
-              "mx-auto flex min-h-full w-full max-w-6xl flex-col px-4 pt-4 md:px-6",
-              showBucketStatusBar
-                ? selected.size > 0
-                  ? "pb-20"
-                  : "pb-4"
-                : "pb-16",
+              "mx-auto flex min-h-full w-full max-w-6xl flex-col px-5 pt-5 md:px-8",
+              showBucketStatusBar ? "pb-20" : "pb-8",
             )}
           >
-          <div key={view} className="view-enter flex min-h-0 flex-1 flex-col">
+          <div
+            key={view}
+            className={cn(
+              "flex min-h-0 flex-1 flex-col",
+              viewAnimState.switched && "view-enter",
+            )}
+          >
           {view === "preferences" ? (
             <PreferencesPanel
               policy={preferences}
@@ -753,13 +793,36 @@ export default function App() {
               }}
               onUse={(connection) => void changeConnection(connection)}
               refreshRevision={credentialsRevision}
+              helpOpen={usageHelpOpen}
+              onHelpOpenChange={setUsageHelpOpen}
+            />
+          ) : view === "activity" ? (
+            <ActivityPage
+              connections={connections}
+              refreshRevision={credentialsRevision}
+              onOpenLocation={(connection, targetBucket, targetPrefix) => {
+                void (async () => {
+                  try {
+                    if (connection.id !== activeConnectionId) {
+                      setView("objects");
+                      await activateConnection(connection, true, targetBucket, targetPrefix);
+                    } else {
+                      changeBucket(targetBucket);
+                      setPrefix(targetPrefix);
+                      setQuery("");
+                      setSelected(new Set());
+                    }
+                  } catch (cause) {
+                    notify(messageOf(cause), "error");
+                  }
+                })();
+              }}
             />
           ) : bucket ? (
             <FileBrowserView
               connectionId={activeConnectionId}
               activeConnection={activeConnectionForIssue}
               bucketTab={bucketTab}
-              onBucketTabChange={changeBucketTab}
               browser={browser}
               search={search}
               uploads={uploadsApi}
@@ -811,6 +874,7 @@ export default function App() {
                 setConnectionOpen(true);
               }}
               onConfigureAnalytics={(connection) => setUsageSettings(connection)}
+              onViewAllActivity={() => setView("activity")}
               refreshRevision={credentialsRevision}
             />
           )}
@@ -819,8 +883,8 @@ export default function App() {
         </div>
 
         {showBucketStatusBar ? (
-          <footer className="h-12 shrink-0 border-t border-border/60 bg-background/95 backdrop-blur-sm select-none">
-            <div className="mx-auto flex h-full w-full max-w-6xl items-center px-4 md:px-6">
+          <footer className="h-12 shrink-0 border-t border-border/60 bg-transparent select-none">
+            <div className="mx-auto flex h-full w-full max-w-6xl items-center px-5 md:px-8">
               <BucketUsageStrip
                 connectionId={activeConnectionId}
                 bucket={bucket}

@@ -1382,7 +1382,10 @@ Object.assign(EN, {
   "每月重置": "resets monthly",
   "账号列表": "Accounts",
   "来源：Cloudflare Analytics": "Source: Cloudflare Analytics",
+  "外观与语言": "Appearance & language",
+  "配置应用主题与界面显示语言。": "Configure app theme and display language.",
   "来源：本地扫描 + 账本": "Source: Local scan + ledger",
+  "本地扫描 + 账本": "Local scan + ledger",
   "来源：Cloudflare Analytics / 本地": "Source: Cloudflare Analytics / Local",
   "创建于": "Created",
   "历史趋势": "Historical trends",
@@ -1535,4 +1538,83 @@ Object.assign(EN, {
   "只需要一个 Cloudflare API Token 即可同时覆盖文件管理、用量趋势与生命周期规则。":
     "A single Cloudflare API Token covers file browsing, usage trends, and lifecycle rules.",
   "修复连接": "Fix connection",
+  "操作记录": "Activity",
+  "查看全部": "View all",
+  "全部": "All",
+  "全部类型": "All types",
+  "今天": "Today",
+  "昨天": "Yesterday",
+  "刚刚": "Just now",
+  "全部成功": "All succeeded",
+  "最近 {count} 条操作": "Latest {count} operations",
+  "更早": "Earlier",
+  "共 {count} 条记录": "{count} operations",
+  "显示 {shown} / {total} 条": "Showing {shown} of {total}",
+  "{count} 条失败": "{count} failed",
+  "{count} 条": "{count}",
+  "按状态筛选": "Filter by status",
+  "按连接筛选": "Filter by connection",
+  "按操作类型筛选": "Filter by operation type",
+  "搜索文件、桶或错误信息…": "Search files, buckets, or errors…",
+  "搜索操作记录": "Search activity log",
+  "清空搜索": "Clear search",
+  "重置筛选": "Reset filters",
+  "没有符合筛选条件的记录": "No matching operations",
+  "打开所在位置": "Open location",
+  "本地日志最多展示最近 200 条操作记录。": "Local log shows up to the latest 200 operations.",
+  "图例说明": "Legend",
+  "操作色系": "Categories",
+  "新增": "Create",
+  "导出": "Export",
+  "整理": "Organize",
+  "上传 / 新建文件夹": "Upload / New folder",
+  "下载 / 打包下载": "Download / Archive",
+  "重命名 / 复制 / 移动": "Rename / Copy / Move",
+  "删除对象或目录": "Delete object or folder",
+  "对象路径": "Target",
+  "时间": "Time",
+  "完整路径": "Full path",
+  "精确时间": "Timestamp",
+  "错误信息": "Error",
+  "已复制路径": "Path copied",
+  "点击任意行可展开完整路径与详情": "Click any row to inspect full path & details",
+  "配置应用主题与界面显示语言，切换后立即生效。":
+    "Configure appearance theme and display language; changes apply immediately.",
+  "清理本地缓存不会影响 R2 云端文件，下次浏览网格视图时按需重新生成。":
+    "Clearing local cache never touches R2 objects; thumbnails regenerate on demand in grid view.",
+  "加密落盘 · 自动保留 {days} 天": "Encrypted on disk · retained up to {days} days",
+  "本地优先的 Cloudflare R2 桌面控制台，所有密钥仅在设备本地加密存储。":
+    "Local-first Cloudflare R2 desktop console. All credentials stay encrypted on this device.",
+  "单 Rust 后端 · 本地加密保险库": "Single Rust backend · local encrypted vault",
+  "通过全局快捷键或菜单栏图标一键上传剪贴板截图/文件，自动写入外链。":
+    "Upload clipboard screenshots or files via global shortcut or menu bar and copy the link automatically.",
+  "可直接测试当前剪贴板内容上传并复制链接。":
+    "Test uploading your current clipboard content and copy the generated link.",
+  "目标与路径": "Destination & Path",
+  "配置快捷上传的默认连接、存储桶与对象命名模板。":
+    "Choose the default connection, target bucket, and object naming template.",
+  "路径预览": "Preview path",
+  "图片处理与外链": "Image Processing & Links",
+  "控制转码格式、压缩质量、尺寸缩放及自动复制到剪贴板的链接格式。":
+    "Configure output format, compression quality, max width, and copied link format.",
+  "导出或校验带 SHA-256 完整性摘要的加密 JSON 备份，所有凭据始终保持密文态。":
+    "Export or verify SHA-256 checksummed encrypted JSON backups; all secrets remain encrypted.",
+  "将全部连接凭据与配置打包为本地加密 JSON 文件，便于换机或容灾备份。":
+    "Package all connection credentials and settings into an encrypted JSON file for migration or backup.",
+  "校验或导入恢复": "Verify or Restore",
+  "校验备份完整性与连接数，或从已有加密备份覆盖恢复（恢复前自动保留旧库快照）。":
+    "Check backup integrity and connection count, or restore from an existing backup (a snapshot of the current vault is saved automatically).",
+  "主密码与重加密": "Master Password & Re-encryption",
+  "修改主密码将使用新密钥原子重加密本机全部 R2 凭据与 API Token，操作前建议先导出备份。":
+    "Changing the master password atomically re-encrypts all stored R2 keys and API tokens. Export a backup first.",
+  "每个账号的具体免费额度与告警线可在用量中心单独配置。":
+    "Customize per-account free quotas and thresholds in Usage.",
+  "拦截范围与触发指标": "Blocked Actions & Metrics",
+  "决定触发硬上限后要拦截的操作类型，以及纳入统计的用量维度。":
+    "Choose which operations are blocked at the hard cap and which usage metrics trigger it.",
+  "保护规则与兜底": "Thresholds & Fallback",
+  "调整预警线、提前止损比例，以及用量数据不可用时的默认行为。":
+    "Adjust warning and early-block percentages plus behavior when usage cannot be confirmed.",
+  "以下为 R2 平台侧计费与规则边界说明。":
+    "Platform-level Cloudflare R2 billing and enforcement boundaries.",
 });

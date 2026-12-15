@@ -6,6 +6,7 @@ import { AsyncButton } from "@/components/AsyncButton";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useAnimatedHeight } from "@/hooks/useAnimatedHeight";
 import { useLastValue } from "@/hooks/useLastValue";
 import { api, type ObjectMetadata } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
@@ -232,6 +233,7 @@ export function DetailsDialog({
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const bodyHeightRef = useAnimatedHeight<HTMLDivElement>(260);
   const [contentType, setContentType] = useState("");
   const [cacheControl, setCacheControl] = useState("");
   const [contentDisposition, setContentDisposition] = useState("");
@@ -401,6 +403,7 @@ export function DetailsDialog({
             </div>
           </div>
 
+          <div ref={bodyHeightRef} className="space-y-4">
           {editing ? (
             <MetadataEditorForm
               contentType={contentType}
@@ -483,6 +486,7 @@ export function DetailsDialog({
               ) : null}
             </>
           )}
+          </div>
         </div>
       ) : null}
     </Dialog>

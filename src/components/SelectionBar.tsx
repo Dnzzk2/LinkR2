@@ -56,11 +56,11 @@ export function SelectionBar({
       <div
         role="status"
         className={cn(
-          "pointer-events-auto flex max-w-full translate-y-0 select-none items-center gap-0.5 overflow-x-auto rounded-full border border-border bg-background/95 p-1 pl-3.5 text-foreground shadow-lg backdrop-blur-sm transition-[opacity,translate] duration-200 ease-[var(--ease-out)] [scrollbar-width:none] motion-reduce:transition-none [&::-webkit-scrollbar]:hidden",
+          "glass-pill pointer-events-auto flex max-w-full translate-y-0 select-none items-center gap-0.5 overflow-x-auto rounded-full p-1.5 pl-4 text-foreground shadow-[0_10px_32px_rgba(15,23,42,0.14),inset_0_1px_1px_var(--glass-rim)] transition-[opacity,translate] duration-200 ease-[var(--ease-out)] [scrollbar-width:none] motion-reduce:transition-none dark:shadow-[0_12px_36px_rgba(0,0,0,0.48),inset_0_1px_0_var(--glass-rim)] [&::-webkit-scrollbar]:hidden",
           shown ? "opacity-100" : "pointer-events-none translate-y-3 opacity-0",
         )}
       >
-        <span className="shrink-0 whitespace-nowrap pr-2 text-sm font-medium tabular-nums">
+        <span className="min-w-[8ch] shrink-0 whitespace-nowrap pr-2 text-center text-sm font-medium tabular-nums">
           {t("已选 {count}", { count: count || displayCount })}
         </span>
         <span className="mx-1 h-4 w-px shrink-0 bg-border" aria-hidden="true" />

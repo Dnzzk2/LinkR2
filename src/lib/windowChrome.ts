@@ -21,7 +21,8 @@ type Monitor = {
 };
 
 const DRAG_SELECTOR = "[data-window-drag]";
-const CONTROL_SELECTOR = "button, a, input, select, textarea, [role='button']";
+const CONTROL_SELECTOR =
+  "button, a, input, select, textarea, [role='button'], [role='combobox'], [role='tab']";
 /** Matches the initial window in tauri.conf.json, in logical pixels. */
 const DEFAULT_SIZE = { width: 1280, height: 860 } as const;
 const MIN_SIZE = { width: 960, height: 640 } as const;

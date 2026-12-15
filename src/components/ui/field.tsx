@@ -185,9 +185,12 @@ function FieldError({
   className,
   children,
   errors,
+  reserveSpace = false,
   ...props
 }: React.ComponentProps<"div"> & {
   errors?: Array<{ message?: string } | undefined>
+  /** Keep a single line reserved even when empty so submitting never pushes controls below. */
+  reserveSpace?: boolean
 }) {
   const content = useMemo(() => {
     if (children) {
@@ -216,15 +219,20 @@ function FieldError({
     )
   }, [children, errors])
 
-  if (!content) {
+  if (!content && !reserveSpace) {
     return null
   }
 
   return (
     <div
-      role="alert"
+      role={content ? "alert" : undefined}
+      aria-live={reserveSpace ? "polite" : undefined}
       data-slot="field-error"
-      className={cn("text-sm font-normal text-destructive", className)}
+      className={cn(
+        "text-sm font-normal text-destructive",
+        reserveSpace && "min-h-5 leading-5",
+        className
+      )}
       {...props}
     >
       {content}

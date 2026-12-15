@@ -204,16 +204,22 @@ export function Onboarding({
                   if (clickable) goToStep(item.id);
                 }}
                 className={cn(
-                  "relative z-10 inline-flex items-center gap-1 rounded-full px-2.5 py-1 transition-colors duration-200",
+                  "relative z-10 inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-medium transition-colors duration-200",
                   isActive
-                    ? "font-medium text-foreground"
+                    ? "text-foreground"
                     : isDone
                       ? "text-foreground/65 hover:text-foreground"
                       : "text-muted-foreground/60",
                   clickable ? "cursor-pointer" : "cursor-default",
                 )}
               >
-                {isDone ? <Check className="size-3" /> : null}
+                <Check
+                  className={cn(
+                    "size-3 shrink-0 transition-opacity duration-200",
+                    isDone ? "opacity-100" : "opacity-0",
+                  )}
+                  aria-hidden={!isDone}
+                />
                 <span>{item.label}</span>
               </button>
             );
@@ -506,9 +512,13 @@ export function Onboarding({
                 </div>
               </div>
 
-              {error ? (
-                <p className="mt-3 text-sm text-destructive">{error}</p>
-              ) : null}
+              <p
+                role={error ? "alert" : undefined}
+                aria-live="polite"
+                className="mt-3 min-h-5 text-sm leading-5 text-destructive"
+              >
+                {error}
+              </p>
             </div>
           ) : null}
         </div>
@@ -564,7 +574,7 @@ export function Onboarding({
             ) : (
               <>
                 <Check className="size-4" />
-                {t(saving ? "保存中…" : "完成设置")}
+                {t("完成设置")}
               </>
             )}
           </span>

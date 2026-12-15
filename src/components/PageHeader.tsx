@@ -1,47 +1,39 @@
 import type { ReactNode } from "react";
 
-import { cn } from "@/lib/utils";
-
-function opticalLeftMargin(title: ReactNode): string {
-  if (typeof title === "string" && /^[OCGQ]/.test(title.trimStart().charAt(0))) {
-    return "-ml-[0.075em]";
-  }
-  return "-ml-[0.04em]";
-}
-
 /**
- * One header treatment for every top-level page: the app's normal UI font for
- * the title (no display serif), muted description, actions on the same row.
+ * Compact page toolbar row: quiet height-matched (h-8 / rounded-lg) status chip
+ * on the left, sculpted (h-8 / rounded-lg) controls on the right so both sides
+ * share one optical baseline and visual weight. Page titles themselves live in
+ * the top bar (`AppHeader`).
  */
 export function PageHeader({
-  title,
-  description,
-  titleAddon,
+  meta,
+  metaIcon,
   children,
 }: {
-  title: ReactNode;
-  description?: ReactNode;
-  titleAddon?: ReactNode;
+  meta?: ReactNode;
+  metaIcon?: ReactNode;
   children?: ReactNode;
 }) {
   return (
     <div
       data-page-header="true"
-      className="flex flex-wrap items-end justify-between gap-3 select-none"
+      className="flex min-h-8 flex-wrap items-center justify-between gap-3 select-none md:flex-nowrap"
     >
-      <div className="min-w-0">
-        <div className="flex items-center gap-1.5">
-          <h1 className={cn(opticalLeftMargin(title), "text-2xl leading-none tracking-tight")}>
-            {title}
-          </h1>
-          {titleAddon}
-        </div>
-        {description ? (
-          <p className="mt-2 text-xs text-muted-foreground">{description}</p>
+      <div className="flex min-w-0 items-center">
+        {meta ? (
+          <div className="inline-flex h-8 max-w-full items-center gap-1.5 rounded-lg border border-black/[0.06] bg-white/55 px-3 text-xs font-medium text-muted-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.85)] tabular-nums dark:border-white/[0.07] dark:bg-white/[0.035] dark:shadow-none">
+            {metaIcon ? (
+              <span className="flex shrink-0 items-center text-muted-foreground/75">
+                {metaIcon}
+              </span>
+            ) : null}
+            <span className="truncate">{meta}</span>
+          </div>
         ) : null}
       </div>
       {children ? (
-        <div className="flex flex-wrap items-center gap-2">{children}</div>
+        <div className="flex shrink-0 flex-wrap items-center gap-2">{children}</div>
       ) : null}
     </div>
   );
