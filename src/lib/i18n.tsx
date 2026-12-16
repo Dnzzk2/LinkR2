@@ -1584,6 +1584,7 @@ Object.assign(EN, {
   "对象路径": "Target",
   "时间": "Time",
   "完整路径": "Full path",
+  "所属连接": "Connection",
   "精确时间": "Timestamp",
   "错误信息": "Error",
   "已复制路径": "Path copied",

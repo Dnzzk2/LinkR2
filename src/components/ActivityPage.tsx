@@ -682,7 +682,7 @@ export function ActivityPage({
                             </div>
                           </div>
 
-                          {/* Smoothly expanding detail ledger drawer (full path + copy + full error) */}
+                          {/* Smoothly expanding detail ledger drawer (full path + actions + structured metadata + error) */}
                           <div
                             className={cn(
                               "grid transition-[grid-template-rows,opacity] duration-200 ease-[var(--ease-out-strong)] motion-reduce:transition-none",
@@ -693,17 +693,50 @@ export function ActivityPage({
                             aria-hidden={!isExpanded}
                           >
                             <div className="overflow-hidden">
-                              <div className="border-t border-border/55 bg-slate-50/85 px-5 py-3 text-xs shadow-[inset_0_1px_3px_rgba(15,23,42,0.035)] dark:border-white/[0.07] dark:bg-[#0d0e12] dark:shadow-[inset_0_1px_4px_rgba(0,0,0,0.45)]">
-                                <div className="grid gap-2.5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
-                                  <div className="min-w-0 space-y-2">
-                                    <div>
-                                      <p className="text-[11px] font-medium text-muted-foreground">
+                              {(() => {
+                                const metaCells: Array<{
+                                  label: string;
+                                  value: string;
+                                  mono?: boolean;
+                                }> = [];
+                                if (conn) {
+                                  metaCells.push({
+                                    label: t("所属连接"),
+                                    value: conn.name,
+                                  });
+                                }
+                                metaCells.push({
+                                  label: t("Bucket"),
+                                  value: event.bucket,
+                                  mono: true,
+                                });
+                                metaCells.push({
+                                  label: t("精确时间"),
+                                  value: formatDate(event.at),
+                                  mono: true,
+                                });
+                                if (typeof event.size === "number" && event.size > 0) {
+                                  metaCells.push({
+                                    label: t("大小"),
+                                    value: formatBytes(event.size),
+                                    mono: true,
+                                  });
+                                }
+                                const gridColsClass =
+                                  metaCells.length >= 4
+                                    ? "grid-cols-2 sm:grid-cols-4"
+                                    : metaCells.length === 3
+                                      ? "grid-cols-2 sm:grid-cols-3"
+                                      : "grid-cols-2";
+
+                                return (
+                                  <div className="space-y-3 border-t border-border/55 bg-slate-50/75 px-5 py-3.5 text-xs shadow-[inset_0_1px_3px_rgba(15,23,42,0.03)] dark:border-white/[0.07] dark:bg-[#0d0e12] dark:shadow-[inset_0_1px_4px_rgba(0,0,0,0.4)]">
+                                    {/* Top bar: section label + aligned action group */}
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <span className="text-[11px] font-medium tracking-[0.02em] text-muted-foreground">
                                         {t("完整路径")}
-                                      </p>
-                                      <div className="mt-1 flex items-start gap-2">
-                                        <code className="min-w-0 flex-1 break-all rounded-md border border-border/60 bg-background/70 px-2.5 py-1.5 font-mono text-[11.5px] text-foreground select-all">
-                                          {event.key || targetLabel}
-                                        </code>
+                                      </span>
+                                      <div className="flex items-center gap-1.5">
                                         <Button
                                           type="button"
                                           variant="outline"
@@ -712,40 +745,68 @@ export function ActivityPage({
                                           onClick={() =>
                                             handleCopyPath(event.id, event.key || targetLabel)
                                           }
-                                          className="h-7 shrink-0 gap-1 rounded-md px-2 text-[11px]"
+                                          className="h-7 shrink-0 gap-1.5 rounded-lg px-2.5 text-[11.5px] font-medium"
                                         >
                                           {copiedId === event.id ? (
                                             <Check className="size-3 text-emerald-600 dark:text-emerald-400" />
                                           ) : (
-                                            <Copy className="size-3" />
+                                            <Copy className="size-3 text-muted-foreground" />
                                           )}
-                                          {t("复制")}
+                                          <span>{t("复制")}</span>
                                         </Button>
+                                        {canOpen && conn ? (
+                                          <Button
+                                            type="button"
+                                            variant="outline"
+                                            size="sm"
+                                            tabIndex={isExpanded ? 0 : -1}
+                                            onClick={() =>
+                                              onOpenLocation?.(
+                                                conn,
+                                                event.bucket,
+                                                activityFolderPrefix(event),
+                                              )
+                                            }
+                                            className="h-7 shrink-0 gap-1.5 rounded-lg px-2.5 text-[11.5px] font-medium"
+                                          >
+                                            <ArrowUpRight className="size-3.5 text-muted-foreground" />
+                                            <span>{t("打开所在位置")}</span>
+                                          </Button>
+                                        ) : null}
                                       </div>
                                     </div>
 
-                                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11.5px] text-muted-foreground tabular-nums">
-                                      {conn ? (
-                                        <span>
-                                          <span className="text-muted-foreground/70">{t("连接")}：</span>
-                                          <span className="text-foreground">{conn.name}</span>
-                                        </span>
-                                      ) : null}
-                                      <span>
-                                        <span className="text-muted-foreground/70">{t("Bucket")}：</span>
-                                        <span className="text-foreground">{event.bucket}</span>
-                                      </span>
-                                      <span>
-                                        <span className="text-muted-foreground/70">{t("精确时间")}：</span>
-                                        <span className="text-foreground">{formatDate(event.at)}</span>
-                                      </span>
-                                      {typeof event.size === "number" && event.size > 0 ? (
-                                        <span>
-                                          <span className="text-muted-foreground/70">{t("大小")}：</span>
-                                          <span className="text-foreground">{formatBytes(event.size)}</span>
-                                        </span>
-                                      ) : null}
+                                    {/* Full-width recessed path well */}
+                                    <div className="rounded-lg border border-border/70 bg-background/85 px-3 py-2 dark:border-white/[0.08] dark:bg-white/[0.025]">
+                                      <code className="block break-all font-mono text-[12px] leading-[1.6] text-foreground/95 select-all">
+                                        {event.key || targetLabel}
+                                      </code>
                                     </div>
+
+                                    {/* Hairline-divided key-value metadata strip */}
+                                    <dl
+                                      className={cn(
+                                        "grid divide-y divide-border/55 overflow-hidden rounded-lg border border-border/60 bg-background/60 sm:divide-x sm:divide-y-0 dark:divide-white/[0.06] dark:border-white/[0.06] dark:bg-white/[0.02]",
+                                        gridColsClass,
+                                      )}
+                                    >
+                                      {metaCells.map((cell) => (
+                                        <div key={cell.label} className="min-w-0 px-3 py-2">
+                                          <dt className="truncate text-[10.5px] font-medium text-muted-foreground/75">
+                                            {cell.label}
+                                          </dt>
+                                          <dd
+                                            title={cell.value}
+                                            className={cn(
+                                              "mt-0.5 truncate font-medium text-foreground tabular-nums",
+                                              cell.mono ? "font-mono text-[11.5px]" : "text-[12px]",
+                                            )}
+                                          >
+                                            {cell.value}
+                                          </dd>
+                                        </div>
+                                      ))}
+                                    </dl>
 
                                     {isFailed && event.error ? (
                                       <InlineError>
@@ -758,28 +819,8 @@ export function ActivityPage({
                                       </InlineError>
                                     ) : null}
                                   </div>
-
-                                  {canOpen && conn ? (
-                                    <Button
-                                      type="button"
-                                      variant="outline"
-                                      size="sm"
-                                      tabIndex={isExpanded ? 0 : -1}
-                                      onClick={() =>
-                                        onOpenLocation?.(
-                                          conn,
-                                          event.bucket,
-                                          activityFolderPrefix(event),
-                                        )
-                                      }
-                                      className="h-7 shrink-0 gap-1 rounded-md px-2.5 text-[11px]"
-                                    >
-                                      <ArrowUpRight className="size-3.5" />
-                                      {t("打开所在位置")}
-                                    </Button>
-                                  ) : null}
-                                </div>
-                              </div>
+                                );
+                              })()}
                             </div>
                           </div>
                         </div>
