@@ -128,6 +128,11 @@ mod ffi {
             err_buf_len: usize,
         ) -> i32;
         pub fn linkr2_activate_app();
+        pub fn linkr2_style_popover_window(
+            ns_window: *mut std::ffi::c_void,
+            corner_radius: f64,
+            theme_mode: i32,
+        );
         pub fn linkr2_keychain_set(
             service: *const c_char,
             account: *const c_char,
@@ -238,6 +243,19 @@ pub fn activate_app() {
     unsafe {
         ffi::linkr2_activate_app();
     }
+}
+
+pub fn style_popover_window(
+    ns_window: *mut std::ffi::c_void,
+    corner_radius: f64,
+    theme_mode: i32,
+) {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        ffi::linkr2_style_popover_window(ns_window, corner_radius, theme_mode);
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (ns_window, corner_radius, theme_mode);
 }
 
 #[cfg(target_os = "macos")]

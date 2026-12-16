@@ -2,6 +2,7 @@
 #import <Carbon/Carbon.h>
 #import <Foundation/Foundation.h>
 #import <LocalAuthentication/LocalAuthentication.h>
+#import <QuartzCore/QuartzCore.h>
 #import <Security/Security.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -307,4 +308,89 @@ void linkr2_activate_app(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
         [NSApp activateIgnoringOtherApps:YES];
     });
+}
+
+static void linkr2_clear_webview_background(NSView *view) {
+    if (!view) return;
+    NSString *cls = NSStringFromClass([view class]);
+    if ([cls containsString:@"WKWebView"]) {
+        @try {
+            [view setValue:@NO forKey:@"drawsBackground"];
+        } @catch (NSException *ignored) {}
+    }
+    for (NSView *sub in view.subviews) {
+        linkr2_clear_webview_background(sub);
+    }
+}
+
+void linkr2_style_popover_window(void *ns_window_ptr, double corner_radius, int theme_mode) {
+    if (!ns_window_ptr) return;
+    NSWindow *win = (__bridge NSWindow *)ns_window_ptr;
+    void (^apply)(void) = ^{
+        win.opaque = NO;
+        win.backgroundColor = [NSColor clearColor];
+        win.hasShadow = YES;
+        win.collectionBehavior =
+            NSWindowCollectionBehaviorCanJoinAllSpaces |
+            NSWindowCollectionBehaviorTransient |
+            NSWindowCollectionBehaviorFullScreenAuxiliary;
+
+        if (theme_mode == 1) {
+            win.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+        } else if (theme_mode == 0) {
+            win.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+        } else {
+            win.appearance = nil;
+        }
+
+        NSView *content = win.contentView;
+        if (content) {
+            content.wantsLayer = YES;
+            content.layer.cornerRadius = (CGFloat)corner_radius;
+            content.layer.masksToBounds = YES;
+            if (@available(macOS 10.15, *)) {
+                content.layer.cornerCurve = kCACornerCurveContinuous;
+            }
+            content.layer.backgroundColor = [NSColor clearColor].CGColor;
+
+            // Install or update a native behind-window NSVisualEffectView for
+            // authentic macOS frosted glass translucency beneath the WKWebView.
+            NSVisualEffectView *vev = nil;
+            for (NSView *sub in content.subviews) {
+                if ([sub isKindOfClass:[NSVisualEffectView class]] &&
+                    [sub.identifier isEqualToString:@"linkr2.popover.vibrancy"]) {
+                    vev = (NSVisualEffectView *)sub;
+                    break;
+                }
+            }
+            if (!vev) {
+                vev = [[NSVisualEffectView alloc] initWithFrame:content.bounds];
+                vev.identifier = @"linkr2.popover.vibrancy";
+                vev.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+                [content addSubview:vev positioned:NSWindowBelow relativeTo:nil];
+            }
+            vev.frame = content.bounds;
+            vev.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+            vev.state = NSVisualEffectStateActive;
+            if (theme_mode == 1) {
+                vev.material = NSVisualEffectMaterialHUDWindow;
+            } else {
+                vev.material = NSVisualEffectMaterialPopover;
+            }
+            vev.wantsLayer = YES;
+            vev.layer.cornerRadius = (CGFloat)corner_radius;
+            vev.layer.masksToBounds = YES;
+            if (@available(macOS 10.15, *)) {
+                vev.layer.cornerCurve = kCACornerCurveContinuous;
+            }
+
+            linkr2_clear_webview_background(content);
+        }
+        [win invalidateShadow];
+    };
+    if ([NSThread isMainThread]) {
+        apply();
+    } else {
+        dispatch_async(dispatch_get_main_queue(), apply);
+    }
 }

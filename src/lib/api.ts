@@ -29,6 +29,11 @@ function query(params: Record<string, string | undefined>): string {
 
 let activeConnectionId = "";
 
+export function readDesktopSyncToken(): string | null {
+  const value = (window as Window & { __LINKR2_SYNC_TOKEN__?: unknown }).__LINKR2_SYNC_TOKEN__;
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+
 export function setActiveConnection(id: string) {
   activeConnectionId = id;
 }
@@ -259,11 +264,31 @@ export const api = {
     return payload as { ok: boolean; result: QuickUploadResult };
   },
 
-  desktopWindowAction: (action: "show_main" | "hide_popover" | "open_quick_upload_prefs") =>
+  desktopWindowAction: (
+    action:
+      | "show_main"
+      | "hide_popover"
+      | "open_quick_upload_prefs"
+      | "pin_popover"
+      | "unpin_popover"
+      | "suspend_popover_blur"
+      | "resume_popover_blur"
+      | "popover_theme_light"
+      | "popover_theme_dark",
+  ) =>
     request<{ ok: boolean }>("/api/desktop/window", {
       method: "POST",
       body: JSON.stringify({ action }),
     }),
+
+  syncDesktopSession: (token: string) =>
+    request<{ ok: boolean; vault: VaultStatus; connections: ConnectionInfo[] }>(
+      "/api/desktop/sync-session",
+      {
+        method: "POST",
+        body: JSON.stringify({ token }),
+      },
+    ),
 
   quickUploadHistory: () =>
     request<{ items: QuickUploadItem[] }>("/api/quick-upload/history"),

@@ -151,6 +151,7 @@ pub fn router() -> Router {
         )
         .route("/api/quick-upload/history", get(quick_upload_history))
         .route("/api/desktop/window", post(desktop_window_action))
+        .route("/api/desktop/sync-session", post(desktop_sync_session))
         .route("/api/vault/lock", post(vault_lock))
         .route("/api/overview", get(overview_page))
         .route("/api/preferences", get(preferences).patch(update_preferences))
@@ -420,6 +421,7 @@ async fn vault_setup(Json(body): Json<Value>) -> Response {
     match vault::setup(password) {
         Ok(()) => {
             thumbnails::clear_all();
+            notify_vault_state(true);
             session_response(json!({
                 "ok": true,
                 "vault": vault::status(),
@@ -463,6 +465,7 @@ async fn vault_unlock(Json(body): Json<Value>) -> Response {
                 .filter_map(|conn| conn.get("id").and_then(Value::as_str).map(str::to_string))
                 .collect();
             thumbnails::prune_unknown_connections(&valid_ids);
+            notify_vault_state(true);
             session_response(json!({
                 "ok": true,
                 "vault": vault::status(),
@@ -637,6 +640,7 @@ async fn vault_restore_backup(headers: HeaderMap, Json(body): Json<Value>) -> Re
             if initialized {
                 Json(payload).into_response()
             } else {
+                notify_vault_state(true);
                 session_response(payload)
             }
         }
@@ -801,6 +805,7 @@ async fn vault_unlock_biometrics() -> Response {
             thumbnails::prune_unknown_connections(&valid_ids);
             let cfg = vault::quick_upload_config_typed();
             desktop_native::sync_hotkey(cfg.enabled && cfg.shortcut_enabled, &cfg.shortcut);
+            notify_vault_state(true);
             session_response(json!({
                 "ok": true,
                 "vault": vault::status(),
@@ -888,7 +893,15 @@ async fn desktop_window_action(Json(body): Json<Value>) -> Response {
         .unwrap_or("");
     if !matches!(
         action,
-        "show_main" | "hide_popover" | "open_quick_upload_prefs"
+        "show_main"
+            | "hide_popover"
+            | "open_quick_upload_prefs"
+            | "pin_popover"
+            | "unpin_popover"
+            | "suspend_popover_blur"
+            | "resume_popover_blur"
+            | "popover_theme_light"
+            | "popover_theme_dark"
     ) {
         return error(StatusCode::BAD_REQUEST, "不支持的窗口动作。");
     }
@@ -896,6 +909,27 @@ async fn desktop_window_action(Json(body): Json<Value>) -> Response {
         cb(action);
     }
     Json(json!({ "ok": true })).into_response()
+}
+
+/// Issue a valid HttpOnly session cookie to a sibling Tauri webview (e.g. tray
+/// popover or main window) once the vault has already been unlocked in the
+/// other window, authorized by the per-process secret injected by `lib.rs`.
+async fn desktop_sync_session(Json(body): Json<Value>) -> Response {
+    let Some(expected) = DESKTOP_SYNC_SECRET.get() else {
+        return error(StatusCode::FORBIDDEN, "仅桌面端支持会话同步。");
+    };
+    let provided = body.get("token").and_then(Value::as_str).unwrap_or("");
+    if provided.is_empty() || provided.as_bytes() != expected.as_bytes() {
+        return error(StatusCode::FORBIDDEN, "桌面端会话同步令牌无效。");
+    }
+    if !vault::is_unlocked() {
+        return error(StatusCode::UNAUTHORIZED, "Vault 未解锁。");
+    }
+    session_response(json!({
+        "ok": true,
+        "vault": vault::status(),
+        "connections": vault::list_connections(),
+    }))
 }
 
 async fn quick_upload_history(headers: HeaderMap) -> Response {
@@ -2937,6 +2971,7 @@ async fn vault_lock() -> Response {
     vault::lock();
     usage::clear_cache();
     quick_upload::clear_history();
+    notify_vault_state(false);
     let mut response = Json(json!({ "ok": true })).into_response();
     if let Ok(value) = HeaderValue::from_str(&session::clear_cookie_header()) {
         response.headers_mut().insert(header::SET_COOKIE, value);
@@ -2970,6 +3005,18 @@ fn error(status: StatusCode, message: &str) -> Response {
 static RUNTIME_HANDLE: OnceLock<tokio::runtime::Handle> = OnceLock::new();
 static WINDOW_ACTION: OnceLock<std::sync::Arc<dyn Fn(&str) + Send + Sync>> = OnceLock::new();
 static UPLOAD_NOTIFY: OnceLock<std::sync::Arc<dyn Fn(&quick_upload::QuickUploadResult) + Send + Sync>> = OnceLock::new();
+static VAULT_STATE_NOTIFY: OnceLock<std::sync::Arc<dyn Fn(bool) + Send + Sync>> = OnceLock::new();
+static DESKTOP_SYNC_SECRET: OnceLock<String> = OnceLock::new();
+
+pub fn desktop_sync_token() -> String {
+    DESKTOP_SYNC_SECRET.get_or_init(|| random_hex(32)).clone()
+}
+
+fn notify_vault_state(unlocked: bool) {
+    if let Some(cb) = VAULT_STATE_NOTIFY.get() {
+        cb(unlocked);
+    }
+}
 
 pub fn set_window_action_handler(handler: std::sync::Arc<dyn Fn(&str) + Send + Sync>) {
     let _ = WINDOW_ACTION.set(handler);
@@ -2979,6 +3026,10 @@ pub fn set_upload_notify_handler(
     handler: std::sync::Arc<dyn Fn(&quick_upload::QuickUploadResult) + Send + Sync>,
 ) {
     let _ = UPLOAD_NOTIFY.set(handler);
+}
+
+pub fn set_vault_state_handler(handler: std::sync::Arc<dyn Fn(bool) + Send + Sync>) {
+    let _ = VAULT_STATE_NOTIFY.set(handler);
 }
 
 pub fn spawn_background<F>(fut: F)

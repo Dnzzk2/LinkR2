@@ -14,7 +14,9 @@ const isPopover =
 
 // The desktop shell uses a macOS overlay title bar: the traffic lights float
 // over the content, so the app shifts down and provides a drag strip.
-if (!isPopover && "__TAURI_INTERNALS__" in window) {
+if (isPopover) {
+  document.documentElement.dataset.popover = "true";
+} else if ("__TAURI_INTERNALS__" in window) {
   document.documentElement.dataset.tauri = "true";
   installWindowChrome();
 }

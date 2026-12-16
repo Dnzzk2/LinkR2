@@ -16,8 +16,9 @@ pub mod usage;
 pub mod vault;
 pub mod window_state;
 
-use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicI8, AtomicU16, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -25,6 +26,14 @@ use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 
 static QUITTING: AtomicBool = AtomicBool::new(false);
 static API_PORT_ACTIVE: AtomicU16 = AtomicU16::new(api::API_PORT);
+static POPOVER_PINNED: AtomicBool = AtomicBool::new(false);
+static POPOVER_BLUR_SUSPENDED: AtomicBool = AtomicBool::new(false);
+static POPOVER_THEME_MODE: AtomicI8 = AtomicI8::new(-1);
+static POPOVER_BLUR_HIDDEN_AT: Mutex<Option<Instant>> = Mutex::new(None);
+
+const POPOVER_WIDTH: f64 = 336.0;
+const POPOVER_HEIGHT: f64 = 448.0;
+const POPOVER_RADIUS: f64 = 16.0;
 
 fn reveal_main_window(app: &AppHandle) {
     desktop_native::activate_app();
@@ -32,6 +41,26 @@ fn reveal_main_window(app: &AppHandle) {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
+        emit_vault_state_to_window(&window, vault::is_unlocked());
+    }
+}
+
+fn emit_vault_state_to_window(window: &tauri::WebviewWindow, unlocked: bool) {
+    let token = api::desktop_sync_token();
+    let Ok(token_js) = serde_json::to_string(&token) else {
+        return;
+    };
+    let js = format!(
+        "window.__LINKR2_SYNC_TOKEN__ = {token_js}; window.dispatchEvent(new CustomEvent('linkr2:vault-state', {{ detail: {{ unlocked: {unlocked}, token: {token_js} }} }}));"
+    );
+    let _ = window.eval(&js);
+}
+
+fn emit_vault_state(app: &AppHandle, unlocked: bool) {
+    for label in ["main", "tray-popover"] {
+        if let Some(window) = app.get_webview_window(label) {
+            emit_vault_state_to_window(&window, unlocked);
+        }
     }
 }
 
@@ -130,6 +159,16 @@ fn popover_url() -> String {
     format!("http://127.0.0.1:{port}/?popover=1")
 }
 
+fn style_popover(pop: &tauri::WebviewWindow) {
+    #[cfg(target_os = "macos")]
+    if let Ok(ns_win) = pop.ns_window() {
+        let theme_mode = POPOVER_THEME_MODE.load(Ordering::Relaxed) as i32;
+        desktop_native::style_popover_window(ns_win, POPOVER_RADIUS, theme_mode);
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = pop;
+}
+
 fn position_popover_under_tray(app: &AppHandle, pop: &tauri::WebviewWindow, rect: tauri::Rect) {
     let scale = app
         .primary_monitor()
@@ -139,7 +178,7 @@ fn position_popover_under_tray(app: &AppHandle, pop: &tauri::WebviewWindow, rect
         .unwrap_or(2.0);
     let rpos = rect.position.to_physical::<f64>(scale);
     let rsize = rect.size.to_physical::<f64>(scale);
-    let pop_w = 310.0 * scale;
+    let pop_w = POPOVER_WIDTH * scale;
     let mut x = rpos.x + (rsize.width / 2.0) - (pop_w / 2.0);
     let y = rpos.y + rsize.height + (6.0 * scale);
     if let Ok(Some(mon)) = app.primary_monitor() {
@@ -158,14 +197,26 @@ fn position_popover_under_tray(app: &AppHandle, pop: &tauri::WebviewWindow, rect
 }
 
 fn toggle_popover(app: &AppHandle, rect: tauri::Rect) {
+    // Clicking the tray icon while the popover is open triggers Focused(false)
+    // right before TrayIconEvent::Click(Up). Ignore that immediate reopen.
+    if let Ok(mut guard) = POPOVER_BLUR_HIDDEN_AT.lock() {
+        if let Some(ts) = guard.take() {
+            if ts.elapsed() < Duration::from_millis(260) {
+                return;
+            }
+        }
+    }
+
     if let Some(pop) = app.get_webview_window("tray-popover") {
         if pop.is_visible().unwrap_or(false) {
             let _ = pop.hide();
             return;
         }
         position_popover_under_tray(app, &pop, rect);
+        style_popover(&pop);
         let _ = pop.show();
         let _ = pop.set_focus();
+        emit_vault_state_to_window(&pop, vault::is_unlocked());
         return;
     }
 
@@ -174,18 +225,23 @@ fn toggle_popover(app: &AppHandle, rect: tauri::Rect) {
         return;
     };
 
+    let init_token = serde_json::to_string(&api::desktop_sync_token()).unwrap_or_else(|_| "\"\"".to_string());
+    let init_script = format!("window.__LINKR2_SYNC_TOKEN__ = {init_token};");
+
     if let Ok(pop) = WebviewWindowBuilder::new(app, "tray-popover", WebviewUrl::External(url))
         .title("LinkR2 Quick Upload")
-        .inner_size(310.0, 390.0)
+        .inner_size(POPOVER_WIDTH, POPOVER_HEIGHT)
         .decorations(false)
         .resizable(false)
         .always_on_top(true)
         .skip_taskbar(true)
         .disable_drag_drop_handler()
+        .initialization_script(&init_script)
         .visible(false)
         .build()
     {
         position_popover_under_tray(app, &pop, rect);
+        style_popover(&pop);
         let _ = pop.show();
         let _ = pop.set_focus();
     }
@@ -236,11 +292,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                 vault::lock();
                 usage::clear_cache();
                 quick_upload::clear_history();
-                for label in ["main", "tray-popover"] {
-                    if let Some(window) = app.get_webview_window(label) {
-                        let _ = window.eval("window.location.reload()");
-                    }
-                }
+                emit_vault_state(app, false);
             }
             "quit" => {
                 QUITTING.store(true, Ordering::SeqCst);
@@ -288,6 +340,7 @@ pub fn run() {
             desktop_native::init_hotkey_handler(Arc::new(move || {
                 trigger_desktop_quick_upload(app_handle.clone());
             }));
+            let _ = api::desktop_sync_token();
             let action_app = app.handle().clone();
             api::set_window_action_handler(Arc::new(move |action| match action {
                 "show_main" => {
@@ -296,7 +349,27 @@ pub fn run() {
                 }
                 "hide_popover" => hide_popover_window(&action_app),
                 "open_quick_upload_prefs" => open_quick_upload_prefs(&action_app),
+                "pin_popover" => POPOVER_PINNED.store(true, Ordering::Relaxed),
+                "unpin_popover" => POPOVER_PINNED.store(false, Ordering::Relaxed),
+                "suspend_popover_blur" => POPOVER_BLUR_SUSPENDED.store(true, Ordering::Relaxed),
+                "resume_popover_blur" => POPOVER_BLUR_SUSPENDED.store(false, Ordering::Relaxed),
+                "popover_theme_light" => {
+                    POPOVER_THEME_MODE.store(0, Ordering::Relaxed);
+                    if let Some(pop) = action_app.get_webview_window("tray-popover") {
+                        style_popover(&pop);
+                    }
+                }
+                "popover_theme_dark" => {
+                    POPOVER_THEME_MODE.store(1, Ordering::Relaxed);
+                    if let Some(pop) = action_app.get_webview_window("tray-popover") {
+                        style_popover(&pop);
+                    }
+                }
                 _ => {}
+            }));
+            let vault_app = app.handle().clone();
+            api::set_vault_state_handler(Arc::new(move |unlocked| {
+                emit_vault_state(&vault_app, unlocked);
             }));
             let notify_app = app.handle().clone();
             api::set_upload_notify_handler(Arc::new(move |result| {
@@ -325,6 +398,18 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| match event {
+            tauri::WindowEvent::Focused(false) => {
+                if window.label() == "tray-popover"
+                    && !POPOVER_PINNED.load(Ordering::Relaxed)
+                    && !POPOVER_BLUR_SUSPENDED.load(Ordering::Relaxed)
+                    && window.is_visible().unwrap_or(false)
+                {
+                    if let Ok(mut guard) = POPOVER_BLUR_HIDDEN_AT.lock() {
+                        *guard = Some(Instant::now());
+                    }
+                    let _ = window.hide();
+                }
+            }
             tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
                 if window.label() == "main" {
                     window_state::save_throttled(window);

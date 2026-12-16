@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import {
+  ArrowUpRight,
   Check,
   ChevronDown,
   Clipboard,
@@ -7,15 +8,16 @@ import {
   Fingerprint,
   ImagePlus,
   LockKeyhole,
+  Pin,
   Settings2,
   UploadCloud,
-  X,
 } from "lucide-react";
 import { toast } from "sonner";
 
 import { AsyncButton } from "@/components/AsyncButton";
 import { Brand } from "@/components/Brand";
 import { BucketIcon } from "@/components/Icons";
+import { MiddleTruncate } from "@/components/MiddleTruncate";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -25,7 +27,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Toaster } from "@/components/ui/sonner";
 import { useTheme } from "@/hooks/useTheme";
-import { api } from "@/lib/api";
+import { api, readDesktopSyncToken } from "@/lib/api";
 import { errorCodeOf, formatBytes, messageOf } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 import { bucketDisplayName } from "@/lib/paths";
@@ -49,6 +51,7 @@ export function TrayPopoverApp() {
   const { t } = useI18n();
   const { theme } = useTheme();
   const fileInput = useRef<HTMLInputElement>(null);
+  const copyTimerRef = useRef<number | null>(null);
 
   const [vault, setVault] = useState<VaultStatus | null>(null);
   const [config, setConfig] = useState<QuickUploadConfig | null>(null);
@@ -60,15 +63,34 @@ export function TrayPopoverApp() {
   const [uploadingName, setUploadingName] = useState<string | null>(null);
   const [clipboardBusy, setClipboardBusy] = useState(false);
   const [bioBusy, setBioBusy] = useState(false);
+  const [pinned, setPinned] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  const loadState = useCallback(async () => {
+  const loadState = useCallback(async (syncTokenOverride?: string) => {
     try {
       const auth = await api.authStatus();
-      const status = auth.vault ?? {
+      let status = auth.vault ?? {
         initialized: auth.required,
         unlocked: auth.authenticated,
       };
-      const unlocked = Boolean(auth.authenticated && status.unlocked);
+      let authenticated = auth.authenticated;
+
+      // If the main window already unlocked the vault, sync a valid HttpOnly
+      // session cookie into this sibling WKWebView automatically.
+      if (status.initialized && status.unlocked && !authenticated) {
+        const token = syncTokenOverride || readDesktopSyncToken();
+        if (token) {
+          try {
+            const synced = await api.syncDesktopSession(token);
+            status = synced.vault;
+            authenticated = Boolean(synced.vault.unlocked);
+          } catch {
+            // Fall back to locked view if sync is unavailable.
+          }
+        }
+      }
+
+      const unlocked = Boolean(authenticated && status.unlocked);
       setVault({ ...status, unlocked });
       if (!unlocked) {
         setConfig(null);
@@ -135,8 +157,30 @@ export function TrayPopoverApp() {
   }, []);
 
   useEffect(() => {
+    void api
+      .desktopWindowAction(theme === "dark" ? "popover_theme_dark" : "popover_theme_light")
+      .catch(() => {});
+  }, [theme]);
+
+  useEffect(() => {
     void loadState();
-    const onFocus = () => void loadState();
+    const onFocus = () => {
+      // Resume auto-dismiss after native file picker returns focus.
+      void api.desktopWindowAction("resume_popover_blur").catch(() => {});
+      void loadState();
+    };
+    const onVaultState = (event: Event) => {
+      const detail = (event as CustomEvent<{ unlocked?: boolean; token?: string }>).detail;
+      if (!detail || typeof detail.unlocked !== "boolean") return;
+      if (!detail.unlocked) {
+        setVault((prev) => (prev ? { ...prev, unlocked: false } : { initialized: true, unlocked: false }));
+        setConfig(null);
+        setBucketOptions([]);
+        setHistory([]);
+        return;
+      }
+      void loadState(typeof detail.token === "string" ? detail.token : undefined);
+    };
     const onUploaded = () => {
       api
         .quickUploadHistory()
@@ -150,34 +194,55 @@ export function TrayPopoverApp() {
       }
     };
     window.addEventListener("focus", onFocus);
+    window.addEventListener("linkr2:vault-state", onVaultState);
     window.addEventListener("linkr2:quick-upload-done", onUploaded);
     window.addEventListener("keydown", onKeyDown);
     return () => {
       window.removeEventListener("focus", onFocus);
+      window.removeEventListener("linkr2:vault-state", onVaultState);
       window.removeEventListener("linkr2:quick-upload-done", onUploaded);
       window.removeEventListener("keydown", onKeyDown);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
     };
   }, [loadState]);
+
+  function togglePin() {
+    const next = !pinned;
+    setPinned(next);
+    void api.desktopWindowAction(next ? "pin_popover" : "unpin_popover").catch(() => {});
+  }
+
+  function openFilePicker() {
+    if (uploadingName) return;
+    // Prevent macOS file dialog from triggering blur auto-dismiss.
+    void api.desktopWindowAction("suspend_popover_blur").catch(() => {});
+    fileInput.current?.click();
+  }
 
   async function uploadFiles(files: File[]) {
     if (files.length === 0 || uploadingName) return;
     let uploadedCount = 0;
     const links: string[] = [];
 
-    for (const file of files.slice(0, 10)) {
-      setUploadingName(file.name);
-      try {
-        const res = await api.uploadQuickFile(file);
-        uploadedCount += res.result.items.length;
-        for (const item of res.result.items) {
-          links.push(item.formattedLink);
+    void api.desktopWindowAction("suspend_popover_blur").catch(() => {});
+    try {
+      for (const file of files.slice(0, 10)) {
+        setUploadingName(file.name);
+        try {
+          const res = await api.uploadQuickFile(file);
+          uploadedCount += res.result.items.length;
+          for (const item of res.result.items) {
+            links.push(item.formattedLink);
+          }
+        } catch (cause) {
+          toast.error(messageOf(cause));
         }
-      } catch (cause) {
-        toast.error(messageOf(cause));
       }
+    } finally {
+      setUploadingName(null);
+      void api.desktopWindowAction("resume_popover_blur").catch(() => {});
     }
 
-    setUploadingName(null);
     if (uploadedCount > 0) {
       if (links.length > 0) {
         try {
@@ -217,6 +282,7 @@ export function TrayPopoverApp() {
   }
 
   function handleFileInput(event: ChangeEvent<HTMLInputElement>) {
+    void api.desktopWindowAction("resume_popover_blur").catch(() => {});
     const files = Array.from(event.target.files ?? []);
     event.target.value = "";
     if (files.length > 0) {
@@ -246,6 +312,7 @@ export function TrayPopoverApp() {
   async function handleTouchIdUnlock() {
     if (bioBusy) return;
     setBioBusy(true);
+    void api.desktopWindowAction("suspend_popover_blur").catch(() => {});
     try {
       await api.unlockVaultWithBiometrics();
       await loadState();
@@ -261,6 +328,7 @@ export function TrayPopoverApp() {
       toast.error(messageOf(cause));
     } finally {
       setBioBusy(false);
+      void api.desktopWindowAction("resume_popover_blur").catch(() => {});
     }
   }
 
@@ -288,9 +356,12 @@ export function TrayPopoverApp() {
     }
   }
 
-  async function copyText(text: string) {
+  async function copyItemLink(id: string, text: string) {
     try {
       await navigator.clipboard.writeText(text);
+      setCopiedId(id);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => setCopiedId(null), 1500);
       toast.success(t("已复制链接"));
     } catch {
       toast.error(t("复制链接失败"));
@@ -303,56 +374,65 @@ export function TrayPopoverApp() {
   );
 
   return (
-    <div className="flex h-dvh w-full flex-col overflow-hidden bg-background text-foreground select-none">
-      <header className="flex h-11 shrink-0 items-center justify-between border-b border-border/70 px-3">
-        <Brand className="gap-1.5 [&_img]:size-6 [&_span]:text-sm" />
+    <div className="popover-shell flex h-dvh w-full flex-col overflow-hidden rounded-[16px] text-foreground select-none">
+      {/* Frosted glass top rail matching LinkR2's identity */}
+      <header className="flex h-12 shrink-0 items-center justify-between border-b border-black/[0.06] bg-white/20 px-3.5 dark:border-white/[0.09] dark:bg-white/[0.02]">
+        <Brand className="gap-2 [&_img]:size-6 [&_span]:text-[15px]" />
         <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={togglePin}
+            aria-pressed={pinned}
+            aria-label={pinned ? t("取消固定") : t("固定在最前")}
+            title={pinned ? t("取消固定") : t("固定在最前")}
+            className={cn(
+              "inline-flex size-7 cursor-pointer items-center justify-center rounded-lg border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
+              pinned
+                ? "border-[#257CF5]/30 bg-[#257CF5]/14 text-[#257CF5] dark:border-[#60A5FA]/35 dark:bg-[#60A5FA]/18 dark:text-[#60A5FA]"
+                : "border-transparent text-foreground/65 hover:bg-black/[0.05] hover:text-foreground dark:text-white/65 dark:hover:bg-white/[0.08] dark:hover:text-white",
+            )}
+          >
+            <Pin className={cn("size-3.5 transition-transform", pinned && "-rotate-45")} />
+          </button>
+
           {unlocked ? (
-            <Button
+            <button
               type="button"
-              variant="ghost"
-              size="icon-xs"
               aria-label={t("快捷图床设置")}
               title={t("快捷图床设置")}
               onClick={() => void api.desktopWindowAction("open_quick_upload_prefs")}
+              className="inline-flex size-7 cursor-pointer items-center justify-center rounded-lg text-foreground/65 transition-colors hover:bg-black/[0.05] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 dark:text-white/65 dark:hover:bg-white/[0.08] dark:hover:text-white"
             >
               <Settings2 className="size-3.5" />
-            </Button>
+            </button>
           ) : null}
-          <Button
+
+          <button
             type="button"
-            variant="ghost"
-            size="xs"
-            className="h-6 px-2 text-[11px]"
             onClick={() => void api.desktopWindowAction("show_main")}
+            className="popover-glass-control ml-0.5 inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2.5 text-[11.5px] font-medium text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
           >
-            {t("主窗口")}
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            aria-label={t("关闭")}
-            onClick={() => void api.desktopWindowAction("hide_popover")}
-          >
-            <X className="size-3.5" />
-          </Button>
+            <span>{t("主窗口")}</span>
+            <ArrowUpRight className="size-3 text-foreground/60 dark:text-white/60" />
+          </button>
         </div>
       </header>
 
-      <div className="app-scroll flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3">
+      <div className="app-scroll flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3.5">
         {loading ? (
           <div className="flex flex-1 items-center justify-center text-xs text-muted-foreground">
             {t("加载中…")}
           </div>
         ) : !unlocked ? (
-          <div className="flex flex-1 flex-col items-center justify-center gap-3 rounded-xl border border-border/75 bg-muted/20 p-5 text-center">
-            <span className="flex size-10 items-center justify-center rounded-xl bg-muted text-muted-foreground">
-              <LockKeyhole className="size-4" />
+          <div className="popover-glass-card flex flex-1 flex-col items-center justify-center gap-3.5 p-6 text-center">
+            <span className="flex size-11 items-center justify-center rounded-[13px] border border-white/80 bg-white/55 text-foreground/80 shadow-[0_2px_8px_rgba(15,23,42,0.06),inset_0_1px_0_rgba(255,255,255,0.9)] dark:border-white/[0.14] dark:bg-white/[0.08] dark:text-white/85 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]">
+              <LockKeyhole className="size-[18px]" strokeWidth={1.75} />
             </span>
-            <div>
-              <p className="text-sm font-medium">{t("应用已锁定")}</p>
-              <p className="mt-1 text-xs text-muted-foreground">
+            <div className="space-y-1">
+              <p className="text-sm font-semibold tracking-[-0.01em] text-foreground">
+                {t("应用已锁定")}
+              </p>
+              <p className="max-w-[220px] text-xs leading-relaxed text-foreground/65 dark:text-white/60">
                 {t("解锁后可直接拖放图片到这里上传到 R2")}
               </p>
             </div>
@@ -361,7 +441,7 @@ export function TrayPopoverApp() {
                 <AsyncButton
                   type="button"
                   size="sm"
-                  className="w-full"
+                  className="btn-toolbar-primary h-8 w-full rounded-lg text-xs"
                   busy={bioBusy}
                   icon={<Fingerprint className="size-3.5" />}
                   onClick={() => void handleTouchIdUnlock()}
@@ -373,7 +453,10 @@ export function TrayPopoverApp() {
                 type="button"
                 size="sm"
                 variant={canBiometrics ? "outline" : "default"}
-                className="w-full"
+                className={cn(
+                  "h-8 w-full rounded-lg text-xs",
+                  canBiometrics && "popover-glass-control border-0 text-foreground hover:text-foreground",
+                )}
                 onClick={() => void api.desktopWindowAction("show_main")}
               >
                 {t("打开主窗口解锁")}
@@ -382,6 +465,7 @@ export function TrayPopoverApp() {
           </div>
         ) : (
           <>
+            {/* Target Bucket Selector */}
             <div className="flex items-center gap-2">
               {bucketOptions.length > 0 ? (() => {
                 const currentValue =
@@ -396,10 +480,12 @@ export function TrayPopoverApp() {
                         type="button"
                         disabled={savingTarget}
                         aria-label={t("选择存储桶")}
-                        className="flex h-8 min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 rounded-lg border border-border/75 bg-muted/25 px-2.5 text-left text-xs transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+                        className="popover-glass-control flex h-8.5 min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 rounded-[10px] px-2.5 text-left text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 disabled:pointer-events-none disabled:opacity-50"
                       >
-                        <span className="flex min-w-0 items-center gap-1.5">
-                          <BucketIcon size={13} className="shrink-0 text-muted-foreground" />
+                        <span className="flex min-w-0 items-center gap-2">
+                          <span className="flex size-5 shrink-0 items-center justify-center rounded-md bg-[#257CF5]/14 text-[#257CF5] dark:bg-[#60A5FA]/18 dark:text-[#60A5FA]">
+                            <BucketIcon size={12} />
+                          </span>
                           <span
                             className={cn(
                               "truncate",
@@ -409,13 +495,20 @@ export function TrayPopoverApp() {
                             {currentOption?.label ?? t("选择存储桶")}
                           </span>
                         </span>
-                        <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+                        <span className="flex shrink-0 items-center gap-1.5">
+                          {config?.outputFormat && config.outputFormat !== "original" ? (
+                            <span className="rounded-[5px] border border-black/[0.08] bg-white/50 px-1.5 py-0.5 font-mono text-[10px] leading-none uppercase text-foreground/70 dark:border-white/[0.12] dark:bg-white/[0.08] dark:text-white/75">
+                              {config.outputFormat}
+                            </span>
+                          ) : null}
+                          <ChevronDown className="size-3.5 text-foreground/55 dark:text-white/55" />
+                        </span>
                       </button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent
                       align="start"
-                      sideOffset={4}
-                      className="w-[var(--radix-dropdown-menu-trigger-width)] rounded-lg border-border/80 p-1 shadow-md"
+                      sideOffset={5}
+                      className="w-[var(--radix-dropdown-menu-trigger-width)] rounded-xl border-white/70 bg-white/85 p-1 shadow-xl backdrop-blur-xl dark:border-white/[0.14] dark:bg-[#161922]/90"
                     >
                       {bucketOptions.map((option) => {
                         const selected = option.value === currentValue;
@@ -423,14 +516,14 @@ export function TrayPopoverApp() {
                           <DropdownMenuItem
                             key={option.value}
                             onSelect={() => void handleSelectTarget(option.value)}
-                            className="flex cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs"
+                            className="flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs"
                           >
                             <span className="flex min-w-0 items-center gap-2">
                               <BucketIcon size={13} className="shrink-0 text-muted-foreground" />
                               <span className="truncate">{option.label}</span>
                             </span>
                             {selected ? (
-                              <Check className="size-3.5 shrink-0 text-[var(--brand)]" />
+                              <Check className="size-3.5 shrink-0 text-[#257CF5] dark:text-[#60A5FA]" />
                             ) : null}
                           </DropdownMenuItem>
                         );
@@ -439,112 +532,163 @@ export function TrayPopoverApp() {
                   </DropdownMenu>
                 );
               })() : (
-                <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground">
-                  {config?.bucket
-                    ? t("目标：{bucket}", { bucket: config.bucket })
-                    : t("请在快捷图床设置中选择存储桶")}
-                </span>
+                <div className="popover-glass-control flex h-8.5 min-w-0 flex-1 items-center rounded-[10px] px-3 text-[11.5px] text-foreground/65 dark:text-white/60">
+                  <span className="truncate">
+                    {config?.bucket
+                      ? t("目标：{bucket}", { bucket: config.bucket })
+                      : t("请在快捷图床设置中选择存储桶")}
+                  </span>
+                </div>
               )}
-              {config?.outputFormat && config.outputFormat !== "original" ? (
-                <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] uppercase text-muted-foreground">
-                  {config.outputFormat}
-                </span>
-              ) : null}
             </div>
 
-            <div
-              role="button"
-              tabIndex={0}
-              onDragOver={handleDragOver}
-              onDragLeave={handleDragLeave}
-              onDrop={handleDrop}
-              onClick={() => fileInput.current?.click()}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  fileInput.current?.click();
-                }
-              }}
-              className={cn(
-                "flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed px-4 py-6 text-center transition-colors",
-                dragging
-                  ? "border-[var(--brand)] bg-[var(--brand-soft)]"
-                  : "border-border/80 bg-muted/20 hover:border-foreground/30 hover:bg-muted/35",
-              )}
-            >
-              <span className="flex size-9 items-center justify-center rounded-xl bg-background shadow-xs">
-                <UploadCloud className="size-4 text-foreground" />
-              </span>
-              <div>
-                <p className="text-xs font-medium text-foreground">
-                  {uploadingName
-                    ? t("正在上传 {name}…", { name: uploadingName })
-                    : t("拖放图片或文件到此处")}
-                </p>
-                <p className="mt-0.5 text-[11px] text-muted-foreground">
-                  {t("或点击选择文件 · 自动复制外链")}
-                </p>
+            {/* Unified Frosted Glass Dropzone + Clipboard Upload Card */}
+            <div className="popover-glass-card overflow-hidden">
+              <div
+                role="button"
+                tabIndex={0}
+                onDragOver={handleDragOver}
+                onDragLeave={handleDragLeave}
+                onDrop={handleDrop}
+                onClick={openFilePicker}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    openFilePicker();
+                  }
+                }}
+                className={cn(
+                  "group relative flex cursor-pointer flex-col items-center justify-center gap-2.5 px-4 py-5 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60",
+                  dragging
+                    ? "bg-[#257CF5]/[0.12] dark:bg-[#60A5FA]/[0.15]"
+                    : "hover:bg-white/25 dark:hover:bg-white/[0.03]",
+                )}
+              >
+                <span
+                  className={cn(
+                    "flex size-10 items-center justify-center rounded-[11px] border transition-all duration-150",
+                    dragging
+                      ? "scale-105 border-[#257CF5]/40 bg-[#257CF5]/20 text-[#257CF5] shadow-[0_0_0_4px_rgba(37,124,245,0.12)] dark:border-[#60A5FA]/45 dark:bg-[#60A5FA]/24 dark:text-[#60A5FA]"
+                      : "border-[#257CF5]/22 bg-gradient-to-b from-[#4DB5FF]/20 to-[#257CF5]/10 text-[#257CF5] shadow-[0_2px_6px_rgba(37,124,245,0.10),inset_0_1px_0_rgba(255,255,255,0.65)] group-hover:border-[#257CF5]/35 dark:border-[#60A5FA]/28 dark:from-[#60A5FA]/22 dark:to-[#257CF5]/12 dark:text-[#60A5FA] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]",
+                  )}
+                >
+                  <UploadCloud className="size-[18px]" strokeWidth={1.8} />
+                </span>
+                <div className="space-y-0.5">
+                  <p className="max-w-[250px] truncate text-[12.5px] font-medium text-foreground">
+                    {uploadingName
+                      ? t("正在上传 {name}…", { name: uploadingName })
+                      : t("拖放图片或文件到此处")}
+                  </p>
+                  <p className="text-[11px] text-foreground/60 dark:text-white/55">
+                    {t("或点击选择文件 · 自动复制外链")}
+                  </p>
+                </div>
+                <input
+                  ref={fileInput}
+                  type="file"
+                  multiple
+                  hidden
+                  onChange={handleFileInput}
+                />
               </div>
-              <input
-                ref={fileInput}
-                type="file"
-                multiple
-                hidden
-                onChange={handleFileInput}
-              />
+
+              <div className="border-t border-black/[0.06] bg-white/20 p-2 dark:border-white/[0.08] dark:bg-black/15">
+                <AsyncButton
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="popover-glass-control flex h-8 w-full items-center justify-between rounded-lg px-2.5 text-xs font-medium text-foreground"
+                  busy={clipboardBusy}
+                  disabled={Boolean(uploadingName)}
+                  icon={<Clipboard className="size-3.5 text-foreground/60 dark:text-white/65" />}
+                  onClick={() => void handleClipboardUpload()}
+                >
+                  <span className="flex flex-1 items-center justify-between gap-2">
+                    <span>{t("上传剪贴板")}</span>
+                    <kbd className="rounded-[5px] border border-black/[0.08] bg-white/55 px-1.5 py-0.5 font-mono text-[10px] leading-none font-medium text-foreground/65 dark:border-white/[0.12] dark:bg-white/[0.08] dark:text-white/70">
+                      ⌘⇧U
+                    </kbd>
+                  </span>
+                </AsyncButton>
+              </div>
             </div>
 
-            <AsyncButton
-              type="button"
-              variant="outline"
-              size="sm"
-              className="w-full"
-              busy={clipboardBusy}
-              disabled={Boolean(uploadingName)}
-              icon={<Clipboard className="size-3.5" />}
-              onClick={() => void handleClipboardUpload()}
-            >
-              {t("上传剪贴板内容 (⌘⇧U)")}
-            </AsyncButton>
-
+            {/* Recent Uploads Glass Ledger */}
             {history.length > 0 ? (
-              <div className="space-y-1.5 pt-1">
-                <p className="text-[11px] font-medium text-muted-foreground">
-                  {t("最近上传")}
-                </p>
-                <div className="divide-y divide-border/60 rounded-lg border border-border/75">
-                  {history.slice(0, 5).map((item) => (
-                    <div
-                      key={item.id}
-                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs"
-                    >
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        <ImagePlus className="size-3 shrink-0 text-muted-foreground" />
-                        <span className="truncate text-[11px] font-medium">
-                          {item.key.split("/").pop() || item.key}
-                        </span>
-                        <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground">
-                          {formatBytes(item.size)}
-                        </span>
-                      </div>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-xs"
-                        className="size-6 shrink-0"
-                        aria-label={t("复制")}
-                        onClick={() => void copyText(item.formattedLink)}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between px-0.5">
+                  <p className="text-[11px] font-medium text-foreground/60 dark:text-white/55">
+                    {t("最近上传")}
+                  </p>
+                  <span className="font-mono text-[10.5px] text-foreground/50 tabular-nums dark:text-white/45">
+                    {Math.min(history.length, 5)}
+                  </span>
+                </div>
+                <div className="popover-glass-card divide-y divide-black/[0.05] overflow-hidden dark:divide-white/[0.07]">
+                  {history.slice(0, 5).map((item) => {
+                    const name = item.key.split("/").pop() || item.key;
+                    const isCopied = copiedId === item.id;
+                    return (
+                      <div
+                        key={item.id}
+                        className="group flex h-9.5 items-center justify-between gap-2 px-2.5 transition-colors hover:bg-white/35 dark:hover:bg-white/[0.06]"
                       >
-                        <Copy className="size-3" />
-                      </Button>
-                    </div>
-                  ))}
+                        <div className="flex min-w-0 flex-1 items-center gap-2">
+                          <span className="flex size-5 shrink-0 items-center justify-center rounded-md bg-black/[0.05] text-foreground/65 dark:bg-white/[0.08] dark:text-white/70">
+                            <ImagePlus className="size-3" />
+                          </span>
+                          <MiddleTruncate
+                            text={name}
+                            className="text-[12px] font-medium text-foreground"
+                          />
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <span className="font-mono text-[10.5px] text-foreground/55 tabular-nums dark:text-white/50">
+                            {formatBytes(item.size)}
+                          </span>
+                          <button
+                            type="button"
+                            aria-label={isCopied ? t("已复制") : t("复制")}
+                            title={isCopied ? t("已复制") : t("复制")}
+                            onClick={() => void copyItemLink(item.id, item.formattedLink)}
+                            className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-foreground/60 transition-colors hover:bg-black/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 dark:text-white/60 dark:hover:bg-white/[0.10] dark:hover:text-white"
+                          >
+                            {isCopied ? (
+                              <Check className="size-3 text-emerald-600 dark:text-emerald-400" />
+                            ) : (
+                              <Copy className="size-3" />
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             ) : null}
           </>
         )}
       </div>
+
+      {/* Frosted status footer */}
+      <footer className="flex h-7.5 shrink-0 items-center justify-between border-t border-black/[0.06] bg-black/[0.02] px-3.5 text-[10.5px] text-foreground/60 dark:border-white/[0.08] dark:bg-black/20 dark:text-white/55">
+        <span className="inline-flex items-center gap-1.5 truncate">
+          <span
+            aria-hidden
+            className={cn(
+              "size-1.5 shrink-0 rounded-full",
+              pinned ? "bg-[#257CF5] dark:bg-[#60A5FA]" : "bg-foreground/30 dark:bg-white/30",
+            )}
+          />
+          <span className="truncate">
+            {pinned ? t("已固定置顶 · 可跨窗口拖放") : t("点击外部自动收起")}
+          </span>
+        </span>
+        <kbd className="shrink-0 rounded-[4px] border border-black/[0.08] bg-white/45 px-1 py-0.5 font-mono text-[9.5px] leading-none text-foreground/60 dark:border-white/[0.12] dark:bg-white/[0.08] dark:text-white/65">
+          ESC
+        </kbd>
+      </footer>
 
       <Toaster theme={theme} position="bottom-center" />
     </div>

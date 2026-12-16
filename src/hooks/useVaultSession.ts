@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 
-import { api, setActiveConnection } from "@/lib/api";
+import { api, readDesktopSyncToken, setActiveConnection } from "@/lib/api";
 import { messageOf } from "@/lib/format";
 import { ONBOARDING_KEY, readSavedLocation } from "@/lib/location";
 import { prefersReducedMotion, supportsViewTransition } from "@/lib/motion";
@@ -68,6 +68,9 @@ export function useVaultSession({
   const [locking, setLocking] = useState(false);
   const [onboardingActive, setOnboardingActive] = useState(false);
   const [workspaceEntering, setWorkspaceEntering] = useState(false);
+  const vaultUnlockedRef = useRef(false);
+  const syncingVaultRef = useRef(false);
+  vaultUnlockedRef.current = Boolean(vault?.unlocked);
 
   const runWorkspaceEntrance = useCallback((apply: () => void) => {
     const triggerFallback = () => {
@@ -105,14 +108,27 @@ export function useVaultSession({
 
     try {
       const auth = await api.authStatus();
-      const status = auth.vault ?? {
+      let status = auth.vault ?? {
         initialized: auth.required,
         unlocked: auth.authenticated,
       };
-      setVault(auth.authenticated ? status : { ...status, unlocked: false });
+      let authenticated = auth.authenticated;
+      if (status.initialized && status.unlocked && !authenticated) {
+        const syncToken = readDesktopSyncToken();
+        if (syncToken) {
+          try {
+            const synced = await api.syncDesktopSession(syncToken);
+            status = synced.vault;
+            authenticated = Boolean(synced.vault.unlocked);
+          } catch {
+            // Fall through to locked state if sync token is unavailable.
+          }
+        }
+      }
+      setVault(authenticated ? status : { ...status, unlocked: false });
       syncResumableCount();
 
-      if (!status.initialized || !auth.authenticated) {
+      if (!status.initialized || !authenticated) {
         setConnections([]);
         resetListingState();
         return;
@@ -163,6 +179,39 @@ export function useVaultSession({
   }, [bootstrap]);
 
 
+  const applyLockLocal = useCallback(() => {
+    resetUploads();
+    setActiveConnection("");
+
+    setVault((current) => (current ? { ...current, unlocked: false } : current));
+    setConnections([]);
+    setConnectionHealth({});
+    setActiveConnectionId("");
+    resetListingState();
+    setPreview(null);
+    setPendingDelete(null);
+    setSelected(new Set());
+    resetUsage();
+    setUsageSettings(null);
+    clearPreviewCache();
+    clearBucketUsageCache();
+    clearThumbnailCache();
+    clearOverviewCache();
+    setView("objects");
+  }, [
+    resetListingState,
+    resetUploads,
+    resetUsage,
+    setActiveConnectionId,
+    setConnectionHealth,
+    setConnections,
+    setPendingDelete,
+    setPreview,
+    setSelected,
+    setUsageSettings,
+    setView,
+  ]);
+
   async function logout() {
     if (locking) return;
     setLocking(true);
@@ -174,28 +223,7 @@ export function useVaultSession({
       return;
     }
 
-    const applyLock = () => {
-      resetUploads();
-      setActiveConnection("");
-
-      setVault((current) => (current ? { ...current, unlocked: false } : current));
-      setConnections([]);
-      setConnectionHealth({});
-      setActiveConnectionId("");
-      resetListingState();
-      setPreview(null);
-      setPendingDelete(null);
-      setSelected(new Set());
-      resetUsage();
-      setUsageSettings(null);
-      clearPreviewCache();
-      clearBucketUsageCache();
-      clearThumbnailCache();
-      clearOverviewCache();
-      setView("objects");
-    };
-
-    applyLock();
+    applyLockLocal();
     setLocking(false);
   }
 
@@ -261,6 +289,52 @@ export function useVaultSession({
       applyUnlock();
     }
   }
+
+  const enterAppRef = useRef(enterApp);
+  enterAppRef.current = enterApp;
+  const applyLockRef = useRef(applyLockLocal);
+  applyLockRef.current = applyLockLocal;
+
+  useEffect(() => {
+    const onVaultState = (event: Event) => {
+      const detail = (event as CustomEvent<{ unlocked?: boolean; token?: string }>).detail;
+      if (!detail || typeof detail.unlocked !== "boolean") return;
+
+      if (!detail.unlocked) {
+        if (vaultUnlockedRef.current) {
+          applyLockRef.current();
+        }
+        return;
+      }
+
+      if (vaultUnlockedRef.current || syncingVaultRef.current) return;
+      const token =
+        typeof detail.token === "string" && detail.token.length > 0
+          ? detail.token
+          : readDesktopSyncToken();
+      if (!token) return;
+
+      syncingVaultRef.current = true;
+      void api
+        .syncDesktopSession(token)
+        .then((synced) => {
+          if (synced.vault.unlocked && !vaultUnlockedRef.current) {
+            return enterAppRef.current({
+              vault: synced.vault,
+              connections: synced.connections,
+            });
+          }
+          return undefined;
+        })
+        .catch(() => {})
+        .finally(() => {
+          syncingVaultRef.current = false;
+        });
+    };
+
+    window.addEventListener("linkr2:vault-state", onVaultState);
+    return () => window.removeEventListener("linkr2:vault-state", onVaultState);
+  }, []);
 
   async function finishOnboarding() {
     localStorage.setItem(ONBOARDING_KEY, "1");
