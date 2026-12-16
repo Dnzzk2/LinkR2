@@ -236,7 +236,7 @@ export function AppGate({
       </Button>
     );
 
-    return frame(
+    return (
       <>
         <GateSplitLayout
           topRight={topRight}
@@ -276,7 +276,7 @@ export function AppGate({
             <Toaster theme={theme} position="bottom-right" />
           </>
         ) : null}
-      </>,
+      </>
     );
   }
 

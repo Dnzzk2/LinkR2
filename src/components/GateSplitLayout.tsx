@@ -31,7 +31,11 @@ export function GateSplitLayout({
 
   return (
     <div className="app-gate app-shell relative min-h-dvh p-2.5 sm:p-3">
+      {/* Thin outer-bezel drag strip above the glass sheet; keeps controls unobstructed */}
+      <div aria-hidden data-window-drag className="absolute inset-x-0 top-0 h-3" />
       <div className="glass-stage relative grid min-h-[calc(100dvh-1.25rem-var(--gate-inset,0px))] overflow-hidden rounded-[20px] p-2.5 sm:min-h-[calc(100dvh-1.5rem-var(--gate-inset,0px))] md:grid-cols-[1.02fr_0.98fr] md:gap-4">
+        {/* In-sheet drag strip sitting in the same stacking context BELOW top-left (z-20) and top-right (z-30) controls */}
+        <div aria-hidden data-window-drag className="absolute inset-x-0 top-0 z-10 h-12" />
         <div className="absolute top-4 right-4 z-30 flex items-center gap-1">
           {topRight}
           <Button
@@ -47,7 +51,7 @@ export function GateSplitLayout({
           </Button>
         </div>
 
-        <div className="relative isolate h-64 overflow-hidden rounded-[14px] bg-black [clip-path:inset(0_round_14px)] md:h-auto">
+        <div className="relative isolate z-20 h-64 overflow-hidden rounded-[14px] bg-black [clip-path:inset(0_round_14px)] md:h-auto">
           <ButterflyEffect
             src={BUTTERFLY_VIDEO}
             poster={BUTTERFLY_POSTER}
@@ -56,9 +60,10 @@ export function GateSplitLayout({
             className="absolute -inset-px"
           />
           <div className="pointer-events-none absolute -inset-px bg-gradient-to-t from-black/80 via-black/20 to-black/25" />
+          <div aria-hidden data-window-drag className="absolute inset-x-0 top-0 z-10 h-12" />
 
           {heroTop ? (
-            <div className="absolute inset-x-0 top-0 flex items-center justify-between p-5 text-white/80 md:p-8">
+            <div className="absolute inset-x-0 top-0 z-20 flex items-center justify-between p-5 text-white/80 md:p-8">
               {heroTop}
             </div>
           ) : null}
