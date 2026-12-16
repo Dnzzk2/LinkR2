@@ -5,12 +5,12 @@ import { Button } from "@/components/ui/button";
 import { useI18n } from "@/lib/i18n";
 import { ASCII_SETTINGS, ButterflyEffect } from "./ButterflyEffect";
 
-const BUTTERFLY_VIDEO = "/media/meadow-loop.mp4";
-const BUTTERFLY_POSTER = "/media/meadow.jpg";
+const BUTTERFLY_VIDEO = "/media/clouds-loop.mp4";
+const BUTTERFLY_POSTER = "/media/clouds.jpg";
 
 /**
  * Persistent editorial split shell shared by VaultGate (setup / unlock) and
- * Onboarding. Keeping a single mounted left canvas ensures the animated meadow
+ * Onboarding. Keeping a single mounted left canvas ensures the ASCII cloud
  * video never unmounts, flashes black, or restarts when moving from master
  * password setup into onboarding.
  */
@@ -52,14 +52,10 @@ export function GateSplitLayout({
             src={BUTTERFLY_VIDEO}
             poster={BUTTERFLY_POSTER}
             settings={ASCII_SETTINGS}
-            playbackRate={0.75}
-            className="absolute inset-0"
+            playbackRate={0.6}
+            className="absolute -inset-px"
           />
-          <div className="pointer-events-none absolute -inset-px bg-gradient-to-t from-black/75 via-black/15 to-transparent" />
-          {heroTop ? (
-            <div className="pointer-events-none absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-black/25 to-transparent" />
-          ) : null}
-          <div className="pointer-events-none absolute inset-0 rounded-[14px] ring-1 ring-inset ring-black/20 dark:ring-white/[0.08]" />
+          <div className="pointer-events-none absolute -inset-px bg-gradient-to-t from-black/80 via-black/20 to-black/25" />
 
           {heroTop ? (
             <div className="absolute inset-x-0 top-0 flex items-center justify-between p-5 text-white/80 md:p-8">
