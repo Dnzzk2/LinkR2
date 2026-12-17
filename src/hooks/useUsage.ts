@@ -1,23 +1,43 @@
 import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from "react";
 
-import type { RoutingStrategy } from "@/components/UsageCenter";
 import { api } from "@/lib/api";
 import { messageOf } from "@/lib/format";
 import type { Translate } from "@/lib/i18n";
 import { notify } from "@/lib/notify";
-import { combineAccountUsage } from "@/lib/usage";
+import {
+  migrateHeadroomRouting,
+  selectManualTargetForConnections,
+  type RawTargetChoice,
+  type UploadTargetChoice,
+} from "@/lib/uploadRouting";
 import type {
   AppView,
-  ConnectionHealth,
   ConnectionInfo,
+  UploadReservationClaim,
   Usage,
 } from "@/types";
+
+function localizeTargetChoice(choice: RawTargetChoice, t: Translate): UploadTargetChoice {
+  if (choice.ok) {
+    return {
+      ok: true,
+      connection: choice.connection,
+      bucket: choice.bucket,
+      reason: t("手动指定当前连接与存储桶。"),
+    };
+  }
+  switch (choice.code) {
+    case "no-connection":
+      return { ok: false, reason: t("没有可用的连接。") };
+    case "no-bucket":
+      return { ok: false, reason: t("没有可用的上传目标：请先为连接设置 Bucket。") };
+  }
+}
 
 type UsageInput = {
   connections: ConnectionInfo[];
   activeConnectionId: string;
   bucket: string;
-  connectionHealth: Record<string, ConnectionHealth>;
   setConnections: (connections: ConnectionInfo[]) => void;
   setUsageSettings: Dispatch<SetStateAction<ConnectionInfo | null>>;
   view: AppView;
@@ -27,25 +47,22 @@ type UsageInput = {
 
 /**
  * Account-level usage: Cloudflare Analytics when a token exists, otherwise the
- * local bucket scan + operation ledger. Also owns upload routing (manual vs
- * headroom-first) because routing needs the same numbers.
+ * local bucket scan + operation ledger. Upload targets are always chosen
+ * manually from the active connection and bucket.
  */
 export function useUsage({
   connections,
   activeConnectionId,
   bucket,
-  connectionHealth,
   setConnections,
   setUsageSettings,
   view,
+  t,
   onCredentialsUpdated,
 }: UsageInput) {
   const [usageByConnection, setUsageByConnection] = useState<Record<string, Usage>>({});
   const [usageErrors, setUsageErrors] = useState<Record<string, string>>({});
   const [usageLoading, setUsageLoading] = useState(false);
-  const [routingStrategy, setRoutingStrategy] = useState<RoutingStrategy>(() =>
-    localStorage.getItem("linkr2:routing") === "headroom" ? "headroom" : "manual",
-  );
 
   const syncConnectionUsage = useCallback(
     async (connection: ConnectionInfo, force = false) => {
@@ -98,8 +115,18 @@ export function useUsage({
 
 
   useEffect(() => {
-    localStorage.setItem("linkr2:routing", routingStrategy);
-  }, [routingStrategy]);
+    const migration = migrateHeadroomRouting(
+      typeof localStorage === "undefined" ? null : localStorage,
+    );
+    if (migration.explain) {
+      notify(
+        t(
+          "已切换为手动选择上传目标。上传始终使用当前连接与存储桶，不再按余量自动切换账号。",
+        ),
+        "info",
+      );
+    }
+  }, [t]);
 
   useEffect(() => {
     if (connections.length > 0 && (view === "usage" || Object.keys(usageByConnection).length === 0)) {
@@ -111,102 +138,42 @@ export function useUsage({
 
   const chooseUploadTarget = useCallback(
     async (
-      totalBytes: number,
-    ): Promise<{ connection: ConnectionInfo; bucket: string } | null> => {
-      const active = connections.find((item) => item.id === activeConnectionId) ?? null;
-
-      if (routingStrategy === "manual" || connections.length < 2) {
-        const targetBucket = active?.bucket || bucket;
-        return active && targetBucket ? { connection: active, bucket: targetBucket } : null;
-      }
-
-      let usages = usageByConnection;
-      if (Object.keys(usages).length === 0) {
-        usages = (await syncAllUsage()) ?? {};
-      }
-
-      const groups = new Map<string, ConnectionInfo[]>();
-      for (const connection of connections) {
-        const group = groups.get(connection.accountKey) ?? [];
-        group.push(connection);
-        groups.set(connection.accountKey, group);
-      }
-
-      const candidates: Array<{
-        connection: ConnectionInfo;
+      _totalBytes: number,
+      _claimsFor?: (target: {
+        connectionId: string;
         bucket: string;
-        worst: number;
-      }> = [];
-
-      for (const group of groups.values()) {
-        const usage = combineAccountUsage(
-          group,
-          usages,
-          activeConnectionId,
-          bucket,
-        );
-        if (!usage) continue;
-
-        const targetConnection =
-          group.find(
-            (connection) =>
-              connection.id === activeConnectionId &&
-              (connection.bucket || bucket) &&
-              connectionHealth[connection.id] !== "error",
-          ) ??
-          group.find(
-            (connection) =>
-              connection.bucket && connectionHealth[connection.id] !== "error",
-          ) ??
-          group.find((connection) => connection.bucket);
-        if (!targetConnection) continue;
-
-        const targetBucket =
-          targetConnection.bucket ||
-          (targetConnection.id === activeConnectionId ? bucket : "");
-        if (!targetBucket) continue;
-
-        const quota = targetConnection.quota;
-        const storageLimit = quota.storageGB * 1_000_000_000;
-        if (storageLimit > 0 && usage.storageBytes + totalBytes > storageLimit) {
-          continue;
-        }
-        if (quota.classA > 0 && usage.classA !== null && usage.classA >= quota.classA) {
-          continue;
-        }
-        if (quota.classB > 0 && usage.classB !== null && usage.classB >= quota.classB) {
-          continue;
-        }
-
-        const ratios = [
-          storageLimit > 0 ? (usage.storageBytes / storageLimit) * 100 : 0,
-          quota.classA > 0 && usage.classA !== null
-            ? (usage.classA / quota.classA) * 100
-            : 0,
-          quota.classB > 0 && usage.classB !== null
-            ? (usage.classB / quota.classB) * 100
-            : 0,
-        ];
-        candidates.push({
-          connection: targetConnection,
-          bucket: targetBucket,
-          worst: Math.max(...ratios),
-        });
-      }
-
-      candidates.sort((left, right) => left.worst - right.worst);
-      const target = candidates[0];
-      return target ? { connection: target.connection, bucket: target.bucket } : null;
+      }) => UploadReservationClaim[],
+    ): Promise<UploadTargetChoice> => {
+      return localizeTargetChoice(
+        selectManualTargetForConnections(connections, activeConnectionId, bucket),
+        t,
+      );
     },
-    [
-      activeConnectionId,
-      bucket,
-      connectionHealth,
-      connections,
-      routingStrategy,
-      syncAllUsage,
-      usageByConnection,
-    ],
+    [activeConnectionId, bucket, connections, t],
+  );
+
+  // Re-run the same read-only Rust evaluation right before writes, so a
+  // preview that aged out cannot start an upload the quota would reject.
+  const validateUploadTarget = useCallback(
+    async (
+      connectionId: string,
+      targetBucket: string,
+      totalBytes: number,
+      claims: UploadReservationClaim[] = [],
+    ): Promise<{ allowed: boolean; reason?: string | null }> => {
+      try {
+        const preview = await api.previewUpload(
+          connectionId,
+          targetBucket,
+          totalBytes,
+          claims,
+        );
+        return { allowed: preview.allowed, reason: preview.reason };
+      } catch (cause) {
+        return { allowed: false, reason: messageOf(cause) };
+      }
+    },
+    [],
   );
 
   function handleUsageSaved(connection: ConnectionInfo) {
@@ -263,11 +230,10 @@ export function useUsage({
     usageByConnection,
     usageErrors,
     usageLoading,
-    routingStrategy,
-    setRoutingStrategy,
     syncConnectionUsage,
     syncAllUsage,
     chooseUploadTarget,
+    validateUploadTarget,
     handleUsageSaved,
   };
 }

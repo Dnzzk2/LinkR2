@@ -13,6 +13,7 @@ import { createPortal } from "react-dom";
 import {
   AlertCircle,
   CheckCircle2,
+  CircleSlash,
   Copy,
   Download,
   Eye,
@@ -22,7 +23,6 @@ import {
   Info,
   Link2,
   Pencil,
-  RotateCcw,
   Trash2,
   X,
 } from "lucide-react";
@@ -45,14 +45,27 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty";
 import { api } from "@/lib/api";
+import {
+  UPLOAD_VISIBLE_RATIO,
+  shortUploadFailureReason,
+} from "@/lib/errorFeedback";
 import { extensionOf, fileKind, formatBytes } from "@/lib/format";
 import { attachGridMarquee } from "@/lib/gridMarquee";
 import { useI18n } from "@/lib/i18n";
 import { resolveSpacedriveIcon } from "@/lib/spacedriveIcons";
 import { thumbnailUrl } from "@/lib/thumbnailCache";
 import { cn } from "@/lib/utils";
+import { MiddleTruncate } from "@/components/MiddleTruncate";
 import type { FileEntry, FolderEntry, UploadItem } from "@/types";
-import { FolderIcon } from "./Icons";
+import {
+  ArchiveIcon,
+  AudioIcon,
+  FileIcon,
+  FolderIcon,
+  ImageIcon as DocumentImageIcon,
+  PdfIcon,
+  VideoIcon,
+} from "./Icons";
 
 const DRAG_MIME = "application/x-linkr2-keys";
 
@@ -87,6 +100,7 @@ type ObjectsGridProps = {
   busyKeys?: Set<string>;
   onClearQuery: () => void;
   uploads?: UploadItem[];
+  onVisibleUploadsChange?: (ids: string[]) => void;
   onCancelUpload?: (id: string) => void;
   onRetryUpload?: (upload: UploadItem) => void;
   onDismissUpload?: (id: string) => void;
@@ -1026,8 +1040,11 @@ function UploadProgressGlyph({
       />
     );
   }
-  if (status === "error" || status === "canceled") {
-    return <AlertCircle className="size-7 text-destructive" aria-hidden="true" />;
+  if (status === "error") {
+    return <AlertCircle className="size-6 text-destructive" aria-hidden="true" />;
+  }
+  if (status === "canceled") {
+    return <CircleSlash className="size-6 text-muted-foreground" aria-hidden="true" />;
   }
   const percent = Math.round(progress * 100);
   return (
@@ -1057,6 +1074,25 @@ function UploadProgressGlyph({
   );
 }
 
+function UploadKindIcon({ name }: { name: string }) {
+  const kind = fileKind(name);
+  const icon =
+    kind === "image" ? (
+      <DocumentImageIcon size={14} />
+    ) : kind === "video" ? (
+      <VideoIcon size={14} />
+    ) : kind === "audio" ? (
+      <AudioIcon size={14} />
+    ) : kind === "pdf" ? (
+      <PdfIcon size={14} />
+    ) : kind === "archive" || kind === "zip" ? (
+      <ArchiveIcon size={14} />
+    ) : (
+      <FileIcon size={14} />
+    );
+  return <span className="shrink-0 text-muted-foreground/80">{icon}</span>;
+}
+
 function UploadGridTile({
   upload,
   enterDelayMs = 0,
@@ -1079,13 +1115,25 @@ function UploadGridTile({
         ? t("完成")
         : upload.status === "canceled"
           ? t("已取消")
-          : t("失败");
+          : undefined;
+  const failureReason =
+    upload.status === "error"
+      ? shortUploadFailureReason(
+          upload.error,
+          t("网络连接已断开"),
+          t("上传未完成"),
+        )
+      : undefined;
+  const canRetry = Boolean(upload.file && upload.bucket && upload.connectionId);
+  const reselect = upload.status === "error" && !canRetry;
+  const inlineFailure = reselect ? t("请重新选择文件后上传。") : failureReason;
 
   return (
     <div
       data-grid-upload="true"
+      data-upload-id={upload.id}
       aria-busy={upload.status === "uploading"}
-      title={upload.error}
+      title={upload.status === "uploading" && upload.detail ? upload.detail : inlineFailure}
       style={{ "--tile-delay": `${lockedDelayMs}ms` } as CSSProperties}
       className="file-tile-enter relative flex flex-col items-center text-center"
     >
@@ -1102,16 +1150,17 @@ function UploadGridTile({
             <X />
           </Button>
         ) : null}
-        {upload.status === "error" && onRetry ? (
+        {upload.status === "error" && onRetry && canRetry ? (
           <Button
             type="button"
             variant="ghost"
-            size="icon-xs"
+            size="xs"
+            className="h-6 px-1.5 text-[11px] font-medium text-foreground/80 hover:text-foreground"
             aria-label={t("重试")}
             title={t("重试")}
             onClick={() => onRetry(upload)}
           >
-            <RotateCcw />
+            {t("重试")}
           </Button>
         ) : null}
         {(upload.status === "error" || upload.status === "canceled") && onDismiss ? (
@@ -1132,24 +1181,42 @@ function UploadGridTile({
         <div
           className={cn(
             "relative flex size-[92px] flex-col items-center justify-center gap-1.5 rounded-[14px] bg-muted/45 ring-1 ring-border/70",
-            upload.status === "error" && "bg-destructive/5 ring-destructive/40",
             upload.status === "done" && "bg-emerald-500/5 ring-emerald-500/35",
           )}
         >
           <UploadProgressGlyph progress={upload.progress} status={upload.status} />
-          <span className="text-[11px] font-medium tabular-nums text-muted-foreground">
-            {statusText}
-          </span>
+          {statusText ? (
+            <span className="text-[11px] font-medium tabular-nums text-muted-foreground">
+              {statusText}
+            </span>
+          ) : inlineFailure ? (
+            <span className="line-clamp-2 max-w-[76px] text-center text-[10.5px] leading-[14px] font-medium text-muted-foreground">
+              {inlineFailure}
+            </span>
+          ) : null}
         </div>
       </div>
 
       <div className="mt-2 w-full min-w-0 px-0.5">
-        <p className="truncate text-[12.5px] font-medium text-foreground/95">
-          {upload.name}
-        </p>
+        <div className="flex min-w-0 items-center justify-center gap-1">
+          <UploadKindIcon name={upload.name} />
+          <MiddleTruncate
+            text={upload.name}
+            className="min-w-0 text-[12.5px] font-medium text-foreground/95"
+          />
+        </div>
         <p className="mt-0.5 truncate text-[11px] tabular-nums text-muted-foreground/75">
-          {typeof upload.size === "number" ? formatBytes(upload.size) : "—"} · {statusText}
+          {typeof upload.size === "number" ? formatBytes(upload.size) : "—"}
+          {upload.status !== "error" && statusText ? ` · ${statusText}` : ""}
         </p>
+        {upload.status === "uploading" && upload.detail ? (
+          <p
+            className="mt-0.5 truncate text-[10px] leading-[13px] text-muted-foreground/75"
+            title={upload.detail}
+          >
+            {upload.detail}
+          </p>
+        ) : null}
       </div>
     </div>
   );
@@ -1189,6 +1256,7 @@ export function ObjectsGrid({
   busyKeys,
   onClearQuery,
   uploads = [],
+  onVisibleUploadsChange,
   onCancelUpload,
   onRetryUpload,
   onDismissUpload,
@@ -1631,6 +1699,54 @@ export function ObjectsGrid({
     window.addEventListener("keydown", listener);
     return () => window.removeEventListener("keydown", listener);
   }, []);
+
+  const onVisibleUploadsChangeRef = useRef(onVisibleUploadsChange);
+  onVisibleUploadsChangeRef.current = onVisibleUploadsChange;
+  const uploadVisibilityKey = visibleUploads
+    .map((upload) => upload.id)
+    .join("\u0000");
+
+  useEffect(() => {
+    const area = gridAreaRef.current;
+    if (!area) return;
+    const scroller = area.closest<HTMLElement>(".app-scroll");
+    const elements = Array.from(
+      area.querySelectorAll<HTMLElement>("[data-upload-id]"),
+    );
+    if (!scroller || elements.length === 0) {
+      onVisibleUploadsChangeRef.current?.([]);
+      return;
+    }
+    if (typeof IntersectionObserver === "undefined") {
+      onVisibleUploadsChangeRef.current?.(
+        elements
+          .map((element) => element.getAttribute("data-upload-id"))
+          .filter((id): id is string => Boolean(id)),
+      );
+      return;
+    }
+    const visible = new Set<string>();
+    const publish = () => {
+      onVisibleUploadsChangeRef.current?.([...visible]);
+    };
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const id = entry.target.getAttribute("data-upload-id");
+          if (!id) continue;
+          if (entry.isIntersecting) visible.add(id);
+          else visible.delete(id);
+        }
+        publish();
+      },
+      { root: scroller, threshold: UPLOAD_VISIBLE_RATIO },
+    );
+    for (const element of elements) observer.observe(element);
+    return () => {
+      observer.disconnect();
+      onVisibleUploadsChangeRef.current?.([]);
+    };
+  }, [uploadVisibilityKey, renderLimit]);
 
   if (folders.length + files.length === 0 && visibleUploads.length === 0) {
     return (

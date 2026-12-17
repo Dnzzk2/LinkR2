@@ -1,13 +1,16 @@
 pub mod activity;
 pub mod api;
 pub mod archive;
+pub mod batch_transfer;
 pub mod cloudflare;
 pub mod desktop_native;
 pub mod env_file;
 pub mod ledger;
 pub mod metrics;
 pub mod overview;
+pub mod quota;
 pub mod quick_upload;
+pub mod rate_limit;
 pub mod s3;
 pub mod session;
 pub mod sigv4;

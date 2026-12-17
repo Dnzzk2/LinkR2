@@ -7,7 +7,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use crate::{s3, vault};
+use crate::{rate_limit, s3, vault};
 
 const API: &str = "https://api.cloudflare.com/client/v4";
 
@@ -49,7 +49,7 @@ pub async fn derive_s3_from_token(
 
     let mut last_err: Option<String> = None;
     for path in paths {
-        match get(trimmed, &path).await {
+        match get(account_id.unwrap_or("user-token"), trimmed, &path).await {
             Ok(payload) => {
                 let result = payload.get("result");
                 if let Some(status) = result.and_then(|v| v.get("status")).and_then(Value::as_str) {
@@ -85,38 +85,90 @@ pub async fn derive_s3_from_token(
 }
 
 async fn request(
+    account_key: &str,
     method: reqwest::Method,
     token: &str,
     path: &str,
     body: Option<&Value>,
 ) -> Result<Value, String> {
-    let client = reqwest::Client::new();
-    let mut req = client
-        .request(method, format!("{API}{path}"))
-        .bearer_auth(token)
-        .timeout(Duration::from_secs(15));
-    if let Some(payload) = body {
-        req = req.json(payload);
-    }
-    let response = req.send().await.map_err(|cause| cause.to_string())?;
+    let is_read = method == reqwest::Method::GET;
+    let attempts = if is_read {
+        rate_limit::MAX_ATTEMPTS
+    } else {
+        1
+    };
+    let lane = format!("cloudflare-rest:{account_key}");
+    let mut last_error = String::new();
 
-    let status = response.status();
-    let payload: Value = response.json().await.map_err(|cause| cause.to_string())?;
-    if !status.is_success() || payload.get("success").and_then(Value::as_bool) == Some(false) {
-        let message = payload
-            .get("errors")
-            .and_then(Value::as_array)
-            .and_then(|errors| errors.first())
-            .and_then(|error| error.get("message"))
-            .and_then(Value::as_str)
-            .unwrap_or("Cloudflare API 请求失败。");
-        return Err(format!("{message}（HTTP {status}）"));
+    for attempt in 0..attempts {
+        let permit = rate_limit::acquire_lane(&lane, rate_limit::CLOUDFLARE_CONCURRENCY).await;
+        let client = reqwest::Client::new();
+        let mut req = client
+            .request(method.clone(), format!("{API}{path}"))
+            .bearer_auth(token)
+            .timeout(Duration::from_secs(15));
+        if let Some(payload) = body {
+            req = req.json(payload);
+        }
+        match req.send().await {
+            Ok(response) => {
+                let status = response.status();
+                let retry_after = response
+                    .headers()
+                    .get(reqwest::header::RETRY_AFTER)
+                    .and_then(|value| value.to_str().ok())
+                    .map(str::to_string);
+                let raw = response.text().await.unwrap_or_default();
+                let payload: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
+                let success = status.is_success()
+                    && payload.get("success").and_then(Value::as_bool) != Some(false);
+                if success {
+                    return Ok(payload);
+                }
+                if is_read
+                    && rate_limit::retryable_status(status.as_u16())
+                    && attempt + 1 < attempts
+                {
+                    let wait = rate_limit::retry_delay(attempt as u32, retry_after.as_deref());
+                    drop(permit);
+                    tokio::time::sleep(wait).await;
+                    continue;
+                }
+                let mut message = payload
+                    .get("errors")
+                    .and_then(Value::as_array)
+                    .and_then(|errors| errors.first())
+                    .and_then(|error| error.get("message"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("Cloudflare API 请求失败。")
+                    .to_string();
+                message.push_str(&format!("（HTTP {status}）"));
+                if let Some(value) = retry_after {
+                    message.push_str(&format!("（Retry-After: {value}）"));
+                }
+                return Err(message);
+            }
+            Err(cause) => {
+                last_error = cause.to_string();
+                if is_read && attempt + 1 < attempts {
+                    let wait = rate_limit::backoff_delay(
+                        attempt as u32,
+                        rate_limit::BASE_RETRY_DELAY_MS,
+                        rand::random::<f64>(),
+                    );
+                    drop(permit);
+                    tokio::time::sleep(wait).await;
+                    continue;
+                }
+                return Err(last_error);
+            }
+        }
     }
-    Ok(payload)
+    Err(last_error)
 }
 
-async fn get(token: &str, path: &str) -> Result<Value, String> {
-    request(reqwest::Method::GET, token, path, None).await
+async fn get(account_key: &str, token: &str, path: &str) -> Result<Value, String> {
+    request(account_key, reqwest::Method::GET, token, path, None).await
 }
 
 /// r2.dev state plus the custom domains attached to the bucket.
@@ -127,8 +179,8 @@ pub async fn public_access(connection_id: &str, bucket: &str) -> Result<Value, S
 
     // r2.dev may be unavailable on some plans; a failure there must not hide the
     // custom domains, so only the custom list is treated as required.
-    let managed = get(&token, &format!("{base}/managed")).await;
-    let custom = get(&token, &format!("{base}/custom"))
+    let managed = get(&account_id, &token, &format!("{base}/managed")).await;
+    let custom = get(&account_id, &token, &format!("{base}/custom"))
         .await
         .map_err(|cause| cause)?;
 
@@ -182,7 +234,7 @@ pub async fn set_managed_domain(
         .ok_or_else(|| "这个连接没有配置 Cloudflare API Token。".to_string())?;
     let path = format!("/accounts/{account_id}/r2/buckets/{bucket}/domains/managed");
     let body = json!({ "enabled": enabled });
-    let payload = request(reqwest::Method::PUT, &token, &path, Some(&body)).await?;
+    let payload = request(&account_id, reqwest::Method::PUT, &token, &path, Some(&body)).await?;
     let result = payload.get("result");
     Ok(json!({
         "enabled": result
@@ -200,7 +252,7 @@ pub async fn list_zones(connection_id: &str) -> Result<Value, String> {
     let (account_id, token) = vault::analytics_target(connection_id)
         .ok_or_else(|| "这个连接没有配置 Cloudflare API Token。".to_string())?;
     let path = format!("/zones?account.id={account_id}&status=active&per_page=50");
-    let payload = get(&token, &path).await?;
+    let payload = get(&account_id, &token, &path).await?;
     let zones: Vec<Value> = payload
         .get("result")
         .and_then(Value::as_array)
@@ -233,7 +285,7 @@ pub async fn add_custom_domain(
         "zoneId": zone_id,
         "enabled": true,
     });
-    let payload = request(reqwest::Method::POST, &token, &path, Some(&body)).await?;
+    let payload = request(&account_id, reqwest::Method::POST, &token, &path, Some(&body)).await?;
     let result = payload.get("result");
     Ok(json!({
         "domain": result
@@ -256,7 +308,7 @@ pub async fn remove_custom_domain(
     let (account_id, token) = vault::analytics_target(connection_id)
         .ok_or_else(|| "这个连接没有配置 Cloudflare API Token。".to_string())?;
     let path = format!("/accounts/{account_id}/r2/buckets/{bucket}/domains/custom/{domain}");
-    request(reqwest::Method::DELETE, &token, &path, None).await?;
+    request(&account_id, reqwest::Method::DELETE, &token, &path, None).await?;
     Ok(())
 }
 
@@ -280,7 +332,7 @@ pub async fn get_bucket_cors(connection_id: &str, bucket: &str) -> Result<Vec<s3
     let (account_id, token) = vault::analytics_target(connection_id)
         .ok_or_else(|| "未配置 Cloudflare API Token。".to_string())?;
     let path = format!("/accounts/{account_id}/r2/buckets/{bucket}/cors");
-    let payload = match get(&token, &path).await {
+    let payload = match get(&account_id, &token, &path).await {
         Ok(value) => value,
         Err(cause) if cause.contains("404") => return Ok(Vec::new()),
         Err(cause) => return Err(cause),
@@ -353,6 +405,7 @@ pub async fn put_bucket_cors(
         })
         .collect();
     request(
+        &account_id,
         reqwest::Method::PUT,
         &token,
         &path,
@@ -367,7 +420,7 @@ pub async fn delete_bucket_cors(connection_id: &str, bucket: &str) -> Result<(),
     let (account_id, token) = vault::analytics_target(connection_id)
         .ok_or_else(|| "未配置 Cloudflare API Token。".to_string())?;
     let path = format!("/accounts/{account_id}/r2/buckets/{bucket}/cors");
-    match request(reqwest::Method::DELETE, &token, &path, None).await {
+    match request(&account_id, reqwest::Method::DELETE, &token, &path, None).await {
         Ok(_) => Ok(()),
         Err(cause) if cause.contains("404") => Ok(()),
         Err(cause) => Err(cause),
@@ -392,7 +445,7 @@ pub async fn get_bucket_lifecycle(connection_id: &str, bucket: &str) -> Result<V
     let (account_id, token) = vault::analytics_target(connection_id)
         .ok_or_else(|| "需要配置包含 Workers R2 Storage 权限的 Cloudflare API Token 才能管理生命周期规则。".to_string())?;
     let path = format!("/accounts/{account_id}/r2/buckets/{bucket}/lifecycle");
-    let payload = match get(&token, &path).await {
+    let payload = match get(&account_id, &token, &path).await {
         Ok(value) => value,
         Err(cause) if cause.contains("404") => return Ok(Vec::new()),
         Err(cause) => return Err(cause),
@@ -534,6 +587,7 @@ pub async fn put_bucket_lifecycle(
     }
 
     request(
+        &account_id,
         reqwest::Method::PUT,
         &token,
         &path,

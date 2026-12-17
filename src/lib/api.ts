@@ -1,5 +1,8 @@
+import type { SystemFont } from "./fonts";
+import { parseRetryAfter } from "./retry";
 import type {
   AuthStatus,
+  BatchTransferResult,
   BiometricsStatus,
   BucketInfo,
   DeleteObjectsResult,
@@ -11,8 +14,12 @@ import type {
   QuickUploadConfig,
   QuickUploadItem,
   QuickUploadResult,
+  QuickUploadTarget,
   QuotaPolicy,
+  SingleCopyResult,
   ThumbnailCacheStats,
+  UploadPreview,
+  UploadReservationClaim,
   Usage,
   VaultBackupVerifyResult,
   VaultStatus,
@@ -27,6 +34,15 @@ function query(params: Record<string, string | undefined>): string {
   return serialized ? `?${serialized}` : "";
 }
 
+function quickUploadTargetQuery(target?: QuickUploadTarget): Record<string, string | undefined> {
+  if (!target) return {};
+  return {
+    connectionId: target.connectionId,
+    bucket: target.bucket,
+    directory: target.directory,
+  };
+}
+
 let activeConnectionId = "";
 
 export function readDesktopSyncToken(): string | null {
@@ -38,7 +54,12 @@ export function setActiveConnection(id: string) {
   activeConnectionId = id;
 }
 
-type ApiFailure = Error & { code?: string; status?: number };
+type ApiFailure = Error & {
+  code?: string;
+  status?: number;
+  retryAfterMs?: number;
+  transientNetwork?: boolean;
+};
 
 function failure(message: string, status: number, code?: string): ApiFailure {
   const error = new Error(message) as ApiFailure;
@@ -64,7 +85,9 @@ async function request<T>(
     // Callers rely on messageOf/errorCodeOf, so network failures must look like
     // API errors too instead of a bare TypeError from fetch.
     if (cause instanceof DOMException && cause.name === "AbortError") throw cause;
-    throw failure("无法连接到本地服务，请确认应用仍在运行。", 0);
+    const error = failure("无法连接到本地服务，请确认应用仍在运行。", 0);
+    error.transientNetwork = true;
+    throw error;
   }
 
   const raw = await response.text();
@@ -82,7 +105,14 @@ async function request<T>(
         ? String((body as { error: unknown }).error)
         : `请求失败（HTTP ${response.status}）`;
     const code = body && "code" in body ? (body as { code?: unknown }).code : undefined;
-    throw failure(message, response.status, typeof code === "string" ? code : undefined);
+    const error = failure(
+      message,
+      response.status,
+      typeof code === "string" ? code : undefined,
+    );
+    const retryAfterMs = parseRetryAfter(response.headers.get("retry-after"));
+    if (retryAfterMs !== null) error.retryAfterMs = retryAfterMs;
+    throw error;
   }
 
   if (payload === undefined) {
@@ -140,6 +170,7 @@ export type ObjectMetadataInput = {
 };
 
 export const api = {
+  systemFonts: () => request<SystemFont[]>("/api/desktop/fonts"),
   authStatus: () => request<AuthStatus>("/api/auth/status"),
 
   vaultStatus: () => request<VaultStatus>("/api/vault/status"),
@@ -228,17 +259,24 @@ export const api = {
       body: JSON.stringify(input),
     }),
 
-  triggerClipboardUpload: () =>
-    request<{ ok: boolean; result: QuickUploadResult }>("/api/quick-upload/clipboard", {
-      method: "POST",
-    }),
+  triggerClipboardUpload: (target?: QuickUploadTarget) =>
+    request<{ ok: boolean; result: QuickUploadResult }>(
+      `/api/quick-upload/clipboard${query(quickUploadTargetQuery(target))}`,
+      { method: "POST" },
+    ),
 
-  uploadQuickFile: async (file: File): Promise<{ ok: boolean; result: QuickUploadResult }> => {
+  uploadQuickFile: async (
+    file: File,
+    target?: QuickUploadTarget,
+  ): Promise<{ ok: boolean; result: QuickUploadResult }> => {
     const headers = new Headers();
     if (activeConnectionId) headers.set("x-r2-connection", activeConnectionId);
     headers.set("Content-Type", file.type || "application/octet-stream");
     const response = await fetch(
-      `/api/quick-upload/file${query({ name: file.name || "drop-upload.bin" })}`,
+      `/api/quick-upload/file${query({
+        name: file.name || "drop-upload.bin",
+        ...quickUploadTargetQuery(target),
+      })}`,
       {
         method: "POST",
         credentials: "same-origin",
@@ -376,6 +414,37 @@ export const api = {
     request<{ usage: Usage; quota: ConnectionInfo["quota"] }>(
       `/api/connections/${encodeURIComponent(id)}/usage${query({ bucket, refresh: refresh ? "1" : undefined })}`,
     ),
+  /** Read-only quota preview; it never reserves bytes. */
+  previewUpload: (
+    connectionId: string,
+    bucket: string,
+    expectedBytes: number,
+    claims: UploadReservationClaim[] = [],
+  ) =>
+    request<UploadPreview>(
+      `/api/connections/${encodeURIComponent(connectionId)}/upload-preview`,
+      {
+        method: "POST",
+        body: JSON.stringify({ bucket, expectedBytes, claims }),
+      },
+    ),
+
+  /** A single presigned PUT finished; convert its reservation into pending usage. */
+  completeSingleUpload: (bucket: string, key: string, connectionId?: string) =>
+    request<{ ok: boolean }>(
+      `/api/buckets/${encodeURIComponent(bucket)}/upload-reservation/complete`,
+      { method: "POST", body: JSON.stringify({ key }) },
+      connectionId,
+    ),
+
+  /** A single presigned PUT failed or was cancelled; release its reservation. */
+  releaseSingleUpload: (bucket: string, key: string, connectionId?: string) =>
+    request<{ ok: boolean; released: boolean }>(
+      `/api/buckets/${encodeURIComponent(bucket)}/upload-reservation/release`,
+      { method: "POST", body: JSON.stringify({ key }) },
+      connectionId,
+    ),
+
 
   publicAccess: (bucket: string, connectionId?: string) =>
     request<{
@@ -612,13 +681,21 @@ export const api = {
     destinationKey: string,
     move: boolean,
     targetBucket?: string,
+    options?: { connectionId?: string; ifNoneMatch?: boolean },
   ) =>
-    request<{ key: string; bucket: string; moved: boolean }>(
+    request<SingleCopyResult>(
       `/api/buckets/${encodeURIComponent(bucket)}/object/copy`,
       {
         method: "POST",
-        body: JSON.stringify({ sourceKey, destinationKey, move, targetBucket }),
+        body: JSON.stringify({
+          sourceKey,
+          destinationKey,
+          move,
+          targetBucket,
+          ...(options?.ifNoneMatch ? { ifNoneMatch: true } : {}),
+        }),
       },
+      options?.connectionId,
     ),
 
   copyObjects: (
@@ -627,18 +704,32 @@ export const api = {
     targetBucket: string,
     targetPrefix: string,
     move: boolean,
+    connectionId?: string,
   ) =>
-    request<{
-      copied: Array<{ from: string; to: string }>;
-      failed: Array<{ key: string; error: string }>;
-      deleted: number;
-      deleteFailed: number;
-      move: boolean;
-      targetBucket: string;
-    }>(`/api/buckets/${encodeURIComponent(bucket)}/objects/copy`, {
-      method: "POST",
-      body: JSON.stringify({ keys, targetBucket, targetPrefix, move }),
-    }),
+    request<BatchTransferResult>(
+      `/api/buckets/${encodeURIComponent(bucket)}/objects/copy`,
+      {
+        method: "POST",
+        body: JSON.stringify({ keys, targetBucket, targetPrefix, move }),
+      },
+      connectionId,
+    ),
+
+  copyObjectItems: (
+    bucket: string,
+    items: Array<{ sourceKey: string; destinationKey: string; ifNoneMatch?: boolean }>,
+    targetBucket: string,
+    move: boolean,
+    connectionId?: string,
+  ) =>
+    request<BatchTransferResult>(
+      `/api/buckets/${encodeURIComponent(bucket)}/objects/copy`,
+      {
+        method: "POST",
+        body: JSON.stringify({ items, targetBucket, move }),
+      },
+      connectionId,
+    ),
 
   deleteObjects: (bucket: string, keys: string[]) =>
     request<DeleteObjectsResult>(
@@ -649,6 +740,13 @@ export const api = {
   headObject: (bucket: string, key: string, connectionId?: string) =>
     request<ObjectMetadata>(
       `/api/buckets/${encodeURIComponent(bucket)}/object/head${query({ key })}`,
+      undefined,
+      connectionId,
+    ),
+
+  objectExists: (bucket: string, key: string, connectionId?: string) =>
+    request<{ exists: boolean }>(
+      `/api/buckets/${encodeURIComponent(bucket)}/object/exists${query({ key })}`,
       undefined,
       connectionId,
     ),
@@ -768,21 +866,31 @@ function sendPut(
         resolve({ etag: xhr.getResponseHeader("ETag") });
         return;
       }
-      reject(new Error(parsePutError(xhr.status, xhr.responseText)));
+      const error = new Error(parsePutError(xhr.status, xhr.responseText)) as ApiFailure;
+      error.status = xhr.status;
+      const retryAfterMs = parseRetryAfter(xhr.getResponseHeader("Retry-After"));
+      if (retryAfterMs !== null) error.retryAfterMs = retryAfterMs;
+      reject(error);
     };
 
     xhr.onerror = () => {
       cleanup();
       reject(
-        new Error(
-          "NETWORK_CORS_ERROR",
-        ),
+        Object.assign(new Error("NETWORK_CORS_ERROR"), {
+          status: 0,
+          transientNetwork: true,
+        }),
       );
     };
 
     xhr.ontimeout = () => {
       cleanup();
-      reject(new Error("上传超时。"));
+      reject(
+        Object.assign(new Error("上传超时。"), {
+          status: 0,
+          transientNetwork: true,
+        }),
+      );
     };
 
     xhr.onabort = () => {
@@ -814,8 +922,11 @@ export async function putFile(
         });
       } catch (proxyCause) {
         if (proxyCause instanceof Error && proxyCause.message === "NETWORK_CORS_ERROR") {
-          throw new Error(
-            "网络错误。最常见的原因是桶没有配置 CORS，或 AllowedOrigins 没包含当前页面地址。",
+          throw Object.assign(
+            new Error(
+              "网络错误。最常见的原因是桶没有配置 CORS，或 AllowedOrigins 没包含当前页面地址。",
+            ),
+            { status: 0, transientNetwork: true },
           );
         }
         throw proxyCause;

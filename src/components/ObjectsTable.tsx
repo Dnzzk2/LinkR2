@@ -8,6 +8,7 @@ import {
   ArrowDown,
   ArrowUp,
   CheckCircle2,
+  CircleSlash,
   Copy,
   Download,
   Eye,
@@ -19,7 +20,6 @@ import {
   Loader2,
   MoreHorizontal,
   Pencil,
-  RotateCcw,
   Trash2,
   X,
 } from "lucide-react";
@@ -50,6 +50,10 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty";
 import {
+  useRegisterScrollExtras,
+  type ScrollExtras,
+} from "@/components/ui/scroll-area";
+import {
   Table,
   TableBody,
   TableCell,
@@ -57,8 +61,10 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { shortUploadFailureReason } from "@/lib/errorFeedback";
 import { fileKind, formatBytes, formatDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { MiddleTruncate } from "@/components/MiddleTruncate";
 import type { FileEntry, FolderEntry, UploadItem } from "@/types";
 import {
   ArchiveIcon,
@@ -148,8 +154,11 @@ function UploadRing({
       />
     );
   }
-  if (status === "error" || status === "canceled") {
+  if (status === "error") {
     return <AlertCircle className="size-4 text-destructive" aria-hidden="true" />;
+  }
+  if (status === "canceled") {
+    return <CircleSlash className="size-4 text-muted-foreground" aria-hidden="true" />;
   }
   const percent = Math.round(progress * 100);
   return (
@@ -195,15 +204,25 @@ function UploadRow({
   onDismiss?: (id: string) => void;
 }) {
   const { t } = useI18n();
+  const failureReason =
+    upload.status === "error"
+      ? shortUploadFailureReason(
+          upload.error,
+          t("网络连接已断开"),
+          t("上传未完成"),
+        )
+      : undefined;
+  const canRetry = Boolean(upload.file && upload.bucket && upload.connectionId);
+  const reselect = upload.status === "error" && !canRetry;
+  const inlineFailure = reselect ? t("请重新选择文件后上传。") : failureReason;
   return (
     <TableRow
       className={cn(
         "loading-enter h-[49px] border-b border-border/40 transition-colors duration-[var(--duration-sm)] last:border-0",
-        upload.status === "error" && "bg-destructive/5",
         upload.status === "done" && "bg-emerald-500/5",
       )}
       aria-busy={upload.status === "uploading"}
-      title={upload.error}
+      title={upload.status === "uploading" && upload.detail ? upload.detail : inlineFailure}
     >
       <TableCell className="pl-3.5">
         <UploadRing progress={upload.progress} status={upload.status} />
@@ -211,20 +230,28 @@ function UploadRow({
       <TableCell>
         <div className="flex min-w-0 items-center gap-2">
           <KindIcon name={upload.name} />
-          <span className="truncate text-sm">{upload.name}</span>
+          <MiddleTruncate text={upload.name} className="min-w-0 text-sm" />
         </div>
       </TableCell>
       <TableCell className="text-right text-xs text-muted-foreground tabular-nums">
         {typeof upload.size === "number" ? formatBytes(upload.size) : "—"}
       </TableCell>
       <TableCell className="hidden text-xs text-muted-foreground tabular-nums sm:table-cell">
-        {upload.status === "uploading"
-          ? `${Math.round(upload.progress * 100)}%`
-          : upload.status === "done"
-            ? t("完成")
-            : upload.status === "canceled"
-              ? t("已取消")
-              : t("失败")}
+        <span
+          className={cn(
+            upload.status === "error" ? "normal-case" : "tabular-nums",
+            "block truncate",
+          )}
+          title={upload.status === "uploading" && upload.detail ? upload.detail : inlineFailure}
+        >
+          {upload.status === "uploading"
+            ? (upload.detail ?? `${Math.round(upload.progress * 100)}%`)
+            : upload.status === "done"
+              ? t("完成")
+              : upload.status === "canceled"
+                ? t("已取消")
+                : (inlineFailure ?? "")}
+        </span>
       </TableCell>
       <TableCell className="pr-3">
         <div className="flex h-6 items-center justify-end gap-1">
@@ -240,16 +267,17 @@ function UploadRow({
               <X />
             </Button>
           ) : null}
-          {upload.status === "error" && onRetry ? (
+          {upload.status === "error" && onRetry && canRetry ? (
             <Button
               type="button"
               variant="ghost"
-              size="icon-sm"
+              size="xs"
+              className="h-6 px-1.5 text-[11px] font-medium text-foreground/80 hover:text-foreground"
               aria-label={t("重试")}
               title={t("重试")}
               onClick={() => onRetry(upload)}
             >
-              <RotateCcw />
+              {t("重试")}
             </Button>
           ) : null}
           {(upload.status === "error" || upload.status === "canceled") && onDismiss ? (
@@ -372,6 +400,61 @@ export function ObjectsTable({
     count: windowed ? fileRows.length : 0,
     rowHeight: 40,
   });
+
+  // Section 7: position bubble while dragging a long file table.
+  const scrollExtras = useMemo<ScrollExtras | null>(() => {
+    const totalCount = visibleFolders.length + fileRows.length;
+    if (totalCount < 25) return null;
+
+    const labelForName = (name: string): string => {
+      const ch = name.trim().charAt(0).toUpperCase();
+      if (!ch) return "#";
+      if (/[A-Z0-9]/.test(ch)) return ch;
+      return ch;
+    };
+
+    const labelForSize = (bytes: number): string => {
+      if (bytes >= 1024 * 1024 * 1024) return "≥ 1 GB";
+      if (bytes >= 100 * 1024 * 1024) return "≥ 100 MB";
+      if (bytes >= 10 * 1024 * 1024) return "≥ 10 MB";
+      if (bytes >= 1024 * 1024) return "≥ 1 MB";
+      if (bytes >= 1024) return "≥ 1 KB";
+      return "< 1 KB";
+    };
+
+    const labelForDate = (iso?: string): string => {
+      if (!iso) return "—";
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return "—";
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+    };
+
+    return {
+      resolveDragGroup: (viewportY, viewport) => {
+        const tbody = virtual.ref.current;
+        if (!tbody) return null;
+        const tbodyRect = tbody.getBoundingClientRect();
+        const vpRect = viewport.getBoundingClientRect();
+        const targetClientY = vpRect.top + viewportY;
+        if (targetClientY < tbodyRect.top && visibleFolders.length > 0) {
+          return t("文件夹");
+        }
+        const offsetInBody = Math.max(0, targetClientY - tbodyRect.top);
+        const fileIndex = Math.max(
+          0,
+          Math.min(fileRows.length - 1, Math.floor(offsetInBody / 40)),
+        );
+        const fileEntry = fileRows[fileIndex];
+        if (!fileEntry) return visibleFolders.length > 0 ? t("文件夹") : null;
+        if (fileEntry.kind === "upload") return t("上传中");
+        if (sort?.field === "size") return labelForSize(fileEntry.file.size);
+        if (sort?.field === "lastModified") return labelForDate(fileEntry.file.lastModified);
+        return labelForName(fileEntry.file.name);
+      },
+    };
+  }, [fileRows, sort, t, virtual.ref, visibleFolders.length]);
+
+  useRegisterScrollExtras(scrollExtras);
 
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
   const rowRefs = useRef<Map<string, HTMLTableRowElement>>(new Map());
@@ -866,7 +949,7 @@ export function ObjectsTable({
   };
 
   return (
-    <div className="overflow-x-auto rounded-xl border border-border/80 bg-card">
+    <div className="rounded-xl border border-border/80 bg-card">
       <Table>
         <TableHeader>
           <TableRow className="border-b border-border/60 bg-muted/25 hover:bg-muted/25">

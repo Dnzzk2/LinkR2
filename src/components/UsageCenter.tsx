@@ -25,17 +25,16 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { formatBytes, maskAccount } from "@/lib/format";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { toast } from "sonner";
+import { notify } from "@/lib/notify";
 
 import { useAnimatedHeight } from "@/hooks/useAnimatedHeight";
 import { useI18n } from "@/lib/i18n";
+import { StickyHorizontalScroll } from "@/components/ui/scroll-area";
 import { Dialog } from "./Dialog";
 import { combineAccountUsage, storageIsKnown } from "@/lib/usage";
 import { UsageMetricsPanel } from "./UsageMetricsPanel";
 import { PageHeader } from "./PageHeader";
 import type { ConnectionInfo, Usage } from "@/types";
-
-export type RoutingStrategy = "manual" | "headroom";
 
 type AccountGroup = {
   key: string;
@@ -56,8 +55,6 @@ type UsageCenterProps = {
   loading: boolean;
   warningPercent: number;
   hardPercent: number;
-  strategy: RoutingStrategy;
-  onStrategyChange: (strategy: RoutingStrategy) => void;
   onSync: () => void;
   onSettings: (connection: ConnectionInfo) => void;
   onEditConnection?: (connection: ConnectionInfo) => void;
@@ -347,7 +344,6 @@ function AccountRow({
   loading,
   warningPercent,
   hardPercent,
-  recommended,
   onSettings,
   onEditConnection,
   onUse,
@@ -359,7 +355,6 @@ function AccountRow({
   loading: boolean;
   warningPercent: number;
   hardPercent: number;
-  recommended: boolean;
   onSettings: (connection: ConnectionInfo) => void;
   onEditConnection?: (connection: ConnectionInfo) => void;
   onUse: (connection: ConnectionInfo) => void;
@@ -399,9 +394,9 @@ function AccountRow({
   async function copyAccount() {
     try {
       await navigator.clipboard.writeText(group.key);
-      toast.success(t("已复制账号 ID"));
+      notify(t("已复制账号 ID"), "success");
     } catch {
-      toast.error(t("复制失败，请手动选择。"));
+      notify(t("复制失败，请手动选择。"), "error");
     }
   }
 
@@ -421,11 +416,6 @@ function AccountRow({
             >
               {accountTitle(group, t)}
             </span>
-            {recommended ? (
-              <span className="shrink-0 rounded-full bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-secondary-foreground">
-                {t("推荐")}
-              </span>
-            ) : null}
           </div>
           <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
             <span className="shrink-0 tabular-nums">
@@ -558,8 +548,6 @@ export function UsageCenter({
   loading,
   warningPercent,
   hardPercent,
-  strategy,
-  onStrategyChange,
   onSync,
   onSettings,
   onEditConnection,
@@ -698,12 +686,6 @@ export function UsageCenter({
 
   const syncedAgo = formatSyncedAgo(lastSyncedAt, now, t);
 
-  const recommended = groups
-    .filter((group) => group.usage)
-    .filter((group) => group.connections.some((connection) => connection.bucket))
-    .filter((group) => groupRatio(group) < 100)
-    .sort((left, right) => groupRatio(left) - groupRatio(right))[0];
-
   const metricsGroup =
     groups.find((group) => group.key === metricsAccountKey) ??
     groups.find((group) => group.active) ??
@@ -738,23 +720,6 @@ export function UsageCenter({
               )
         }${syncedAgo ? ` · ${syncedAgo}` : ""}`}
       >
-        <Select
-          value={strategy}
-          onValueChange={(value) => onStrategyChange(value as RoutingStrategy)}
-        >
-          <SelectTrigger
-            size="sm"
-            className="btn-toolbar-secondary h-8 w-36 rounded-lg py-0 text-xs"
-            aria-label={t("上传策略")}
-            title={t("上传策略")}
-          >
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="manual">{t("手动指定")}</SelectItem>
-            <SelectItem value="headroom">{t("余量优先")}</SelectItem>
-          </SelectContent>
-        </Select>
         <button
           type="button"
           onClick={handleSyncAll}
@@ -880,7 +845,7 @@ export function UsageCenter({
         />
       ) : null}
 
-      <section className="overview-card overflow-hidden">
+      <section className="overview-card overflow-clip">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 px-5 py-3.5">
           <div className="flex items-center gap-2">
             <h2 className="text-[13px] font-semibold text-foreground">{t("账号详情")}</h2>
@@ -894,7 +859,7 @@ export function UsageCenter({
         </div>
 
         <div>
-          <div className="overflow-x-auto">
+          <StickyHorizontalScroll>
             <div className="min-w-[740px]">
               <div
                 className={cn(
@@ -920,7 +885,6 @@ export function UsageCenter({
                     loading={loading}
                     warningPercent={warningPercent}
                     hardPercent={hardPercent}
-                    recommended={strategy === "headroom" && recommended?.key === group.key}
                     onSettings={onSettings}
                     onEditConnection={onEditConnection}
                     onUse={onUse}
@@ -928,7 +892,7 @@ export function UsageCenter({
                 ))}
               </div>
             </div>
-          </div>
+          </StickyHorizontalScroll>
         </div>
 
         <div className="flex items-center gap-2 border-t border-border/50 bg-muted/15 px-5 py-2.5 text-[11px] text-muted-foreground">
@@ -970,7 +934,7 @@ export function UsageCenter({
           <div className="space-y-1">
             <h3 className="font-medium">{t("上传策略")}</h3>
             <p className="text-muted-foreground">
-              {t("手动选择使用当前连接；余量优先按账号余量选择连接，连接需要先设置默认桶。")}
+              {t("上传始终使用当前连接、存储桶与目录；需要更换目标时，请先切换连接或存储桶。不会按余量自动切换到其他账号。")}
             </p>
           </div>
         </div>

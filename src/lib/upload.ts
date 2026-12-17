@@ -1,4 +1,10 @@
 import { api, putFile } from "./api";
+import {
+  RETRY_MAX_ATTEMPTS,
+  backoffDelayMs,
+  classifyRetry,
+  sleepWithAbort,
+} from "./retry";
 
 /**
  * Multipart upload + resume.
@@ -16,7 +22,6 @@ const DEFAULT_PART_SIZE = 8 * 1024 * 1024;
 const MIN_PART_SIZE = 5 * 1024 * 1024;
 const MAX_PARTS = 10_000;
 const CONCURRENCY = 3;
-const MAX_RETRIES = 3;
 const STORAGE_PREFIX = "r2lab:multipart:";
 const STATE_TTL = 7 * 24 * 60 * 60 * 1000;
 
@@ -49,6 +54,11 @@ export type UploadClientDeps = {
   completeMultipart: typeof api.completeMultipart;
   abortMultipart: typeof api.abortMultipart;
   putFile: typeof putFile;
+  completeSingleUpload: typeof api.completeSingleUpload;
+  releaseSingleUpload: typeof api.releaseSingleUpload;
+  sleep: (ms: number, signal: AbortSignal) => Promise<void>;
+  random: () => number;
+  now: () => number;
 };
 
 const defaultDeps: UploadClientDeps = {
@@ -59,6 +69,11 @@ const defaultDeps: UploadClientDeps = {
   completeMultipart: api.completeMultipart,
   abortMultipart: api.abortMultipart,
   putFile,
+  completeSingleUpload: api.completeSingleUpload,
+  releaseSingleUpload: api.releaseSingleUpload,
+  sleep: sleepWithAbort,
+  random: Math.random,
+  now: Date.now,
 };
 
 export type UploadFileOptions = {
@@ -69,6 +84,7 @@ export type UploadFileOptions = {
   connectionId?: string;
   signal: AbortSignal;
   onProgress: (progress: number, detail?: string) => void;
+  onRetryWait?: (wait: { attempt: number; delayMs: number; retryAt: number }) => void;
   deps?: Partial<UploadClientDeps>;
 };
 
@@ -95,6 +111,17 @@ export function countResumable(): number {
   }
 }
 
+/** Saved multipart state for this exact file selection, if resumable. */
+export function savedUploadState(
+  bucket: string,
+  key: string,
+  file: File,
+  connectionId?: string,
+): { uploadId: string; partSize: number } | null {
+  const saved = readSaved(storageKeyFor(bucket, key, file, connectionId));
+  return saved ? { uploadId: saved.uploadId, partSize: saved.partSize } : null;
+}
+
 export async function uploadFile(options: UploadFileOptions): Promise<UploadFileResult> {
   const client: UploadClientDeps = { ...defaultDeps, ...options.deps };
   if (!isMultipartFile(options.file)) {
@@ -105,13 +132,36 @@ export async function uploadFile(options: UploadFileOptions): Promise<UploadFile
       options.file.size,
       options.connectionId,
     );
-    await client.putFile(url, options.file, options.contentType, options.onProgress, {
-      signal: options.signal,
-    });
+    try {
+      await client.putFile(url, options.file, options.contentType, options.onProgress, {
+        signal: options.signal,
+      });
+    } catch (cause) {
+      // The direct PUT failed or was cancelled: drop the single reservation now
+      // instead of leaving it for the TTL (which would overlap a usage refresh).
+      await settleReservation(
+        client.releaseSingleUpload(options.bucket, options.key, options.connectionId),
+      );
+      throw cause;
+    }
+    // The object exists now. Convert the reservation into a pending increment
+    // so the next observed-usage refresh releases it exactly once.
+    await settleReservation(
+      client.completeSingleUpload(options.bucket, options.key, options.connectionId),
+    );
     return { mode: "single", parts: 1, resumedParts: 0 };
   }
 
   return uploadMultipart(options, client);
+}
+
+async function settleReservation(result: Promise<unknown>): Promise<void> {
+  try {
+    await result;
+  } catch {
+    // Upload success/failure is what the caller reports; the reservation TTL is
+    // the last-resort cleanup if this bookkeeping call cannot reach the API.
+  }
 }
 
 async function uploadMultipart(
@@ -123,6 +173,7 @@ async function uploadMultipart(
     connectionId,
     signal,
     onProgress,
+    onRetryWait,
   }: UploadFileOptions,
   client: UploadClientDeps,
 ): Promise<UploadFileResult> {
@@ -148,9 +199,15 @@ async function uploadMultipart(
         }
       }
       resumedParts = completed.size;
-    } catch {
-      // The uploadId is stale (expired, aborted, or from another R2 account).
-      // Start a fresh multipart upload instead of failing the file.
+    } catch (cause) {
+      if (!isStaleMultipartUploadError(cause)) {
+        // A rate limit, permission failure or network drop does not prove the
+        // uploadId is stale. Keep the resume record and let the user retry the
+        // same target instead of creating a second multipart upload.
+        throw cause;
+      }
+      // The server explicitly said this uploadId no longer exists. Start a
+      // fresh multipart upload instead of failing the file.
       uploadId = undefined;
       completed.clear();
       resumedParts = 0;
@@ -225,6 +282,7 @@ async function uploadMultipart(
                   partProgress.set(part.partNumber, bytes);
                   report();
                 },
+                onRetryWait,
               },
               client,
             );
@@ -287,14 +345,25 @@ async function uploadPartWithRetry(
     part: PartRange;
     signal: AbortSignal;
     onPartProgress: (bytes: number) => void;
+    onRetryWait?: (wait: { attempt: number; delayMs: number; retryAt: number }) => void;
   },
   client: UploadClientDeps,
 ): Promise<CompletedPart> {
-  const { bucket, key, uploadId, file, connectionId, part, signal, onPartProgress } = options;
+  const {
+    bucket,
+    key,
+    uploadId,
+    file,
+    connectionId,
+    part,
+    signal,
+    onPartProgress,
+    onRetryWait,
+  } = options;
   const blob = file.slice(part.start, part.end);
   let lastError: unknown;
 
-  for (let attempt = 0; attempt < MAX_RETRIES; attempt += 1) {
+  for (let attempt = 0; attempt < RETRY_MAX_ATTEMPTS; attempt += 1) {
     if (signal.aborted) throw new DOMException("上传已取消", "AbortError");
 
     try {
@@ -319,8 +388,14 @@ async function uploadPartWithRetry(
     } catch (error) {
       if (signal.aborted) throw new DOMException("上传已取消", "AbortError");
       lastError = error;
-      if (attempt === MAX_RETRIES - 1) break;
-      await delay(400 * 2 ** attempt, signal);
+      if (attempt === RETRY_MAX_ATTEMPTS - 1) break;
+      const decision = classifyRetry(error);
+      if (!decision.retryable) break;
+      const delayMs =
+        decision.retryAfterMs ?? backoffDelayMs(attempt, client.random());
+      const retryAt = client.now() + delayMs;
+      onRetryWait?.({ attempt: attempt + 1, delayMs, retryAt });
+      await client.sleep(delayMs, signal);
     }
   }
 
@@ -338,6 +413,13 @@ function cleanEtag(raw: string | null): string {
     throw new Error("没有拿到 ETag。检查桶 CORS 的 ExposeHeaders 是否包含 ETag。");
   }
   return etag;
+}
+
+function isStaleMultipartUploadError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /NoSuchUpload|S3 404|The specified upload does not exist|上传.*不存在/i.test(
+    message,
+  );
 }
 
 function storageKeyFor(
@@ -384,25 +466,4 @@ function clearSaved(storageKey: string): void {
   } catch {
     // Ignore.
   }
-}
-
-function delay(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal.aborted) {
-      reject(new DOMException("上传已取消", "AbortError"));
-      return;
-    }
-
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(new DOMException("上传已取消", "AbortError"));
-    };
-
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-
-    signal.addEventListener("abort", onAbort, { once: true });
-  });
 }

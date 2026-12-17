@@ -9,29 +9,41 @@ import {
   useState,
 } from "react";
 
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { Toaster } from "@/components/ui/sonner";
 import { cn } from "@/lib/utils";
-import { ActivityPage } from "./components/ActivityPage";
-import { OverviewPage } from "./components/OverviewPage";
 import { CommandPalette, type PalettePage } from "./components/CommandPalette";
 import { DetailsDialog } from "./components/DetailsDialog";
 import { BucketUsageStrip } from "./components/BucketUsageStrip";
 import { SelectionBar } from "./components/SelectionBar";
 import { ConnectionDialogs } from "./components/dialogs/ConnectionDialogs";
-import { FileBrowserView } from "./components/FileBrowserView";
 import { FileActionDialogs } from "./components/dialogs/FileActionDialogs";
+import { FolderMoveDialogs } from "./components/FolderMoveDialogs";
 import { SearchDialogs } from "./components/dialogs/SearchDialogs";
 import { UploadDialogs } from "./components/dialogs/UploadDialogs";
 import { BatchTransferDialog } from "./components/BatchTransferDialog";
 const PreviewDialog = lazy(() =>
   import("./components/PreviewDialog").then((module) => ({ default: module.PreviewDialog })),
 );
+const ActivityPage = lazy(() =>
+  import("./components/ActivityPage").then((module) => ({ default: module.ActivityPage })),
+);
+const OverviewPage = lazy(() =>
+  import("./components/OverviewPage").then((module) => ({ default: module.OverviewPage })),
+);
+const FileBrowserView = lazy(() =>
+  import("./components/FileBrowserView").then((module) => ({ default: module.FileBrowserView })),
+);
+const UsageCenter = lazy(() =>
+  import("./components/UsageCenter").then((module) => ({ default: module.UsageCenter })),
+);
+const PreferencesPanel = lazy(() =>
+  import("./components/PreferencesPanel").then((module) => ({
+    default: module.PreferencesPanel,
+  })),
+);
 
-import { UsageCenter } from "./components/UsageCenter";
-import {
-  PreferencesPanel,
-  type PreferencesTab,
-} from "./components/PreferencesPanel";
+import type { PreferencesTab } from "./components/PreferencesPanel";
 import { DEFAULT_QUOTA_POLICY } from "./lib/quotaPolicy";
 import { countResumable } from "./lib/upload";
 import { api } from "./lib/api";
@@ -68,6 +80,7 @@ import type {
   QuickUploadItem,
   QuickUploadResult,
   QuotaPolicy,
+  UploadItem,
 } from "./types";
 
 /**
@@ -232,6 +245,7 @@ export default function App() {
     patchResults: patchSearchResults,
     fileEntryFor,
     clearListingCache,
+    refresh,
     searchSelectedFiles,
   });
   const {
@@ -306,7 +320,6 @@ export default function App() {
     connections,
     activeConnectionId,
     bucket,
-    connectionHealth,
     setConnections,
     setUsageSettings,
     view,
@@ -317,10 +330,9 @@ export default function App() {
     usageByConnection,
     usageErrors,
     usageLoading,
-    routingStrategy,
-    setRoutingStrategy,
     syncAllUsage,
     chooseUploadTarget,
+    validateUploadTarget,
     resetUsage,
   } = usage;
 
@@ -332,14 +344,59 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [credentialsRevision]);
 
+  const uploadsVisible =
+    view === "objects" &&
+    Boolean(bucket) &&
+    bucketTab === "files" &&
+    !globalSearchState;
+
+  const revealUpload = useCallback(
+    (upload: UploadItem) => {
+      if (!upload.connectionId || !upload.bucket) return;
+      const connection = connections.find((item) => item.id === upload.connectionId);
+      if (!connection) return;
+      setView("objects");
+      setBucketTab("files");
+      setPreview(null);
+      setDetailsFile(null);
+      if (globalSearchState) exitGlobalSearch();
+      if (connection.id !== activeConnectionId) {
+        void activateConnection(connection, true, upload.bucket, upload.prefix ?? "");
+      } else {
+        changeBucket(upload.bucket);
+        setPrefix(upload.prefix ?? "");
+        setQuery("");
+        setSelected(new Set());
+      }
+    },
+    [
+      activeConnectionId,
+      activateConnection,
+      changeBucket,
+      connections,
+      exitGlobalSearch,
+      globalSearchState,
+      setDetailsFile,
+      setPrefix,
+      setPreview,
+      setQuery,
+      setSelected,
+      setView,
+    ],
+  );
+
   const uploadsApi = useUploads({
     activeConnectionId,
     bucket,
     prefix,
     listing,
-    routingStrategy,
+    connections,
     canDrop: view === "objects" && Boolean(bucket),
+    uploadsVisible,
+    onRevealUpload: revealUpload,
     chooseUploadTarget,
+    validateUploadTarget,
+    onOpenUsage: () => setView("usage"),
     refresh,
     t,
   });
@@ -617,8 +674,7 @@ export default function App() {
   const activeIssue = connectionIssues[activeConnectionId] ?? null;
   const activeConnectionForIssue =
     connections.find((item) => item.id === activeConnectionId) ?? null;
-  const showBucketStatusBar =
-    view === "objects" && Boolean(bucket) && bucketTab === "files" && !globalSearchState;
+  const showBucketStatusBar = uploadsVisible;
   const activeBucketQuota = activeConnectionForIssue?.quota ?? {
     storageGB: 10,
     classA: 1_000_000,
@@ -743,7 +799,11 @@ export default function App() {
           onToggleSidebar={toggleSidebar}
         />
 
-        <div className="app-scroll relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
+        <ScrollArea
+          provideMainContext
+          className="min-h-0 flex-1"
+          viewportClassName="app-scroll relative"
+        >
           <div
             className={cn(
               "mx-auto flex min-h-full w-full max-w-6xl flex-col px-5 pt-5 md:px-8",
@@ -757,6 +817,7 @@ export default function App() {
               viewAnimState.switched && "view-enter",
             )}
           >
+          <Suspense fallback={null}>
           {view === "preferences" ? (
             <PreferencesPanel
               policy={preferences}
@@ -783,8 +844,6 @@ export default function App() {
               loading={usageLoading}
               warningPercent={preferences.warningPercent}
               hardPercent={preferences.hardPercent}
-              strategy={routingStrategy}
-              onStrategyChange={setRoutingStrategy}
               onSync={() => void syncAllUsage(true)}
               onSettings={setUsageSettings}
               onEditConnection={(connection) => {
@@ -878,9 +937,10 @@ export default function App() {
               refreshRevision={credentialsRevision}
             />
           )}
+          </Suspense>
           </div>
           </div>
-        </div>
+        </ScrollArea>
 
         {showBucketStatusBar ? (
           <footer className="h-12 shrink-0 border-t border-border/60 bg-transparent select-none">
@@ -984,6 +1044,7 @@ export default function App() {
         bucket={bucket}
         publicBaseUrl={resolvePublicBaseUrl(activeConnectionForIssue, bucket)}
       />
+      <FolderMoveDialogs actions={actions} />
       <ConnectionDialogs
         connections={connectionsApi}
         usage={usage}
@@ -1071,7 +1132,9 @@ export default function App() {
         files={batchTransfer?.files ?? []}
         bucket={bucket}
         prefix={prefix}
+        connectionId={activeConnectionId}
         buckets={buckets}
+        askConflict={actions.askFolderMoveConflict}
         onClose={() => setBatchTransfer(null)}
         onDone={handleBatchTransferDone}
       />
@@ -1083,7 +1146,12 @@ export default function App() {
           onDismiss={() => setArchiveJob(null)}
         />
       ) : null}
-      <Toaster theme={theme} position="bottom-right" />
+      <Toaster
+        theme={theme}
+        position="top-center"
+        sidebarOpen={sidebarOpen}
+        autoTopOffset
+      />
       </div>
     </AppGate>
   );

@@ -1,4 +1,5 @@
 import {
+  createElement,
   useCallback,
   useEffect,
   useRef,
@@ -7,19 +8,61 @@ import {
   type DragEvent,
 } from "react";
 
-import type { RoutingStrategy } from "@/components/UsageCenter";
 import { logActivity } from "@/lib/activity";
 import { api } from "@/lib/api";
 import { collectDroppedEntries, type FsEntry, type UploadCandidate } from "@/lib/droppedEntries";
-import { messageOf } from "@/lib/format";
+import {
+  classifyUploadFailure,
+  groupUploadFailures,
+  isUploadRectVisible,
+  isUploadTaskVisible,
+  sanitizeErrorDetail,
+  uploadBatchToastId,
+  uploadProgressToastId,
+  uploadTaskToastId,
+  type UploadFailureGroup,
+} from "@/lib/errorFeedback";
+import { errorCodeOf, messageOf } from "@/lib/format";
 import type { Translate } from "@/lib/i18n";
-import { baseOf, folderAncestors, parentOf } from "@/lib/paths";
-import { notify, notifyDesktop } from "@/lib/notify";
-import { countResumable, isMultipartFile, uploadFile } from "@/lib/upload";
+import { folderAncestors } from "@/lib/paths";
+import { MiddleTruncate } from "@/components/MiddleTruncate";
+import {
+  dismissNotification,
+  notify,
+  notifyDesktop,
+  notifyStructured,
+} from "@/lib/notify";
+import {
+  UploadConflictError,
+  inspectUploadConflicts,
+  planUpload,
+  plannedUploadBytes,
+  type ObjectPageQuery,
+  type UploadConflictPolicy,
+  type UploadConflictInspection,
+} from "@/lib/uploadConflicts";
+import {
+  countResumable,
+  isMultipartFile,
+  savedUploadState,
+  uploadFile,
+} from "@/lib/upload";
+import {
+  buildUploadQuotaBlockedNotice,
+  buildUploadRoutePlan,
+  resolveRouteConfirmation,
+  type UploadRoutePlan,
+  type UploadTargetChoice,
+} from "@/lib/uploadRouting";
 import { useLastValue } from "@/hooks/useLastValue";
-import type { ConnectionInfo, Listing, UploadItem } from "@/types";
+import type {
+  ConnectionInfo,
+  Listing,
+  UploadItem,
+  UploadReservationClaim,
+} from "@/types";
 
-export type UploadConflictPolicy = "overwrite" | "skip" | "rename";
+export type { UploadConflictPolicy } from "@/lib/uploadConflicts";
 
 export type PendingUpload = {
   candidates: UploadCandidate[];
@@ -27,7 +70,15 @@ export type PendingUpload = {
   target: { connection: ConnectionInfo; bucket: string };
   targetPrefix: string;
   existing: Map<string, Set<string>>;
+  /** Unique paths that exist remotely or repeat in this batch. */
   conflicts: string[];
+  remoteConflicts?: string[];
+  duplicatePaths?: string[];
+};
+
+export type PendingUploadRoute = UploadRoutePlan & {
+  candidates: UploadCandidate[];
+  emptyDirs: string[];
 };
 
 type UploadInput = {
@@ -35,11 +86,27 @@ type UploadInput = {
   bucket: string;
   prefix: string;
   listing: Listing | null;
-  routingStrategy: RoutingStrategy;
+  connections: ConnectionInfo[];
   canDrop?: boolean;
+  /** Whether the upload list at the current location is on screen. */
+  uploadsVisible: boolean;
+  /** Navigate to the original connection/bucket/prefix of a failed upload. */
+  onRevealUpload?: (upload: UploadItem) => void;
+  /** Open the account usage center from a quota-blocked upload notice. */
+  onOpenUsage?: () => void;
   chooseUploadTarget: (
     totalBytes: number,
-  ) => Promise<{ connection: ConnectionInfo; bucket: string } | null>;
+    claimsFor?: (target: {
+      connectionId: string;
+      bucket: string;
+    }) => UploadReservationClaim[],
+  ) => Promise<UploadTargetChoice>;
+  validateUploadTarget: (
+    connectionId: string,
+    bucket: string,
+    totalBytes: number,
+    claims?: UploadReservationClaim[],
+  ) => Promise<{ allowed: boolean; reason?: string | null }>;
   refresh: () => void;
   t: Translate;
 };
@@ -47,6 +114,13 @@ type UploadInput = {
 function hasDraggedFiles(dataTransfer: DataTransfer | null): boolean {
   if (!dataTransfer) return false;
   return Array.from(dataTransfer.types ?? []).includes("Files");
+}
+
+function formatRetryClock(epochMs: number): string {
+  const date = new Date(epochMs);
+  return [date.getHours(), date.getMinutes(), date.getSeconds()]
+    .map((part) => String(part).padStart(2, "0"))
+    .join(":");
 }
 
 /**
@@ -59,17 +133,27 @@ export function useUploads({
   bucket,
   prefix,
   listing,
-  routingStrategy,
+  connections,
   canDrop = true,
+  uploadsVisible,
+  onRevealUpload,
   chooseUploadTarget,
+  validateUploadTarget,
+  onOpenUsage,
   refresh,
   t,
 }: UploadInput) {
   const [uploads, setUploads] = useState<UploadItem[]>([]);
   const [pendingUpload, setPendingUpload] = useState<PendingUpload | null>(null);
   const lastPendingUpload = useLastValue(pendingUpload);
+  const [pendingRoute, setPendingRoute] = useState<PendingUploadRoute | null>(null);
+  const lastPendingRoute = useLastValue(pendingRoute);
   const [resumableCount, setResumableCount] = useState(() => countResumable());
   const [dragging, setDragging] = useState(false);
+  const [visibleUploadIds, setVisibleUploadIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const [feedbackRevision, setFeedbackRevision] = useState(0);
 
   const fileInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
@@ -82,6 +166,27 @@ export function useUploads({
   // controller after the queue was cleared.
   const uploadRuns = useRef(0);
   const uploadRefreshTimer = useRef<number | null>(null);
+  const retryingIds = useRef<Set<string>>(new Set());
+  const uploadsRef = useRef<UploadItem[]>([]);
+  uploadsRef.current = uploads;
+  const uploadsVisibleRef = useRef(uploadsVisible);
+  uploadsVisibleRef.current = uploadsVisible;
+  const visibleUploadIdsRef = useRef<ReadonlySet<string>>(visibleUploadIds);
+  visibleUploadIdsRef.current = visibleUploadIds;
+  const activeLocationRef = useRef({ connectionId: activeConnectionId, bucket, prefix });
+  activeLocationRef.current = { connectionId: activeConnectionId, bucket, prefix };
+  const onRevealUploadRef = useRef(onRevealUpload);
+  onRevealUploadRef.current = onRevealUpload;
+  type UploadToastRecord = {
+    taskIds: string[];
+    connectionId: string;
+    bucket: string;
+    prefix: string;
+    kind: "task" | "batch";
+  };
+  const failureToasts = useRef<Map<string, UploadToastRecord>>(new Map());
+  const failureNotified = useRef<Set<string>>(new Set());
+  const activeBatches = useRef<Set<string>>(new Set());
 
   const scheduleUploadRefresh = useCallback(() => {
     if (uploadRefreshTimer.current !== null) {
@@ -92,6 +197,94 @@ export function useUploads({
       refresh();
     }, 400);
   }, [refresh]);
+
+  const showUploadQuotaBlocked = useCallback(
+    (
+      connectionId: string,
+      targetBucket: string,
+      reason: string,
+      noFilesWritten = true,
+    ) => {
+      const connection = connections.find((item) => item.id === connectionId) ?? null;
+      const notice = buildUploadQuotaBlockedNotice(
+        connection,
+        connectionId,
+        targetBucket,
+        reason,
+        noFilesWritten,
+      );
+      notifyStructured({
+        id: `upload-quota-blocked:${connectionId}:${targetBucket}`,
+        tone: "warning",
+        title: t(notice.title),
+        description: `${t(notice.fields[0].label)}：${notice.fields[0].value} · ${t(notice.fields[1].label)}：${notice.fields[1].value}`,
+        details: {
+          fields: notice.fields.map((field) => ({
+            label: t(field.label),
+            value: field.value,
+          })),
+        },
+        action: onOpenUsage
+          ? { label: t(notice.actionLabel), onClick: onOpenUsage }
+          : undefined,
+        duration: 15000,
+      });
+    },
+    [connections, onOpenUsage, t],
+  );
+
+  const reportVisibleUploads = useCallback((ids: string[]) => {
+    setVisibleUploadIds((current) => {
+      if (
+        current.size === ids.length &&
+        ids.every((id) => current.has(id))
+      ) {
+        return current;
+      }
+      return new Set(ids);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (uploadsVisible) return;
+    setVisibleUploadIds((current) => (current.size === 0 ? current : new Set()));
+  }, [uploadsVisible, activeConnectionId, bucket, prefix]);
+
+  function currentlyVisibleUploadIds(): ReadonlySet<string> {
+    const ids = new Set<string>();
+    if (typeof document === "undefined") return ids;
+    for (const element of document.querySelectorAll<HTMLElement>("[data-upload-id]")) {
+      const id = element.getAttribute("data-upload-id");
+      if (!id) continue;
+      const scroller = element.closest<HTMLElement>(".app-scroll");
+      if (!scroller) continue;
+      if (
+        isUploadRectVisible(
+          element.getBoundingClientRect(),
+          scroller.getBoundingClientRect(),
+        )
+      ) {
+        ids.add(id);
+      }
+    }
+    return ids;
+  }
+
+  function isTaskCurrentlyVisible(
+    upload: UploadItem,
+    domVisibleIds?: ReadonlySet<string>,
+  ): boolean {
+    if (!uploadsVisibleRef.current) return false;
+    const location = activeLocationRef.current;
+    if (isUploadTaskVisible(upload, location, visibleUploadIdsRef.current)) {
+      return true;
+    }
+    return isUploadTaskVisible(
+      upload,
+      location,
+      domVisibleIds ?? currentlyVisibleUploadIds(),
+    );
+  }
 
   useEffect(() => {
     if (!listing) return;
@@ -107,51 +300,250 @@ export function useUploads({
     );
   }, [listing, bucket]);
 
+  function dismissFailureToast(toastId: string) {
+    failureToasts.current.delete(toastId);
+    dismissNotification(toastId);
+  }
+
+  function uploadFailureCopy(upload: UploadItem) {
+    const kind = classifyUploadFailure(upload.error);
+    const retryable = Boolean(upload.file && upload.bucket && upload.connectionId);
+    // Long names use the same middle-ellipsis component as the file grid; the
+    // full destination path stays in the collapsed details disclosure.
+    const longName = upload.name.length > 20;
+    const middleName = longName
+      ? createElement(MiddleTruncate, {
+          text: upload.name,
+          className: "min-w-0 flex-1",
+        })
+      : null;
+    const nameTitle = longName
+      ? createElement(
+          "span",
+          { className: "flex min-w-0 items-baseline gap-1" },
+          createElement("span", { className: "shrink-0" }, t("未能上传")),
+          middleName,
+        )
+      : t("未能上传 {name}", { name: upload.name });
+    const nameWithReason = (reason: string) =>
+      createElement(
+        "span",
+        { className: "flex min-w-0 flex-col gap-0.5" },
+        longName
+          ? createElement(MiddleTruncate, {
+              text: upload.name,
+              className: "w-full min-w-0",
+            })
+          : createElement(
+              "span",
+              { className: "min-w-0 truncate", title: upload.name },
+              upload.name,
+            ),
+        createElement(
+          "span",
+          { className: "text-muted-foreground" },
+          reason,
+        ),
+      );
+    if (!retryable) {
+      return {
+        title: kind === "network" ? t("上传中断") : nameTitle,
+        description:
+          kind === "network"
+            ? nameWithReason(t("请重新选择文件后上传。"))
+            : t("请重新选择文件后上传。"),
+      };
+    }
+    if (kind === "network") {
+      return {
+        title: t("上传中断"),
+        description: nameWithReason(t("网络连接已断开")),
+      };
+    }
+    return {
+      title: nameTitle,
+      description: t("请检查连接后重试。"),
+    };
+  }
+
+  function revealUploadTask(upload: UploadItem, toastId?: string) {
+    if (toastId) dismissFailureToast(toastId);
+    onRevealUploadRef.current?.(upload);
+  }
+
+  function showUploadTaskFailure(upload: UploadItem, toastId: string) {
+    if (isTaskCurrentlyVisible(upload)) {
+      if (failureToasts.current.has(toastId)) dismissFailureToast(toastId);
+      return;
+    }
+
+    const copy = uploadFailureCopy(upload);
+    const retryable = Boolean(upload.file && upload.bucket && upload.connectionId);
+    const canReveal = Boolean(
+      upload.connectionId && upload.bucket && onRevealUploadRef.current,
+    );
+    const fields: Array<{ label: string; value: string }> = [];
+    const target = [upload.bucket, upload.key].filter(Boolean).join("/");
+    if (target) fields.push({ label: t("目标"), value: target });
+    const detail = sanitizeErrorDetail(upload.error);
+    if (detail) fields.push({ label: t("错误信息"), value: detail });
+    const hasDetails = Boolean(upload.errorCode || fields.length > 0 || canReveal);
+
+    failureNotified.current.add(upload.id);
+    notifyStructured({
+      id: toastId,
+      tone: "error",
+      title: copy.title,
+      description: copy.description,
+      action: retryable
+        ? {
+            label: t("重试"),
+            pendingLabel: t("正在重试…"),
+            onClick: () => retryUploadFromToast(upload.id, toastId),
+          }
+        : undefined,
+      details: hasDetails
+        ? {
+            code: upload.errorCode,
+            fields,
+            action: canReveal
+              ? {
+                  label: t("回到上传列表"),
+                  onClick: () => revealUploadTask(upload, toastId),
+                }
+              : undefined,
+          }
+        : undefined,
+      duration: Number.POSITIVE_INFINITY,
+      onDismiss: () => {
+        failureToasts.current.delete(toastId);
+      },
+    });
+    failureToasts.current.set(toastId, {
+      taskIds: [upload.id],
+      connectionId: upload.connectionId ?? "",
+      bucket: upload.bucket ?? "",
+      prefix: upload.prefix ?? "",
+      kind: "task",
+    });
+  }
+
+  function showUploadBatchFailure(group: UploadFailureGroup) {
+    const first = group.failed[0];
+    if (!first) return;
+    const domVisible = currentlyVisibleUploadIds();
+    if (group.failed.every((item) => isTaskCurrentlyVisible(item, domVisible))) {
+      return;
+    }
+
+    const toastId = uploadBatchToastId(group.batchId);
+    const canReveal = Boolean(onRevealUploadRef.current);
+    for (const item of group.failed) failureNotified.current.add(item.id);
+    notifyStructured({
+      id: toastId,
+      tone: "error",
+      title: t("{total} 个文件中有 {failed} 个未上传", {
+        total: group.total,
+        failed: group.failed.length,
+      }),
+      description: t("失败文件保留在上传列表中，可逐项重试。"),
+      action: canReveal
+        ? {
+            label: t("查看失败项"),
+            variant: "quiet",
+            onClick: () => revealUploadTask(first, toastId),
+          }
+        : undefined,
+      duration: Number.POSITIVE_INFINITY,
+      onDismiss: () => {
+        failureToasts.current.delete(toastId);
+      },
+    });
+    failureToasts.current.set(toastId, {
+      taskIds: group.failed.map((item) => item.id),
+      connectionId: first.connectionId ?? "",
+      bucket: first.bucket ?? "",
+      prefix: first.prefix ?? "",
+      kind: "batch",
+    });
+  }
+
   const performUpload = useCallback(
     async (pending: PendingUpload, policy: UploadConflictPolicy) => {
       const { target, targetPrefix } = pending;
       const targetBucket = target.bucket;
-      const resolved: UploadCandidate[] = [];
       const run = uploadRuns.current;
 
-      for (const candidate of pending.candidates) {
-        const dir = parentOf(candidate.path);
-        const name = baseOf(candidate.path);
-        const existing = pending.existing.get(dir) ?? new Set<string>();
-        pending.existing.set(dir, existing);
-        const conflict = existing.has(name);
+      const plan = planUpload(pending.candidates, pending.existing, policy);
+      const batchId = crypto.randomUUID();
+      const batchTotal = plan.uploads.length;
+      const resolved = plan.uploads.map((upload) => ({
+        file: upload.candidate.file,
+        path: upload.path,
+      }));
 
-        if (conflict && policy === "skip") continue;
-
-        let nextName = name;
-        if (conflict && policy === "rename") {
-          const dot = name.lastIndexOf(".");
-          const stem = dot > 0 ? name.slice(0, dot) : name;
-          const extension = dot > 0 ? name.slice(dot) : "";
-          let index = 1;
-          do {
-            nextName = `${stem} (${index})${extension}`;
-            index += 1;
-          } while (existing.has(nextName));
-        }
-
-        existing.add(nextName);
-        resolved.push({
-          file: candidate.file,
-          path: `${dir}${nextName}`,
+      // Validate the bytes that will really be written (Skip and duplicate
+      // policies may remove files), and credit reservations this resumed upload
+      // already owns so they are not counted a second time.
+      const totalBytes = plannedUploadBytes(plan);
+      if (resolved.length > 0) {
+        const claims: UploadReservationClaim[] = resolved.map((item) => {
+          const key = `${targetPrefix}${item.path}`;
+          const saved = savedUploadState(
+            target.bucket,
+            key,
+            item.file,
+            target.connection.id,
+          );
+          return { key, uploadId: saved?.uploadId ?? "" };
         });
+        const validation = await validateUploadTarget(
+          target.connection.id,
+          target.bucket,
+          totalBytes,
+          claims,
+        );
+        if (run !== uploadRuns.current) return;
+        if (!validation.allowed) {
+          showUploadQuotaBlocked(
+            target.connection.id,
+            target.bucket,
+            validation.reason ?? t("额度校验未通过。"),
+          );
+          return;
+        }
       }
 
-      if (policy === "skip" && pending.conflicts.length > 0) {
-        notify(t("已跳过 {count} 个同名文件。", { count: pending.conflicts.length }), "warning");
+      if (plan.skippedRemoteCount > 0) {
+        notify(
+          t("已跳过 {count} 个同名文件。", { count: plan.skippedRemoteCount }),
+          "warning",
+        );
       }
-      if (policy === "rename" && pending.conflicts.length > 0) {
-        notify(t("已重命名 {count} 个同名文件。", { count: pending.conflicts.length }), "success");
+      if (plan.skippedDuplicateCount > 0) {
+        notify(
+          t("已跳过 {count} 个重复路径的输入。", { count: plan.skippedDuplicateCount }),
+          "warning",
+        );
+      }
+      if (policy === "rename" && plan.renamedCount > 0) {
+        notify(t("已重命名 {count} 个同名文件。", { count: plan.renamedCount }), "success");
       }
 
       const succeeded: UploadCandidate[] = [];
-      let failedCount = 0;
-      let firstError = "";
+      const failedUploads: UploadItem[] = [];
+      const progressToastId = uploadProgressToastId(batchId);
+      activeBatches.current.add(batchId);
+      if (resolved.length > 0) {
+        notifyStructured({
+          id: progressToastId,
+          tone: "loading",
+          title:
+            resolved.length === 1
+              ? t("正在上传 {name}…", { name: resolved[0].path })
+              : t("正在上传 {count} 个文件…", { count: resolved.length }),
+        });
+      }
 
       for (const candidate of resolved) {
         // Vault locked or queue reset while the previous file was in flight.
@@ -186,6 +578,8 @@ export function useUploads({
             status: "uploading",
             mode: multipart ? "multipart" : "single",
             detail: multipart ? t("准备分片…") : undefined,
+            batchId,
+            batchTotal,
           },
           ...current,
         ]);
@@ -215,6 +609,20 @@ export function useUploads({
               setUploads((current) =>
                 current.map((item) =>
                   item.id === id ? { ...item, progress, detail } : item,
+                ),
+              );
+            },
+            onRetryWait: ({ delayMs, retryAt }) => {
+              const detail = t(
+                "限流等待，将于 {time} 重试（约 {seconds} 秒）",
+                {
+                  time: formatRetryClock(retryAt),
+                  seconds: Math.max(1, Math.ceil(delayMs / 1000)),
+                },
+              );
+              setUploads((current) =>
+                current.map((item) =>
+                  item.id === id ? { ...item, detail } : item,
                 ),
               );
             },
@@ -251,10 +659,26 @@ export function useUploads({
         } catch (cause) {
           const canceled = controller.signal.aborted;
           const errMsg = messageOf(cause);
-          if (!canceled) {
-            failedCount += 1;
-            if (!firstError) firstError = errMsg;
-          }
+          const errorCode = errorCodeOf(cause);
+          const failedItem: UploadItem = {
+            id,
+            name: candidate.path,
+            key,
+            progress: 0,
+            startedAt: Date.now(),
+            size: file.size,
+            bucket: targetBucket,
+            connectionId: target.connection.id,
+            prefix: targetPrefix,
+            file,
+            status: canceled ? "canceled" : "error",
+            mode: multipart ? "multipart" : "single",
+            error: canceled ? t("已取消") : errMsg,
+            errorCode,
+            batchId,
+            batchTotal,
+          };
+          if (!canceled) failedUploads.push(failedItem);
           setUploads((current) =>
             current.map((item) =>
               item.id === id
@@ -262,6 +686,7 @@ export function useUploads({
                     ...item,
                     status: canceled ? "canceled" : "error",
                     error: canceled ? t("已取消") : errMsg,
+                    errorCode,
                   }
                 : item,
             ),
@@ -285,25 +710,56 @@ export function useUploads({
 
       if (run !== uploadRuns.current) return;
 
-      if (failedCount === 1) {
-        notify(t("上传失败：{message}", { message: firstError }), "error");
-        notifyDesktop("LinkR2", t("上传失败：{message}", { message: firstError }));
-      } else if (failedCount > 1) {
-        notify(
-          t("{count} 个文件上传失败：{message}", { count: failedCount, message: firstError }),
-          "error",
-        );
-        notifyDesktop(
-          "LinkR2",
-          t("{count} 个文件上传失败：{message}", { count: failedCount, message: firstError }),
-        );
-      } else if (succeeded.length > 0) {
+      const failureGroups = groupUploadFailures(failedUploads);
+      for (const group of failureGroups) {
+        if (group.failed.length === 1) {
+          const item = group.failed[0];
+          const kind = classifyUploadFailure(item.error);
+          const desktopTitle =
+            kind === "network"
+              ? t("上传中断")
+              : t("未能上传 {name}", { name: item.name });
+          const desktopBody =
+            kind === "network"
+              ? t("{name} · 网络连接已断开", { name: item.name })
+              : t("请检查连接后重试。");
+          notifyDesktop("LinkR2", `${desktopTitle} · ${desktopBody}`);
+        } else {
+          notifyDesktop(
+            "LinkR2",
+            t("{total} 个文件中有 {failed} 个未上传", {
+              total: group.total,
+              failed: group.failed.length,
+            }),
+          );
+        }
+      }
+
+      activeBatches.current.delete(batchId);
+      if (failureGroups.length > 0) {
+        dismissNotification(progressToastId);
+        // The failed rows are in the DOM after the next commit. Let the
+        // visibility-aware effect decide whether a toast is still needed.
+        setFeedbackRevision((value) => value + 1);
+      }
+
+      if (failureGroups.length === 0 && succeeded.length > 0) {
+        notifyStructured({
+          id: progressToastId,
+          tone: "success",
+          title:
+            succeeded.length === 1
+              ? t("已上传 {name}", { name: succeeded[0].path })
+              : t("已上传 {count} 个文件", { count: succeeded.length }),
+        });
         notifyDesktop(
           "LinkR2",
           succeeded.length === 1
             ? t("已上传 {name}", { name: succeeded[0].path })
             : t("已完成 {count} 个文件上传", { count: succeeded.length }),
         );
+      } else if (failureGroups.length === 0) {
+        dismissNotification(progressToastId);
       }
 
       const folders = new Set(pending.emptyDirs);
@@ -326,87 +782,103 @@ export function useUploads({
       setResumableCount(countResumable());
       scheduleUploadRefresh();
     },
-    [notify, refresh, t],
+    [notify, refresh, showUploadQuotaBlocked, t, validateUploadTarget],
   );
 
-  const uploadFiles = useCallback(
-    async (input: UploadCandidate[], emptyDirs: string[] = []) => {
-      const unique = new Map<string, UploadCandidate>();
-      for (const candidate of input) {
-        if (!candidate.path) continue;
-        unique.set(candidate.path, candidate);
-      }
-      const candidates = [...unique.values()];
-      if (candidates.length === 0 && emptyDirs.length === 0) return;
+  const startUploadWithTarget = useCallback(
+    async (route: PendingUploadRoute) => {
+      const { candidates, emptyDirs, target, prefix: targetPrefix } = route;
+      const query: ObjectPageQuery = (dirPrefix, { token, refresh }) =>
+        api.objects(
+          target.bucket,
+          `${targetPrefix}${dirPrefix}`,
+          token,
+          target.connection.id,
+          refresh,
+        );
 
-      const totalBytes = candidates.reduce((total, item) => total + item.file.size, 0);
-      const target = await chooseUploadTarget(totalBytes);
-      if (!target) {
+      let inspection: UploadConflictInspection;
+      try {
+        inspection = await inspectUploadConflicts(candidates, query);
+      } catch (cause) {
         notify(
-          routingStrategy === "headroom"
-            ? t("没有余量足够的连接，先在用量与监控同步或调整额度。")
-            : t("没有可用的桶。"),
+          cause instanceof UploadConflictError && cause.code === "duplicate-token"
+            ? t("检查同名文件时服务端返回了重复的分页令牌，已停止上传。")
+            : t("无法检查同名文件：{message}", { message: messageOf(cause) }),
+          "error",
         );
         return;
       }
-
-      const targetPrefix =
-        target.connection.id === activeConnectionId || target.bucket === bucket
-          ? prefix
-          : "";
-      if (target.connection.id !== activeConnectionId) {
-        notify(t("余量优先：上传到 {name}", { name: target.connection.name }), "info");
-      }
-
-      const existing = new Map<string, Set<string>>();
-      const directories = new Set(candidates.map((candidate) => parentOf(candidate.path)));
-      try {
-        for (const dir of directories) {
-          const listing = await api.objects(
-            target.bucket,
-            `${targetPrefix}${dir}`,
-            undefined,
-            target.connection.id,
-            true,
-          );
-          existing.set(dir, new Set(listing.files.map((file) => file.name)));
-        }
-      } catch (cause) {
-        notify(t("无法检查同名文件：{message}", { message: messageOf(cause) }), "error");
-        return;
-      }
-
-      const conflicts = candidates
-        .filter((candidate) => {
-          const dir = parentOf(candidate.path);
-          return existing.get(dir)?.has(baseOf(candidate.path));
-        })
-        .map((candidate) => candidate.path);
 
       const pending: PendingUpload = {
         candidates,
         emptyDirs,
         target,
         targetPrefix,
-        existing,
-        conflicts,
+        existing: inspection.existing,
+        conflicts: inspection.conflicts,
+        remoteConflicts: inspection.remoteConflicts,
+        duplicatePaths: inspection.duplicatePaths,
       };
 
-      if (conflicts.length > 0) {
+      if (pending.conflicts.length > 0) {
         setPendingUpload(pending);
         return;
       }
 
       await performUpload(pending, "overwrite");
     },
+    [performUpload, t],
+  );
+
+  const uploadFiles = useCallback(
+    async (input: UploadCandidate[], emptyDirs: string[] = []) => {
+      // Keep every input: repeated destination paths must reach the conflict
+      // prompt instead of being silently merged by a Map.
+      const candidates = input.filter((candidate) => candidate.path);
+      if (candidates.length === 0 && emptyDirs.length === 0) return;
+
+      const totalBytes = candidates.reduce((total, item) => total + item.file.size, 0);
+      const claimsForTarget = (target: { connectionId: string; bucket: string }) =>
+        candidates.map((candidate) => {
+          const key = `${prefix}${candidate.path}`;
+          const saved = savedUploadState(
+            target.bucket,
+            key,
+            candidate.file,
+            target.connectionId,
+          );
+          return { key, uploadId: saved?.uploadId ?? "" };
+        });
+      const choice = await chooseUploadTarget(totalBytes, claimsForTarget);
+      if (!choice.ok) {
+        notify(choice.reason, "warning");
+        return;
+      }
+
+      const plan = buildUploadRoutePlan(
+        { connection: choice.connection, bucket: choice.bucket },
+        { connectionId: activeConnectionId, bucket, prefix },
+        choice.reason,
+      );
+      const route: PendingUploadRoute = {
+        ...plan,
+        candidates,
+        emptyDirs,
+      };
+      if (plan.changed) {
+        setPendingRoute(route);
+        return;
+      }
+      await startUploadWithTarget(route);
+    },
     [
       activeConnectionId,
       bucket,
       chooseUploadTarget,
       notify,
-      performUpload,
       prefix,
-      routingStrategy,
+      startUploadWithTarget,
     ],
   );
 
@@ -414,76 +886,168 @@ export function useUploads({
     controllers.current.get(id)?.abort();
   }
 
-  async function retryUpload(upload: UploadItem) {
+  async function retryUpload(upload: UploadItem, toastId?: string) {
     if (!upload.file || !upload.bucket || !upload.connectionId) return;
-    const controller = new AbortController();
-    const activeKey = `${upload.connectionId}:${upload.bucket}:${upload.key}`;
-    controllers.current.set(upload.id, controller);
-    activeKeys.current.add(activeKey);
-    setUploads((current) =>
-      current.map((item) =>
-        item.id === upload.id
-          ? {
-              ...item,
-              progress: 0,
-              startedAt: Date.now(),
-              status: "uploading",
-              error: undefined,
-              detail: undefined,
-            }
-          : item,
-      ),
-    );
+    if (retryingIds.current.has(upload.id)) return;
+    retryingIds.current.add(upload.id);
+    failureNotified.current.delete(upload.id);
 
     try {
-      const result = await uploadFile({
-        bucket: upload.bucket,
-        key: upload.key,
-        file: upload.file,
-        contentType: upload.file.type || "application/octet-stream",
-        connectionId: upload.connectionId,
-        signal: controller.signal,
-        onProgress: (progress, detail) => {
-          setUploads((current) =>
-            current.map((item) =>
-              item.id === upload.id ? { ...item, progress, detail } : item,
-            ),
+      const activeKey = `${upload.connectionId}:${upload.bucket}:${upload.key}`;
+      if (activeKeys.current.has(activeKey)) return;
+
+      const saved = savedUploadState(
+        upload.bucket,
+        upload.key,
+        upload.file,
+        upload.connectionId,
+      );
+      const validation = await validateUploadTarget(
+        upload.connectionId,
+        upload.bucket,
+        upload.file.size,
+        [{ key: upload.key, uploadId: saved?.uploadId ?? "" }],
+      );
+      if (!validation.allowed) {
+        const reason = validation.reason ?? t("额度校验未通过。");
+        showUploadQuotaBlocked(upload.connectionId, upload.bucket, reason, false);
+        if (toastId) {
+          showUploadTaskFailure(
+            { ...upload, status: "error", error: reason, errorCode: undefined },
+            toastId,
           );
-        },
-      });
+        }
+        return;
+      }
+
+      const controller = new AbortController();
+      controllers.current.set(upload.id, controller);
+      activeKeys.current.add(activeKey);
       setUploads((current) =>
         current.map((item) =>
           item.id === upload.id
             ? {
                 ...item,
-                progress: 1,
-                status: "done",
-                detail:
-                  result.mode === "multipart"
-                    ? t("完成 · {parts} 片", { parts: result.parts })
-                    : undefined,
+                progress: 0,
+                startedAt: Date.now(),
+                status: "uploading",
+                error: undefined,
+                errorCode: undefined,
+                detail: undefined,
               }
             : item,
         ),
       );
-      scheduleUploadRefresh();
-    } catch (cause) {
-      const canceled = controller.signal.aborted;
-      setUploads((current) =>
-        current.map((item) =>
-          item.id === upload.id
-            ? {
-                ...item,
-                status: canceled ? "canceled" : "error",
-                error: canceled ? t("已取消") : messageOf(cause),
-              }
-            : item,
-        ),
-      );
+
+      try {
+        const result = await uploadFile({
+          bucket: upload.bucket,
+          key: upload.key,
+          file: upload.file,
+          contentType: upload.file.type || "application/octet-stream",
+          connectionId: upload.connectionId,
+          signal: controller.signal,
+          onProgress: (progress, detail) => {
+            setUploads((current) =>
+              current.map((item) =>
+                item.id === upload.id ? { ...item, progress, detail } : item,
+              ),
+            );
+          },
+          onRetryWait: ({ delayMs, retryAt }) => {
+            const detail = t(
+              "限流等待，将于 {time} 重试（约 {seconds} 秒）",
+              {
+                time: formatRetryClock(retryAt),
+                seconds: Math.max(1, Math.ceil(delayMs / 1000)),
+              },
+            );
+            setUploads((current) =>
+              current.map((item) =>
+                item.id === upload.id ? { ...item, detail } : item,
+              ),
+            );
+          },
+        });
+        setUploads((current) =>
+          current.map((item) =>
+            item.id === upload.id
+              ? {
+                  ...item,
+                  progress: 1,
+                  status: "done",
+                  error: undefined,
+                  errorCode: undefined,
+                  detail:
+                    result.mode === "multipart"
+                      ? t("完成 · {parts} 片", { parts: result.parts })
+                      : undefined,
+                }
+              : item,
+          ),
+        );
+        if (toastId) {
+          failureToasts.current.delete(toastId);
+          if (isTaskCurrentlyVisible(upload)) {
+            dismissNotification(toastId);
+          } else {
+            notifyStructured({
+              id: toastId,
+              tone: "success",
+              title: t("已上传 {name}", { name: upload.name }),
+            });
+          }
+        }
+        scheduleUploadRefresh();
+      } catch (cause) {
+        const canceled = controller.signal.aborted;
+        const errMsg = canceled ? t("已取消") : messageOf(cause);
+        const failedItem: UploadItem = {
+          ...upload,
+          status: canceled ? "canceled" : "error",
+          error: errMsg,
+          errorCode: canceled ? undefined : errorCodeOf(cause),
+        };
+        setUploads((current) =>
+          current.map((item) =>
+            item.id === upload.id
+              ? {
+                  ...item,
+                  status: canceled ? "canceled" : "error",
+                  error: errMsg,
+                  errorCode: canceled ? undefined : errorCodeOf(cause),
+                }
+              : item,
+          ),
+        );
+        if (canceled) {
+          if (toastId) dismissFailureToast(toastId);
+        } else if (toastId) {
+          showUploadTaskFailure(failedItem, toastId);
+        } else if (!isTaskCurrentlyVisible(upload)) {
+          showUploadTaskFailure(failedItem, uploadTaskToastId(upload.id));
+        }
+      } finally {
+        controllers.current.delete(upload.id);
+        activeKeys.current.delete(activeKey);
+      }
     } finally {
-      controllers.current.delete(upload.id);
-      activeKeys.current.delete(activeKey);
+      retryingIds.current.delete(upload.id);
     }
+  }
+
+  async function retryUploadFromToast(uploadId: string, toastId: string) {
+    const upload = uploadsRef.current.find((item) => item.id === uploadId);
+    if (!upload || !upload.file || !upload.bucket || !upload.connectionId) {
+      failureToasts.current.delete(toastId);
+      notifyStructured({
+        id: toastId,
+        tone: "error",
+        title: t("任务已失效，请重新选择文件后上传。"),
+      });
+      return;
+    }
+    await retryUpload(upload, toastId);
   }
 
   function handleFileInput(event: ChangeEvent<HTMLInputElement>) {
@@ -644,6 +1208,87 @@ export function useUploads({
     void performUpload(pending, policy);
   }
 
+  function resolvePendingRoute(confirmed: boolean) {
+    const route = pendingRoute;
+    if (!route) return;
+    setPendingRoute(null);
+    const decision = resolveRouteConfirmation(route, confirmed);
+    if (!decision.proceed) {
+      notify(t("已取消上传。"), "info");
+      return;
+    }
+    void startUploadWithTarget(decision.plan);
+  }
+
+  // A toast may only disappear on its own after every failed row it represents
+  // is genuinely visible (location, query filter and scroll viewport all
+  // match). Navigating to the bucket alone must not hide a still-offscreen row.
+  useEffect(() => {
+    if (!uploadsVisible) return;
+    const uploadsById = new Map(uploadsRef.current.map((item) => [item.id, item]));
+    const domVisible = currentlyVisibleUploadIds();
+    for (const [toastId, record] of failureToasts.current) {
+      const tasks = record.taskIds
+        .map((id) => uploadsById.get(id))
+        .filter((item): item is UploadItem => Boolean(item));
+      if (tasks.length === 0) {
+        failureToasts.current.delete(toastId);
+        dismissNotification(toastId);
+        continue;
+      }
+      if (tasks.every((item) => isTaskCurrentlyVisible(item, domVisible))) {
+        failureToasts.current.delete(toastId);
+        dismissNotification(toastId);
+      }
+    }
+  }, [
+    uploads,
+    uploadsVisible,
+    activeConnectionId,
+    bucket,
+    prefix,
+    visibleUploadIds,
+    feedbackRevision,
+  ]);
+
+  // Failures are checked after the render that inserted their rows. A task is
+  // only suppressed when it is actually inside the current scroll viewport and
+  // passes the active filter; visibleUploadIds changes re-run this effect when
+  // the user scrolls, filters, navigates or the observer reports new tiles.
+  useEffect(() => {
+    const pending = uploads.filter(
+      (upload) =>
+        upload.status === "error" &&
+        !failureNotified.current.has(upload.id) &&
+        !(upload.batchId && activeBatches.current.has(upload.batchId)),
+    );
+    if (pending.length === 0) return;
+    for (const group of groupUploadFailures(pending)) {
+      if (group.failed.length === 1) {
+        showUploadTaskFailure(group.failed[0], uploadTaskToastId(group.failed[0].id));
+      } else {
+        showUploadBatchFailure(group);
+      }
+    }
+  }, [
+    uploads,
+    uploadsVisible,
+    activeConnectionId,
+    bucket,
+    prefix,
+    visibleUploadIds,
+    feedbackRevision,
+  ]);
+
+  function dismissUpload(id: string) {
+    setUploads((current) => current.filter((item) => item.id !== id));
+    failureNotified.current.delete(id);
+    const toastId = uploadTaskToastId(id);
+    if (failureToasts.current.has(toastId)) {
+      dismissFailureToast(toastId);
+    }
+  }
+
   const visibleUploads = uploads.filter(
     (upload) =>
       upload.connectionId === activeConnectionId &&
@@ -664,8 +1309,18 @@ export function useUploads({
     for (const controller of controllers.current.values()) controller.abort();
     controllers.current.clear();
     activeKeys.current.clear();
+    retryingIds.current.clear();
+    for (const batchId of activeBatches.current) {
+      dismissNotification(uploadProgressToastId(batchId));
+    }
+    for (const toastId of failureToasts.current.keys()) dismissNotification(toastId);
+    failureToasts.current.clear();
+    failureNotified.current.clear();
+    activeBatches.current.clear();
     setUploads([]);
     setResumableCount(0);
+    setPendingUpload(null);
+    setPendingRoute(null);
   }, []);
 
   return {
@@ -673,9 +1328,13 @@ export function useUploads({
     uploads,
     setResumableCount,
     setUploads,
+    dismissUpload,
     pendingUpload,
     setPendingUpload,
     lastPendingUpload,
+    pendingRoute,
+    lastPendingRoute,
+    resolvePendingRoute,
     resumableCount,
     dragging,
     fileInput,
@@ -692,6 +1351,7 @@ export function useUploads({
     handleDragLeave,
     handleDrop,
     resolvePendingUpload,
+    reportVisibleUploads,
     visibleUploads,
   };
 }
