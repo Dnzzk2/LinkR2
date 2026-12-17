@@ -8,6 +8,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 
 static void copy_nsstring_utf8(NSString *str, char *buf, size_t cap) {
     if (!buf || cap == 0) return;
@@ -192,6 +193,25 @@ static int export_malloc_data(NSData *data, const char *kind, const char *name,
     return 1;
 }
 
+static BOOL linkr2_font_has_even_ascii_advances(CTFontRef font) {
+    static const UniChar sample[] = {
+        'i', 'l', 'M', 'W', '0', '1', '@', '#', '_', '.'
+    };
+    const size_t count = sizeof(sample) / sizeof(sample[0]);
+    CGGlyph glyphs[10];
+    CGSize advances[10];
+    if (!font || !CTFontGetGlyphsForCharacters(font, sample, glyphs, count)) return NO;
+    CTFontGetAdvancesForGlyphs(font, kCTFontOrientationDefault, glyphs, advances, count);
+    if (advances[0].width <= 0) return NO;
+    for (size_t index = 0; index < count; index++) {
+        if (glyphs[index] == 0 || advances[index].width <= 0 ||
+            fabs(advances[index].width - advances[0].width) > 0.01) {
+            return NO;
+        }
+    }
+    return YES;
+}
+
 int linkr2_system_fonts(uint8_t **out_bytes, size_t *out_len) {
     @autoreleasepool {
         CTFontCollectionRef collection = CTFontCollectionCreateFromAvailableFonts(NULL);
@@ -212,6 +232,24 @@ int linkr2_system_fonts(uint8_t **out_bytes, size_t *out_len) {
             }
             NSString *label = CFBridgingRelease(CTFontDescriptorCopyLocalizedAttribute(descriptor, kCTFontFamilyNameAttribute, NULL));
             families[name] = [@{@"family": name, @"label": label ?: name, @"mono": @(mono)} mutableCopy];
+        }
+        // A few installed mono families do not expose kCTFontTraitMonoSpace
+        // on any face (for example Comic Code, Paper Mono and LXGW WenKai
+        // Mono TC). If the family name advertises a mono/coding font, verify
+        // its Latin glyph advances before including it in the mono picker.
+        for (NSString *name in families.allKeys) {
+            if ([families[name][@"mono"] boolValue]) continue;
+            NSRange hint = [name rangeOfString:@"mono" options:NSCaseInsensitiveSearch];
+            if (hint.location == NSNotFound) {
+                hint = [name rangeOfString:@"code" options:NSCaseInsensitiveSearch];
+            }
+            if (hint.location == NSNotFound) continue;
+            CTFontRef font = CTFontCreateWithName((__bridge CFStringRef)name, 16.0, NULL);
+            if (!font) continue;
+            if (linkr2_font_has_even_ascii_advances(font)) {
+                families[name][@"mono"] = @YES;
+            }
+            CFRelease(font);
         }
         NSData *data = [NSJSONSerialization dataWithJSONObject:families.allValues options:0 error:NULL];
         return export_malloc_data(data, NULL, NULL, out_bytes, out_len, NULL, 0, NULL, 0);

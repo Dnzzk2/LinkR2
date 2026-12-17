@@ -164,15 +164,17 @@ mod ffi {
     }
 }
 
-#[derive(Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 pub struct SystemFont {
     family: String,
     label: String,
     mono: bool,
 }
 
+static SYSTEM_FONT_CACHE: OnceLock<Vec<SystemFont>> = OnceLock::new();
+
 #[cfg(target_os = "macos")]
-pub fn system_fonts() -> Result<Vec<SystemFont>, String> {
+fn enumerate_system_fonts() -> Result<Vec<SystemFont>, String> {
     let mut ptr = std::ptr::null_mut();
     let mut len = 0;
     let status = unsafe { ffi::linkr2_system_fonts(&mut ptr, &mut len) };
@@ -186,8 +188,20 @@ pub fn system_fonts() -> Result<Vec<SystemFont>, String> {
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn system_fonts() -> Result<Vec<SystemFont>, String> {
+fn enumerate_system_fonts() -> Result<Vec<SystemFont>, String> {
     Ok(Vec::new())
+}
+
+/// CoreText enumeration walks every installed face. Cache the successful scan
+/// for the lifetime of the desktop process so reopening a font picker (or the
+/// two pickers overlapping) does not trigger another native scan.
+pub fn system_fonts() -> Result<Vec<SystemFont>, String> {
+    if let Some(cached) = SYSTEM_FONT_CACHE.get() {
+        return Ok(cached.clone());
+    }
+    let fonts = enumerate_system_fonts()?;
+    let _ = SYSTEM_FONT_CACHE.set(fonts.clone());
+    Ok(fonts)
 }
 
 const KEYCHAIN_SERVICE: &str = "com.linkr2.desktop.vault";
@@ -486,6 +500,20 @@ mod tests {
             assert!(!font.family.is_empty() && !font.label.is_empty());
             assert!(!font.family.starts_with('.'));
             assert!(names.insert(&font.family));
+        }
+        // Some installed mono families (for example Comic Code or Paper Mono)
+        // do not expose CoreText's MonoSpace symbolic bit. If present, they
+        // must still be selectable from the mono picker.
+        for family in [
+            "Comic Code",
+            "Comic Code Ligatures",
+            "DankMono Nerd Font",
+            "LXGW WenKai Mono TC",
+            "Paper Mono",
+        ] {
+            if let Some(font) = fonts.iter().find(|font| font.family == family) {
+                assert!(font.mono, "{family} should be classified as monospace");
+            }
         }
     }
 

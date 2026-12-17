@@ -4,12 +4,16 @@ import { Popover } from "radix-ui";
 
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useFonts } from "@/hooks/useFonts";
-import { api } from "@/lib/api";
 import {
   fontFamily, isLocalFont, MONO_FONTS, UI_FONTS,
   type FontRole, type SystemFont,
 } from "@/lib/fonts";
 import { useI18n } from "@/lib/i18n";
+import {
+  invalidateSystemFonts,
+  loadSystemFonts,
+  peekSystemFonts,
+} from "@/lib/systemFonts";
 
 export function FontPicker({ role }: { role: FontRole }) {
   const { fonts, setFonts } = useFonts();
@@ -26,15 +30,30 @@ export function FontPicker({ role }: { role: FontRole }) {
   const value = fonts[role];
 
   useEffect(() => {
+    // Warm the shared list as soon as the settings card mounts, so the first
+    // open does not wait for the native CoreText scan.
+    void loadSystemFonts().catch(() => {});
+  }, []);
+
+  useEffect(() => {
     if (!open) return;
     let cancelled = false;
-    setStatus("loading");
-    api.systemFonts().then((items) => {
-      if (cancelled) return;
+    const apply = (items: SystemFont[]) => {
       const visible = items.filter((item) => role === "ui" || item.mono);
       visible.sort((a, b) => a.label.localeCompare(b.label, locale));
       setInstalled(visible);
       setStatus("ready");
+    };
+    const cached = peekSystemFonts();
+    if (cached) {
+      apply(cached);
+      return () => {
+        cancelled = true;
+      };
+    }
+    setStatus("loading");
+    loadSystemFonts().then((items) => {
+      if (!cancelled) apply(items);
     }).catch(() => {
       if (!cancelled) setStatus("failed");
     });
@@ -136,7 +155,7 @@ export function FontPicker({ role }: { role: FontRole }) {
                     data-active={i === index}
                     onClick={() => choose(id)}
                     onMouseMove={() => setActive(i)}
-                    className="flex h-9 cursor-pointer items-center gap-2 rounded-lg px-2 text-[13px] data-[active=true]:bg-accent"
+                    className="font-option flex h-9 cursor-pointer items-center gap-2 rounded-lg px-2 text-[13px] data-[active=true]:bg-accent"
                   >
                     <span className="truncate">{name}</span>
                     {alias && <span className="truncate text-[11px] text-muted-foreground">{alias}</span>}
@@ -155,7 +174,14 @@ export function FontPicker({ role }: { role: FontRole }) {
                 {status === "loading" ? t("加载中…") : status === "failed" ? (
                   <>
                     {t("无法读取系统字体。")}
-                    <button type="button" className="ml-2 underline" onClick={() => setRetry(retry + 1)}>
+                    <button
+                      type="button"
+                      className="ml-2 underline"
+                      onClick={() => {
+                        invalidateSystemFonts();
+                        setRetry(retry + 1);
+                      }}
+                    >
                       {t("重试")}
                     </button>
                   </>

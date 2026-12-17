@@ -2310,3 +2310,11 @@ html[data-tauri] .app-drag-region {
   background-color: var(--tray-upload-button-hover);
   color: white;
 }
+
+/* Font pickers can list hundreds of installed families. Let WebKit skip
+   layout/paint for rows outside the popover viewport while keeping them in
+   the accessibility tree and keyboard list. */
+.font-option {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 36px;
+}
