@@ -162,6 +162,8 @@ pub struct StoredConnection {
     pub created_at: String,
 }
 
+pub const DEFAULT_QUICK_UPLOAD_FILENAME_TEMPLATE: &str = "{name}.{ext}";
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct QuickUploadConfig {
@@ -169,7 +171,13 @@ pub struct QuickUploadConfig {
     pub connection_id: String,
     pub bucket: String,
     pub prefix: String,
+    /// Legacy naming rule. Older vaults used one template for both folders
+    /// and filenames (for example `{yyyy}/{mm}/{hash8}.{ext}`). Keep it intact:
+    /// when it is non-empty it still wins, so existing upload behaviour and
+    /// existing object paths stay stable.
     pub path_template: String,
+    /// New filename-only rule. Used only when `path_template` is empty.
+    pub file_name_template: String,
     pub output_format: String,
     pub quality: u8,
     pub max_width: u32,
@@ -186,7 +194,8 @@ impl Default for QuickUploadConfig {
             connection_id: String::new(),
             bucket: String::new(),
             prefix: String::new(),
-            path_template: "{yyyy}/{mm}/{hash8}.{ext}".to_string(),
+            path_template: String::new(),
+            file_name_template: DEFAULT_QUICK_UPLOAD_FILENAME_TEMPLATE.to_string(),
             output_format: "original".to_string(),
             quality: 82,
             max_width: 0,
@@ -590,6 +599,23 @@ pub fn connection_meta(connection_id: Option<&str>) -> Option<ConnectionMeta> {
         bucket: connection.bucket.clone(),
         quota: connection.quota.clone().unwrap_or_default(),
     })
+}
+
+/// Every connection's quota-relevant metadata, used to combine usage per
+/// Cloudflare account (several local connections can share one account).
+pub fn connection_metas() -> Vec<ConnectionMeta> {
+    let Ok(file) = read_vault() else {
+        return Vec::new();
+    };
+    file.connections
+        .iter()
+        .map(|connection| ConnectionMeta {
+            id: connection.id.clone(),
+            account_key: account_key_of(&connection.endpoint, connection.account_id.as_deref()),
+            bucket: connection.bucket.clone(),
+            quota: connection.quota.clone().unwrap_or_default(),
+        })
+        .collect()
 }
 
 pub fn quota_policy_typed() -> QuotaPolicy {
@@ -1069,11 +1095,19 @@ fn normalize_quick_upload(input: Option<&Value>, base: &QuickUploadConfig) -> Qu
         .and_then(Value::as_u64)
         .map(|v| v.min(8192) as u32)
         .unwrap_or_else(|| base.max_width.min(8192));
-    let raw_tpl = text("pathTemplate", &base.path_template);
-    let path_template = if raw_tpl.is_empty() {
-        "{yyyy}/{mm}/{hash8}.{ext}".to_string()
+    // Keep legacy templates byte-for-byte unless the caller explicitly clears
+    // them. New configs start with an empty legacy template, which activates
+    // the separate directory + filename rule instead of an implicit YYYY/MM
+    // folder.
+    let path_template: String = text("pathTemplate", &base.path_template)
+        .chars()
+        .take(160)
+        .collect();
+    let raw_filename_tpl = text("fileNameTemplate", &base.file_name_template);
+    let file_name_template = if raw_filename_tpl.is_empty() {
+        DEFAULT_QUICK_UPLOAD_FILENAME_TEMPLATE.to_string()
     } else {
-        raw_tpl.chars().take(160).collect()
+        raw_filename_tpl.chars().take(160).collect()
     };
     let raw_shortcut = text("shortcut", &base.shortcut);
     let shortcut = if raw_shortcut.is_empty() {
@@ -1088,6 +1122,7 @@ fn normalize_quick_upload(input: Option<&Value>, base: &QuickUploadConfig) -> Qu
         bucket: text("bucket", &base.bucket),
         prefix: normalize_quick_upload_prefix(&text("prefix", &base.prefix)),
         path_template,
+        file_name_template,
         output_format,
         quality,
         max_width,
@@ -1610,5 +1645,64 @@ mod tests {
 
         let _ = fs::remove_file(&src_path);
         let _ = fs::remove_file(&dst_path);
+    }
+
+    #[test]
+    fn quick_upload_new_defaults_do_not_add_a_date_folder() {
+        let normalized = normalize_quick_upload(None, &QuickUploadConfig::default());
+        assert!(normalized.path_template.is_empty());
+        assert!(normalized.prefix.is_empty());
+        assert_eq!(
+            normalized.file_name_template,
+            DEFAULT_QUICK_UPLOAD_FILENAME_TEMPLATE
+        );
+    }
+
+    #[test]
+    fn quick_upload_normalization_keeps_old_path_templates() {
+        let legacy = QuickUploadConfig {
+            path_template: "{yyyy}/{mm}/{hash8}.{ext}".to_string(),
+            ..QuickUploadConfig::default()
+        };
+        let normalized = normalize_quick_upload(
+            Some(&serde_json::json!({ "outputFormat": "webp" })),
+            &legacy,
+        );
+        assert_eq!(normalized.path_template, "{yyyy}/{mm}/{hash8}.{ext}");
+        assert_eq!(
+            normalized.file_name_template,
+            DEFAULT_QUICK_UPLOAD_FILENAME_TEMPLATE
+        );
+    }
+
+    #[test]
+    fn quick_upload_legacy_vault_json_deserializes_with_new_field_defaults() {
+        let config: QuickUploadConfig =
+            serde_json::from_value(serde_json::json!({ "pathTemplate": "{yyyy}/{mm}/{hash8}.{ext}" }))
+                .expect("legacy quick upload config");
+        assert_eq!(config.path_template, "{yyyy}/{mm}/{hash8}.{ext}");
+        assert_eq!(
+            config.file_name_template,
+            DEFAULT_QUICK_UPLOAD_FILENAME_TEMPLATE
+        );
+        assert!(config.prefix.is_empty());
+    }
+
+    #[test]
+    fn quick_upload_can_switch_to_the_separated_filename_rule() {
+        let legacy = QuickUploadConfig {
+            path_template: "{yyyy}/{mm}/{hash8}.{ext}".to_string(),
+            ..QuickUploadConfig::default()
+        };
+        let switched = normalize_quick_upload(
+            Some(&serde_json::json!({
+                "pathTemplate": "",
+                "fileNameTemplate": "{name}-{rand6}.{ext}"
+            })),
+            &legacy,
+        );
+        assert!(switched.path_template.is_empty());
+        assert_eq!(switched.file_name_template, "{name}-{rand6}.{ext}");
+        assert_eq!(switched.prefix, "");
     }
 }

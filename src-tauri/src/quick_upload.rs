@@ -1,7 +1,8 @@
 //! Clipboard & tray quick-upload pipeline with optional EXIF stripping,
 //! resizing, WebP/JPEG transcoding, path templates, and automatic link copy.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
+use std::future::Future;
 use std::fs;
 use std::io::Cursor;
 use std::path::Path;
@@ -11,17 +12,35 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
 use image::{ImageDecoder, ImageFormat, ImageReader};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::desktop_native::{self, ClipboardPayload};
-use crate::vault::{self, QuickUploadConfig};
+use crate::vault::{self, QuickUploadConfig, DEFAULT_QUICK_UPLOAD_FILENAME_TEMPLATE};
 use crate::{activity, s3, sigv4, usage};
 
 const MAX_QUICK_UPLOAD_BYTES: usize = 50 * 1024 * 1024;
 const MAX_HISTORY_ITEMS: usize = 20;
 
 static HISTORY: Mutex<VecDeque<QuickUploadHistoryItem>> = Mutex::new(VecDeque::new());
+
+/// Per-upload destination override used by the tray popover. It is deliberately
+/// never written to the vault: only the explicit "set as default" action
+/// updates `QuickUploadConfig`.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct QuickUploadTarget {
+    pub connection_id: String,
+    pub bucket: String,
+    pub directory: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct EffectiveUploadTarget {
+    connection_id: String,
+    bucket: String,
+    directory: String,
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -37,6 +56,9 @@ pub struct QuickUploadHistoryItem {
     pub original_size: usize,
     pub content_type: String,
     pub uploaded_at: String,
+    /// Base directory chosen for this upload, before any legacy path template
+    /// adds its own folders. The tray uses it to rebuild the recent-target list.
+    pub target_directory: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -82,6 +104,111 @@ fn current_date_parts() -> (i64, u32, u32, u64) {
         .unwrap_or(0);
     let (year, month, day) = sigv4::civil_from_days((secs / 86_400) as i64);
     (year, month, day, secs)
+}
+
+fn normalize_upload_directory(raw: &str) -> String {
+    let normalized = raw.trim().replace('\\', "/");
+    let segments: Vec<&str> = normalized
+        .split('/')
+        .map(str::trim)
+        .filter(|segment| !segment.is_empty() && *segment != "." && *segment != "..")
+        .collect();
+    if segments.is_empty() {
+        String::new()
+    } else {
+        format!("{}/", segments.join("/"))
+    }
+}
+
+fn effective_upload_target(
+    cfg: &QuickUploadConfig,
+    target_override: Option<&QuickUploadTarget>,
+) -> EffectiveUploadTarget {
+    let connection_id = target_override
+        .map(|target| target.connection_id.trim())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| cfg.connection_id.trim())
+        .to_string();
+    let bucket = target_override
+        .map(|target| target.bucket.trim())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| cfg.bucket.trim())
+        .to_string();
+    // An explicit override always wins, including an empty directory (root).
+    // That is what makes a temporary switch independent from the saved prefix.
+    let directory = match target_override {
+        Some(target) => normalize_upload_directory(&target.directory),
+        None => normalize_upload_directory(&cfg.prefix),
+    };
+    EffectiveUploadTarget {
+        connection_id,
+        bucket,
+        directory,
+    }
+}
+
+/// Returns the template that should be used for this upload and whether it is
+/// the legacy directory+filename template. Legacy templates stay byte-for-byte
+/// effective; new configs use a filename-only rule under the selected
+/// directory. Taking the final segment keeps a new rule from silently adding
+/// its own folders.
+fn active_upload_template(cfg: &QuickUploadConfig) -> (String, bool) {
+    let legacy = cfg.path_template.trim();
+    if !legacy.is_empty() {
+        return (legacy.to_string(), true);
+    }
+    let file_rule = cfg
+        .file_name_template
+        .trim()
+        .rsplit('/')
+        .find(|segment| {
+            let segment = segment.trim();
+            !segment.is_empty() && segment != "." && segment != ".."
+        })
+        .map(str::trim)
+        .unwrap_or(DEFAULT_QUICK_UPLOAD_FILENAME_TEMPLATE);
+    (file_rule.to_string(), false)
+}
+
+fn generated_screenshot_name(original_name: &str) -> String {
+    let ext = Path::new(original_name)
+        .extension()
+        .and_then(|value| value.to_str())
+        .map(sanitize_ext)
+        .unwrap_or_else(|| "png".to_string());
+    let token = uuid::Uuid::new_v4().simple().to_string();
+    format!("shot-{}.{}", &token[..6], ext)
+}
+
+fn suffixed_upload_key(key: &str, attempt: usize) -> String {
+    if attempt == 0 {
+        return key.to_string();
+    }
+    let (directory, name) = match key.rsplit_once('/') {
+        Some((directory, name)) => (format!("{directory}/"), name),
+        None => (String::new(), key),
+    };
+    let (stem, extension) = match name.rfind('.') {
+        Some(index) if index > 0 && index + 1 < name.len() => {
+            (&name[..index], &name[index..])
+        }
+        _ => (name, ""),
+    };
+    format!("{directory}{stem}-{attempt}{extension}")
+}
+
+async fn resolve_unique_key<F, Fut>(base: String, mut exists: F) -> Result<String, String>
+where
+    F: FnMut(String) -> Fut,
+    Fut: Future<Output = Result<bool, String>>,
+{
+    for attempt in 0..=999 {
+        let candidate = suffixed_upload_key(&base, attempt);
+        if !exists(candidate.clone()).await? {
+            return Ok(candidate);
+        }
+    }
+    Err("同名文件过多，无法生成唯一的上传路径。".to_string())
 }
 
 fn sanitize_filename_stem(raw: &str) -> String {
@@ -140,7 +267,7 @@ pub fn render_path_template(
     let clean_ext = sanitize_ext(ext);
 
     let raw_tpl = if template.trim().is_empty() {
-        "{yyyy}/{mm}/{hash8}.{ext}"
+        DEFAULT_QUICK_UPLOAD_FILENAME_TEMPLATE
     } else {
         template.trim()
     };
@@ -370,16 +497,29 @@ pub fn format_share_link(url: &str, filename: &str, content_type: &str, link_for
     }
 }
 
-fn resolve_target_and_bucket(cfg: &QuickUploadConfig) -> Result<(vault::Target, String), String> {
+fn resolve_target_and_bucket(
+    cfg: &QuickUploadConfig,
+    target_override: Option<&QuickUploadTarget>,
+) -> Result<(vault::Target, String, EffectiveUploadTarget), String> {
     if !vault::is_unlocked() {
         return Err("应用已锁定，请先解锁后再上传。".to_string());
     }
-    let requested_conn = (!cfg.connection_id.trim().is_empty()).then_some(cfg.connection_id.trim());
-    let target = vault::target(requested_conn)
-        .or_else(|| vault::target(None))
-        .ok_or_else(|| "还没有可用 R2 连接，请先添加连接。".to_string())?;
+    let effective = effective_upload_target(cfg, target_override);
+    let override_connection = target_override
+        .map(|target| target.connection_id.trim())
+        .filter(|value| !value.is_empty());
+    let target = if let Some(connection_id) = override_connection {
+        vault::target(Some(connection_id))
+            .ok_or_else(|| "所选上传连接不存在，请重新选择上传位置。".to_string())?
+    } else {
+        let requested_conn =
+            (!effective.connection_id.is_empty()).then_some(effective.connection_id.as_str());
+        vault::target(requested_conn)
+            .or_else(|| vault::target(None))
+            .ok_or_else(|| "还没有可用 R2 连接，请先添加连接。".to_string())?
+    };
 
-    let configured_bucket = cfg.bucket.trim();
+    let configured_bucket = effective.bucket.trim();
     let bucket = match target.bucket.as_deref() {
         Some(pinned) => {
             if !configured_bucket.is_empty() && configured_bucket != pinned {
@@ -395,7 +535,7 @@ fn resolve_target_and_bucket(cfg: &QuickUploadConfig) -> Result<(vault::Target, 
         }
     };
 
-    Ok((target, bucket))
+    Ok((target, bucket, effective))
 }
 
 pub fn validate_raw_upload_inputs(inputs: &[(String, Vec<u8>)]) -> Result<(), String> {
@@ -442,42 +582,66 @@ fn read_paths_as_inputs(paths: Vec<std::path::PathBuf>, source_label: &str) -> R
     Ok(items)
 }
 
-async fn upload_named_inputs(inputs: Vec<(String, Vec<u8>)>) -> Result<QuickUploadResult, String> {
+async fn upload_named_inputs(
+    inputs: Vec<(String, Vec<u8>)>,
+    target_override: Option<QuickUploadTarget>,
+) -> Result<QuickUploadResult, String> {
     let cfg = vault::quick_upload_config_typed();
     if !cfg.enabled {
         return Err("快捷图床功能已在偏好设置中关闭。".to_string());
     }
     validate_raw_upload_inputs(&inputs)?;
-    let (target, bucket) = resolve_target_and_bucket(&cfg)?;
+    let (target, bucket, destination) = resolve_target_and_bucket(&cfg, target_override.as_ref())?;
 
     let mut uploaded = Vec::with_capacity(inputs.len());
     let public_base = vault::connection_public_base_url(&target.connection_id, &bucket);
     let date_parts = current_date_parts();
+    let (template, _legacy_template) = active_upload_template(&cfg);
+    let mut used_keys = HashSet::new();
 
     for (original_name, raw_bytes) in inputs {
         let original_size = raw_bytes.len();
         let processed = process_asset_bytes(raw_bytes, &original_name, &cfg);
-        let key = render_path_template(
-            &cfg.prefix,
-            &cfg.path_template,
+        let base_key = render_path_template(
+            &destination.directory,
+            &template,
             &original_name,
             &processed.ext,
             &processed.bytes,
             date_parts,
         );
-
-        usage::assert_quota(
-            Some(&target.connection_id),
-            &bucket,
-            usage::QuotaAction::Upload,
-            processed.bytes.len() as u64,
-        )
+        let key = resolve_unique_key(base_key, |candidate| {
+            let local_hit = used_keys.contains(&candidate);
+            let target_ref = &target;
+            let bucket_ref = &bucket;
+            async move {
+                if local_hit {
+                    Ok(true)
+                } else {
+                    s3::object_exists(target_ref, bucket_ref, &candidate).await
+                }
+            }
+        })
         .await?;
+        used_keys.insert(key.clone());
 
         let size = processed.bytes.len();
+        let grant = usage::reserve_single(
+            Some(&target.connection_id),
+            &bucket,
+            &key,
+            size as u64,
+        )
+        .await?;
         let content_type = processed.content_type.clone();
-        s3::put_object(&target, &bucket, &key, processed.bytes, &content_type).await?;
+        if let Err(cause) =
+            s3::put_object(&target, &bucket, &key, processed.bytes, &content_type).await
+        {
+            usage::release_reservation(&grant);
+            return Err(cause);
+        }
         usage::record_operation(Some(&target.connection_id), 'A', 1);
+        usage::complete_single_upload(Some(&target.connection_id), &bucket, &key);
         activity::record(&json!({
             "type": "upload",
             "status": "success",
@@ -539,6 +703,7 @@ async fn upload_named_inputs(inputs: Vec<(String, Vec<u8>)>) -> Result<QuickUplo
             original_size,
             content_type,
             uploaded_at: sigv4::now_iso(),
+            target_directory: destination.directory.clone(),
         };
         push_history(item.clone());
         uploaded.push(item);
@@ -558,24 +723,39 @@ async fn upload_named_inputs(inputs: Vec<(String, Vec<u8>)>) -> Result<QuickUplo
 }
 
 pub async fn upload_from_clipboard() -> Result<QuickUploadResult, String> {
+    upload_from_clipboard_with_target(None).await
+}
+
+pub async fn upload_from_clipboard_with_target(
+    target_override: Option<QuickUploadTarget>,
+) -> Result<QuickUploadResult, String> {
     let payload = desktop_native::read_clipboard()?;
     let inputs: Vec<(String, Vec<u8>)> = match payload {
         ClipboardPayload::Empty => {
             return Err("剪贴板里没有可上传的图片或文件。".to_string());
         }
-        ClipboardPayload::Image { bytes, filename } => vec![(filename, bytes)],
+        ClipboardPayload::Image { bytes, filename } => {
+            vec![(generated_screenshot_name(&filename), bytes)]
+        }
         ClipboardPayload::Files(paths) => read_paths_as_inputs(paths, "剪贴板")?,
     };
-    upload_named_inputs(inputs).await
+    upload_named_inputs(inputs, target_override).await
 }
 
 pub async fn upload_file_paths(paths: Vec<std::path::PathBuf>) -> Result<QuickUploadResult, String> {
     let inputs = read_paths_as_inputs(paths, "拖入")?;
-    upload_named_inputs(inputs).await
+    upload_named_inputs(inputs, None).await
 }
 
 pub async fn upload_raw_files(inputs: Vec<(String, Vec<u8>)>) -> Result<QuickUploadResult, String> {
-    upload_named_inputs(inputs).await
+    upload_raw_files_with_target(inputs, None).await
+}
+
+pub async fn upload_raw_files_with_target(
+    inputs: Vec<(String, Vec<u8>)>,
+    target_override: Option<QuickUploadTarget>,
+) -> Result<QuickUploadResult, String> {
+    upload_named_inputs(inputs, target_override).await
 }
 
 #[cfg(test)]
@@ -682,5 +862,208 @@ mod tests {
 
         let ok = vec![("ok.png".to_string(), vec![1u8; 64])];
         assert!(validate_raw_upload_inputs(&ok).is_ok());
+    }
+
+    #[test]
+    fn new_defaults_separate_directory_from_a_filename_only_rule() {
+        let cfg = QuickUploadConfig::default();
+        assert!(cfg.path_template.is_empty());
+        assert_eq!(cfg.file_name_template, "{name}.{ext}");
+        let (template, legacy) = active_upload_template(&cfg);
+        assert_eq!(template, "{name}.{ext}");
+        assert!(!legacy);
+
+        let key = render_path_template(
+            "",
+            &template,
+            "Quarterly notes (final).pdf",
+            "pdf",
+            b"content",
+            (2026, 12, 16, 0),
+        );
+        assert_eq!(key, "Quarterly-notes-final.pdf");
+        assert!(!key.contains("2026/"));
+    }
+
+    #[test]
+    fn legacy_directory_plus_filename_template_is_still_used_as_is() {
+        let legacy = QuickUploadConfig {
+            path_template: "{yyyy}/{mm}/{hash8}.{ext}".to_string(),
+            ..QuickUploadConfig::default()
+        };
+        let (template, legacy_mode) = active_upload_template(&legacy);
+        assert!(legacy_mode);
+        assert_eq!(template, "{yyyy}/{mm}/{hash8}.{ext}");
+        let key = render_path_template(
+            "incoming/",
+            &template,
+            "photo.png",
+            "png",
+            b"legacy",
+            (2026, 12, 16, 0),
+        );
+        assert!(key.starts_with("incoming/2026/12/"));
+        assert!(key.ends_with(".png"));
+    }
+
+    #[test]
+    fn screenshot_names_are_short_and_unique() {
+        let first = generated_screenshot_name("clipboard.png");
+        let second = generated_screenshot_name("clipboard.png");
+        assert!(first.starts_with("shot-"));
+        assert!(first.ends_with(".png"));
+        assert!(first.len() <= 16);
+        assert_ne!(first, second);
+        assert!(generated_screenshot_name("clipboard.JPEG").ends_with(".jpeg"));
+    }
+
+    #[test]
+    fn readable_clipboard_file_names_are_preserved() {
+        let directory = std::env::temp_dir().join(format!(
+            "linkr2-quick-name-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("readable name.txt");
+        fs::write(&path, b"hello").unwrap();
+        let inputs = read_paths_as_inputs(vec![path.clone()], "剪贴板").unwrap();
+        assert_eq!(inputs.len(), 1);
+        assert_eq!(inputs[0].0, "readable name.txt");
+        let _ = fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn suffixed_keys_keep_directories_and_extensions() {
+        assert_eq!(
+            suffixed_upload_key("shots/photo.jpg", 1),
+            "shots/photo-1.jpg"
+        );
+        assert_eq!(
+            suffixed_upload_key("shots/photo.jpg", 2),
+            "shots/photo-2.jpg"
+        );
+        assert_eq!(
+            suffixed_upload_key("shots/README", 1),
+            "shots/README-1"
+        );
+        assert_eq!(suffixed_upload_key("shots/.env", 1), "shots/.env-1");
+    }
+
+    #[tokio::test]
+    async fn collision_resolution_chooses_a_free_name() {
+        let existing = HashSet::from([
+            "shots/photo.jpg".to_string(),
+            "shots/photo-1.jpg".to_string(),
+        ]);
+        let key = resolve_unique_key("shots/photo.jpg".to_string(), |candidate| {
+            let exists = existing.contains(&candidate);
+            std::future::ready(Ok::<bool, String>(exists))
+        })
+        .await
+        .unwrap();
+        assert_eq!(key, "shots/photo-2.jpg");
+    }
+
+    #[tokio::test]
+    async fn collision_resolution_checks_the_bucket_with_head() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = [0u8; 4096];
+                let count = stream.read(&mut request).unwrap_or(0);
+                let first_line = String::from_utf8_lossy(&request[..count])
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .to_string();
+                let exists = first_line.contains("photo.jpg");
+                let status = if exists { "200 OK" } else { "404 Not Found" };
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+            }
+        });
+
+        let target = vault::Target {
+            connection_id: "conn".to_string(),
+            endpoint: format!("http://{address}"),
+            region: "auto".to_string(),
+            access_key_id: "access".to_string(),
+            secret_access_key: "secret".to_string(),
+            bucket: None,
+        };
+        let key = resolve_unique_key("photo.jpg".to_string(), |candidate| {
+            let target_ref = &target;
+            async move { s3::object_exists(target_ref, "bucket", &candidate).await }
+        })
+        .await
+        .unwrap();
+        server.join().unwrap();
+        assert_eq!(key, "photo-1.jpg");
+    }
+
+    #[test]
+    fn temporary_destination_is_for_this_upload_only() {
+        let cfg = QuickUploadConfig {
+            connection_id: "default-conn".to_string(),
+            bucket: "default-bucket".to_string(),
+            prefix: "incoming/".to_string(),
+            ..QuickUploadConfig::default()
+        };
+        let temporary = QuickUploadTarget {
+            connection_id: "temp-conn".to_string(),
+            bucket: "temp-bucket".to_string(),
+            directory: "/islands/2026/".to_string(),
+        };
+
+        let first = effective_upload_target(&cfg, Some(&temporary));
+        assert_eq!(first.connection_id, "temp-conn");
+        assert_eq!(first.bucket, "temp-bucket");
+        assert_eq!(first.directory, "islands/2026/");
+
+        // The next upload (for example the global hotkey) has no override and
+        // must still resolve to the saved default. Nothing was written above.
+        let next = effective_upload_target(&cfg, None);
+        assert_eq!(next.connection_id, "default-conn");
+        assert_eq!(next.bucket, "default-bucket");
+        assert_eq!(next.directory, "incoming/");
+        assert_eq!(cfg.prefix, "incoming/");
+    }
+
+    #[test]
+    fn choosing_the_bucket_root_overrides_a_saved_prefix() {
+        let cfg = QuickUploadConfig {
+            prefix: "incoming/".to_string(),
+            ..QuickUploadConfig::default()
+        };
+        let root = QuickUploadTarget {
+            connection_id: "conn".to_string(),
+            bucket: "bucket".to_string(),
+            directory: String::new(),
+        };
+        let chosen = effective_upload_target(&cfg, Some(&root));
+        assert_eq!(chosen.directory, "");
+    }
+
+    #[tokio::test]
+    async fn local_batch_duplicates_can_share_a_source_name() {
+        let mut used = HashSet::new();
+        for _ in 0..2 {
+            let key = resolve_unique_key("same.jpg".to_string(), |candidate| {
+                let exists = used.contains(&candidate);
+                std::future::ready(Ok::<bool, String>(exists))
+            })
+            .await
+            .unwrap();
+            used.insert(key);
+        }
+        assert!(used.contains("same.jpg"));
+        assert!(used.contains("same-1.jpg"));
     }
 }

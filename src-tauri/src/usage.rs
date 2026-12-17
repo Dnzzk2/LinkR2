@@ -2,14 +2,14 @@
 //! Only the monthly totals are computed here; the time series belongs to the
 //! metrics endpoint.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::{ledger, s3, vault};
+use crate::{ledger, quota, s3, vault};
 
 const ENDPOINT: &str = "https://api.cloudflare.com/client/v4/graphql";
 const TTL: Duration = Duration::from_secs(300);
@@ -229,6 +229,7 @@ pub fn clear_cache() {
             map.clear();
         }
     }
+    quota::book().clear();
 }
 
 pub fn record_operation(connection_id: Option<&str>, kind: char, count: u64) {
@@ -294,6 +295,9 @@ pub async fn for_connection(
 
     if let Some((account_id, token)) = analytics {
         let usage = fetch_cloudflare_usage(&account_id, &token).await?;
+        if let Some(storage) = usage.get("storageBytes").and_then(Value::as_f64) {
+            quota::book().observe(&cache_key, storage, Instant::now());
+        }
         let payload = json!({ "usage": usage, "quota": quota_json });
         write_cache(&cache_key, payload.clone());
         return Ok(payload);
@@ -331,6 +335,9 @@ pub async fn for_connection(
         "periodStart": snap.period_start,
         "periodEnd": snap.period_end,
     });
+    if !bucket.is_empty() {
+        quota::book().observe(&cache_key, storage_bytes as f64, Instant::now());
+    }
     let payload = json!({ "usage": usage, "quota": quota_json });
     write_cache(&cache_key, payload.clone());
     Ok(payload)
@@ -501,23 +508,45 @@ pub fn evaluate_quota(
     Ok(())
 }
 
-/// Enforce the user's quota policy before an S3 action.
+fn usage_storage_known(usage: &Value) -> bool {
+    usage.get("source").and_then(Value::as_str) == Some("cloudflare")
+        || usage
+            .get("bucketCount")
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+            > 0
+}
+
+fn usage_scope_key(meta: &vault::ConnectionMeta, bucket: &str) -> String {
+    let resolved_bucket = if bucket.is_empty() {
+        meta.bucket.as_deref().unwrap_or("")
+    } else {
+        bucket
+    };
+    if vault::analytics_target(&meta.id).is_some() {
+        format!("analytics:{}", meta.account_key)
+    } else {
+        format!("local:{}:{}", meta.account_key, resolved_bucket)
+    }
+}
+
+fn unknown_usage_message(action: QuotaAction) -> String {
+    format!("无法确认当前用量，已按偏好阻止{}。", action.label())
+}
+
+fn unknown_storage_message(action: QuotaAction) -> String {
+    format!("无法确认当前存储用量，已按偏好阻止{}。", action.label())
+}
+
+/// Enforce the user's quota policy before an S3 action without reserving. Storage
+/// checks include in-flight upload reservations and pending completions, keyed
+/// by the Cloudflare account.
 /// Returns `Err(message)` when blocked (HTTP 403).
 pub async fn assert_quota(
     connection_id: Option<&str>,
     bucket: &str,
     action: QuotaAction,
     expected_bytes: u64,
-) -> Result<(), String> {
-    assert_quota_with_options(connection_id, bucket, action, expected_bytes, true).await
-}
-
-pub async fn assert_quota_with_options(
-    connection_id: Option<&str>,
-    bucket: &str,
-    action: QuotaAction,
-    expected_bytes: u64,
-    reserve: bool,
 ) -> Result<(), String> {
     let Some(meta) = vault::connection_meta(connection_id) else {
         return Ok(());
@@ -527,14 +556,39 @@ pub async fn assert_quota_with_options(
         return Ok(());
     }
 
+    if matches!(action, QuotaAction::Upload) {
+        // Upload checks use the same account-wide aggregation as routing
+        // previews. Other actions keep their existing per-connection scope.
+        let usage = combined_account_usage(&meta, bucket).await;
+        match account_usage_decision(&policy, &usage, action) {
+            Err(message) => return Err(message),
+            Ok(false) => return Ok(()),
+            Ok(true) => {
+                let (reserved, pending) =
+                    quota::book().overhead(&meta.account_key, Instant::now());
+                let observed_storage = if usage.storage_known {
+                    usage.storage_bytes
+                } else {
+                    0.0
+                };
+                return evaluate_quota(
+                    &policy,
+                    &meta.quota,
+                    observed_storage + (reserved.saturating_add(pending)) as f64,
+                    usage.class_a,
+                    usage.class_b,
+                    action,
+                    expected_bytes,
+                );
+            }
+        }
+    }
+
     let payload = match for_connection(&meta.id, bucket, false).await {
         Ok(value) => value,
         Err(_) => {
             if policy.unknown_usage == "block" {
-                return Err(format!(
-                    "无法确认当前用量，已按偏好阻止{}。",
-                    action.label()
-                ));
+                return Err(unknown_usage_message(action));
             }
             return Ok(());
         }
@@ -543,7 +597,13 @@ pub async fn assert_quota_with_options(
     let Some(usage) = payload.get("usage") else {
         return Ok(());
     };
-    let storage_bytes = usage.get("storageBytes").and_then(Value::as_f64).unwrap_or(0.0);
+    if !usage_storage_known(usage) && policy.block_on_storage && policy.unknown_usage == "block" {
+        return Err(unknown_storage_message(action));
+    }
+    let observed_storage = usage.get("storageBytes").and_then(Value::as_f64).unwrap_or(0.0);
+    let (reserved, pending) = quota::book().overhead(&meta.account_key, Instant::now());
+    let storage_bytes =
+        observed_storage + (reserved.saturating_add(pending)) as f64;
     let class_a = usage.get("classA").and_then(Value::as_f64);
     let class_b = usage.get("classB").and_then(Value::as_f64);
 
@@ -555,34 +615,460 @@ pub async fn assert_quota_with_options(
         class_b,
         action,
         expected_bytes,
-    )?;
+    )
+}
 
-    if reserve && matches!(action, QuotaAction::Upload) && expected_bytes > 0 {
-        // Reserve projected upload bytes in cache so back-to-back uploads respect the cap.
-        let analytics = vault::analytics_target(&meta.id).is_some();
-        let resolved_bucket = if !bucket.is_empty() {
-            bucket
+async fn reserve_bytes(
+    meta: &vault::ConnectionMeta,
+    bucket: &str,
+    key: quota::ReservationKey,
+    bytes: u64,
+    ttl: std::time::Duration,
+) -> Result<quota::ReservationGrant, String> {
+    let policy = vault::quota_policy_typed();
+    if !QuotaAction::Upload.blocked_by(&policy) {
+        // The observe preset records usage but never reserves.
+        return Ok(quota::ReservationGrant::skipped(key));
+    }
+
+    let usage = combined_account_usage(meta, bucket).await;
+    let enforce = match account_usage_decision(&policy, &usage, QuotaAction::Upload) {
+        Err(message) => return Err(message),
+        Ok(enforce) => enforce,
+    };
+    let observed_storage = if usage.storage_known {
+        usage.storage_bytes
+    } else {
+        0.0
+    };
+    let now = Instant::now();
+    quota::book().reserve(quota::ReservationRequest {
+        key,
+        bytes,
+        ttl,
+        enforce,
+        observed_storage,
+        class_a: usage.class_a,
+        class_b: usage.class_b,
+        policy: &policy,
+        quota: &meta.quota,
+        now,
+    })
+}
+
+/// Reserve bytes for one multipart part. Re-signing the same part with the same
+/// size adds no new reservation; signing still counts as a new Class A request.
+pub async fn reserve_part(
+    connection_id: Option<&str>,
+    bucket: &str,
+    object_key: &str,
+    upload_id: &str,
+    part_number: u32,
+    size: u64,
+) -> Result<quota::ReservationGrant, String> {
+    let Some(meta) = vault::connection_meta(connection_id) else {
+        return Ok(quota::ReservationGrant::skipped(
+            quota::ReservationKey::part("", "", bucket, object_key, upload_id, part_number),
+        ));
+    };
+    let reservation_key = quota::ReservationKey::part(
+        &meta.account_key,
+        &meta.id,
+        bucket,
+        object_key,
+        upload_id,
+        part_number,
+    );
+    reserve_bytes(
+        &meta,
+        bucket,
+        reservation_key,
+        size,
+        quota::PART_RESERVATION_TTL,
+    )
+    .await
+}
+
+/// Reserve bytes for a presigned single PUT. The reservation expires with the
+/// presigned URL because the direct PUT has no completion callback.
+pub async fn reserve_single(
+    connection_id: Option<&str>,
+    bucket: &str,
+    object_key: &str,
+    size: u64,
+) -> Result<quota::ReservationGrant, String> {
+    let Some(meta) = vault::connection_meta(connection_id) else {
+        return Ok(quota::ReservationGrant::skipped(
+            quota::ReservationKey::single("", "", bucket, object_key),
+        ));
+    };
+    let reservation_key = quota::ReservationKey::single(
+        &meta.account_key,
+        &meta.id,
+        bucket,
+        object_key,
+    );
+    reserve_bytes(
+        &meta,
+        bucket,
+        reservation_key,
+        size,
+        quota::SINGLE_RESERVATION_TTL,
+    )
+    .await
+}
+
+pub fn release_reservation(grant: &quota::ReservationGrant) {
+    quota::book().rollback(grant, Instant::now());
+}
+
+/// Called only after S3 confirms the multipart completion. The reserved parts
+/// become a pending increment until a usage refresh observes the new object.
+pub fn complete_multipart_upload(
+    connection_id: Option<&str>,
+    bucket: &str,
+    upload_id: &str,
+) -> u64 {
+    let Some(meta) = vault::connection_meta(connection_id) else {
+        return 0;
+    };
+    let scope = usage_scope_key(&meta, bucket);
+    quota::book().complete(&meta.account_key, &meta.id, upload_id, &scope, Instant::now())
+}
+
+/// Called only after S3 confirms the abort (or reports NoSuchUpload). Pending
+/// completions are untouched; a repeated abort is harmless.
+pub fn abort_multipart_upload(connection_id: Option<&str>, upload_id: &str) {
+    let Some(meta) = vault::connection_meta(connection_id) else {
+        return;
+    };
+    quota::book().release_upload(&meta.account_key, &meta.id, upload_id, Instant::now());
+}
+
+/// Server-side quick upload finished its PUT: move the reservation into the
+/// pending layer instead of releasing it immediately.
+pub fn complete_single_upload(
+    connection_id: Option<&str>,
+    bucket: &str,
+    object_key: &str,
+) -> u64 {
+    let Some(meta) = vault::connection_meta(connection_id) else {
+        return 0;
+    };
+    let reservation_key = quota::ReservationKey::single(
+        &meta.account_key,
+        &meta.id,
+        bucket,
+        object_key,
+    );
+    let scope = usage_scope_key(&meta, bucket);
+    quota::book().complete_single(&reservation_key, &scope, Instant::now())
+}
+
+/// Failed or cancelled presigned PUT: release the single reservation. Repeated
+/// calls are harmless and never touch multipart reservations.
+pub fn release_single_upload(
+    connection_id: Option<&str>,
+    bucket: &str,
+    object_key: &str,
+) -> bool {
+    let Some(meta) = vault::connection_meta(connection_id) else {
+        return false;
+    };
+    let reservation_key = quota::ReservationKey::single(
+        &meta.account_key,
+        &meta.id,
+        bucket,
+        object_key,
+    );
+    quota::book().release_single(&reservation_key, Instant::now())
+}
+
+#[derive(Clone, Default)]
+struct AccountUsage {
+    source: String,
+    storage_bytes: f64,
+    class_a: Option<f64>,
+    class_b: Option<f64>,
+    bucket_count: u64,
+    storage_known: bool,
+    fetch_failed: bool,
+}
+
+/// Combine local fallback usage entries. Entries are keyed by bucket so two
+/// connections pointing at the same bucket in one account are counted once.
+fn combine_local_usages(entries: &[(String, Value)]) -> AccountUsage {
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut combined = AccountUsage {
+        source: "local".to_string(),
+        ..AccountUsage::default()
+    };
+    let mut first = true;
+    for (bucket, usage) in entries {
+        if !seen.insert(bucket.as_str()) {
+            continue;
+        }
+        combined.storage_bytes += usage
+            .get("storageBytes")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
+        combined.bucket_count += usage
+            .get("bucketCount")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        if first {
+            combined.class_a = usage.get("classA").and_then(Value::as_f64);
+            combined.class_b = usage.get("classB").and_then(Value::as_f64);
+            first = false;
+        }
+    }
+    combined.storage_known = combined.bucket_count > 0;
+    combined
+}
+
+async fn combined_account_usage(
+    meta: &vault::ConnectionMeta,
+    active_bucket: &str,
+) -> AccountUsage {
+    let connections = vault::connection_metas();
+    let mut local_entries: Vec<(String, Value)> = Vec::new();
+    let mut fetch_failed = false;
+    for connection in connections
+        .iter()
+        .filter(|connection| connection.account_key == meta.account_key)
+    {
+        let bucket = if connection.id == meta.id && !active_bucket.is_empty() {
+            active_bucket.to_string()
         } else {
-            meta.bucket.as_deref().unwrap_or("")
+            connection.bucket.clone().unwrap_or_default()
         };
-        let cache_key = if analytics {
-            format!("analytics:{}", meta.account_key)
-        } else {
-            format!("local:{}:{}", meta.account_key, resolved_bucket)
-        };
-        if let Ok(mut guard) = CACHE.lock() {
-            if let Some(map) = guard.as_mut() {
-                if let Some((_, entry)) = map.get_mut(&cache_key) {
-                    if let Some(obj) = entry.get_mut("usage").and_then(Value::as_object_mut) {
-                        let current = obj.get("storageBytes").and_then(Value::as_f64).unwrap_or(0.0);
-                        obj.insert("storageBytes".into(), json!(current + expected_bytes as f64));
-                    }
+        match for_connection(&connection.id, &bucket, false).await {
+            Ok(payload) => {
+                let Some(usage) = payload.get("usage") else {
+                    fetch_failed = true;
+                    continue;
+                };
+                if usage.get("source").and_then(Value::as_str) == Some("cloudflare") {
+                    // Analytics is already account-wide and authoritative.
+                    return AccountUsage {
+                        source: "cloudflare".to_string(),
+                        storage_bytes: usage
+                            .get("storageBytes")
+                            .and_then(Value::as_f64)
+                            .unwrap_or(0.0),
+                        class_a: usage.get("classA").and_then(Value::as_f64),
+                        class_b: usage.get("classB").and_then(Value::as_f64),
+                        bucket_count: usage
+                            .get("bucketCount")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(0),
+                        storage_known: true,
+                        fetch_failed: false,
+                    };
                 }
+                let key = if bucket.is_empty() {
+                    format!("conn:{}", connection.id)
+                } else {
+                    bucket
+                };
+                local_entries.push((key, usage.clone()));
+            }
+            Err(_) => {
+                fetch_failed = true;
             }
         }
     }
+    let mut combined = combine_local_usages(&local_entries);
+    combined.fetch_failed = fetch_failed;
+    combined
+}
 
-    Ok(())
+#[derive(Debug, Clone, PartialEq)]
+pub struct UploadPreviewResult {
+    pub allowed: bool,
+    pub reason: Option<String>,
+    pub usage_known: bool,
+    pub storage_known: bool,
+    pub worst_percent: Option<f64>,
+    pub storage_percent: f64,
+    pub class_a_percent: f64,
+    pub class_b_percent: f64,
+}
+
+fn percent(value: f64, limit: f64) -> f64 {
+    if limit <= 0.0 {
+        0.0
+    } else {
+        (value / limit) * 100.0
+    }
+}
+
+/// Decide whether an account usage snapshot can be enforced. `Ok(false)` means
+/// the current preference allows continuing without an evaluation (observe
+/// mode or unknown usage allowed); `Ok(true)` means compare the numbers.
+fn account_usage_decision(
+    policy: &vault::QuotaPolicy,
+    usage: &AccountUsage,
+    action: QuotaAction,
+) -> Result<bool, String> {
+    if !action.blocked_by(policy) {
+        return Ok(false);
+    }
+    if usage.fetch_failed {
+        if policy.unknown_usage == "block" {
+            return Err(unknown_usage_message(action));
+        }
+        return Ok(false);
+    }
+    if !usage.storage_known && policy.block_on_storage && policy.unknown_usage == "block" {
+        return Err(unknown_storage_message(action));
+    }
+    Ok(true)
+}
+
+/// Pure read-only evaluation shared by the preview endpoint. No reservation is
+/// written. Unknown-usage handling and hard thresholds mirror `assert_quota`.
+fn evaluate_account_upload(
+    policy: &vault::QuotaPolicy,
+    quota: &vault::Quota,
+    usage: &AccountUsage,
+    overhead: u64,
+    expected_bytes: u64,
+) -> UploadPreviewResult {
+    let storage_limit = quota.storage_gb * 1_000_000_000.0;
+    let storage_observed = if usage.storage_known {
+        usage.storage_bytes
+    } else {
+        0.0
+    };
+    let storage_with_overhead = storage_observed + overhead as f64;
+    let storage_projected = storage_with_overhead + expected_bytes as f64;
+    let storage_percent = if usage.storage_known {
+        percent(storage_projected, storage_limit)
+    } else {
+        0.0
+    };
+    let class_a_percent = usage
+        .class_a
+        .map(|value| percent(value, quota.class_a))
+        .unwrap_or(0.0);
+    let class_b_percent = usage
+        .class_b
+        .map(|value| percent(value, quota.class_b))
+        .unwrap_or(0.0);
+    let usage_known = usage.storage_known && !usage.fetch_failed;
+    let worst_percent = usage_known.then(|| {
+        storage_percent
+            .max(class_a_percent)
+            .max(class_b_percent)
+    });
+
+    let mut allowed = true;
+    let mut reason = None;
+    match account_usage_decision(policy, usage, QuotaAction::Upload) {
+        Err(message) => {
+            allowed = false;
+            reason = Some(message);
+        }
+        Ok(true) => {
+            if let Err(message) = evaluate_quota(
+                policy,
+                quota,
+                storage_with_overhead,
+                usage.class_a,
+                usage.class_b,
+                QuotaAction::Upload,
+                expected_bytes,
+            ) {
+                allowed = false;
+                reason = Some(message);
+            }
+        }
+        Ok(false) => {}
+    }
+
+    UploadPreviewResult {
+        allowed,
+        reason,
+        usage_known,
+        storage_known: usage.storage_known && !usage.fetch_failed,
+        worst_percent,
+        storage_percent,
+        class_a_percent,
+        class_b_percent,
+    }
+}
+
+/// A resumed upload already owns reservations for its parts or single PUT.
+/// The preview credits them once instead of adding the full expected size on
+/// top of the same bytes.
+#[derive(Clone, Debug, Default)]
+pub struct UploadClaim {
+    pub key: String,
+    pub upload_id: String,
+}
+
+/// Read-only preview for upload routing. It combines every connection in the
+/// Cloudflare account, includes in-flight reservations and pending completed
+/// increments, adds the expected upload size, and never creates a reservation.
+pub async fn upload_preview(
+    connection_id: &str,
+    bucket: &str,
+    expected_bytes: u64,
+    claims: &[UploadClaim],
+) -> Result<Value, String> {
+    let Some(meta) = vault::connection_meta(Some(connection_id)) else {
+        return Err("连接不存在。".to_string());
+    };
+    let policy = vault::quota_policy_typed();
+    let usage = combined_account_usage(&meta, bucket).await;
+    let now = Instant::now();
+    let (reserved, pending) = quota::book().overhead(&meta.account_key, now);
+    let quota_claims: Vec<quota::ReservationClaim> = claims
+        .iter()
+        .map(|claim| quota::ReservationClaim {
+            connection_id: meta.id.clone(),
+            bucket: bucket.to_string(),
+            object_key: claim.key.clone(),
+            upload_id: claim.upload_id.clone(),
+        })
+        .collect();
+    let credited = quota::book().reserved_for(&meta.account_key, &quota_claims, now);
+    let overhead = reserved.saturating_sub(credited).saturating_add(pending);
+    let preview = evaluate_account_upload(
+        &policy,
+        &meta.quota,
+        &usage,
+        overhead,
+        expected_bytes,
+    );
+    // Eligibility for the first routing pass ignores the newly expected bytes:
+    // conflicts may later skip files and reduce the real total. The write-time
+    // validation still uses `allowed` with the final planned list.
+    let eligible = evaluate_account_upload(&policy, &meta.quota, &usage, overhead, 0).allowed;
+    let projected_storage = (if usage.storage_known {
+        usage.storage_bytes
+    } else {
+        0.0
+    }) + overhead as f64
+        + expected_bytes as f64;
+    Ok(json!({
+        "allowed": preview.allowed,
+        "eligible": eligible,
+        "reason": preview.reason,
+        "usageKnown": preview.usage_known,
+        "storageKnown": preview.storage_known,
+        "worstPercent": preview.worst_percent,
+        "storagePercent": preview.storage_percent,
+        "classAPercent": preview.class_a_percent,
+        "classBPercent": preview.class_b_percent,
+        "storageBytes": projected_storage,
+        "reservedBytes": reserved,
+        "pendingBytes": pending,
+        "creditedBytes": credited,
+        "accountKey": meta.account_key,
+        "source": usage.source,
+    }))
 }
 
 fn read_cache(key: &str) -> Option<Value> {
@@ -671,5 +1157,138 @@ mod tests {
             500_000_000
         )
         .is_ok());
+    }
+
+    fn test_usage(storage: f64, class_a: f64, class_b: f64) -> AccountUsage {
+        AccountUsage {
+            source: "local".to_string(),
+            storage_bytes: storage,
+            class_a: Some(class_a),
+            class_b: Some(class_b),
+            bucket_count: 1,
+            storage_known: true,
+            fetch_failed: false,
+        }
+    }
+
+    #[test]
+    fn upload_preview_blocks_at_the_policy_hard_threshold_with_headroom_left() {
+        let quota = vault::Quota {
+            storage_gb: 1.0,
+            class_a: 1_000_000.0,
+            class_b: 1_000_000.0,
+        };
+        let mut policy = vault::QuotaPolicy::default();
+        policy.hard_percent = 80;
+        // 85% storage triggers the 80% hard threshold even though 100% is not reached.
+        let usage = test_usage(850_000_000.0, 0.0, 0.0);
+        let result = evaluate_account_upload(&policy, &quota, &usage, 0, 0);
+        assert!(!result.allowed);
+        assert!(result.reason.as_deref().unwrap().contains("存储"));
+        assert_eq!(result.worst_percent, Some(85.0));
+
+        // Under the hard threshold the preview is allowed and includes expected bytes.
+        let usage = test_usage(700_000_000.0, 0.0, 0.0);
+        let result = evaluate_account_upload(&policy, &quota, &usage, 0, 50_000_000);
+        assert!(result.allowed);
+        assert_eq!(result.worst_percent, Some(75.0));
+    }
+
+    #[test]
+    fn preview_eligibility_ignores_expected_bytes_for_conflict_handling() {
+        let quota = vault::Quota {
+            storage_gb: 1.0,
+            class_a: 1_000_000.0,
+            class_b: 1_000_000.0,
+        };
+        let policy = vault::QuotaPolicy::default();
+        let usage = test_usage(700_000_000.0, 0.0, 0.0);
+
+        // 700 MB + 500 MB expected = 120%: the final write check blocks.
+        let actual = evaluate_account_upload(&policy, &quota, &usage, 0, 500_000_000);
+        assert!(!actual.allowed);
+        assert_eq!(actual.worst_percent, Some(120.0));
+
+        // Without the new bytes the account is 70%: initial routing may still
+        // enter conflict handling, where Skip could reduce the real total.
+        let eligible = evaluate_account_upload(&policy, &quota, &usage, 0, 0);
+        assert!(eligible.allowed);
+        assert_eq!(eligible.worst_percent, Some(70.0));
+    }
+
+    #[test]
+    fn upload_preview_honors_unknown_usage_allow_and_block() {
+        let quota = vault::Quota {
+            storage_gb: 1.0,
+            class_a: 1_000_000.0,
+            class_b: 1_000_000.0,
+        };
+        let mut usage = test_usage(0.0, 0.0, 0.0);
+        usage.fetch_failed = true;
+
+        let mut allow = vault::QuotaPolicy::default();
+        allow.unknown_usage = "allow".to_string();
+        let result = evaluate_account_upload(&allow, &quota, &usage, 0, 10);
+        assert!(result.allowed);
+        assert!(!result.usage_known);
+        assert_eq!(result.worst_percent, None);
+
+        let mut block = allow.clone();
+        block.unknown_usage = "block".to_string();
+        let result = evaluate_account_upload(&block, &quota, &usage, 0, 10);
+        assert!(!result.allowed);
+        assert!(result.reason.is_some());
+
+        // Storage can be unknown even when the usage request itself succeeded.
+        let mut unknown_storage = test_usage(0.0, 0.0, 0.0);
+        unknown_storage.bucket_count = 0;
+        unknown_storage.storage_known = false;
+        let result = evaluate_account_upload(&allow, &quota, &unknown_storage, 0, 10);
+        assert!(result.allowed);
+        assert!(!result.storage_known);
+        let result = evaluate_account_upload(&block, &quota, &unknown_storage, 0, 10);
+        assert!(!result.allowed);
+    }
+
+    #[test]
+    fn local_account_usage_dedupes_the_same_bucket_across_connections() {
+        let bucket = json!({
+            "source": "local",
+            "storageBytes": 100.0,
+            "bucketCount": 1,
+            "classA": 7.0,
+            "classB": 3.0,
+        });
+        let other = json!({
+            "source": "local",
+            "storageBytes": 200.0,
+            "bucketCount": 1,
+            "classA": 7.0,
+            "classB": 3.0,
+        });
+        let combined = combine_local_usages(&[
+            ("media".to_string(), bucket.clone()),
+            ("media".to_string(), bucket),
+            ("logs".to_string(), other),
+        ]);
+        assert_eq!(combined.storage_bytes, 300.0);
+        assert_eq!(combined.bucket_count, 2);
+        assert!(combined.storage_known);
+        assert_eq!(combined.class_a, Some(7.0));
+    }
+
+    #[test]
+    fn upload_preview_counts_reservations_and_expected_bytes_together() {
+        let quota = vault::Quota {
+            storage_gb: 1.0,
+            class_a: 1_000_000.0,
+            class_b: 1_000_000.0,
+        };
+        let policy = vault::QuotaPolicy::default();
+        let usage = test_usage(800_000_000.0, 0.0, 0.0);
+        // 800 MB observed + 150 MB in-flight + 100 MB expected = 105%.
+        let result = evaluate_account_upload(&policy, &quota, &usage, 150_000_000, 100_000_000);
+        assert!(!result.allowed);
+        assert_eq!(result.worst_percent, Some(105.0));
     }
 }

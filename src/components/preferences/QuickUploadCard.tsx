@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Clipboard, Copy, ImagePlus, Save } from "lucide-react";
-import { toast } from "sonner";
+import { notify } from "@/lib/notify";
 
 import { AsyncButton } from "@/components/AsyncButton";
 import { MiddleTruncate } from "@/components/MiddleTruncate";
@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { NumericInput } from "@/components/ui/numeric-input";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Select,
   SelectContent,
@@ -39,7 +40,8 @@ const DEFAULT_QUICK_UPLOAD: QuickUploadConfig = {
   connectionId: "",
   bucket: "",
   prefix: "",
-  pathTemplate: "{yyyy}/{mm}/{hash8}.{ext}",
+  pathTemplate: "",
+  fileNameTemplate: "{name}.{ext}",
   outputFormat: "original",
   quality: 82,
   maxWidth: 0,
@@ -116,7 +118,8 @@ export function QuickUploadCard({
         : form.outputFormat === "jpeg"
           ? "jpg"
           : "png";
-    const tpl = (form.pathTemplate || "{yyyy}/{mm}/{hash8}.{ext}")
+    const legacy = form.pathTemplate.trim().length > 0;
+    const tpl = (legacy ? form.pathTemplate : form.fileNameTemplate || "{name}.{ext}")
       .replace(/\{yyyy\}/g, "2026")
       .replace(/\{mm\}/g, "11")
       .replace(/\{dd\}/g, "30")
@@ -128,7 +131,7 @@ export function QuickUploadCard({
       .replace(/^\/+|\/+$/g, "");
     const prefix = form.prefix.trim().replace(/^\/+|\/+$/g, "");
     return prefix ? `${prefix}/${tpl}` : tpl;
-  }, [form.pathTemplate, form.prefix, form.outputFormat]);
+  }, [form.pathTemplate, form.fileNameTemplate, form.prefix, form.outputFormat]);
 
   function update(patch: Partial<QuickUploadConfig>) {
     setForm((current) => ({ ...current, ...patch }));
@@ -136,6 +139,13 @@ export function QuickUploadCard({
 
   async function save() {
     if (saving) return;
+    if (
+      !form.pathTemplate.trim() &&
+      (form.fileNameTemplate.includes("/") || form.fileNameTemplate.includes("\\"))
+    ) {
+      notify(t("文件名规则不能包含 /。"), "error");
+      return;
+    }
     setSaving(true);
     try {
       const payload: QuickUploadConfig = {
@@ -145,9 +155,9 @@ export function QuickUploadCard({
       };
       const res = await api.updateQuickUploadConfig(payload);
       setForm(res.config);
-      toast.success(t("快捷图床设置已保存"));
+      notify(t("快捷图床设置已保存"), "success");
     } catch (cause) {
-      toast.error(messageOf(cause));
+      notify(messageOf(cause), "error");
     } finally {
       setSaving(false);
     }
@@ -161,13 +171,13 @@ export function QuickUploadCard({
       const freshHistory = await api.quickUploadHistory().catch(() => null);
       if (freshHistory) setHistory(freshHistory.items);
       onUploaded?.(res.result.items);
-      toast.success(
+      notify(
         res.result.items.length === 1
           ? t("已上传 {key} 并复制链接", { key: res.result.items[0]!.key })
-          : t("已上传 {count} 个文件并复制链接", { count: res.result.items.length }),
+          : t("已上传 {count} 个文件并复制链接", { count: res.result.items.length }), "success"
       );
     } catch (cause) {
-      toast.error(messageOf(cause));
+      notify(messageOf(cause), "error");
     } finally {
       setUploading(false);
     }
@@ -176,13 +186,14 @@ export function QuickUploadCard({
   async function copyLink(text: string) {
     try {
       await navigator.clipboard.writeText(text);
-      toast.success(t("已复制链接"));
+      notify(t("已复制链接"), "success");
     } catch {
-      toast.error(t("复制链接失败"));
+      notify(t("复制链接失败"), "error");
     }
   }
 
   const isJpeg = form.outputFormat === "jpeg";
+  const legacyTemplate = form.pathTemplate.trim().length > 0;
 
   return (
     <SettingsSectionList>
@@ -272,7 +283,7 @@ export function QuickUploadCard({
 
       <SettingsSection
         title={t("目标与路径")}
-        description={t("配置快捷上传的默认连接、存储桶与对象命名模板。")}
+        description={t("配置快捷上传的默认连接、存储桶、默认目录与文件名规则。")}
       >
         <div className="p-5">
           <FieldGroup className="grid gap-4 sm:grid-cols-2">
@@ -336,8 +347,8 @@ export function QuickUploadCard({
               )}
             </Field>
 
-            <Field>
-              <FieldLabel htmlFor="qu-prefix">{t("固定前缀目录")}</FieldLabel>
+            <Field className={legacyTemplate ? "sm:col-span-2" : undefined}>
+              <FieldLabel htmlFor="qu-prefix">{t("默认目录")}</FieldLabel>
               <Input
                 id="qu-prefix"
                 value={form.prefix}
@@ -345,17 +356,47 @@ export function QuickUploadCard({
                 placeholder="uploads/"
                 className="rounded-lg"
               />
+              <p className="text-[11px] leading-relaxed text-muted-foreground">
+                {t("留空表示根目录。托盘中的「上传到」可为单次上传临时切换这里。")}
+              </p>
             </Field>
 
-            <Field>
-              <FieldLabel htmlFor="qu-template">{t("对象路径模板")}</FieldLabel>
+            {legacyTemplate ? (
+              <Field className="sm:col-span-2">
+                <FieldLabel htmlFor="qu-legacy-template">
+                  {t("旧版路径模板（保留）")}
+                </FieldLabel>
+                <Input
+                  id="qu-legacy-template"
+                  value={form.pathTemplate}
+                  onChange={(event) => update({ pathTemplate: event.target.value })}
+                  placeholder="{yyyy}/{mm}/{hash8}.{ext}"
+                  className="rounded-lg font-mono text-xs"
+                />
+                <p className="text-[11px] leading-relaxed text-muted-foreground">
+                  {t(
+                    "旧版模板把目录和文件名写在一起。为兼容旧上传会继续生效；清空此字段后保存，即改用独立的文件名规则。",
+                  )}
+                </p>
+              </Field>
+            ) : null}
+
+            <Field className={legacyTemplate ? "sm:col-span-2" : undefined}>
+              <FieldLabel htmlFor="qu-template">
+                {legacyTemplate
+                  ? t("文件名规则（清空旧版模板后生效）")
+                  : t("文件名规则")}
+              </FieldLabel>
               <Input
                 id="qu-template"
-                value={form.pathTemplate}
-                onChange={(event) => update({ pathTemplate: event.target.value })}
-                placeholder="{yyyy}/{mm}/{hash8}.{ext}"
+                value={form.fileNameTemplate}
+                onChange={(event) => update({ fileNameTemplate: event.target.value })}
+                placeholder="{name}.{ext}"
                 className="rounded-lg font-mono text-xs"
               />
+              <p className="text-[11px] leading-relaxed text-muted-foreground">
+                {t("只写文件名，目录由上方默认目录或托盘「上传到」决定。")}
+              </p>
             </Field>
           </FieldGroup>
         </div>
@@ -471,7 +512,10 @@ export function QuickUploadCard({
             description={t("本次会话最近快捷上传（最多保留 20 条）")}
             className="py-0"
           >
-            <div className="app-scroll max-h-60 divide-y divide-border/55 overflow-y-auto dark:divide-white/[0.06]">
+            <ScrollArea
+              className="max-h-60"
+              viewportClassName="app-scroll divide-y divide-border/55 pr-1 dark:divide-white/[0.06]"
+            >
               {history.slice(0, 8).map((item) => (
                 <div
                   key={item.id}
@@ -501,7 +545,7 @@ export function QuickUploadCard({
                   </div>
                 </div>
               ))}
-            </div>
+            </ScrollArea>
           </SettingsSection>
         ) : null}
       </div>

@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useRef, useState, type ChangeEvent, type DragEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type DragEvent,
+} from "react";
 import {
   ArrowUpRight,
   Check,
@@ -6,46 +14,46 @@ import {
   Clipboard,
   Copy,
   Fingerprint,
-  ImagePlus,
+  FileText,
+  ImageIcon,
+  Folder,
   LockKeyhole,
   Pin,
   Settings2,
   UploadCloud,
 } from "lucide-react";
-import { toast } from "sonner";
+import { notify } from "@/lib/notify";
 
 import { AsyncButton } from "@/components/AsyncButton";
 import { Brand } from "@/components/Brand";
-import { BucketIcon } from "@/components/Icons";
 import { MiddleTruncate } from "@/components/MiddleTruncate";
+import { QuickUploadDestinationDialog } from "@/components/QuickUploadDestinationDialog";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { Toaster } from "@/components/ui/sonner";
 import { useTheme } from "@/hooks/useTheme";
 import { api, readDesktopSyncToken } from "@/lib/api";
 import { errorCodeOf, formatBytes, messageOf } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 import { bucketDisplayName } from "@/lib/paths";
+import {
+  activeDestination,
+  bucketNameLabel,
+  bucketOptionLabel,
+  bucketOptionValue,
+  defaultDestination,
+  displayUploadDirectory,
+  sameDestination,
+  type UploadBucketOption,
+} from "@/lib/quickUploadDestination";
 import { cn } from "@/lib/utils";
-import type { ConnectionInfo, QuickUploadConfig, QuickUploadItem, VaultStatus } from "@/types";
-
-type TargetBucketOption = {
-  value: string;
-  connectionId: string;
-  bucket: string;
-  label: string;
-};
-
-const TARGET_SEP = "::";
-
-function makeTargetValue(connectionId: string, bucket: string): string {
-  return `${connectionId}${TARGET_SEP}${bucket}`;
-}
+import type {
+  ConnectionInfo,
+  QuickUploadConfig,
+  QuickUploadItem,
+  QuickUploadTarget,
+  VaultStatus,
+} from "@/types";
 
 export function TrayPopoverApp() {
   const { t } = useI18n();
@@ -55,8 +63,12 @@ export function TrayPopoverApp() {
 
   const [vault, setVault] = useState<VaultStatus | null>(null);
   const [config, setConfig] = useState<QuickUploadConfig | null>(null);
-  const [bucketOptions, setBucketOptions] = useState<TargetBucketOption[]>([]);
-  const [savingTarget, setSavingTarget] = useState(false);
+  const [bucketOptions, setBucketOptions] = useState<UploadBucketOption[]>([]);
+  const [connections, setConnections] = useState<ConnectionInfo[]>([]);
+  const [temporaryTarget, setTemporaryTarget] = useState<QuickUploadTarget | null>(null);
+  const [destinationOpen, setDestinationOpen] = useState(false);
+  const destinationOpenRef = useRef(false);
+  const destinationTriggerRef = useRef<HTMLButtonElement>(null);
   const [history, setHistory] = useState<QuickUploadItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [dragging, setDragging] = useState(false);
@@ -65,6 +77,26 @@ export function TrayPopoverApp() {
   const [bioBusy, setBioBusy] = useState(false);
   const [pinned, setPinned] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const defaultTarget = useMemo(() => defaultDestination(config), [config]);
+  const activeTarget = activeDestination(temporaryTarget, config);
+  const temporaryOverride = Boolean(
+    temporaryTarget && !sameDestination(temporaryTarget, defaultTarget),
+  );
+  const activeBucketLabel = activeTarget
+    ? bucketNameLabel(activeTarget, connections)
+    : "";
+  const activeFullBucketLabel = activeTarget
+    ? bucketOptionLabel(activeTarget, bucketOptions, connections)
+    : "";
+  const activeDirectoryLabel = activeTarget
+    ? displayUploadDirectory(activeTarget.directory) || t("根目录")
+    : "";
+  const destinationSummary = activeTarget
+    ? `${t("上传到")}: ${activeFullBucketLabel} / ${activeDirectoryLabel}${
+        temporaryOverride ? ` · ${t("仅本次")}` : ""
+      }`
+    : t("选择上传位置");
 
   const loadState = useCallback(async (syncTokenOverride?: string) => {
     try {
@@ -95,7 +127,10 @@ export function TrayPopoverApp() {
       if (!unlocked) {
         setConfig(null);
         setBucketOptions([]);
+        setConnections([]);
         setHistory([]);
+        setTemporaryTarget(null);
+        setDestinationOpen(false);
         return;
       }
       const [cfgRes, histRes, connRes] = await Promise.all([
@@ -116,19 +151,18 @@ export function TrayPopoverApp() {
         }),
       );
 
-      const options: TargetBucketOption[] = [];
+      const options: UploadBucketOption[] = [];
       const seen = new Set<string>();
       const multiConn = conns.length > 1;
       for (const item of discovered) {
         if (item.status !== "fulfilled") continue;
         const { conn, names } = item.value;
         for (const name of names) {
-          const value = makeTargetValue(conn.id, name);
+          const value = bucketOptionValue({ connectionId: conn.id, bucket: name });
           if (seen.has(value)) continue;
           seen.add(value);
           const display = bucketDisplayName(conn, name);
           options.push({
-            value,
             connectionId: conn.id,
             bucket: name,
             label: multiConn ? `${conn.name} / ${display}` : display,
@@ -136,12 +170,14 @@ export function TrayPopoverApp() {
         }
       }
       if (nextConfig.connectionId && nextConfig.bucket) {
-        const currentValue = makeTargetValue(nextConfig.connectionId, nextConfig.bucket);
+        const currentValue = bucketOptionValue({
+          connectionId: nextConfig.connectionId,
+          bucket: nextConfig.bucket,
+        });
         if (!seen.has(currentValue)) {
           const owner = conns.find((c) => c.id === nextConfig.connectionId);
           const display = bucketDisplayName(owner, nextConfig.bucket);
           options.unshift({
-            value: currentValue,
             connectionId: nextConfig.connectionId,
             bucket: nextConfig.bucket,
             label: multiConn && owner ? `${owner.name} / ${display}` : display,
@@ -149,6 +185,7 @@ export function TrayPopoverApp() {
         }
       }
       setBucketOptions(options);
+      setConnections(conns);
     } catch {
       // Keep calm fallback if local server is restarting.
     } finally {
@@ -161,6 +198,10 @@ export function TrayPopoverApp() {
       .desktopWindowAction(theme === "dark" ? "popover_theme_dark" : "popover_theme_light")
       .catch(() => {});
   }, [theme]);
+
+  useEffect(() => {
+    destinationOpenRef.current = destinationOpen;
+  }, [destinationOpen]);
 
   useEffect(() => {
     void loadState();
@@ -176,7 +217,10 @@ export function TrayPopoverApp() {
         setVault((prev) => (prev ? { ...prev, unlocked: false } : { initialized: true, unlocked: false }));
         setConfig(null);
         setBucketOptions([]);
+        setConnections([]);
         setHistory([]);
+        setTemporaryTarget(null);
+        setDestinationOpen(false);
         return;
       }
       void loadState(typeof detail.token === "string" ? detail.token : undefined);
@@ -188,6 +232,7 @@ export function TrayPopoverApp() {
         .catch(() => {});
     };
     const onKeyDown = (event: KeyboardEvent) => {
+      if (destinationOpenRef.current) return;
       if (event.key === "Escape") {
         event.preventDefault();
         void api.desktopWindowAction("hide_popover").catch(() => {});
@@ -221,6 +266,7 @@ export function TrayPopoverApp() {
 
   async function uploadFiles(files: File[]) {
     if (files.length === 0 || uploadingName) return;
+    const temporary = temporaryTarget;
     let uploadedCount = 0;
     const links: string[] = [];
 
@@ -229,13 +275,13 @@ export function TrayPopoverApp() {
       for (const file of files.slice(0, 10)) {
         setUploadingName(file.name);
         try {
-          const res = await api.uploadQuickFile(file);
+          const res = await api.uploadQuickFile(file, temporary ?? undefined);
           uploadedCount += res.result.items.length;
           for (const item of res.result.items) {
             links.push(item.formattedLink);
           }
         } catch (cause) {
-          toast.error(messageOf(cause));
+          notify(messageOf(cause), "error");
         }
       }
     } finally {
@@ -244,6 +290,11 @@ export function TrayPopoverApp() {
     }
 
     if (uploadedCount > 0) {
+      if (temporary) {
+        setTemporaryTarget((current) =>
+          sameDestination(current, temporary) ? null : current,
+        );
+      }
       if (links.length > 0) {
         try {
           await navigator.clipboard.writeText(links.join("\n"));
@@ -253,26 +304,26 @@ export function TrayPopoverApp() {
       }
       const fresh = await api.quickUploadHistory().catch(() => null);
       if (fresh) setHistory(fresh.items);
-      toast.success(
+      notify(
         uploadedCount === 1
           ? t("已上传并复制外链")
-          : t("已上传 {count} 个文件并复制外链", { count: uploadedCount }),
+          : t("已上传 {count} 个文件并复制外链", { count: uploadedCount }), "success"
       );
     }
   }
 
-  function handleDragOver(event: DragEvent<HTMLDivElement>) {
+  function handleDragOver(event: DragEvent<HTMLButtonElement>) {
     event.preventDefault();
     event.dataTransfer.dropEffect = "copy";
     if (!dragging) setDragging(true);
   }
 
-  function handleDragLeave(event: DragEvent<HTMLDivElement>) {
+  function handleDragLeave(event: DragEvent<HTMLButtonElement>) {
     if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
     setDragging(false);
   }
 
-  function handleDrop(event: DragEvent<HTMLDivElement>) {
+  function handleDrop(event: DragEvent<HTMLButtonElement>) {
     event.preventDefault();
     setDragging(false);
     const files = Array.from(event.dataTransfer.files ?? []);
@@ -292,18 +343,24 @@ export function TrayPopoverApp() {
 
   async function handleClipboardUpload() {
     if (clipboardBusy || uploadingName) return;
+    const temporary = temporaryTarget;
     setClipboardBusy(true);
     try {
-      const res = await api.triggerClipboardUpload();
+      const res = await api.triggerClipboardUpload(temporary ?? undefined);
+      if (temporary) {
+        setTemporaryTarget((current) =>
+          sameDestination(current, temporary) ? null : current,
+        );
+      }
       const fresh = await api.quickUploadHistory().catch(() => null);
       if (fresh) setHistory(fresh.items);
-      toast.success(
+      notify(
         res.result.items.length === 1
           ? t("已上传 {key} 并复制链接", { key: res.result.items[0]!.key })
-          : t("已上传 {count} 个文件并复制链接", { count: res.result.items.length }),
+          : t("已上传 {count} 个文件并复制链接", { count: res.result.items.length }), "success"
       );
     } catch (cause) {
-      toast.error(messageOf(cause));
+      notify(messageOf(cause), "error");
     } finally {
       setClipboardBusy(false);
     }
@@ -325,34 +382,27 @@ export function TrayPopoverApp() {
       ) {
         return;
       }
-      toast.error(messageOf(cause));
+      notify(messageOf(cause), "error");
     } finally {
       setBioBusy(false);
       void api.desktopWindowAction("resume_popover_blur").catch(() => {});
     }
   }
 
-  async function handleSelectTarget(nextValue: string) {
-    const selected = bucketOptions.find((opt) => opt.value === nextValue);
-    if (!selected || savingTarget) return;
-    const prevConfig = config;
-    setSavingTarget(true);
-    setConfig((prev) =>
-      prev
-        ? { ...prev, connectionId: selected.connectionId, bucket: selected.bucket }
-        : prev,
-    );
+  async function setDefaultDestination(target: QuickUploadTarget): Promise<boolean> {
     try {
       const res = await api.updateQuickUploadConfig({
-        connectionId: selected.connectionId,
-        bucket: selected.bucket,
+        connectionId: target.connectionId,
+        bucket: target.bucket,
+        prefix: target.directory,
       });
       setConfig(res.config);
+      setTemporaryTarget(null);
+      notify(t("已设为默认上传位置"), "success");
+      return true;
     } catch (cause) {
-      setConfig(prevConfig);
-      toast.error(messageOf(cause));
-    } finally {
-      setSavingTarget(false);
+      notify(messageOf(cause), "error");
+      return false;
     }
   }
 
@@ -362,9 +412,9 @@ export function TrayPopoverApp() {
       setCopiedId(id);
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
       copyTimerRef.current = window.setTimeout(() => setCopiedId(null), 1500);
-      toast.success(t("已复制链接"));
+      notify(t("已复制链接"), "success");
     } catch {
-      toast.error(t("复制链接失败"));
+      notify(t("复制链接失败"), "error");
     }
   }
 
@@ -374,7 +424,7 @@ export function TrayPopoverApp() {
   );
 
   return (
-    <div className="popover-shell flex h-dvh w-full flex-col overflow-hidden rounded-[16px] text-foreground select-none">
+    <div className="popover-shell tray-upload-theme flex h-dvh w-full flex-col overflow-hidden rounded-[16px] text-foreground select-none">
       {/* Frosted glass top rail matching LinkR2's identity */}
       <header className="flex h-12 shrink-0 items-center justify-between border-b border-black/[0.06] bg-white/20 px-3.5 dark:border-white/[0.09] dark:bg-white/[0.02]">
         <Brand className="gap-2 [&_img]:size-6 [&_span]:text-[15px]" />
@@ -418,7 +468,10 @@ export function TrayPopoverApp() {
         </div>
       </header>
 
-      <div className="app-scroll flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3.5">
+      <ScrollArea
+        className="min-h-0 flex-1"
+        viewportClassName="app-scroll flex flex-col gap-4 px-3.5 pr-4 pt-3 pb-2"
+      >
         {loading ? (
           <div className="flex flex-1 items-center justify-center text-xs text-muted-foreground">
             {t("加载中…")}
@@ -465,158 +518,80 @@ export function TrayPopoverApp() {
           </div>
         ) : (
           <>
-            {/* Target Bucket Selector */}
-            <div className="flex items-center gap-2">
-              {bucketOptions.length > 0 ? (() => {
-                const currentValue =
-                  config?.connectionId && config?.bucket
-                    ? makeTargetValue(config.connectionId, config.bucket)
-                    : "";
-                const currentOption = bucketOptions.find((opt) => opt.value === currentValue);
-                return (
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <button
-                        type="button"
-                        disabled={savingTarget}
-                        aria-label={t("选择存储桶")}
-                        className="popover-glass-control flex h-8.5 min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 rounded-[10px] px-2.5 text-left text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 disabled:pointer-events-none disabled:opacity-50"
-                      >
-                        <span className="flex min-w-0 items-center gap-2">
-                          <span className="flex size-5 shrink-0 items-center justify-center rounded-md bg-[#257CF5]/14 text-[#257CF5] dark:bg-[#60A5FA]/18 dark:text-[#60A5FA]">
-                            <BucketIcon size={12} />
-                          </span>
-                          <span
-                            className={cn(
-                              "truncate",
-                              currentOption ? "font-medium text-foreground" : "text-muted-foreground",
-                            )}
-                          >
-                            {currentOption?.label ?? t("选择存储桶")}
-                          </span>
-                        </span>
-                        <span className="flex shrink-0 items-center gap-1.5">
-                          {config?.outputFormat && config.outputFormat !== "original" ? (
-                            <span className="rounded-[5px] border border-black/[0.08] bg-white/50 px-1.5 py-0.5 font-mono text-[10px] leading-none uppercase text-foreground/70 dark:border-white/[0.12] dark:bg-white/[0.08] dark:text-white/75">
-                              {config.outputFormat}
-                            </span>
-                          ) : null}
-                          <ChevronDown className="size-3.5 text-foreground/55 dark:text-white/55" />
-                        </span>
-                      </button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent
-                      align="start"
-                      sideOffset={5}
-                      className="w-[var(--radix-dropdown-menu-trigger-width)] rounded-xl border-white/70 bg-white/85 p-1 shadow-xl backdrop-blur-xl dark:border-white/[0.14] dark:bg-[#161922]/90"
-                    >
-                      {bucketOptions.map((option) => {
-                        const selected = option.value === currentValue;
-                        return (
-                          <DropdownMenuItem
-                            key={option.value}
-                            onSelect={() => void handleSelectTarget(option.value)}
-                            className="flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs"
-                          >
-                            <span className="flex min-w-0 items-center gap-2">
-                              <BucketIcon size={13} className="shrink-0 text-muted-foreground" />
-                              <span className="truncate">{option.label}</span>
-                            </span>
-                            {selected ? (
-                              <Check className="size-3.5 shrink-0 text-[#257CF5] dark:text-[#60A5FA]" />
-                            ) : null}
-                          </DropdownMenuItem>
-                        );
-                      })}
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                );
-              })() : (
-                <div className="popover-glass-control flex h-8.5 min-w-0 flex-1 items-center rounded-[10px] px-3 text-[11.5px] text-foreground/65 dark:text-white/60">
-                  <span className="truncate">
-                    {config?.bucket
-                      ? t("目标：{bucket}", { bucket: config.bucket })
-                      : t("请在快捷图床设置中选择存储桶")}
+            <section className="shrink-0 space-y-2.5">
+              <button
+                type="button"
+                onClick={() => setDestinationOpen(true)}
+                ref={destinationTriggerRef}
+                aria-haspopup="dialog"
+                aria-expanded={destinationOpen}
+                aria-label={destinationSummary}
+                title={destinationSummary}
+                className="group flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 text-left transition-colors hover:bg-foreground/[0.05] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+              >
+                <Folder className="size-[17px] shrink-0 text-[var(--tray-upload-ink)]" strokeWidth={1.65} aria-hidden />
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[10.5px] leading-[14px] text-muted-foreground">{t("上传到")}</span>
+                  <span className="flex min-w-0 items-baseline gap-1.5 text-[12px] leading-[17px]">
+                    {activeTarget ? (
+                      <>
+                        <span className="max-w-[48%] truncate text-muted-foreground">{activeBucketLabel}</span>
+                        <span aria-hidden className="text-muted-foreground/60">/</span>
+                        <span className="min-w-0 truncate font-semibold">{activeDirectoryLabel}</span>
+                      </>
+                    ) : (
+                      <span className="truncate font-semibold">{t("选择上传位置")}</span>
+                    )}
                   </span>
-                </div>
-              )}
-            </div>
+                </span>
+                {temporaryOverride ? (
+                  <span className="shrink-0 text-[10px] font-medium text-[var(--tray-upload-ink)]">{t("仅本次")}</span>
+                ) : null}
+                <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+              </button>
 
-            {/* Unified Frosted Glass Dropzone + Clipboard Upload Card */}
-            <div className="popover-glass-card overflow-hidden">
-              <div
-                role="button"
-                tabIndex={0}
+              <button
+                type="button"
                 onDragOver={handleDragOver}
                 onDragLeave={handleDragLeave}
                 onDrop={handleDrop}
                 onClick={openFilePicker}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    openFilePicker();
-                  }
-                }}
                 className={cn(
-                  "group relative flex cursor-pointer flex-col items-center justify-center gap-2.5 px-4 py-5 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60",
-                  dragging
-                    ? "bg-[#257CF5]/[0.12] dark:bg-[#60A5FA]/[0.15]"
-                    : "hover:bg-white/25 dark:hover:bg-white/[0.03]",
+                  "tray-dropzone flex min-h-[83px] w-full cursor-pointer items-center gap-3 rounded-xl border border-dashed px-3.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
+                  dragging && "is-dragging",
                 )}
               >
-                <span
-                  className={cn(
-                    "flex size-10 items-center justify-center rounded-[11px] border transition-all duration-150",
-                    dragging
-                      ? "scale-105 border-[#257CF5]/40 bg-[#257CF5]/20 text-[#257CF5] shadow-[0_0_0_4px_rgba(37,124,245,0.12)] dark:border-[#60A5FA]/45 dark:bg-[#60A5FA]/24 dark:text-[#60A5FA]"
-                      : "border-[#257CF5]/22 bg-gradient-to-b from-[#4DB5FF]/20 to-[#257CF5]/10 text-[#257CF5] shadow-[0_2px_6px_rgba(37,124,245,0.10),inset_0_1px_0_rgba(255,255,255,0.65)] group-hover:border-[#257CF5]/35 dark:border-[#60A5FA]/28 dark:from-[#60A5FA]/22 dark:to-[#257CF5]/12 dark:text-[#60A5FA] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]",
-                  )}
-                >
-                  <UploadCloud className="size-[18px]" strokeWidth={1.8} />
-                </span>
-                <div className="space-y-0.5">
-                  <p className="max-w-[250px] truncate text-[12.5px] font-medium text-foreground">
+                <UploadCloud className="size-6 shrink-0 text-[var(--tray-upload-ink)]" strokeWidth={1.55} aria-hidden />
+                <span className="min-w-0">
+                  <span className="block truncate text-[12.5px] font-semibold leading-[18px]">
                     {uploadingName
                       ? t("正在上传 {name}…", { name: uploadingName })
                       : t("拖放图片或文件到此处")}
-                  </p>
-                  <p className="text-[11px] text-foreground/60 dark:text-white/55">
-                    {t("或点击选择文件 · 自动复制外链")}
-                  </p>
-                </div>
-                <input
-                  ref={fileInput}
-                  type="file"
-                  multiple
-                  hidden
-                  onChange={handleFileInput}
-                />
-              </div>
-
-              <div className="border-t border-black/[0.06] bg-white/20 p-2 dark:border-white/[0.08] dark:bg-black/15">
-                <AsyncButton
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="popover-glass-control flex h-8 w-full items-center justify-between rounded-lg px-2.5 text-xs font-medium text-foreground"
-                  busy={clipboardBusy}
-                  disabled={Boolean(uploadingName)}
-                  icon={<Clipboard className="size-3.5 text-foreground/60 dark:text-white/65" />}
-                  onClick={() => void handleClipboardUpload()}
-                >
-                  <span className="flex flex-1 items-center justify-between gap-2">
-                    <span>{t("上传剪贴板")}</span>
-                    <kbd className="rounded-[5px] border border-black/[0.08] bg-white/55 px-1.5 py-0.5 font-mono text-[10px] leading-none font-medium text-foreground/65 dark:border-white/[0.12] dark:bg-white/[0.08] dark:text-white/70">
-                      ⌘⇧U
-                    </kbd>
                   </span>
-                </AsyncButton>
-              </div>
-            </div>
+                  <span className="block text-[11px] leading-4 text-muted-foreground">
+                    {t("或点击选择文件 · 自动复制外链")}
+                  </span>
+                </span>
+              </button>
+              <input ref={fileInput} type="file" multiple hidden onChange={handleFileInput} />
 
-            {/* Recent Uploads Glass Ledger */}
+              <AsyncButton
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="tray-upload-primary h-9 w-full rounded-lg text-[12px]"
+                busy={clipboardBusy}
+                disabled={Boolean(uploadingName)}
+                icon={<Clipboard className="size-3.5" aria-hidden />}
+                onClick={() => void handleClipboardUpload()}
+              >
+                {t("上传剪贴板")}
+              </AsyncButton>
+            </section>
+
+            {/* Recent uploads share one list, with a quiet copy action per row. */}
             {history.length > 0 ? (
-              <div className="space-y-1.5">
+              <div className="shrink-0 space-y-0.5">
                 <div className="flex items-center justify-between px-0.5">
                   <p className="text-[11px] font-medium text-foreground/60 dark:text-white/55">
                     {t("最近上传")}
@@ -625,18 +600,19 @@ export function TrayPopoverApp() {
                     {Math.min(history.length, 5)}
                   </span>
                 </div>
-                <div className="popover-glass-card divide-y divide-black/[0.05] overflow-hidden dark:divide-white/[0.07]">
+                <div className="divide-y divide-border/65 border-t border-border/65">
                   {history.slice(0, 5).map((item) => {
                     const name = item.key.split("/").pop() || item.key;
                     const isCopied = copiedId === item.id;
+                    const FileIcon = /\.(avif|gif|heic|jpeg|jpg|png|svg|webp)$/i.test(name) ? ImageIcon : FileText;
                     return (
                       <div
                         key={item.id}
-                        className="group flex h-9.5 items-center justify-between gap-2 px-2.5 transition-colors hover:bg-white/35 dark:hover:bg-white/[0.06]"
+                        className="group flex h-8 items-center justify-between gap-2 px-1 transition-colors hover:bg-foreground/[0.035]"
                       >
                         <div className="flex min-w-0 flex-1 items-center gap-2">
-                          <span className="flex size-5 shrink-0 items-center justify-center rounded-md bg-black/[0.05] text-foreground/65 dark:bg-white/[0.08] dark:text-white/70">
-                            <ImagePlus className="size-3" />
+                          <span className="flex size-5 shrink-0 items-center justify-center text-muted-foreground">
+                            <FileIcon className="size-3.5" strokeWidth={1.6} aria-hidden />
                           </span>
                           <MiddleTruncate
                             text={name}
@@ -669,7 +645,7 @@ export function TrayPopoverApp() {
             ) : null}
           </>
         )}
-      </div>
+      </ScrollArea>
 
       {/* Frosted status footer */}
       <footer className="flex h-7.5 shrink-0 items-center justify-between border-t border-black/[0.06] bg-black/[0.02] px-3.5 text-[10.5px] text-foreground/60 dark:border-white/[0.08] dark:bg-black/20 dark:text-white/55">
@@ -690,7 +666,20 @@ export function TrayPopoverApp() {
         </kbd>
       </footer>
 
-      <Toaster theme={theme} position="bottom-center" />
+      <QuickUploadDestinationDialog
+        open={destinationOpen}
+        config={config}
+        activeTarget={activeTarget}
+        connections={connections}
+        bucketOptions={bucketOptions}
+        history={history}
+        onClose={() => setDestinationOpen(false)}
+        onReturnFocus={() => destinationTriggerRef.current?.focus()}
+        onUseOnce={setTemporaryTarget}
+        onSetDefault={setDefaultDestination}
+      />
+
+      <Toaster theme={theme} position="bottom-center" mobileOffset={0} />
     </div>
   );
 }
