@@ -19,7 +19,7 @@ At-a-glance summary of all configured R2 connections, buckets, tracked objects, 
 ![Overview](docs/overview.png)
 
 ### 3. Usage & Monitoring
-Account-level free-tier quota meters (Storage, Class A writes, Class B reads), **7d / 30d / 90d** historical capacity and request charts, plus manual or headroom-first upload routing.
+Account-level free-tier quota meters (Storage, Class A writes, Class B reads), **7d / 30d / 90d** historical capacity and request charts, plus manual upload targeting with account-level quota guardrails.
 
 ![Usage and monitoring](docs/usage.png)
 
@@ -43,7 +43,7 @@ Configure appearance (Light / Dark / System), Chinese / English UI, default buck
 - **Rich Local Previews & Inline Editing**: Quick Look gallery (`Space` to toggle, `←` / `→` with background preloading) for images (with multi-step zoom, Ctrl/⌘+wheel zoom, and drag-to-pan), video, audio, PDF, Markdown, CSV/TSV, XLSX, JSON, syntax-highlighted code, DOCX, HTML, and ZIP — plus inline editing and saving for text/code files.
 - **Global Shortcut Quick Image Host**: Upload clipboard images or copied files (`Cmd+Shift+U`) with optional EXIF stripping, resizing, WebP/JPEG transcoding, custom path templates, and automatic Markdown/URL/HTML link copy.
 - **Encrypted Local Vault & Thumbnail Cache**: `scrypt` (`N=32768, r=8, p=1`) + `AES-256-GCM` vault with Touch ID unlock, password rotation, integrity-checked JSON backup/restore, and vault-scoped encrypted 256px thumbnail caching with automatic LRU eviction.
-- **Quota Guardrails & Analytics**: Free-tier tracking via Cloudflare Analytics with local bucket scan + operation ledger fallback, observe / balanced / strict quota presets, and headroom-first upload routing.
+- **Quota Guardrails & Analytics**: Free-tier tracking via Cloudflare Analytics with local bucket scan + operation ledger fallback, observe / balanced / strict quota presets, and manual upload targeting that never switches accounts automatically.
 - **Global Search**: Prefix search and cancellable recursive whole-bucket scan with explicit Class A cost awareness.
 
 See [docs/PRODUCT.md](docs/PRODUCT.md) for the full product spec, data model, security model, and preview matrix.

@@ -90,7 +90,7 @@ UsageSnapshot {
 
 v0 UI: a flat list of connections in the sidebar, with add, edit, test, delete,
 and switch. A dedicated Usage Center groups connections by Cloudflare account,
-with account-level quotas and a manual/headroom-first upload strategy.
+with account-level quotas and manual upload targeting.
 Add-connection flow: account name (local label) → Account ID/endpoint →
 credentials → bucket (optional) → save.
 
@@ -158,9 +158,10 @@ Enforcement (v0):
 - Usage Center: one card per Cloudflare account, with its connections inside;
   cards keep the same height across synced, loading, and unsynced states so
   syncing never reflows the layout;
-  account-level quota editor; manual or headroom-first upload routing. Headroom
-  mode needs a Bucket on a connection, skips full/warning accounts, and blocks
-  when none has headroom.
+  account-level quota editor; manual upload routing. Uploads always stay on the
+  active connection, bucket and folder; when an account reaches its local
+  upload limit LinkR2 explains the account, bucket and reason instead of
+  switching to another account.
 - Local ledger records app-issued class A/B operations by account/month; presigned
   operations are counted as estimates because the actual S3 request is direct.
 - Theme: light/dark, persisted locally; system preference on first run.
