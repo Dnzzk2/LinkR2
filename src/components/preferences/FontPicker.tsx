@@ -1,454 +1,208 @@
-import {
-  useCallback,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-  type RefObject,
-} from "react";
-import { Check, ChevronDown, Search } from "lucide-react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Check, ChevronDown, LoaderCircle, Search } from "lucide-react";
 import { Popover } from "radix-ui";
 
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useFonts } from "@/hooks/useFonts";
-import { useVirtualRows } from "@/hooks/useVirtualRows";
 import {
-  filterFontOptions,
-  fontIndexById,
-  fontIndexIsMounted,
-  nextActiveIndex,
-  prepareSystemFontOptions,
-  scrollTopToReveal,
+  filterFontOptions, nextActiveIndex, prepareSystemFontOptions, scrollTopToReveal,
   type FontPickerOption,
 } from "@/lib/fontPickerModel";
+import { fontSample, prepareFontPreviews, type FontPreviews } from "@/lib/fontPreviews";
 import {
   fontFamily, isLocalFont, MONO_FONTS, UI_FONTS,
   type FontRole, type SystemFont,
 } from "@/lib/fonts";
 import { useI18n } from "@/lib/i18n";
-import {
-  invalidateSystemFonts,
-  loadSystemFonts,
-  peekSystemFonts,
-} from "@/lib/systemFonts";
+import { loadSystemFonts, peekSystemFonts } from "@/lib/systemFonts";
 
-const FONT_ROW_HEIGHT = 36;
-const FONT_OVERSCAN = 4;
-const FONT_INITIAL_ROWS = 12;
-
-function FontOptionRow({
-  option,
-  globalIndex,
-  totalMatches,
-  listId,
-  role,
-  selected,
-  active,
-  showSamples,
-  onHover,
-  onChoose,
-}: {
-  option: FontPickerOption;
-  globalIndex: number;
-  totalMatches: number;
-  listId: string;
-  role: FontRole;
-  selected: boolean;
-  active: boolean;
-  showSamples: boolean;
-  onHover: (index: number) => void;
-  onChoose: (id: string) => void;
-}) {
-  return (
-    <div
-      role="option"
-      aria-selected={selected}
-      aria-posinset={globalIndex + 1}
-      aria-setsize={totalMatches}
-      id={`${listId}-${globalIndex}`}
-      data-active={active}
-      onClick={() => onChoose(option.id)}
-      onMouseMove={() => onHover(globalIndex)}
-      className="font-option flex h-9 cursor-pointer items-center gap-2 rounded-lg px-2 text-[13px] data-[active=true]:bg-accent"
-    >
-      <span className="truncate">{option.name}</span>
-      {option.alias && (
-        <span className="truncate text-[11px] text-muted-foreground">{option.alias}</span>
-      )}
-      <span className="ml-auto w-4 shrink-0">
-        {selected && <Check className="size-3.5" />}
-      </span>
-      <span
-        aria-hidden
-        className="inline-flex w-10 shrink-0 items-center text-base"
-        style={showSamples ? { fontFamily: fontFamily(role, option.id) } : undefined}
-      >
-        {showSamples ? (role === "mono" ? "Il01" : "Aa云") : null}
-      </span>
-    </div>
-  );
-}
-
-function SystemFontOptions({
-  options,
-  builtinCount,
-  totalMatches,
-  listId,
-  role,
-  value,
-  activeIndex,
-  showSamples,
-  listRef,
-  onHover,
-  onChoose,
-  onWindowChange,
-}: {
-  options: FontPickerOption[];
-  builtinCount: number;
-  totalMatches: number;
-  listId: string;
-  role: FontRole;
-  value: string;
-  activeIndex: number;
-  showSamples: boolean;
-  listRef: RefObject<HTMLDivElement | null>;
-  onHover: (index: number) => void;
-  onChoose: (id: string) => void;
-  onWindowChange: (start: number, end: number) => void;
-}) {
-  const virtual = useVirtualRows<HTMLDivElement>({
-    count: options.length,
-    rowHeight: FONT_ROW_HEIGHT,
-    overscan: FONT_OVERSCAN,
-    initialCount: FONT_INITIAL_ROWS,
-    deferInitialMeasure: true,
-  });
-
-  const setContainerRef = useCallback(
-    (node: HTMLDivElement | null) => {
-      virtual.ref.current = node;
-      listRef.current = node;
-    },
-    [listRef, virtual.ref],
-  );
+function usePickerFonts(role: FontRole) {
+  const [fonts, setFonts] = useState(peekSystemFonts);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [requested, setRequested] = useState(false);
+  const [samples, setSamples] = useState<FontPreviews | null>(null);
 
   useEffect(() => {
-    onWindowChange(virtual.start, virtual.end);
-  }, [onWindowChange, virtual.end, virtual.start]);
+    if (fonts) return;
+    let cancelled = false;
+    loadSystemFonts().then(
+      (items) => {
+        if (cancelled) return;
+        setFonts(items);
+        setFailed(false);
+      },
+      () => { if (!cancelled) setFailed(true); },
+    );
+    return () => { cancelled = true; };
+  }, [attempt, fonts]);
 
-  return (
-    <div
-      ref={setContainerRef}
-      style={{
-        paddingTop: virtual.paddingTop,
-        paddingBottom: virtual.paddingBottom,
-      }}
-    >
-      {options.slice(virtual.start, virtual.end).map((option, offset) => {
-        const localIndex = virtual.start + offset;
-        const globalIndex = builtinCount + localIndex;
-        return (
-          <FontOptionRow
-            key={option.id}
-            option={option}
-            globalIndex={globalIndex}
-            totalMatches={totalMatches}
-            listId={listId}
-            role={role}
-            selected={value === option.id}
-            active={globalIndex === activeIndex}
-            showSamples={showSamples}
-            onHover={onHover}
-            onChoose={onChoose}
-          />
-        );
-      })}
-    </div>
-  );
+  useEffect(() => {
+    if (!requested || !fonts || samples) return;
+    let cancelled = false;
+    void prepareFontPreviews(fonts, role).then((result) => {
+      if (cancelled) return;
+      setSamples(result);
+    });
+    return () => { cancelled = true; };
+  }, [fonts, requested, samples, role]);
+
+  return {
+    fonts,
+    failed,
+    samples,
+    loading: !failed && !samples,
+    prepare: () => setRequested(true),
+    retry: () => {
+      setFailed(false);
+      setAttempt((n) => n + 1);
+    },
+  };
 }
+
+// Mount with the portal, after its rows exist. Moving the highlight only
+// touches two nodes and leaves the memoized options and native scroll alone.
+function ActiveFont({ id, onReveal }: { id: string; onReveal?: () => void }) {
+  useLayoutEffect(() => {
+    const row = document.getElementById(id);
+    if (!row) return;
+    row.dataset.active = "true";
+    return () => { delete row.dataset.active; };
+  }, [id]);
+
+  useLayoutEffect(() => {
+    if (!onReveal) return;
+    onReveal();
+    // Radix may constrain the viewport again after positioning the popover.
+    const frame = requestAnimationFrame(onReveal);
+    return () => cancelAnimationFrame(frame);
+  }, [onReveal]);
+  return null;
+}
+
+const emptyFonts: SystemFont[] = [];
 
 export function FontPicker({ role }: { role: FontRole }) {
   const { fonts, setFonts } = useFonts();
   const { t, locale } = useI18n();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const [active, setActive] = useState(0);
-  const [systemFonts, setSystemFonts] = useState<SystemFont[]>(
-    () => peekSystemFonts() ?? [],
-  );
-  const [status, setStatus] = useState<"loading" | "ready" | "failed">(
-    () => (peekSystemFonts() ? "ready" : "loading"),
-  );
-  const [retry, setRetry] = useState(0);
-  const [virtualRange, setVirtualRange] = useState({ start: 0, end: 0 });
+  const [active, setActive] = useState<number | null>(null);
   const listId = useId();
   const viewportRef = useRef<HTMLDivElement>(null);
-  const systemListRef = useRef<HTMLDivElement>(null);
-  const pendingRevealRef = useRef(false);
-  const interactedRef = useRef(false);
-  const deferSamplesRef = useRef(false);
-  const sampleSettleTimerRef = useRef<number | null>(null);
-  const [deferSamples, setDeferSamples] = useState(false);
   const label = t(role === "ui" ? "界面字体" : "等宽字体");
   const value = fonts[role];
+  const { fonts: installed, failed, samples, loading, prepare, retry } = usePickerFonts(role);
 
-  useEffect(() => {
-    // Warm the shared list as soon as the settings card mounts, so the first
-    // open does not wait for the native CoreText scan.
-    let cancelled = false;
-    const cached = peekSystemFonts();
-    if (cached) {
-      setSystemFonts(cached);
-      setStatus("ready");
-      return;
-    }
-    void loadSystemFonts()
-      .then((items) => {
-        if (cancelled) return;
-        setSystemFonts(items);
-        setStatus("ready");
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!open) return;
-    let cancelled = false;
-    const cached = peekSystemFonts();
-    if (cached) {
-      setSystemFonts(cached);
-      setStatus("ready");
-      return () => {
-        cancelled = true;
-      };
-    }
-    setStatus("loading");
-    void loadSystemFonts()
-      .then((items) => {
-        if (cancelled) return;
-        setSystemFonts(items);
-        setStatus("ready");
-      })
-      .catch(() => {
-        if (!cancelled) setStatus("failed");
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [open, retry]);
-
-  const builtinOptions = useMemo<FontPickerOption[]>(() => {
+  const builtins = useMemo<FontPickerOption[]>(() => {
     const table = role === "ui" ? UI_FONTS : MONO_FONTS;
     return Object.entries(table).map(([id, option]) => {
       const name = t(option.name);
       return { id, name, alias: "", searchText: name.toLowerCase() };
     });
   }, [role, t]);
+  const system = prepareSystemFontOptions(installed ?? emptyFonts, role, locale);
+  const selected = system.indexById.get(value);
+  const current = selected === undefined
+    ? builtins.find((item) => item.id === value)
+    : system.options[selected];
+  const options = useMemo(() => [...builtins, ...system.options], [builtins, system]);
+  const matches = useMemo(() => filterFontOptions(options, query), [options, query]);
 
-  const systemOptions = useMemo(
-    () => prepareSystemFontOptions(systemFonts, role, locale),
-    [locale, role, systemFonts],
-  );
-  const builtinMatches = useMemo(
-    () => filterFontOptions(builtinOptions, query),
-    [builtinOptions, query],
-  );
-  const systemMatches = useMemo(
-    () => filterFontOptions(systemOptions.options, query),
-    [query, systemOptions],
-  );
-  const totalMatches = builtinMatches.length + systemMatches.length;
-  const allIndex = useMemo(
-    () => fontIndexById(builtinOptions, systemOptions.options),
-    [builtinOptions, systemOptions],
-  );
-  const currentIndex = allIndex.get(value);
-  const current =
-    currentIndex === undefined
-      ? undefined
-      : currentIndex < builtinOptions.length
-        ? builtinOptions[currentIndex]
-        : systemOptions.options[currentIndex - builtinOptions.length];
-  const activeIndex =
-    totalMatches === 0 ? -1 : Math.min(Math.max(0, active), totalMatches - 1);
-
-  const optionAtIndex = useCallback(
-    (index: number): FontPickerOption | undefined =>
-      index < builtinMatches.length
-        ? builtinMatches[index]
-        : systemMatches[index - builtinMatches.length],
-    [builtinMatches, systemMatches],
-  );
-
-  const scrollIndexToView = useCallback(
-    (index: number) => {
-      const viewport = viewportRef.current;
-      if (!viewport || index < 0 || index >= totalMatches) return;
-      let itemTop: number;
-      if (index < builtinMatches.length) {
-        // Built-in rows are only a handful and always mounted; the focused
-        // virtual system row is located numerically below.
-        const element = document.getElementById(`${listId}-${index}`);
-        if (!element) return;
-        const rect = element.getBoundingClientRect();
-        itemTop = rect.top - viewport.getBoundingClientRect().top + viewport.scrollTop;
-      } else {
-        const list = systemListRef.current;
-        if (!list) return;
-        const listTop =
-          list.getBoundingClientRect().top -
-          viewport.getBoundingClientRect().top +
-          viewport.scrollTop;
-        itemTop = listTop + (index - builtinMatches.length) * FONT_ROW_HEIGHT;
-      }
-      const nextScrollTop = scrollTopToReveal({
-        itemTop,
-        rowHeight: FONT_ROW_HEIGHT,
-        scrollTop: viewport.scrollTop,
-        viewportHeight: viewport.clientHeight,
-      });
-      if (nextScrollTop !== null) viewport.scrollTop = nextScrollTop;
-    },
-    [builtinMatches.length, listId, totalMatches],
-  );
-
-  const selectedMatchIndex = (): number => {
-    const index = allIndex.get(value);
-    return index === undefined ? 0 : index;
-  };
+  const selectedIndex = selected === undefined
+    ? Math.max(0, builtins.findIndex((item) => item.id === value))
+    : builtins.length + selected;
+  const index = loading ? -1 : Math.min(active ?? selectedIndex, matches.length - 1);
 
   function handleOpenChange(next: boolean) {
     setOpen(next);
-    if (!next) {
-      pendingRevealRef.current = false;
-      interactedRef.current = false;
-      return;
+    if (next) {
+      prepare();
+      setQuery("");
+      setActive(null);
     }
-    setQuery("");
-    setActive(selectedMatchIndex());
-    setVirtualRange({ start: 0, end: 0 });
-    pendingRevealRef.current = true;
-    interactedRef.current = false;
   }
 
-  useEffect(() => {
-    if (!open || !pendingRevealRef.current) return;
-    if (interactedRef.current) {
-      pendingRevealRef.current = false;
-      return;
-    }
-    const selectedIndex = allIndex.get(value);
-    if (selectedIndex === undefined) {
-      if (status !== "loading") pendingRevealRef.current = false;
-      return;
-    }
-    // Radix portals the popover content after the open render. Keep the
-    // pending reveal until the real ScrollArea and the virtual container have
-    // committed their refs; the window-state update below re-runs this effect.
-    if (!viewportRef.current) return;
-    if (selectedIndex >= builtinMatches.length && !systemListRef.current) return;
-    // Radix also settles the available-height CSS variable one frame after
-    // mounting the portal. Wait for that layout before measuring the target
-    // row; otherwise a temporarily tall viewport thinks everything is visible.
-    const frame = window.requestAnimationFrame(() => {
-      if (!pendingRevealRef.current || interactedRef.current || !open) return;
-      const index = allIndex.get(value);
-      if (index === undefined || !viewportRef.current) return;
-      if (index >= builtinMatches.length && !systemListRef.current) return;
-      pendingRevealRef.current = false;
-      setActive(index);
-      scrollIndexToView(index);
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [
-    allIndex,
-    builtinMatches.length,
-    open,
-    scrollIndexToView,
-    status,
-    value,
-    virtualRange.end,
-    virtualRange.start,
-  ]);
-
-  const handleHover = useCallback((index: number) => {
-    interactedRef.current = true;
-    pendingRevealRef.current = false;
-    setActive(index);
-  }, []);
-
-  const handleWindowChange = useCallback((start: number, end: number) => {
-    setVirtualRange((current) =>
-      current.start === start && current.end === end ? current : { start, end },
-    );
-  }, []);
-
-  const handleViewportScroll = useCallback(() => {
-    if (pendingRevealRef.current) {
-      interactedRef.current = true;
-      pendingRevealRef.current = false;
-    }
-    if (!deferSamplesRef.current) {
-      deferSamplesRef.current = true;
-      setDeferSamples(true);
-    }
-    if (sampleSettleTimerRef.current !== null) {
-      window.clearTimeout(sampleSettleTimerRef.current);
-    }
-    sampleSettleTimerRef.current = window.setTimeout(() => {
-      sampleSettleTimerRef.current = null;
-      deferSamplesRef.current = false;
-      setDeferSamples(false);
-    }, 120);
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      if (sampleSettleTimerRef.current !== null) {
-        window.clearTimeout(sampleSettleTimerRef.current);
-      }
-    };
-  }, []);
-
-  function changeQuery(next: string) {
-    setQuery(next);
-    setActive(0);
-    setVirtualRange({ start: 0, end: 0 });
-    interactedRef.current = true;
-    pendingRevealRef.current = false;
-    if (viewportRef.current) viewportRef.current.scrollTop = 0;
-  }
-
-  function choose(id: string) {
+  const choose = useCallback((id: string) => {
     setFonts({ ...fonts, [role]: id });
-    pendingRevealRef.current = false;
-    interactedRef.current = false;
     setOpen(false);
-  }
+  }, [fonts, role, setFonts]);
 
-  const activeMounted =
-    activeIndex >= 0 &&
-    fontIndexIsMounted({
-      index: activeIndex,
-      total: totalMatches,
-      builtinCount: builtinMatches.length,
-      windowStart: virtualRange.start,
-      windowEnd: virtualRange.end,
+  const reveal = useCallback((position: number) => {
+    const viewport = viewportRef.current;
+    const row = document.getElementById(`${listId}-${position}`);
+    if (!viewport || !row) return;
+    const rect = row.getBoundingClientRect();
+    const top = scrollTopToReveal({
+      itemTop: rect.top - viewport.getBoundingClientRect().top + viewport.scrollTop,
+      rowHeight: rect.height,
+      scrollTop: viewport.scrollTop,
+      viewportHeight: viewport.clientHeight,
     });
-  const activeDescendant = activeMounted ? `${listId}-${activeIndex}` : undefined;
+    if (top !== null) viewport.scrollTop = top;
+  }, [listId]);
+
+  const revealSelected = useCallback(() => reveal(selectedIndex), [reveal, selectedIndex]);
+  const activeId = index < 0 ? undefined : `${listId}-${index}`;
+
+  const rows = useMemo(() => {
+    if (!open || loading) return null;
+    const result = [];
+    let group = "";
+    for (const [i, option] of matches.entries()) {
+      const title = isLocalFont(option.id) ? t("系统字体") : t("内置字体");
+      if (title !== group) {
+        group = title;
+        result.push(
+          <p key={title} role="presentation" className="px-2 pt-2 pb-1 text-[11px] text-muted-foreground">
+            {title}
+          </p>,
+        );
+      }
+      const preview = samples?.get(option.id);
+      result.push(
+        <div
+          key={option.id}
+          role="option"
+          aria-selected={value === option.id}
+          id={`${listId}-${i}`}
+          onClick={() => choose(option.id)}
+          onMouseMove={() => setActive(i)}
+          className="flex h-9 cursor-pointer items-center gap-2 rounded-lg px-2 text-[13px] data-[active=true]:bg-accent"
+        >
+          <span className="truncate">{option.name}</span>
+          {option.alias && <span className="truncate text-[11px] text-muted-foreground">{option.alias}</span>}
+          <span className="ml-auto w-4 shrink-0">
+            {value === option.id && <Check className="size-3.5" />}
+          </span>
+          {preview ? (
+            <span
+              aria-hidden
+              className="h-6 w-12 shrink-0 bg-current"
+              style={{ maskImage: preview, maskSize: "contain" }}
+            />
+          ) : (
+            <span
+              aria-hidden
+              className="w-12 shrink-0 text-base"
+              style={{ fontFamily: fontFamily(role, option.id) }}
+            >
+              {fontSample[role]}
+            </span>
+          )}
+        </div>,
+      );
+    }
+    return result;
+  }, [samples, choose, listId, loading, matches, open, role, t, value]);
 
   return (
     <div className="min-w-0 space-y-2">
       <p className="text-[13.5px] font-medium">{label}</p>
-      <Popover.Root
-        open={open}
-        onOpenChange={handleOpenChange}
-      >
+      <Popover.Root open={open} onOpenChange={handleOpenChange}>
         <Popover.Trigger
+          onPointerEnter={prepare}
+          onFocus={prepare}
           aria-label={label}
           className="flex h-9 w-full items-center justify-between gap-2 rounded-lg border border-input px-3 text-[13px] shadow-xs outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50 dark:bg-input/30"
         >
@@ -463,7 +217,7 @@ export function FontPicker({ role }: { role: FontRole }) {
             align="start"
             sideOffset={6}
             collisionPadding={10}
-            className="z-50 flex max-h-[min(350px,var(--radix-popover-content-available-height))] w-[var(--radix-popover-trigger-width)] min-w-[min(264px,90vw)] flex-col overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-lg backdrop-blur-xl [font-family:var(--system-ui-font)]"
+            className="z-50 flex max-h-[min(350px,var(--radix-popover-content-available-height,350px))] w-[var(--radix-popover-trigger-width)] min-w-[min(264px,90vw)] flex-col overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-lg backdrop-blur-xl [font-family:var(--system-ui-font)]"
           >
             <div className="flex shrink-0 items-center gap-2 border-b px-3">
               <Search className="size-3.5 text-muted-foreground" />
@@ -473,31 +227,32 @@ export function FontPicker({ role }: { role: FontRole }) {
                 aria-controls={listId}
                 aria-expanded
                 aria-autocomplete="list"
-                aria-activedescendant={activeDescendant}
+                aria-activedescendant={activeId}
                 placeholder={t("搜索字体")}
                 className="h-10 min-w-0 flex-1 bg-transparent text-[13px] outline-none"
                 value={query}
-                onChange={(event) => changeQuery(event.target.value)}
+                onChange={(event) => {
+                  setQuery(event.target.value);
+                  setActive(0);
+                  if (viewportRef.current) viewportRef.current.scrollTop = 0;
+                }}
                 onKeyDown={(event) => {
                   if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) {
                     return;
                   }
-                  if (!totalMatches) return;
+                  if (index < 0) return;
                   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
                     event.preventDefault();
                     const next = nextActiveIndex(
-                      activeIndex,
+                      index,
                       event.key === "ArrowDown" ? 1 : -1,
-                      totalMatches,
+                      matches.length,
                     );
-                    interactedRef.current = true;
-                    pendingRevealRef.current = false;
                     setActive(next);
-                    scrollIndexToView(next);
+                    reveal(next);
                   } else if (event.key === "Enter") {
                     event.preventDefault();
-                    const selected = optionAtIndex(activeIndex);
-                    if (selected) choose(selected.id);
+                    choose(matches[index].id);
                   }
                 }}
               />
@@ -507,81 +262,32 @@ export function FontPicker({ role }: { role: FontRole }) {
               className="min-h-0 flex-1"
               viewportRef={viewportRef}
               viewportClassName="overscroll-contain p-1"
-              viewportProps={{
-                id: listId,
-                role: "listbox",
-                "aria-label": label,
-                onScroll: handleViewportScroll,
-              }}
+              viewportProps={{ id: listId, role: "listbox", "aria-label": label, "aria-busy": loading }}
             >
-              {builtinMatches.length > 0 && (
-                <>
-                  <p
-                    role="presentation"
-                    className="px-2 pt-2 pb-1 text-[11px] text-muted-foreground"
-                  >
-                    {t("内置字体")}
-                  </p>
-                  {builtinMatches.map((option, index) => (
-                    <FontOptionRow
-                      key={option.id}
-                      option={option}
-                      globalIndex={index}
-                      totalMatches={totalMatches}
-                      listId={listId}
-                      role={role}
-                        selected={value === option.id}
-                        active={index === activeIndex}
-                        showSamples={!deferSamples}
-                        onHover={handleHover}
-                      onChoose={choose}
-                    />
-                  ))}
-                </>
-              )}
-              {systemMatches.length > 0 && (
-                <>
-                  <p
-                    role="presentation"
-                    className="px-2 pt-2 pb-1 text-[11px] text-muted-foreground"
-                  >
-                    {t("系统字体")}
-                  </p>
-                  <SystemFontOptions
-                    key={query}
-                    options={systemMatches}
-                    builtinCount={builtinMatches.length}
-                    totalMatches={totalMatches}
-                    listId={listId}
-                    role={role}
-                    value={value}
-                    activeIndex={activeIndex}
-                    showSamples={!deferSamples}
-                    listRef={systemListRef}
-                    onHover={handleHover}
-                    onChoose={choose}
-                    onWindowChange={handleWindowChange}
-                  />
-                </>
+              {rows}
+              {activeId && (
+                <ActiveFont
+                  key={matches[index].id}
+                  id={activeId}
+                  onReveal={active === null ? revealSelected : undefined}
+                />
               )}
             </ScrollArea>
-            {status !== "ready" || !totalMatches || !systemOptions.options.length ? (
+            {loading ? (
+              <div role="status" className="flex h-[300px] min-h-0 items-center justify-center gap-2 text-xs text-muted-foreground">
+                <LoaderCircle aria-hidden className="size-4 motion-safe:animate-spin" />
+                {installed ? t("正在准备字体预览…") : t("加载中…")}
+              </div>
+            ) : failed || !matches.length || !system.options.length ? (
               <div role="status" className="px-3 py-3 text-center text-xs text-muted-foreground">
-                {status === "loading" ? t("加载中…") : status === "failed" ? (
+                {failed ? (
                   <>
                     {t("无法读取系统字体。")}
-                    <button
-                      type="button"
-                      className="ml-2 underline"
-                      onClick={() => {
-                        invalidateSystemFonts();
-                        setRetry(retry + 1);
-                      }}
-                    >
+                    <button type="button" className="ml-2 underline" onClick={retry}>
                       {t("重试")}
                     </button>
                   </>
-                ) : !systemOptions.options.length ? t("暂无可用的系统字体") : t("没有匹配的字体")}
+                ) : !system.options.length ? t("暂无可用的系统字体") : t("没有匹配的字体")}
               </div>
             ) : null}
           </Popover.Content>

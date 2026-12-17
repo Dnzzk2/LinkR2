@@ -1391,6 +1391,7 @@ Object.assign(EN, {
   "内置字体": "Built-in fonts",
   "系统字体": "System fonts",
   "搜索字体": "Search fonts",
+  "正在准备字体预览…": "Preparing font previews…",
   "暂无可用的系统字体": "No system fonts available",
   "没有匹配的字体": "No matching fonts",
   "无法读取系统字体。": "Could not load system fonts.",
