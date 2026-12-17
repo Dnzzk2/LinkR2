@@ -951,11 +951,12 @@ async fn desktop_window_action(Json(body): Json<Value>) -> Response {
             | "resume_popover_blur"
             | "popover_theme_light"
             | "popover_theme_dark"
+            | "theme_sync"
     ) {
         return error(StatusCode::BAD_REQUEST, "不支持的窗口动作。");
     }
     if let Some(cb) = WINDOW_ACTION.get() {
-        cb(action);
+        cb(action, &body);
     }
     Json(json!({ "ok": true })).into_response()
 }
@@ -3280,7 +3281,8 @@ fn error(status: StatusCode, message: &str) -> Response {
 }
 
 static RUNTIME_HANDLE: OnceLock<tokio::runtime::Handle> = OnceLock::new();
-static WINDOW_ACTION: OnceLock<std::sync::Arc<dyn Fn(&str) + Send + Sync>> = OnceLock::new();
+static WINDOW_ACTION: OnceLock<std::sync::Arc<dyn Fn(&str, &Value) + Send + Sync>> =
+    OnceLock::new();
 static UPLOAD_NOTIFY: OnceLock<std::sync::Arc<dyn Fn(&quick_upload::QuickUploadResult) + Send + Sync>> = OnceLock::new();
 static VAULT_STATE_NOTIFY: OnceLock<std::sync::Arc<dyn Fn(bool) + Send + Sync>> = OnceLock::new();
 static DESKTOP_SYNC_SECRET: OnceLock<String> = OnceLock::new();
@@ -3295,7 +3297,9 @@ fn notify_vault_state(unlocked: bool) {
     }
 }
 
-pub fn set_window_action_handler(handler: std::sync::Arc<dyn Fn(&str) + Send + Sync>) {
+pub fn set_window_action_handler(
+    handler: std::sync::Arc<dyn Fn(&str, &Value) + Send + Sync>,
+) {
     let _ = WINDOW_ACTION.set(handler);
 }
 

@@ -319,6 +319,13 @@ export const api = {
       body: JSON.stringify({ action }),
     }),
 
+  /** Tell the native shell the main window's authoritative theme choice. */
+  syncTheme: (mode: "light" | "dark" | "system", theme: "light" | "dark") =>
+    request<{ ok: boolean }>("/api/desktop/window", {
+      method: "POST",
+      body: JSON.stringify({ action: "theme_sync", mode, theme }),
+    }),
+
   syncDesktopSession: (token: string) =>
     request<{ ok: boolean; vault: VaultStatus; connections: ConnectionInfo[] }>(
       "/api/desktop/sync-session",

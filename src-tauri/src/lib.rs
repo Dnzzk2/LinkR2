@@ -23,6 +23,7 @@ use std::sync::atomic::{AtomicBool, AtomicI8, AtomicU16, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use serde_json::Value;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
@@ -32,6 +33,8 @@ static API_PORT_ACTIVE: AtomicU16 = AtomicU16::new(api::API_PORT);
 static POPOVER_PINNED: AtomicBool = AtomicBool::new(false);
 static POPOVER_BLUR_SUSPENDED: AtomicBool = AtomicBool::new(false);
 static POPOVER_THEME_MODE: AtomicI8 = AtomicI8::new(-1);
+/// The main window owns the preference. -1 = system, 0 = light, 1 = dark.
+static THEME_MODE: AtomicI8 = AtomicI8::new(-1);
 static POPOVER_BLUR_HIDDEN_AT: Mutex<Option<Instant>> = Mutex::new(None);
 
 const POPOVER_WIDTH: f64 = 336.0;
@@ -172,6 +175,38 @@ fn style_popover(pop: &tauri::WebviewWindow) {
     let _ = pop;
 }
 
+fn theme_mode_code(mode: &str) -> Option<i8> {
+    match mode {
+        "light" => Some(0),
+        "dark" => Some(1),
+        "system" => Some(-1),
+        _ => None,
+    }
+}
+
+fn theme_mode_name(code: i8) -> &'static str {
+    match code {
+        0 => "light",
+        1 => "dark",
+        _ => "system",
+    }
+}
+
+fn theme_sync_script(mode: &str, theme: &str) -> String {
+    let mode_json = serde_json::to_string(mode).unwrap_or_else(|_| "\"light\"".to_string());
+    let theme_json =
+        serde_json::to_string(theme).unwrap_or_else(|_| "\"light\"".to_string());
+    format!(
+        "window.dispatchEvent(new CustomEvent('linkr2:theme', {{ detail: {{ mode: {mode_json}, theme: {theme_json} }} }}));"
+    )
+}
+
+fn emit_theme_sync(app: &AppHandle, mode: &str, theme: &str) {
+    if let Some(pop) = app.get_webview_window("tray-popover") {
+        let _ = pop.eval(&theme_sync_script(mode, theme));
+    }
+}
+
 fn position_popover_under_tray(app: &AppHandle, pop: &tauri::WebviewWindow, rect: tauri::Rect) {
     let scale = app
         .primary_monitor()
@@ -229,7 +264,11 @@ fn toggle_popover(app: &AppHandle, rect: tauri::Rect) {
     };
 
     let init_token = serde_json::to_string(&api::desktop_sync_token()).unwrap_or_else(|_| "\"\"".to_string());
-    let init_script = format!("window.__LINKR2_SYNC_TOKEN__ = {init_token};");
+    let init_theme = serde_json::to_string(theme_mode_name(THEME_MODE.load(Ordering::Relaxed)))
+        .unwrap_or_else(|_| "\"system\"".to_string());
+    let init_script = format!(
+        "window.__LINKR2_SYNC_TOKEN__ = {init_token}; window.__LINKR2_THEME_MODE__ = {init_theme};"
+    );
 
     if let Ok(pop) = WebviewWindowBuilder::new(app, "tray-popover", WebviewUrl::External(url))
         .title("LinkR2 Quick Upload")
@@ -345,7 +384,7 @@ pub fn run() {
             }));
             let _ = api::desktop_sync_token();
             let action_app = app.handle().clone();
-            api::set_window_action_handler(Arc::new(move |action| match action {
+            api::set_window_action_handler(Arc::new(move |action, payload: &Value| match action {
                 "show_main" => {
                     hide_popover_window(&action_app);
                     reveal_main_window(&action_app);
@@ -366,6 +405,22 @@ pub fn run() {
                     POPOVER_THEME_MODE.store(1, Ordering::Relaxed);
                     if let Some(pop) = action_app.get_webview_window("tray-popover") {
                         style_popover(&pop);
+                    }
+                }
+                "theme_sync" => {
+                    let mode = payload.get("mode").and_then(Value::as_str).unwrap_or("");
+                    let theme = payload.get("theme").and_then(Value::as_str).unwrap_or("");
+                    let Some(mode_code) = theme_mode_code(mode) else {
+                        return;
+                    };
+                    if theme != "light" && theme != "dark" {
+                        return;
+                    }
+                    THEME_MODE.store(mode_code, Ordering::Relaxed);
+                    POPOVER_THEME_MODE.store(if theme == "dark" { 1 } else { 0 }, Ordering::Relaxed);
+                    if let Some(pop) = action_app.get_webview_window("tray-popover") {
+                        style_popover(&pop);
+                        emit_theme_sync(&action_app, mode, theme);
                     }
                 }
                 _ => {}
@@ -465,4 +520,28 @@ pub fn run() {
         }
         _ => {}
     });
+}
+
+#[cfg(test)]
+mod theme_tests {
+    use super::*;
+
+    #[test]
+    fn theme_mode_codes_round_trip_and_reject_unknown_modes() {
+        for mode in ["light", "dark", "system"] {
+            assert_eq!(theme_mode_name(theme_mode_code(mode).unwrap()), mode);
+        }
+        assert_eq!(theme_mode_code("blue"), None);
+        assert_eq!(theme_mode_name(-1), "system");
+    }
+
+    #[test]
+    fn theme_sync_script_carries_full_mode_and_resolved_theme() {
+        let script = theme_sync_script("system", "dark");
+        assert!(script.contains("mode: \"system\""), "{script}");
+        assert!(script.contains("theme: \"dark\""), "{script}");
+        assert!(script.contains("linkr2:theme"), "{script}");
+        let explicit = theme_sync_script("light", "light");
+        assert!(explicit.contains("mode: \"light\""), "{explicit}");
+    }
 }
