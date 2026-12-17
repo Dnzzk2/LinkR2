@@ -84,7 +84,6 @@ const EN: Record<string, string> = {
   "全部同步": "Sync all",
   "同步中…": "Syncing…",
   "手动指定": "Manual",
-  "余量优先": "Headroom first",
   "上传策略": "Upload strategy",
   "设置": "Settings",
   "切换": "Switch",
@@ -494,7 +493,6 @@ Object.assign(EN, {
   "已删除存储桶 {name}": "Deleted bucket {name}",
   "桶名需为 3-63 位小写字母、数字或连字符，且不能以连字符开头或结尾。": "Bucket names need 3-63 lowercase letters, numbers, or hyphens, and cannot start or end with a hyphen.",
 
-  "没有余量足够的连接，先在用量与监控同步或调整额度。": "No connection has enough headroom. Sync usage or raise the quota first.",
   "目标目录已有 {count} 个同名文件。选择处理方式后开始上传。": "{count} files with the same names already exist. Choose how to handle them before uploading.",
   "本地账本只统计本应用发起的操作；配置 Analytics Token 可获得账号级准确数据。": "The local ledger only counts operations from this app. Add an Analytics token for account-level accuracy.",
   "不超过 Cloudflare 免费额度：10 GB / 100 万 Class A / 1000 万 Class B。": "Stay within the Cloudflare free tier: 10 GB / 1M Class A / 10M Class B.",
@@ -508,7 +506,6 @@ Object.assign(EN, {
   "其他 S3 客户端、Cloudflare 控制台和已签发的 presigned URL 不受这些偏好约束。": "Other S3 clients, the Cloudflare dashboard, and already-issued presigned URLs ignore these preferences.",
   "额度规则已更新：默认使用 Cloudflare 免费额度，并支持提前阻止。": "Quota rules updated: the Cloudflare free tier is the default and early blocking is supported.",
   "账号额度在“设置”里配置；警告线和硬上限在“偏好设置”里按额度百分比配置。": "Account quotas live in Settings; warning and hard limits are configured as percentages in Preferences.",
-  "手动选择使用当前连接；余量优先按账号余量选择连接，连接需要先设置 Bucket。同账号的额度共享。": "Manual uses the current connection; headroom-first picks the account with the most room. A connection needs a bucket first. Connections on the same account share its quota.",
   "添加第一个连接": "Add your first connection",
   "本地优先的 Cloudflare R2 控制台。你的密钥和主密码只保存在这台设备。": "A local-first Cloudflare R2 console. Your keys and master password stay on this device.",
   "连接你的 R2 账号，之后可以继续添加更多连接。": "Connect your R2 account; you can add more connections later.",
@@ -594,8 +591,6 @@ Object.assign(EN, {
   "额度": "Quota",
   "账号额度在“设置”里配置；警告线和硬上限在“偏好设置”里按额度百分比配置。":
     "Account quota is configured in Settings. Warning and hard limits are percentages configured in Preferences.",
-  "手动选择使用当前连接；余量优先按账号余量选择连接，连接需要先设置 Bucket。同账号的额度共享。":
-    "Manual uses the current connection. Headroom-first picks a connection by remaining account quota (each connection needs a bucket). Quota is shared within an account.",
 });
 
 Object.assign(EN, {
@@ -719,17 +714,20 @@ Object.assign(EN, {
 
 Object.assign(EN, {
   "已跳过 {count} 个同名文件。": "Skipped {count} duplicate files.",
+  "已跳过 {count} 个重复路径的输入。": "Skipped {count} inputs with duplicated destination paths.",
   "已重命名 {count} 个同名文件。": "Renamed {count} duplicate files.",
+  "本批输入中有 {count} 个重复的目标路径。": "This batch has {count} duplicated destination paths.",
+  "同批重复路径在跳过或覆盖时只上传一份；自动重命名会为每份生成唯一名称。":
+    "Duplicated paths upload once under Skip or Overwrite; Auto rename gives each file a unique name.",
+  "检查同名文件时服务端返回了重复的分页令牌，已停止上传。":
+    "The server returned a repeated pagination token while checking for existing files; the upload stopped.",
   "{name} 正在上传，已跳过重复选择。": "{name} is already uploading; duplicate selection skipped.",
   "准备分片…": "Preparing parts…",
   "完成 · {parts} 片": "Done · {parts} parts",
   "完成 · {parts} 片（恢复 {resumed} 片）": "Done · {parts} parts ({resumed} resumed)",
   "已取消": "Canceled",
   "创建空文件夹失败：{message}": "Couldn't create empty folders: {message}",
-  "没有余量足够的连接，先在用量与监控同步或调整额度。":
-    "No connection has enough headroom. Sync usage or adjust quotas first.",
   "没有可用的桶。": "No bucket available.",
-  "余量优先：上传到 {name}": "Headroom: uploading to {name}",
   "无法检查同名文件：{message}": "Couldn't check duplicate files: {message}",
   "一次最多打包 100 个文件。": "You can pack up to 100 files at once.",
   "已删除 {name}": "Deleted {name}",
@@ -803,6 +801,7 @@ Object.assign(EN, {
   "ZIP 解压后超过 512 MB，暂不导入。": "The unzipped ZIP exceeds 512 MB and can't be imported.",
   "这个 ZIP 里没有文件。": "This ZIP has no files.",
   "正在导入 {name}…": "Importing {name}…",
+  "正在上传 {count} 个文件…": "Uploading {count} files…",
   "ZIP 导入失败：{message}": "ZIP import failed: {message}",
 });
 
@@ -1119,6 +1118,7 @@ Object.assign(EN, {
   "上方状态从 Cloudflare 只读同步，选用后仅保存在本机，不会改动 Cloudflare 配置。":
     "Domain status is read-only from Cloudflare; selecting one saves it locally without modifying Cloudflare.",
   "已上传 {name}": "Uploaded {name}",
+  "已上传 {count} 个文件": "Uploaded {count} files",
   "已完成 {count} 个文件上传": "Uploaded {count} files",
   "公开访问": "Public access…",
   "公开访问 · {bucket}": "Public access · {bucket}",
@@ -1373,8 +1373,6 @@ Object.assign(EN, {
     "No buckets discovered yet, or pin a default bucket in connection settings.",
   "同一个 Cloudflare 账号下的所有存储桶共享月度免费额度（10 GB 存储、100 万 Class A、1000 万 Class B）；警告线与硬上限在“偏好设置”里配置。":
     "All buckets under the same Cloudflare account share the monthly free tier (10 GB storage, 1M Class A, 10M Class B). Warning and hard limits are configured in Preferences.",
-  "手动选择使用当前连接；余量优先按账号余量选择连接，连接需要先设置默认桶。":
-    "Manual uses the current connection; headroom-first picks the account with the most room (requires a pinned bucket).",
   "刚刚同步": "Synced just now",
   "{min} 分钟前同步": "Last synced {min} min ago",
   "{hr} 小时前同步": "Last synced {hr} hr ago",
@@ -1383,6 +1381,22 @@ Object.assign(EN, {
   "账号列表": "Accounts",
   "来源：Cloudflare Analytics": "Source: Cloudflare Analytics",
   "外观与语言": "Appearance & language",
+  "字体": "Fonts",
+  "界面字体": "Interface font",
+  "等宽字体": "Monospaced font",
+  "系统默认": "System default",
+  "宋体 / Georgia": "Georgia / Songti",
+  "恢复默认字体": "Reset fonts",
+  "字体预览": "Font preview",
+  "内置字体": "Built-in fonts",
+  "系统字体": "System fonts",
+  "搜索字体": "Search fonts",
+  "暂无可用的系统字体": "No system fonts available",
+  "没有匹配的字体": "No matching fonts",
+  "无法读取系统字体。": "Could not load system fonts.",
+  "云海 Cloudscape 01.jpg": "Cloudscape 01.jpg",
+  "菜单和文件名使用界面字体，链接、对象键和代码使用等宽字体。":
+    "Menus and filenames use the interface font. Links, object keys and code use the monospaced font.",
   "配置应用主题与界面显示语言。": "Configure app theme and display language.",
   "来源：本地扫描 + 账本": "Source: Local scan + ledger",
   "本地扫描 + 账本": "Local scan + ledger",
@@ -1591,7 +1605,7 @@ Object.assign(EN, {
   "上传剪贴板": "Upload clipboard",
   "点击外部自动收起": "Clicks outside dismiss",
   "已固定置顶 · 可跨窗口拖放": "Pinned on top · Drop files anytime",
-  "错误信息": "Error",
+  "错误信息": "Error message",
   "已复制路径": "Path copied",
   "点击任意行可展开完整路径与详情": "Click any row to inspect full path & details",
   "配置应用主题与界面显示语言，切换后立即生效。":
@@ -1633,4 +1647,184 @@ Object.assign(EN, {
     "Adjust warning and early-block percentages plus behavior when usage cannot be confirmed.",
   "以下为 R2 平台侧计费与规则边界说明。":
     "Platform-level Cloudflare R2 billing and enforcement boundaries.",
+});
+
+Object.assign(EN, {
+  "多个源文件会写到同一目标，已阻止本次操作：{details}":
+    "Several source files would write to the same target; this operation was blocked: {details}",
+  "{count} 个文件的目标副本已创建，但删除源文件失败，源文件已保留。":
+    "{count} target copies were created, but the source files could not be deleted and were kept.",
+});
+
+Object.assign(EN, {
+  "手动指定当前连接与存储桶。": "Manual: use the current connection and bucket.",
+  "没有可用的连接。": "No connection is available.",
+  "没有可用的上传目标：请先为连接设置 Bucket。":
+    "No upload target: set a Bucket on a connection first.",
+  "没有可用的上传目标：候选连接状态异常或未设置 Bucket。":
+    "No upload target: candidate connections are unhealthy or have no Bucket.",
+  "无法校验上传目标：{message}": "Couldn't validate the upload target: {message}",
+  "未知错误": "Unknown error",
+  "上传目标已不可用：{reason}": "The upload target is no longer available: {reason}",
+  "额度校验未通过。": "The quota check did not pass.",
+  "已取消上传。": "Upload canceled.",
+  "切换上传目标？": "Switch upload target?",
+  "继续上传": "Continue upload",
+  "本次上传的目标与当前浏览位置不同。确认后才会检查同名文件并开始写入。":
+    "This upload targets a different location from the current view. Conflicts are checked and writing starts only after you confirm.",
+  "目录": "Folder",
+  "原因": "Reason",
+  "文件的相对目录会保留。取消后不会写入任何对象。":
+    "Relative folders are preserved. Cancelling writes no objects.",
+});
+
+Object.assign(EN, {
+  "目标连接": "Target connection",
+});
+
+Object.assign(EN, {
+  "上传中断": "Upload interrupted",
+  "未能上传": "Couldn't upload",
+  "未能上传 {name}": "Couldn't upload {name}",
+  "{name} · 网络连接已断开": "{name} · Network connection lost",
+  "{name} · 请重新选择文件后上传": "{name} · Select the file again to upload",
+  "请重新选择文件后上传。": "Select the file again to upload.",
+  "请检查连接后重试。": "Check your connection and try again.",
+  "目标": "Target",
+  "正在重试…": "Retrying…",
+  "回到上传列表": "Back to upload list",
+  "{total} 个文件中有 {failed} 个未上传": "{failed} of {total} files were not uploaded",
+  "失败文件保留在上传列表中，可逐项重试。":
+    "Failed files remain in the upload list and can be retried individually.",
+  "查看失败项": "View failed items",
+  "任务已失效": "Task unavailable",
+  "任务已失效，请重新选择文件后上传。":
+    "Task unavailable. Select the file and upload it again.",
+  "错误码": "Error code",
+  "查看详情": "View details",
+  "收起详情": "Hide details",
+  "通知": "Notifications",
+  "关闭通知": "Close notification",
+  "网络连接已断开": "Network connection lost",
+  "上传未完成": "Upload not completed",
+  "请输入账户 ID 或完整的 Endpoint 地址。":
+    "Enter the account ID or the full Endpoint address.",
+  "请输入 Cloudflare API Token。": "Enter the Cloudflare API Token.",
+  "请输入 Access Key ID。": "Enter the Access Key ID.",
+  "请输入 Secret Access Key。": "Enter the Secret Access Key.",
+  "连接超时": "Connection timed out",
+  "无法连接": "Couldn't connect",
+  "无法保存连接": "Couldn't save the connection",
+  "请检查网络和 Endpoint 地址后重试。":
+    "Check your network and the Endpoint address, then try again.",
+  "请检查连接信息后重试。": "Check the connection details and try again.",
+  "未复制": "Not copied",
+  "已复制，未能确认原文件是否已删除":
+    "Copied; couldn't confirm whether the original was deleted",
+  "源目录": "Source folder",
+  "移动结果": "Move results",
+  "复制结果": "Copy results",
+  "已移动 {done} 个文件，另有 {failed} 个未完成":
+    "Moved {done} files; {failed} more didn't finish",
+  "已复制 {done} 个文件，另有 {failed} 个未完成":
+    "Copied {done} files; {failed} more didn't finish",
+  "{copiedFail} 个未复制，{deleteFail} 个已复制但未能确认原文件是否已删除。":
+    "{copiedFail} not copied; {deleteFail} copied but the original couldn't be confirmed deleted.",
+  "{count} 个未复制。": "{count} not copied.",
+  "{count} 个已复制，但未能确认原文件是否已删除。":
+    "{count} copied, but the original couldn't be confirmed deleted.",
+  "查看这 {count} 个文件": "View these {count} files",
+});
+
+Object.assign(EN, {
+  "上传到": "Upload to",
+  "选择上传位置": "Choose upload destination",
+  "已设为默认上传位置": "Default upload destination updated",
+  "仅本次上传": "Use for this upload",
+  "仅本次": "this upload only",
+  "目录选择方式": "Destination picker view",
+  "快速选择": "Quick picks",
+  "默认目录": "Default folder",
+  "尚未配置默认位置": "No default destination configured",
+  "主窗口当前目录": "Main window's current folder",
+  "主窗口尚未打开文件目录": "The main window has no folder open",
+  "最近使用": "Recently used",
+  "暂无最近使用": "No recent destinations",
+  "逐层浏览": "Browse folders",
+  "返回上一级": "Go to parent folder",
+  "先选择存储桶": "Select a bucket first",
+  "加载目录中…": "Loading folders…",
+  "此目录下没有子文件夹": "No subfolders here",
+  "仅本次上传：只用于这一次上传；设为默认才会更改全局快捷键的上传目标。":
+    "This upload only. Only Set as default changes the global shortcut's upload target.",
+  "仅本次使用；设为默认才会更改全局快捷键目标。":
+    "Use once; Set as default changes the global shortcut target.",
+  "只用于这一次上传，不修改全局快捷键目标":
+    "Use for this upload only; does not change the global shortcut target",
+  "设为默认，将更改全局快捷键的上传目标":
+    "Set as default; changes the global shortcut's upload target",
+  "设为默认": "Set as default",
+  "配置快捷上传的默认连接、存储桶、默认目录与文件名规则。":
+    "Configure the default connection, bucket, folder, and filename rule.",
+  "留空表示根目录。托盘中的「上传到」可为单次上传临时切换这里。":
+    "Leave empty for the bucket root. The tray's Upload to picker can override it for one upload.",
+  "旧版路径模板（保留）": "Legacy path template (preserved)",
+  "旧版模板把目录和文件名写在一起。为兼容旧上传会继续生效；清空此字段后保存，即改用独立的文件名规则。":
+    "Legacy templates combine folders and filenames. They keep working for compatibility; clear this field and save to switch to the separate filename rule.",
+  "文件名规则（清空旧版模板后生效）":
+    "Filename rule (applies after clearing the legacy template)",
+  "文件名规则": "Filename rule",
+  "只写文件名，目录由上方默认目录或托盘「上传到」决定。":
+    "Filename only; the folder comes from the default folder above or the tray's Upload to picker.",
+  "文件名规则不能包含 /。": "The filename rule cannot contain /.",
+});
+
+Object.assign(EN, {
+  "保留两份": "Keep both",
+  "覆盖同名": "Overwrite existing",
+  "目标目录已有同名文件": "The destination already has files with these names",
+  "目标目录已有 {count} 个同名文件。选择处理方式后才会写入或删除任何文件。":
+    "{count} file names already exist in the destination. Nothing will be written or deleted until you choose.",
+  "“保留两份”会为同名文件生成新名称，并在写入前再次确认新名称可用。未显式覆盖的写入会附带条件保护；若检查后出现同名对象，写入会失败并保留源文件。":
+    "Keep both gives same-named files a new suffix and confirms that name is free before writing. Writes you did not explicitly mark as overwrite use a destination condition; if an object with that name appears after the check, the write fails and the source is kept.",
+  "目标位置": "Target",
+  "未确认": "Unconfirmed",
+  "未确认的项目未计入成功。请核对下列目标位置与两处列表，避免重复复制或再次删除。":
+    "Unconfirmed items are not counted as successful. Check the target locations below and both folder listings so you don't copy or delete twice.",
+  "移动未完成，请核对文件状态。": "The move did not complete. Check the file state before trying again.",
+  "复制未完成，请核对文件状态。": "The copy did not complete. Check the file state before trying again.",
+  "重命名未完成，请核对文件状态。": "The rename did not complete. Check the file state before trying again.",
+});
+
+Object.assign(EN, {
+  "已移动到 {target}": "Moved to {target}",
+  "待核对": "Needs review",
+  "未执行": "Not started",
+  "这一批请求已发出但连接中断，对象是否写入尚待核对，不会自动重试。":
+    "This batch was sent but the connection dropped; whether the objects were written needs review. It will not be retried automatically.",
+  "这些项目因前一批请求中断而未执行，不会自动重试。":
+    "These items were not sent because an earlier batch was interrupted. They will not be retried automatically.",
+});
+
+Object.assign(EN, {
+  "{count} 个请求中断，状态待核对。":
+    "{count} request(s) interrupted; their state needs review.",
+  "{count} 个未执行。": "{count} not started.",
+  "文件会保留原名，放进这个目录；提交时会先检查同名文件，默认保留两份。":
+    "Files keep their names in this folder. Same-named files are checked before submitting; Keep both is the default.",
+});
+
+Object.assign(EN, {
+  "目标桶": "Target bucket",
+  "查看账号额度": "View account quota",
+  "当前账号已达到本地上传上限。文件尚未上传。":
+    "This account has reached its local upload limit. No files were uploaded.",
+  "当前账号已达到本地上传上限。本次重试未上传文件，请查看现有上传结果。":
+    "This account has reached its local upload limit. This retry uploaded no files; check the existing per-file results.",
+  "已切换为手动选择上传目标。上传始终使用当前连接与存储桶，不再按余量自动切换账号。":
+    "Switched to manual upload targets. Uploads always use the current connection and bucket; LinkR2 no longer switches accounts based on headroom.",
+  "上传始终使用当前连接、存储桶与目录；需要更换目标时，请先切换连接或存储桶。不会按余量自动切换到其他账号。":
+    "Uploads always use the current connection, bucket, and folder. To change the target, switch connection or bucket first; LinkR2 never switches to another account based on headroom.",
+  "限流等待，将于 {time} 重试（约 {seconds} 秒）":
+    "Rate limited; retrying at {time} (about {seconds}s)",
 });

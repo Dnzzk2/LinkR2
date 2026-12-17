@@ -173,6 +173,90 @@ export type UploadItem = {
   mode: "single" | "multipart";
   detail?: string;
   error?: string;
+  /** Server-provided code when available; details may show it. */
+  errorCode?: string;
+  /** Failure summaries merge by batch, never by filename. */
+  batchId?: string;
+  batchTotal?: number;
+};
+
+/** A resume claim: existing reservations for this upload should not be counted twice. */
+export type UploadReservationClaim = {
+  key: string;
+  /** Multipart uploadId, or empty to claim the single-PUT placeholder for the key. */
+  uploadId?: string;
+};
+
+/** Read-only quota preview from the Rust quota evaluator. */
+export type UploadPreview = {
+  /** Allowed with the expected upload bytes added. Use for the final write check. */
+  allowed: boolean;
+  /** Allowed without the new expected bytes; conflicts may still reduce the batch. */
+  eligible: boolean;
+  reason: string | null;
+  usageKnown: boolean;
+  storageKnown: boolean;
+  /** Projected worst utilization percentage, including expected bytes; null when usage is unknown. */
+  worstPercent: number | null;
+  storagePercent: number;
+  classAPercent: number;
+  classBPercent: number;
+  storageBytes: number;
+  reservedBytes: number;
+  pendingBytes: number;
+  /** Reservation bytes already owned by this resumed upload and credited once. */
+  creditedBytes: number;
+  accountKey: string;
+};
+
+export type BatchTransferItemStatus =
+  | "copied"
+  | "moved"
+  | "copy_failed"
+  | "source_delete_failed"
+  /** The batch request was interrupted after it was sent; inspect the target. */
+  | "review_required"
+  /** A later batch was never sent because an earlier batch was interrupted. */
+  | "not_started";
+
+export type BatchTransferItem = {
+  from: string;
+  to: string;
+  status: BatchTransferItemStatus;
+  error?: string;
+};
+
+/**
+ * Response from POST /objects/copy. `items` is the source of truth; the
+ * legacy summary fields are kept for callers that still read them.
+ */
+export type BatchTransferResult = {
+  items: BatchTransferItem[];
+  copied: Array<{ from: string; to: string }>;
+  failed: Array<{ key: string; error: string }>;
+  deleted: number;
+  deleteFailed: number;
+  move: boolean;
+  targetBucket: string;
+};
+
+/** Response from POST /objects/object/copy. `items` is authoritative. */
+export type SingleCopyResult = {
+  key: string;
+  bucket: string;
+  moved: boolean;
+  copied?: boolean;
+  sourceDeleteFailed?: boolean;
+  error?: string;
+  items?: BatchTransferItem[];
+};
+
+/** Location and metadata captured when a batch transfer was submitted. */
+export type BatchTransferOrigin = {
+  connectionId: string;
+  bucket: string;
+  prefix: string;
+  files: FileEntry[];
 };
 
 export type DeleteObjectsResult = {
@@ -321,8 +405,12 @@ export type QuickUploadConfig = {
   enabled: boolean;
   connectionId: string;
   bucket: string;
+  /** Default target directory (also the quick-upload prefix). */
   prefix: string;
+  /** Legacy combined directory + filename template. Empty for new configs. */
   pathTemplate: string;
+  /** New filename-only rule, used when `pathTemplate` is empty. */
+  fileNameTemplate: string;
   outputFormat: "original" | "webp" | "jpeg";
   quality: number;
   maxWidth: number;
@@ -344,6 +432,13 @@ export type QuickUploadItem = {
   originalSize: number;
   contentType: string;
   uploadedAt: string;
+  targetDirectory: string;
+};
+
+export type QuickUploadTarget = {
+  connectionId: string;
+  bucket: string;
+  directory: string;
 };
 
 export type QuickUploadResult = {

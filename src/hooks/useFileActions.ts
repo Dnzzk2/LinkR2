@@ -1,16 +1,38 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 
-import type { BatchTransferResult } from "@/components/BatchTransferDialog";
 import { api } from "@/lib/api";
 import { messageOf } from "@/lib/format";
 import type { Translate } from "@/lib/i18n";
 import { notify } from "@/lib/notify";
 import { logActivity } from "@/lib/activity";
 import { prefersReducedMotion, supportsViewTransition } from "@/lib/motion";
-import { buildPublicUrl } from "@/lib/paths";
+import { baseOf, buildPublicUrl, parentOf } from "@/lib/paths";
+import {
+  applyBatchTransferToListing,
+  batchTransferActivityEntries,
+  batchTransferItemsFromSingle,
+  batchTransferNeedsRefresh,
+  batchTransferOutcome,
+  batchTransferResultFromItems,
+  pruneBatchTransferSearchResults,
+  pruneBatchTransferSelection,
+} from "@/lib/batchTransfer";
+import {
+  normalizeFolderPrefix,
+  runFolderMoveFlow,
+  runSingleTargetFlow,
+  type FolderMoveInspection,
+  type FolderMovePolicy,
+} from "@/lib/folderMove";
 import { holdAction, holdDeleteIndicator, settleSpinner } from "@/lib/timing";
 import { useLastValue } from "@/hooks/useLastValue";
-import type { FileEntry, FolderEntry, Listing } from "@/types";
+import type {
+  BatchTransferOrigin,
+  BatchTransferResult,
+  FileEntry,
+  FolderEntry,
+  Listing,
+} from "@/types";
 
 type FileActionsInput = {
   activeConnectionId: string;
@@ -19,13 +41,64 @@ type FileActionsInput = {
   t: Translate;
   selected: Set<string>;
   setSelected: Dispatch<SetStateAction<Set<string>>>;
-  setSearchSelected: (next: Set<string>) => void;
+  setSearchSelected: Dispatch<SetStateAction<Set<string>>>;
   patchListing: (mutate: (listing: Listing) => Listing) => void;
   patchResults: (mutate: (results: FileEntry[]) => FileEntry[]) => void;
   fileEntryFor: (key: string, size: number) => FileEntry;
   clearListingCache: () => void;
+  refresh: () => void;
   searchSelectedFiles: () => FileEntry[];
 };
+
+export type FolderMoveConflictState = {
+  inspection: FolderMoveInspection;
+  origin: BatchTransferOrigin;
+  targetBucket: string;
+  targetPrefix: string;
+};
+
+export type TransferNoticeState = {
+  result: BatchTransferResult;
+  origin: BatchTransferOrigin;
+  sourceBucket: string;
+  targetBucket: string;
+  targetPrefix: string;
+  skippedCount: number;
+};
+
+function logTransferActivities(
+  result: BatchTransferResult,
+  origin: BatchTransferOrigin,
+  targetBucket: string,
+) {
+  for (const entry of batchTransferActivityEntries(result, origin, targetBucket)) {
+    logActivity(entry);
+  }
+}
+
+async function copySingleFile(
+  sourceBucket: string,
+  sourceKey: string,
+  targetBucket: string,
+  targetKey: string,
+  move: boolean,
+  connectionId: string,
+  ifNoneMatch: boolean,
+): Promise<BatchTransferResult> {
+  const response = await api.copyObject(
+    sourceBucket,
+    sourceKey,
+    targetKey,
+    move,
+    targetBucket,
+    { connectionId, ifNoneMatch },
+  );
+  return batchTransferResultFromItems(
+    batchTransferItemsFromSingle(response, sourceKey),
+    move,
+    targetBucket,
+  );
+}
 
 /**
  * Single-file and batch mutations (delete, rename/move, copy, folder create and
@@ -42,10 +115,13 @@ export function useFileActions({
   setSearchSelected,
   patchListing,
   patchResults: patchSearchResults,
-  fileEntryFor,
   clearListingCache,
+  refresh,
   searchSelectedFiles,
 }: FileActionsInput) {
+  const locationRef = useRef({ connectionId: activeConnectionId, bucket, prefix });
+  locationRef.current = { connectionId: activeConnectionId, bucket, prefix };
+
   const [shareTargets, setShareTargets] = useState<FileEntry[] | null>(null);
   const [moveBucket, setMoveBucket] = useState("");
   const [copyBucket, setCopyBucket] = useState("");
@@ -71,6 +147,14 @@ export function useFileActions({
   const [busyKeys, setBusyKeys] = useState<Set<string>>(() => new Set());
   const busyKeysRef = useRef<Set<string>>(new Set());
   const busyFoldersRef = useRef<Set<string>>(new Set());
+  const folderMoveRunningRef = useRef(false);
+  const folderMoveConflictResolver = useRef<
+    ((policy: FolderMovePolicy | null) => void) | null
+  >(null);
+  const [pendingFolderMove, setPendingFolderMove] =
+    useState<FolderMoveConflictState | null>(null);
+  const lastPendingFolderMove = useLastValue(pendingFolderMove);
+  const [transferNotice, setTransferNotice] = useState<TransferNoticeState | null>(null);
 
   function lockKeys(keys: string[]): string[] {
     const acquired: string[] = [];
@@ -107,6 +191,25 @@ export function useFileActions({
   useEffect(() => {
     setFolderDeleteError(null);
   }, [pendingFolderDelete]);
+
+  function resolveFolderMove(policy: FolderMovePolicy | null) {
+    const resolve = folderMoveConflictResolver.current;
+    folderMoveConflictResolver.current = null;
+    setPendingFolderMove(null);
+    resolve?.(policy);
+  }
+
+  function askFolderMoveConflict(
+    inspection: FolderMoveInspection,
+    origin: BatchTransferOrigin,
+    targetBucket: string,
+    targetPrefix: string,
+  ): Promise<FolderMovePolicy | null> {
+    return new Promise((resolve) => {
+      folderMoveConflictResolver.current = resolve;
+      setPendingFolderMove({ inspection, origin, targetBucket, targetPrefix });
+    });
+  }
 
   async function copyMarkdown(file: FileEntry, publicBaseUrl?: string) {
     try {
@@ -258,38 +361,77 @@ export function useFileActions({
     const startedAt = performance.now();
     setActionBusy(true);
     setActionError(null);
+    const origin: BatchTransferOrigin = {
+      connectionId: activeConnectionId,
+      bucket,
+      prefix,
+      files: [moveTarget],
+    };
+    const targetPrefix = parentOf(target);
+    const objectExists = async (key: string) =>
+      (await api.objectExists(targetBucketName, key, origin.connectionId)).exists;
     try {
-      await api.copyObject(bucket, moveTarget.key, target, true, targetBucketName);
-      if (activeConnectionId) {
-        logActivity({
-          type: "move",
-          connectionId: activeConnectionId,
-          bucket: targetBucketName,
-          key: target,
-          size: moveTarget.size,
-        });
+      const run = await runSingleTargetFlow(
+        moveTarget.key,
+        target,
+        targetBucketName,
+        true,
+        {
+          objectExists,
+          decide: (inspection) =>
+            askFolderMoveConflict(inspection, origin, targetBucketName, targetPrefix),
+          transfer: ({ from, to, ifNoneMatch }) =>
+            copySingleFile(
+              bucket,
+              from,
+              targetBucketName,
+              to,
+              true,
+              origin.connectionId,
+              ifNoneMatch,
+            ),
+        },
+      );
+      if (run === null) return;
+      if (run.skippedCount > 0) {
+        notify(t("已跳过 {count} 个同名文件。", { count: run.skippedCount }), "warning");
+        setMoveTarget(null);
+        return;
       }
+      const batch = run.result;
+      const items = batch.items;
+      const status = items[0]?.status;
+      const finalTarget = run.plan.items[0]?.to ?? target;
+      const finalTargetPrefix = parentOf(finalTarget);
+      if (status === "source_delete_failed") {
+        handleBatchTransferDone(batch, targetBucketName, finalTargetPrefix, origin, {
+          notify: false,
+        });
+        setTransferNotice({
+          result: batch,
+          origin,
+          sourceBucket: bucket,
+          targetBucket: targetBucketName,
+          targetPrefix: finalTargetPrefix,
+          skippedCount: run.skippedCount,
+        });
+        setMoveTarget(null);
+        return;
+      }
+      if (status !== "moved") {
+        handleBatchTransferDone(batch, targetBucketName, finalTargetPrefix, origin, {
+          notify: false,
+        });
+        await settleSpinner(startedAt);
+        setActionError(items[0]?.error ?? t("移动未完成，请核对文件状态。"));
+        return;
+      }
+      handleBatchTransferDone(batch, targetBucketName, finalTargetPrefix, origin, {
+        notify: false,
+      });
       await holdAction(startedAt, 700);
-      notify(t("已移动 {name}", { name: moveTarget.name }), "success");
-      setSelected((current) => {
-        const next = new Set(current);
-        next.delete(moveTarget.key);
-        return next;
-      });
+      notify(t("已移动到 {target}", { target: finalTarget }), "success");
       setMoveTarget(null);
-      if (targetBucketName !== bucket) clearListingCache();
-      patchListing((listing) => {
-        const files = listing.files.filter((file) => file.key !== moveTarget.key);
-        const direct =
-          targetBucketName === bucket &&
-          target.startsWith(prefix) &&
-          !target.slice(prefix.length).includes("/");
-        const next = direct
-          ? [...files.filter((file) => file.key !== target), fileEntryFor(target, moveTarget.size)]
-          : files;
-        return { ...listing, files: next.sort((left, right) => left.name.localeCompare(right.name)) };
-      });
-      patchSearchResults((results) => results.filter((file) => file.key !== moveTarget.key));
     } catch (cause) {
       const message = messageOf(cause);
       await settleSpinner(startedAt);
@@ -326,31 +468,61 @@ export function useFileActions({
     const startedAt = performance.now();
     setActionBusy(true);
     setActionError(null);
+    const origin: BatchTransferOrigin = {
+      connectionId: activeConnectionId,
+      bucket,
+      prefix,
+      files: [copyTarget],
+    };
+    const targetPrefix = parentOf(target);
+    const objectExists = async (key: string) =>
+      (await api.objectExists(copyBucketName, key, origin.connectionId)).exists;
     try {
-      await api.copyObject(bucket, copyTarget.key, target, false, copyBucketName);
-      if (activeConnectionId) {
-        logActivity({
-          type: "copy",
-          connectionId: activeConnectionId,
-          bucket: copyBucketName,
-          key: target,
-          size: copyTarget.size,
-        });
+      const run = await runSingleTargetFlow(
+        copyTarget.key,
+        target,
+        copyBucketName,
+        false,
+        {
+          objectExists,
+          decide: (inspection) =>
+            askFolderMoveConflict(inspection, origin, copyBucketName, targetPrefix),
+          transfer: ({ from, to, ifNoneMatch }) =>
+            copySingleFile(
+              bucket,
+              from,
+              copyBucketName,
+              to,
+              false,
+              origin.connectionId,
+              ifNoneMatch,
+            ),
+        },
+      );
+      if (run === null) return;
+      if (run.skippedCount > 0) {
+        notify(t("已跳过 {count} 个同名文件。", { count: run.skippedCount }), "warning");
+        setCopyTarget(null);
+        return;
       }
-      await holdAction(startedAt, 600);
-      notify(t("已复制到 {target}", { target }), "success");
-      setCopyTarget(null);
-      if (copyBucketName !== bucket) clearListingCache();
-      patchListing((listing) => {
-        if (copyBucketName !== bucket) return listing;
-        const direct = target.startsWith(prefix) && !target.slice(prefix.length).includes("/");
-        if (!direct) return listing;
-        const next = [
-          ...listing.files.filter((file) => file.key !== target),
-          fileEntryFor(target, copyTarget.size),
-        ];
-        return { ...listing, files: next.sort((left, right) => left.name.localeCompare(right.name)) };
+      const batch = run.result;
+      const items = batch.items;
+      const finalTarget = run.plan.items[0]?.to ?? target;
+      const finalTargetPrefix = parentOf(finalTarget);
+      if (items[0]?.status !== "copied") {
+        handleBatchTransferDone(batch, copyBucketName, finalTargetPrefix, origin, {
+          notify: false,
+        });
+        await settleSpinner(startedAt);
+        setActionError(items[0]?.error ?? t("复制未完成，请核对文件状态。"));
+        return;
+      }
+      handleBatchTransferDone(batch, copyBucketName, finalTargetPrefix, origin, {
+        notify: false,
       });
+      await holdAction(startedAt, 600);
+      notify(t("已复制到 {target}", { target: finalTarget }), "success");
+      setCopyTarget(null);
     } catch (cause) {
       const message = messageOf(cause);
       await settleSpinner(startedAt);
@@ -459,53 +631,81 @@ export function useFileActions({
     result: BatchTransferResult,
     targetBucket: string,
     targetPrefix: string,
+    origin: BatchTransferOrigin,
+    options?: { notify?: boolean },
   ) {
-    const removed = new Set(result.copied.map((item) => item.from));
-    const moved = batchTransfer?.mode === "move";
+    // Single place that records transfer activity for every caller (drag,
+    // menu single-file operations and the multi-select dialog), so a result
+    // cannot be logged twice by different code paths.
+    logTransferActivities(result, origin, targetBucket);
+    const moved = result.move;
+    const current = locationRef.current;
+    const sameLocation =
+      current.connectionId === origin.connectionId &&
+      current.bucket === origin.bucket &&
+      current.prefix === origin.prefix;
+    const needsRefresh = batchTransferNeedsRefresh(
+      result,
+      origin,
+      targetBucket,
+      targetPrefix,
+      current,
+    );
+
     clearListingCache();
-    patchListing((listing) => {
-      let files = listing.files;
-      if (moved) files = files.filter((file) => !removed.has(file.key));
-      if (targetBucket === bucket && targetPrefix === prefix) {
-        const existing = new Set(files.map((file) => file.key));
-        const additions = result.copied
-          .filter((item) => item.to.startsWith(prefix))
-          .filter((item) => !item.to.slice(prefix.length).includes("/"))
-          .filter((item) => !existing.has(item.to))
-          .map((item) => fileEntryFor(item.to, 0));
-        files = [...files, ...additions];
+    if (sameLocation) {
+      patchListing((listing) => {
+        const update = applyBatchTransferToListing(
+          listing,
+          result,
+          origin,
+          targetBucket,
+          targetPrefix,
+          current,
+        );
+        return update?.listing ?? listing;
+      });
+      patchSearchResults((results) => pruneBatchTransferSearchResults(results, result));
+      if (result.move) {
+        setSelected((currentSelected) =>
+          pruneBatchTransferSelection(currentSelected, result),
+        );
+        setSearchSelected((currentSelected) =>
+          pruneBatchTransferSelection(currentSelected, result),
+        );
       }
-      return { ...listing, files: [...files].sort((left, right) => left.name.localeCompare(right.name)) };
-    });
-    if (moved) {
-      patchSearchResults((results) => results.filter((file) => !removed.has(file.key)));
     }
-    setSelected(new Set());
-    const failed = result.failed.length + result.deleteFailed;
-    if (failed > 0) {
+    if (needsRefresh) refresh();
+
+    if (options?.notify === false) return;
+
+    const outcome = batchTransferOutcome(result);
+    if (outcome.incomplete.length > 0) {
+      // The dialog normally stays open for partial results. This fallback keeps
+      // callers honest if a future close path still asks for a summary.
       notify(
         t(
           moved
-            ? "已移动 {done} 个，{failed} 个失败。"
-            : "已复制 {done} 个，{failed} 个失败。",
-          { done: result.copied.length, failed },
+            ? "已移动 {done} 个文件，另有 {failed} 个未完成"
+            : "已复制 {done} 个文件，另有 {failed} 个未完成",
+          { done: outcome.successCount, failed: outcome.incomplete.length },
         ),
         "warning",
       );
-    } else {
-      notify(
-        t(moved ? "已移动 {count} 个文件。" : "已复制 {count} 个文件。", {
-          count: result.copied.length,
-        }),
-        "success",
-      );
+      return;
     }
+    notify(
+      t(moved ? "已移动 {count} 个文件。" : "已复制 {count} 个文件。", {
+        count: outcome.successCount,
+      }),
+      "success",
+    );
   }
 
   async function renameInline(
     file: FileEntry,
     nextNameRaw: string,
-    existingFiles?: FileEntry[],
+    _existingFiles?: FileEntry[],
   ): Promise<boolean> {
     if (!bucket) return false;
     const nextName = nextNameRaw.trim();
@@ -516,51 +716,94 @@ export function useFileActions({
     }
     const dir = file.key.slice(0, file.key.length - file.name.length);
     const target = `${dir}${nextName}`;
-    if (existingFiles?.some((item) => item.key === target && item.key !== file.key)) {
-      notify(t("当前目录已存在同名文件。"), "warning");
-      return false;
-    }
     if (lockKeys([file.key]).length === 0) {
       return false;
     }
+    const origin: BatchTransferOrigin = {
+      connectionId: activeConnectionId,
+      bucket,
+      prefix,
+      files: [file],
+    };
+    const targetPrefix = parentOf(target);
+    const wasSelected = selected.has(file.key);
+    const objectExists = async (key: string) =>
+      (await api.objectExists(bucket, key, origin.connectionId)).exists;
     try {
-      await api.copyObject(bucket, file.key, target, true, bucket);
-      if (activeConnectionId) {
-        logActivity({
-          type: "move",
-          connectionId: activeConnectionId,
-          bucket,
-          key: target,
-          size: file.size,
-        });
+      const run = await runSingleTargetFlow(file.key, target, bucket, true, {
+        objectExists,
+        decide: (inspection) =>
+          askFolderMoveConflict(inspection, origin, bucket, targetPrefix),
+        transfer: ({ from, to, ifNoneMatch }) =>
+          copySingleFile(
+            bucket,
+            from,
+            bucket,
+            to,
+            true,
+            origin.connectionId,
+            ifNoneMatch,
+          ),
+      });
+      if (run === null) return false;
+      if (run.skippedCount > 0) {
+        notify(t("已跳过 {count} 个同名文件。", { count: run.skippedCount }), "warning");
+        return false;
       }
-      notify(t("已重命名为 {name}", { name: nextName }), "success");
-      setSelected((current) => {
-        if (!current.has(file.key)) return current;
-        const next = new Set(current);
-        next.delete(file.key);
-        next.add(target);
-        return next;
+      const batch = run.result;
+      const items = batch.items;
+      const status = items[0]?.status;
+      const finalTarget = run.plan.items[0]?.to ?? target;
+      const finalName = baseOf(finalTarget);
+      const finalTargetPrefix = parentOf(finalTarget);
+      if (status === "source_delete_failed") {
+        handleBatchTransferDone(batch, bucket, finalTargetPrefix, origin, {
+          notify: false,
+        });
+        setTransferNotice({
+          result: batch,
+          origin,
+          sourceBucket: bucket,
+          targetBucket: bucket,
+          targetPrefix: finalTargetPrefix,
+          skippedCount: run.skippedCount,
+        });
+        return false;
+      }
+      if (status !== "moved") {
+        handleBatchTransferDone(batch, bucket, finalTargetPrefix, origin, {
+          notify: false,
+        });
+        notify(items[0]?.error ?? t("重命名未完成，请核对文件状态。"), "error");
+        return false;
+      }
+      const current = locationRef.current;
+      const sameLocation =
+        current.connectionId === origin.connectionId &&
+        current.bucket === origin.bucket &&
+        current.prefix === origin.prefix;
+      if (sameLocation) {
+        if (wasSelected) {
+          setSelected((currentSelection) => {
+            if (!currentSelection.has(file.key)) return currentSelection;
+            const next = new Set(currentSelection);
+            next.delete(file.key);
+            next.add(finalTarget);
+            return next;
+          });
+        }
+        patchSearchResults((results) =>
+          results.map((item) =>
+            item.key === file.key
+              ? { ...item, key: finalTarget, name: finalName }
+              : item,
+          ),
+        );
+      }
+      handleBatchTransferDone(batch, bucket, finalTargetPrefix, origin, {
+        notify: false,
       });
-      patchListing((listing) => {
-        if (listing.prefix !== prefix) return listing;
-        const files = listing.files.filter((item) => item.key !== file.key && item.key !== target);
-        const renamed: FileEntry = {
-          ...file,
-          key: target,
-          name: nextName,
-          lastModified: new Date().toISOString(),
-        };
-        return {
-          ...listing,
-          files: [...files, renamed].sort((a, b) => a.name.localeCompare(b.name)),
-        };
-      });
-      patchSearchResults((results) =>
-        results.map((item) =>
-          item.key === file.key ? { ...item, key: target, name: nextName } : item,
-        ),
-      );
+      notify(t("已重命名为 {name}", { name: finalName }), "success");
       return true;
     } catch (cause) {
       notify(messageOf(cause), "error");
@@ -572,9 +815,11 @@ export function useFileActions({
 
   async function moveFilesToFolder(files: FileEntry[], targetFolderPrefix: string): Promise<void> {
     if (!bucket || files.length === 0) return;
-    const folderPrefix = targetFolderPrefix.endsWith("/")
-      ? targetFolderPrefix
-      : `${targetFolderPrefix}/`;
+    if (folderMoveRunningRef.current) {
+      notify(t("有文件正在移入该文件夹，请稍后再试。"), "warning");
+      return;
+    }
+    const folderPrefix = normalizeFolderPrefix(targetFolderPrefix);
     const candidates = files.filter((file) => `${folderPrefix}${file.name}` !== file.key);
     if (candidates.length === 0) return;
 
@@ -582,6 +827,13 @@ export function useFileActions({
     if (lockedKeys.length === 0) return;
     const lockedSet = new Set(lockedKeys);
     const activeFiles = candidates.filter((file) => lockedSet.has(file.key));
+    const origin: BatchTransferOrigin = {
+      connectionId: activeConnectionId,
+      bucket,
+      prefix,
+      files: activeFiles,
+    };
+    folderMoveRunningRef.current = true;
 
     busyFoldersRef.current.add(folderPrefix);
     const folderLabel = folderPrefix.replace(/\/$/, "").split("/").pop() || folderPrefix;
@@ -595,55 +847,59 @@ export function useFileActions({
       );
     }
 
-    const movedKeys: string[] = [];
-    let failed = 0;
-
     try {
-      for (const file of activeFiles) {
-        const target = `${folderPrefix}${file.name}`;
-        try {
-          await api.copyObject(bucket, file.key, target, true, bucket);
-          movedKeys.push(file.key);
-          if (activeConnectionId) {
-            logActivity({
-              type: "move",
-              connectionId: activeConnectionId,
-              bucket,
-              key: target,
-              size: file.size,
-            });
-          }
-        } catch {
-          failed += 1;
-        }
-      }
+      const run = await runFolderMoveFlow(activeFiles, folderPrefix, bucket, {
+        objectExists: async (key) => {
+          const result = await api.objectExists(bucket, key, origin.connectionId);
+          return result.exists;
+        },
+        decide: (inspection) =>
+          askFolderMoveConflict(inspection, origin, bucket, folderPrefix),
+        transfer: ({ items }) =>
+          api.copyObjectItems(
+            bucket,
+            items.map((item) => ({
+              sourceKey: item.from,
+              destinationKey: item.to,
+              ifNoneMatch: item.ifNoneMatch,
+            })),
+            bucket,
+            true,
+            origin.connectionId,
+          ),
+      });
+      if (!run) return;
 
-      if (movedKeys.length > 0) {
-        const movedSet = new Set(movedKeys);
-        setSelected((current) => {
-          const next = new Set(current);
-          for (const k of movedSet) next.delete(k);
-          return next;
+      handleBatchTransferDone(run.result, bucket, folderPrefix, origin, {
+        notify: false,
+      });
+      const outcome = batchTransferOutcome(run.result);
+      if (outcome.incomplete.length > 0 || run.skippedCount > 0) {
+        setTransferNotice({
+          result: run.result,
+          origin,
+          sourceBucket: bucket,
+          targetBucket: bucket,
+          targetPrefix: folderPrefix,
+          skippedCount: run.skippedCount,
         });
-        patchListing((listing) => ({
-          ...listing,
-          files: listing.files.filter((item) => !movedSet.has(item.key)),
-        }));
-        patchSearchResults((results) => results.filter((item) => !movedSet.has(item.key)));
-        clearListingCache();
+      } else {
         notify(
-          movedKeys.length === 1
+          outcome.successCount === 1
             ? t("已移动到 {folder}/", { folder: folderLabel })
             : t("已移动 {count} 个文件到 {folder}/", {
-                count: movedKeys.length,
+                count: outcome.successCount,
                 folder: folderLabel,
               }),
-          failed > 0 ? "warning" : "success",
+          "success",
         );
-      } else if (failed > 0) {
-        notify(t("移动失败，请重试。"), "error");
       }
+    } catch (cause) {
+      notify(messageOf(cause), "error");
     } finally {
+      folderMoveConflictResolver.current = null;
+      setPendingFolderMove(null);
+      folderMoveRunningRef.current = false;
       busyFoldersRef.current.delete(folderPrefix);
       unlockKeys(lockedKeys);
     }
@@ -698,6 +954,12 @@ export function useFileActions({
     folderDeleteError,
     confirmFolderDelete,
     handleBatchTransferDone,
+    pendingFolderMove,
+    lastPendingFolderMove,
+    resolveFolderMove,
+    askFolderMoveConflict,
+    transferNotice,
+    setTransferNotice,
   };
 }
 

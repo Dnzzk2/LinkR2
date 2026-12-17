@@ -13,8 +13,8 @@ use serde_json::{json, Value};
 use tower_http::services::{ServeDir, ServeFile};
 
 use crate::{
-    activity, archive, cloudflare, desktop_native, metrics, overview, quick_upload, s3, session,
-    sigv4, thumbnails, usage, vault,
+    activity, archive, batch_transfer, cloudflare, desktop_native, metrics, overview, quick_upload,
+    s3, session, sigv4, thumbnails, usage, vault,
 };
 
 /// Loopback port for the desktop API. The dev sidecar uses 8787, so these do
@@ -151,6 +151,7 @@ pub fn router() -> Router {
         )
         .route("/api/quick-upload/history", get(quick_upload_history))
         .route("/api/desktop/window", post(desktop_window_action))
+        .route("/api/desktop/fonts", get(desktop_fonts))
         .route("/api/desktop/sync-session", post(desktop_sync_session))
         .route("/api/vault/lock", post(vault_lock))
         .route("/api/overview", get(overview_page))
@@ -165,6 +166,7 @@ pub fn router() -> Router {
         )
         .route("/api/connections/{id}/test", post(test_connection))
         .route("/api/connections/{id}/usage", get(connection_usage))
+        .route("/api/connections/{id}/upload-preview", post(upload_preview))
         .route("/api/connections/{id}/metrics", get(connection_metrics))
         .route("/api/buckets/{bucket}", axum::routing::delete(delete_bucket))
         .route("/api/buckets", axum::routing::post(create_bucket))
@@ -207,6 +209,7 @@ pub fn router() -> Router {
                 .delete(delete_bucket_cors),
         )
         .route("/api/buckets/{bucket}/object/head", get(object_head))
+        .route("/api/buckets/{bucket}/object/exists", get(object_exists))
         .route("/api/buckets/{bucket}/object/content", get(object_content))
         .route("/api/buckets/{bucket}/search", get(search))
         .route("/api/buckets/{bucket}/objects/copy", post(batch_copy))
@@ -214,6 +217,14 @@ pub fn router() -> Router {
         .route("/api/buckets/{bucket}/object/copy", post(copy_object))
         .route("/api/buckets/{bucket}/folder", post(create_folder))
         .route("/api/buckets/{bucket}/presign-upload", post(presign_upload))
+        .route(
+            "/api/buckets/{bucket}/upload-reservation/complete",
+            post(complete_single_upload),
+        )
+        .route(
+            "/api/buckets/{bucket}/upload-reservation/release",
+            post(release_single_upload),
+        )
         .route("/api/buckets/{bucket}/presign-download", get(presign_download))
         .route("/api/buckets/{bucket}/thumbnail", get(object_thumbnail))
         .route(
@@ -337,6 +348,16 @@ fn sanitize_applescript(input: &str) -> String {
         .collect::<String>()
         .replace('\\', "\\\\")
         .replace('"', "\\\"")
+}
+
+async fn desktop_fonts(headers: HeaderMap) -> Response {
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
+    }
+    match tokio::task::spawn_blocking(desktop_native::system_fonts).await {
+        Ok(Ok(fonts)) => ([(header::CACHE_CONTROL, "no-store")], Json(fonts)).into_response(),
+        _ => error(StatusCode::INTERNAL_SERVER_ERROR, "无法读取系统字体。"),
+    }
 }
 
 async fn desktop_open_external(headers: HeaderMap, Json(body): Json<Value>) -> Response {
@@ -845,11 +866,34 @@ async fn update_quick_upload_config(headers: HeaderMap, Json(body): Json<Value>)
     }
 }
 
-async fn quick_upload_clipboard(headers: HeaderMap) -> Response {
+fn quick_upload_target_from_query(
+    query: &HashMap<String, String>,
+) -> Option<quick_upload::QuickUploadTarget> {
+    if !query.contains_key("connectionId")
+        && !query.contains_key("bucket")
+        && !query.contains_key("directory")
+    {
+        return None;
+    }
+    Some(quick_upload::QuickUploadTarget {
+        connection_id: query.get("connectionId").cloned().unwrap_or_default(),
+        bucket: query.get("bucket").cloned().unwrap_or_default(),
+        directory: query.get("directory").cloned().unwrap_or_default(),
+    })
+}
+
+async fn quick_upload_clipboard(
+    headers: HeaderMap,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
     if !authorized(&headers) {
         return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
     }
-    match quick_upload::upload_from_clipboard().await {
+    match quick_upload::upload_from_clipboard_with_target(
+        quick_upload_target_from_query(&query),
+    )
+    .await
+    {
         Ok(result) => {
             if let Some(cb) = UPLOAD_NOTIFY.get() {
                 cb(&result);
@@ -874,7 +918,12 @@ async fn quick_upload_file(
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "drop-upload.bin".to_string());
 
-    match quick_upload::upload_raw_files(vec![(name, body.to_vec())]).await {
+    match quick_upload::upload_raw_files_with_target(
+        vec![(name, body.to_vec())],
+        quick_upload_target_from_query(&query),
+    )
+    .await
+    {
         Ok(result) => {
             if let Some(cb) = UPLOAD_NOTIFY.get() {
                 cb(&result);
@@ -1066,8 +1115,7 @@ async fn presign_upload(
         return error(StatusCode::BAD_REQUEST, "Endpoint 无效。");
     };
     if let Err(msg) =
-        usage::assert_quota(Some(&target.connection_id), &bucket, usage::QuotaAction::Upload, size)
-            .await
+        usage::reserve_single(Some(&target.connection_id), &bucket, key, size).await
     {
         return error(StatusCode::FORBIDDEN, &msg);
     }
@@ -1144,6 +1192,7 @@ async fn proxy_s3_put(headers: HeaderMap, body: axum::body::Bytes) -> Response {
         .get(header::ETAG)
         .and_then(|value| value.to_str().ok())
         .map(str::to_string);
+    let retry_after = upstream.headers().get(header::RETRY_AFTER).cloned();
     let text = upstream.text().await.unwrap_or_default();
 
     let mut response = (status, text).into_response();
@@ -1151,6 +1200,9 @@ async fn proxy_s3_put(headers: HeaderMap, body: axum::body::Bytes) -> Response {
         if let Ok(value) = HeaderValue::from_str(&etag) {
             response.headers_mut().insert(header::ETAG, value);
         }
+    }
+    if let Some(value) = retry_after {
+        response.headers_mut().insert(header::RETRY_AFTER, value);
     }
     response
 }
@@ -1633,6 +1685,11 @@ async fn multipart_abort_all(Path(bucket): Path<String>, headers: HeaderMap) -> 
     for upload in uploads {
         match s3::abort_multipart(&target, &bucket, &upload.key, &upload.upload_id).await {
             Ok(()) => {
+                usage::abort_multipart_upload(Some(&target.connection_id), &upload.upload_id);
+                aborted += 1;
+            }
+            Err(cause) if upload_already_gone(&cause) => {
+                usage::abort_multipart_upload(Some(&target.connection_id), &upload.upload_id);
                 aborted += 1;
             }
             Err(cause) => {
@@ -1742,6 +1799,30 @@ async fn object_head(
         Ok(metadata) => {
             usage::record_operation(Some(&target.connection_id), 'B', 1);
             Json(metadata).into_response()
+        }
+        Err(cause) => error(StatusCode::BAD_GATEWAY, &cause),
+    }
+}
+
+/// Exact-key existence check used by drag-to-folder before it writes anything.
+/// Only a clean 404 answers `false`; auth, permission and network failures are
+/// returned as errors so the caller never mistakes "unknown" for "free".
+async fn object_exists(
+    Path(bucket): Path<String>,
+    headers: HeaderMap,
+    Query(params): Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    let target = match resolve_target(&headers, None, Some(&bucket)) {
+        Ok(target) => target,
+        Err(response) => return response,
+    };
+    let Some(key) = params.get("key").filter(|value| !value.is_empty()) else {
+        return error(StatusCode::BAD_REQUEST, "缺少 key。");
+    };
+    match s3::object_exists(&target, &bucket, key).await {
+        Ok(exists) => {
+            usage::record_operation(Some(&target.connection_id), 'B', 1);
+            Json(json!({ "exists": exists })).into_response()
         }
         Err(cause) => error(StatusCode::BAD_GATEWAY, &cause),
     }
@@ -1944,23 +2025,62 @@ async fn batch_copy(
         Ok(target) => target,
         Err(response) => return response,
     };
-    let Some(items) = body.get("keys").and_then(Value::as_array) else {
-        return error(StatusCode::BAD_REQUEST, "请求体需要包含非空的 keys 数组。");
-    };
-    if items.is_empty() {
-        return error(StatusCode::BAD_REQUEST, "请求体需要包含非空的 keys 数组。");
-    }
-    if items.len() > 100 {
-        return error(StatusCode::BAD_REQUEST, "一次最多移动或复制 100 个文件。");
-    }
-
+    let default_if_none_match = body.get("ifNoneMatch").and_then(Value::as_bool).unwrap_or(false);
     let mut keys: Vec<String> = Vec::new();
-    for item in items {
-        let Some(key) = item.as_str().filter(|value| !value.is_empty()) else {
-            return error(StatusCode::BAD_REQUEST, "keys 里每个元素都必须是字符串。");
+    let mut transfer_items: Option<Vec<batch_transfer::BatchTransferInput>> = None;
+    if let Some(items_value) = body.get("items") {
+        let Some(items) = items_value.as_array() else {
+            return error(StatusCode::BAD_REQUEST, "items 必须是数组。");
         };
-        if !keys.iter().any(|existing| existing == key) {
-            keys.push(key.to_string());
+        if items.is_empty() {
+            return error(StatusCode::BAD_REQUEST, "items 不能为空。");
+        }
+        if items.len() > 100 {
+            return error(StatusCode::BAD_REQUEST, "一次最多移动或复制 100 个文件。");
+        }
+        let mut parsed = Vec::with_capacity(items.len());
+        for item in items {
+            let Some(source_key) = item
+                .get("sourceKey")
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())
+            else {
+                return error(StatusCode::BAD_REQUEST, "items 里每一项都需要 sourceKey 和 destinationKey。");
+            };
+            let Some(destination_key) = item
+                .get("destinationKey")
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())
+            else {
+                return error(StatusCode::BAD_REQUEST, "items 里每一项都需要 sourceKey 和 destinationKey。");
+            };
+            parsed.push(batch_transfer::BatchTransferInput {
+                from: source_key.to_string(),
+                to: destination_key.to_string(),
+                if_none_match: item
+                    .get("ifNoneMatch")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(default_if_none_match),
+            });
+        }
+        transfer_items = Some(parsed);
+    } else {
+        let Some(items) = body.get("keys").and_then(Value::as_array) else {
+            return error(StatusCode::BAD_REQUEST, "请求体需要包含非空的 keys 数组。");
+        };
+        if items.is_empty() {
+            return error(StatusCode::BAD_REQUEST, "请求体需要包含非空的 keys 数组。");
+        }
+        if items.len() > 100 {
+            return error(StatusCode::BAD_REQUEST, "一次最多移动或复制 100 个文件。");
+        }
+        for item in items {
+            let Some(key) = item.as_str().filter(|value| !value.is_empty()) else {
+                return error(StatusCode::BAD_REQUEST, "keys 里每个元素都必须是字符串。");
+            };
+            if !keys.iter().any(|existing| existing == key) {
+                keys.push(key.to_string());
+            }
         }
     }
 
@@ -1994,54 +2114,47 @@ async fn batch_copy(
         return error(StatusCode::FORBIDDEN, &msg);
     }
 
-    let mut copied: Vec<Value> = Vec::new();
-    let mut failed: Vec<Value> = Vec::new();
-    for key in keys {
-        let name = key.rsplit('/').next().unwrap_or(&key);
-        let destination = format!("{target_prefix}{name}");
-        if target_bucket == bucket && destination == key {
-            failed.push(json!({ "key": key, "error": "目标路径与源文件相同。" }));
-            continue;
+    let client = batch_transfer::S3BatchTransferClient { target: &target };
+    let output = match transfer_items.as_deref() {
+        Some(items) => {
+            batch_transfer::execute_batch_transfer_inputs(
+                &client,
+                &bucket,
+                items,
+                &target_bucket,
+                moved,
+            )
+            .await
         }
-        match s3::copy_object(&target, &bucket, &key, &target_bucket, &destination).await {
-            Ok(()) => {
-                usage::record_operation(Some(&target.connection_id), 'A', 1);
-                thumbnails::remove_key(&target.connection_id, &target_bucket, &destination);
-                copied.push(json!({ "from": key, "to": destination }));
-            }
-            Err(cause) => failed.push(json!({ "key": key, "error": cause })),
+        None => {
+            batch_transfer::execute_batch_transfer(
+                &client,
+                &bucket,
+                &keys,
+                &target_bucket,
+                &target_prefix,
+                moved,
+            )
+            .await
+        }
+    };
+
+    let mut moved_deleted: Vec<String> = Vec::new();
+    for item in &output.items {
+        if item.status.target_written() {
+            usage::record_operation(Some(&target.connection_id), 'A', 1);
+            thumbnails::remove_key(&target.connection_id, &target_bucket, &item.to);
+        }
+        if item.status == batch_transfer::BatchTransferStatus::Moved {
+            thumbnails::remove_key(&target.connection_id, &bucket, &item.from);
+            moved_deleted.push(item.from.clone());
         }
     }
-
-    let mut deleted = 0usize;
-    let mut delete_failed = 0usize;
     if moved {
-        let mut moved_deleted: Vec<String> = Vec::new();
-        for item in &copied {
-            let Some(from) = item.get("from").and_then(Value::as_str) else {
-                continue;
-            };
-            match s3::delete_object(&target, &bucket, from).await {
-                Ok(()) => {
-                    deleted += 1;
-                    thumbnails::remove_key(&target.connection_id, &bucket, from);
-                    moved_deleted.push(from.to_string());
-                }
-                Err(_) => delete_failed += 1,
-            }
-        }
         preserve_parent_folders(&target, &bucket, &moved_deleted).await;
     }
 
-    Json(json!({
-        "copied": copied,
-        "failed": failed,
-        "deleted": deleted,
-        "deleteFailed": delete_failed,
-        "move": moved,
-        "targetBucket": target_bucket,
-    }))
-    .into_response()
+    Json(output).into_response()
 }
 
 
@@ -2122,6 +2235,7 @@ async fn copy_object(
         return response;
     }
     let moved = body.get("move").and_then(Value::as_bool).unwrap_or(false);
+    let if_none_match = body.get("ifNoneMatch").and_then(Value::as_bool).unwrap_or(false);
 
     if source_key == destination_key && target_bucket == bucket {
         return error(StatusCode::BAD_REQUEST, "源 key 和目标 key 不能相同。");
@@ -2133,21 +2247,69 @@ async fn copy_object(
         return error(StatusCode::FORBIDDEN, &msg);
     }
 
-    match s3::copy_object(&target, &bucket, source_key, &target_bucket, destination_key).await {
+    match s3::copy_object_with_options(
+        &target,
+        &bucket,
+        source_key,
+        &target_bucket,
+        destination_key,
+        if_none_match,
+    )
+    .await
+    {
         Ok(()) => {
             usage::record_operation(Some(&target.connection_id), 'A', 1);
             thumbnails::remove_key(&target.connection_id, &target_bucket, destination_key);
             if moved {
-                if let Err(cause) = s3::delete_object(&target, &bucket, source_key).await {
-                    return error(StatusCode::BAD_GATEWAY, &cause);
+                match s3::delete_object(&target, &bucket, source_key).await {
+                    Ok(()) => {
+                        thumbnails::remove_key(&target.connection_id, &bucket, source_key);
+                        preserve_parent_folders(&target, &bucket, &[source_key.to_string()]).await;
+                        return Json(json!({
+                            "key": destination_key,
+                            "bucket": target_bucket,
+                            "moved": true,
+                            "copied": true,
+                            "items": [{
+                                "from": source_key,
+                                "to": destination_key,
+                                "status": "moved",
+                            }],
+                        }))
+                        .into_response();
+                    }
+                    Err(cause) => {
+                        let message = format!(
+                            "目标副本已创建（{target_bucket}/{destination_key}），但未能确认原文件是否已删除：{cause}。请核对两处列表后再操作，避免重复复制。"
+                        );
+                        return Json(json!({
+                            "key": destination_key,
+                            "bucket": target_bucket,
+                            "moved": false,
+                            "copied": true,
+                            "sourceDeleteFailed": true,
+                            "error": message,
+                            "items": [{
+                                "from": source_key,
+                                "to": destination_key,
+                                "status": "source_delete_failed",
+                                "error": message,
+                            }],
+                        }))
+                        .into_response();
+                    }
                 }
-                thumbnails::remove_key(&target.connection_id, &bucket, source_key);
-                preserve_parent_folders(&target, &bucket, &[source_key.to_string()]).await;
             }
             Json(json!({
                 "key": destination_key,
                 "bucket": target_bucket,
-                "moved": moved,
+                "moved": false,
+                "copied": true,
+                "items": [{
+                    "from": source_key,
+                    "to": destination_key,
+                    "status": "copied",
+                }],
             }))
             .into_response()
         }
@@ -2211,6 +2373,85 @@ async fn connection_usage(
     }
 }
 
+
+async fn upload_preview(
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
+    }
+    let bucket = body.get("bucket").and_then(Value::as_str).unwrap_or("");
+    let expected_bytes = body
+        .get("expectedBytes")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let claims: Vec<usage::UploadClaim> = body
+        .get("claims")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let key = item.get("key")?.as_str()?;
+                    if key.is_empty() {
+                        return None;
+                    }
+                    Some(usage::UploadClaim {
+                        key: key.to_string(),
+                        upload_id: item
+                            .get("uploadId")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if claims.len() > 1000 {
+        return error(StatusCode::BAD_REQUEST, "claims 不能超过 1000 项。");
+    }
+    match usage::upload_preview(&id, bucket, expected_bytes, &claims).await {
+        Ok(payload) => Json(payload).into_response(),
+        Err(cause) => error(StatusCode::NOT_FOUND, &cause),
+    }
+}
+
+async fn complete_single_upload(
+    Path(bucket): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let target = match resolve_target(&headers, None, Some(&bucket)) {
+        Ok(target) => target,
+        Err(response) => return response,
+    };
+    let key = match body_str(&body, "key") {
+        Ok(key) => key.to_string(),
+        Err(response) => return response,
+    };
+    usage::complete_single_upload(Some(&target.connection_id), &bucket, &key);
+    Json(json!({ "ok": true })).into_response()
+}
+
+async fn release_single_upload(
+    Path(bucket): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let target = match resolve_target(&headers, None, Some(&bucket)) {
+        Ok(target) => target,
+        Err(response) => return response,
+    };
+    let key = match body_str(&body, "key") {
+        Ok(key) => key.to_string(),
+        Err(response) => return response,
+    };
+    let released = usage::release_single_upload(Some(&target.connection_id), &bucket, &key);
+    Json(json!({ "ok": true, "released": released })).into_response()
+}
 
 async fn connection_metrics(
     Path(id): Path<String>,
@@ -2589,6 +2830,12 @@ async fn objects(
 }
 
 
+/// S3 reports a missing multipart upload as NoSuchUpload. Aborting twice maps
+/// to the same user-visible result as aborting once.
+fn upload_already_gone(cause: &str) -> bool {
+    cause.contains("NoSuchUpload")
+}
+
 fn body_str<'a>(body: &'a Value, name: &str) -> Result<&'a str, Response> {
     body.get(name)
         .and_then(Value::as_str)
@@ -2613,12 +2860,11 @@ async fn multipart_create(
         .get("contentType")
         .and_then(Value::as_str)
         .unwrap_or("application/octet-stream");
-    if let Err(msg) = usage::assert_quota_with_options(
+    if let Err(msg) = usage::assert_quota(
         Some(&target.connection_id),
         &bucket,
         usage::QuotaAction::Upload,
         read_size(&body),
-        false,
     )
     .await
     {
@@ -2670,19 +2916,24 @@ async fn multipart_part_url(
     if part_size > 5 * 1024 * 1024 * 1024 {
         return error(StatusCode::BAD_REQUEST, "单个分片不能超过 5 GB。");
     }
-    if let Err(msg) = usage::assert_quota(
+    let grant = match usage::reserve_part(
         Some(&target.connection_id),
         &bucket,
-        usage::QuotaAction::Upload,
+        &key,
+        &upload_id,
+        part_number as u32,
         part_size,
     )
     .await
     {
-        return error(StatusCode::FORBIDDEN, &msg);
-    }
+        Ok(grant) => grant,
+        Err(msg) => return error(StatusCode::FORBIDDEN, &msg),
+    };
 
     match s3::presign_part(&target, &bucket, &key, &upload_id, part_number as u32, Some(part_size)) {
         Ok(url) => {
+            // Every successful signing is a real UploadPart request, even when
+            // this is a retry of an already-reserved part.
             usage::record_operation(Some(&target.connection_id), 'A', 1);
             Json(json!({
                 "url": url,
@@ -2691,7 +2942,10 @@ async fn multipart_part_url(
             }))
             .into_response()
         }
-        Err(cause) => error(StatusCode::BAD_REQUEST, &cause),
+        Err(cause) => {
+            usage::release_reservation(&grant);
+            error(StatusCode::BAD_REQUEST, &cause)
+        }
     }
 }
 
@@ -2730,29 +2984,44 @@ async fn multipart_complete(
     if parts.is_empty() {
         return error(StatusCode::BAD_REQUEST, "parts 不能为空。");
     }
-    if let Err(msg) = usage::assert_quota_with_options(
+    if let Err(msg) = usage::assert_quota(
         Some(&target.connection_id),
         &bucket,
         usage::QuotaAction::Upload,
         0,
-        false,
     )
     .await
     {
         return error(StatusCode::FORBIDDEN, &msg);
     }
 
-    match s3::complete_multipart(&target, &bucket, &key, &upload_id, &parts).await {
-        Ok(etag) => {
+    match after_multipart_confirmed(
+        s3::complete_multipart(&target, &bucket, &key, &upload_id, &parts).await,
+        |_etag| {
             usage::record_operation(Some(&target.connection_id), 'A', 1);
+            usage::complete_multipart_upload(Some(&target.connection_id), &bucket, &upload_id);
             thumbnails::remove_key(&target.connection_id, &bucket, &key);
-            let mut payload = json!({ "key": key });
-            if let Some(etag) = etag {
-                payload["etag"] = json!(etag);
-            }
-            Json(payload).into_response()
-        }
+        },
+    ) {
+        Ok(etag) => Json(json!({ "key": key, "etag": etag })).into_response(),
         Err(cause) => error(StatusCode::BAD_GATEWAY, &cause),
+    }
+}
+
+/// Completion bookkeeping (operation count, pending usage increment and
+/// thumbnail invalidation) must only happen after the S3 completion response
+/// has been parsed and confirmed. Returning the confirmation result keeps the
+/// failure path from clearing resume information on the client.
+fn after_multipart_confirmed(
+    outcome: Result<String, String>,
+    on_confirmed: impl FnOnce(&str),
+) -> Result<String, String> {
+    match outcome {
+        Ok(etag) => {
+            on_confirmed(&etag);
+            Ok(etag)
+        }
+        Err(cause) => Err(cause),
     }
 }
 
@@ -2775,7 +3044,15 @@ async fn multipart_abort(
     };
 
     match s3::abort_multipart(&target, &bucket, &key, &upload_id).await {
-        Ok(()) => Json(json!({ "aborted": true })).into_response(),
+        Ok(()) => {
+            usage::abort_multipart_upload(Some(&target.connection_id), &upload_id);
+            Json(json!({ "aborted": true })).into_response()
+        }
+        Err(cause) if upload_already_gone(&cause) => {
+            // A repeated abort is idempotent: the upload is already gone.
+            usage::abort_multipart_upload(Some(&target.connection_id), &upload_id);
+            Json(json!({ "aborted": true })).into_response()
+        }
         Err(cause) => error(StatusCode::BAD_GATEWAY, &cause),
     }
 }
@@ -3090,8 +3367,8 @@ pub fn session_from_headers(headers: &HeaderMap) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        is_allowed_origin, is_loopback_host, parent_prefix_of, resolve_connection_id,
-        AttemptWindow,
+        after_multipart_confirmed, is_allowed_origin, is_loopback_host, parent_prefix_of,
+        resolve_connection_id, upload_already_gone, AttemptWindow,
     };
     use std::time::{Duration, Instant};
 
@@ -3129,6 +3406,13 @@ mod tests {
     }
 
     #[test]
+    fn repeated_abort_maps_missing_upload_to_success() {
+        assert!(upload_already_gone("S3 404 (NoSuchUpload): The specified upload does not exist."));
+        assert!(upload_already_gone("NoSuchUpload"));
+        assert!(!upload_already_gone("S3 500 (InternalError)"));
+    }
+
+    #[test]
     fn validates_loopback_hosts_and_origins() {
         assert!(is_loopback_host("127.0.0.1:8788"));
         assert!(is_loopback_host("localhost:5174"));
@@ -3151,5 +3435,23 @@ mod tests {
         assert_eq!(resolve_connection_id(Some("c1"), Some("c1")), Ok(Some("c1".into())));
         assert_eq!(resolve_connection_id(None, None), Ok(None));
         assert!(resolve_connection_id(Some("c1"), Some("c2")).is_err());
+    }
+
+    #[test]
+    fn multipart_completion_bookkeeping_runs_only_after_confirmation() {
+        let mut recorded = 0;
+        let failed = after_multipart_confirmed(
+            Err("无法确认分片上传是否完成：S3 返回了 Error".to_string()),
+            |_| recorded += 1,
+        );
+        assert!(failed.is_err());
+        assert_eq!(recorded, 0, "unconfirmed completion must not be counted");
+
+        let confirmed = after_multipart_confirmed(Ok("final-etag".to_string()), |etag| {
+            assert_eq!(etag, "final-etag");
+            recorded += 1;
+        });
+        assert_eq!(confirmed, Ok("final-etag".to_string()));
+        assert_eq!(recorded, 1);
     }
 }
