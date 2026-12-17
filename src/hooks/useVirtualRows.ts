@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
+import { clampVirtualRange, computeVirtualWindow } from "@/lib/virtualRows";
+
 type Range = { start: number; end: number };
 
 function findScrollParent(node: HTMLElement | null): HTMLElement | null {
@@ -21,13 +23,22 @@ export function useVirtualRows<T extends HTMLElement>({
   count,
   rowHeight,
   overscan = 10,
+  initialCount = 30,
+  deferInitialMeasure = false,
 }: {
   count: number;
   rowHeight: number;
   overscan?: number;
+  /** First-frame estimate before the real scroll container is measured. */
+  initialCount?: number;
+  /** Let an overlay (for example Radix Popover) finish its first layout. */
+  deferInitialMeasure?: boolean;
 }) {
   const ref = useRef<T | null>(null);
-  const [range, setRange] = useState<Range>({ start: 0, end: Math.min(count, 30) });
+  const [range, setRange] = useState<Range>(() => ({
+    start: 0,
+    end: Math.min(count, initialCount),
+  }));
 
   useEffect(() => {
     const node = ref.current;
@@ -47,10 +58,16 @@ export function useVirtualRows<T extends HTMLElement>({
       const scrollerRect = scroller.getBoundingClientRect();
       // Offset of the list's first row inside the scroller's scroll space.
       const listTop = nodeRect.top - scrollerRect.top + scroller.scrollTop;
-      const viewTop = scroller.scrollTop - listTop;
-      const viewBottom = viewTop + scroller.clientHeight;
-      const start = Math.max(0, Math.floor(viewTop / rowHeight) - overscan);
-      const end = Math.min(count, Math.ceil(viewBottom / rowHeight) + overscan);
+      const measured = computeVirtualWindow({
+        count,
+        rowHeight,
+        overscan,
+        scrollTop: scroller.scrollTop,
+        viewportHeight: scroller.clientHeight,
+        listTop,
+      });
+      const start = measured.start;
+      const end = measured.end;
       setRange((current) =>
         current.start === start && current.end === end ? current : { start, end },
       );
@@ -59,7 +76,8 @@ export function useVirtualRows<T extends HTMLElement>({
       if (frame === 0) frame = window.requestAnimationFrame(measure);
     };
 
-    measure();
+    if (deferInitialMeasure) schedule();
+    else measure();
     scroller.addEventListener("scroll", schedule, { passive: true });
     window.addEventListener("resize", schedule);
     const observer = new ResizeObserver(schedule);
@@ -71,10 +89,9 @@ export function useVirtualRows<T extends HTMLElement>({
       window.removeEventListener("resize", schedule);
       observer.disconnect();
     };
-  }, [count, rowHeight, overscan]);
+  }, [count, deferInitialMeasure, rowHeight, overscan]);
 
-  const start = Math.min(range.start, Math.max(0, count - 1));
-  const end = Math.min(count, Math.max(range.end, start));
+  const { start, end } = clampVirtualRange(range, count);
 
   return {
     ref,
