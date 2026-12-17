@@ -5,6 +5,7 @@ import { AsyncButton } from "./AsyncButton";
 import { Button } from "@/components/ui/button";
 import { useAnimatedHeight } from "@/hooks/useAnimatedHeight";
 import { Input } from "@/components/ui/input";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Select,
   SelectContent,
@@ -201,7 +202,10 @@ export function ShareDialog({
                 </button>
               ) : null}
             </div>
-            <div className="app-scroll max-h-40 space-y-1.5 overflow-y-auto">
+            <ScrollArea
+              className="max-h-40"
+              viewportClassName="app-scroll space-y-1.5 pr-4"
+            >
               {files.slice(0, 50).map((file) => {
                 const publicUrl = buildPublicUrl(publicBaseUrl, file.key);
                 const isImage = fileKind(file.name) === "image";
@@ -268,7 +272,7 @@ export function ShareDialog({
                   </div>
                 );
               })}
-            </div>
+            </ScrollArea>
           </div>
         ) : null}
 

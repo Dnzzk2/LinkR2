@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { ErrorState } from "@/components/ui/error-state";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { useI18n } from "@/lib/i18n";
 
 export function DocxPreview({ buffer }: { buffer: ArrayBuffer }) {
@@ -50,7 +51,11 @@ export function DocxPreview({ buffer }: { buffer: ArrayBuffer }) {
   }, [buffer, t]);
 
   return (
-    <div className="relative h-full max-h-[65vh] min-h-[65vh] overflow-auto bg-muted/40 p-4">
+    <ScrollArea
+      axis="both"
+      className="relative h-full bg-muted/40"
+      viewportClassName="p-4 pr-6"
+    >
       <div ref={styleRef} />
       {loading ? (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
@@ -61,6 +66,6 @@ export function DocxPreview({ buffer }: { buffer: ArrayBuffer }) {
         <ErrorState compact title={t("无法解析文档")} detail={error} className="h-full" />
       ) : null}
       <div ref={bodyRef} className="preview-docx" />
-    </div>
+    </ScrollArea>
   );
 }

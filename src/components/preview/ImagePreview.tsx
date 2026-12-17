@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { ScrollOverlay } from "@/components/ui/scroll-area";
+
 function clampZoom(value: number): number {
   return Math.max(1, Math.min(4, Math.round(value * 100) / 100));
 }
@@ -179,17 +181,18 @@ export function ImagePreview({
   }
 
   return (
-    <div
-      ref={scrollRef}
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
-      onPointerCancel={onPointerUp}
-      className={
-        "flex h-full w-full overflow-auto p-6 select-none " +
-        (isZoomed ? (dragging ? "cursor-grabbing" : "cursor-grab") : "")
-      }
-    >
+    <div className="sb-root h-full w-full">
+      <div
+        ref={scrollRef}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
+        className={
+          "sb-viewport flex h-full w-full overflow-auto p-6 select-none " +
+          (isZoomed ? (dragging ? "cursor-grabbing" : "cursor-grab") : "")
+        }
+      >
       {/*
         `m-auto` inside a flex scroll container safely centers when the image
         is smaller than the viewport, and aligns to (0, 0) when larger so
@@ -223,6 +226,8 @@ export function ImagePreview({
           }
         />
       </div>
+      </div>
+      <ScrollOverlay viewportRef={scrollRef} axis="both" />
     </div>
   );
 }

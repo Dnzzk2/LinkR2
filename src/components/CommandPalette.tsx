@@ -14,6 +14,7 @@ import {
   DialogContent,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { useI18n } from "@/lib/i18n";
 import { maskAccount } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -230,7 +231,26 @@ export function CommandPalette({
           </kbd>
         </div>
 
-        <div ref={listRef} className="app-scroll h-80 overflow-y-auto p-1.5">
+        <ScrollArea
+          variant="menu"
+          className="h-80"
+          viewportRef={listRef}
+          viewportClassName="app-scroll p-1.5"
+          resolveDragGroup={(viewportY, viewport) => {
+            const vpRect = viewport.getBoundingClientRect();
+            const targetClientY = vpRect.top + viewportY;
+            const headers = viewport.querySelectorAll<HTMLElement>("[data-palette-group]");
+            let current: string | null = headers[0]?.dataset.paletteGroup ?? null;
+            for (const header of headers) {
+              if (header.getBoundingClientRect().top <= targetClientY) {
+                current = header.dataset.paletteGroup ?? current;
+              } else {
+                break;
+              }
+            }
+            return current;
+          }}
+        >
           {visible.length === 0 ? (
             <p className="px-3 py-8 text-center text-xs text-muted-foreground">
               {t("没有匹配结果")}
@@ -243,7 +263,10 @@ export function CommandPalette({
               return (
                 <div key={item.id}>
                   {showGroup ? (
-                    <p className="px-2.5 pt-2.5 pb-1 text-[11px] font-medium text-muted-foreground">
+                    <p
+                      data-palette-group={item.group}
+                      className="px-2.5 pt-2.5 pb-1 text-[11px] font-medium text-muted-foreground"
+                    >
                       {item.group}
                     </p>
                   ) : null}
@@ -282,7 +305,7 @@ export function CommandPalette({
               );
             })
           )}
-        </div>
+        </ScrollArea>
 
         <div className="flex items-center justify-between border-t border-border/70 px-3.5 py-2 text-[10px] text-muted-foreground">
           <div className="flex items-center gap-3">

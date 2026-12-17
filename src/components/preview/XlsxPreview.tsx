@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { ErrorState } from "@/components/ui/error-state";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { useI18n } from "@/lib/i18n";
 
 const MAX_ROWS = 500;
@@ -86,9 +87,9 @@ export function XlsxPreview({ buffer }: { buffer: ArrayBuffer }) {
   const body = sheet.rows.slice(1);
 
   return (
-    <div className="flex max-h-[65vh] flex-col">
+    <div className="flex h-full flex-col">
       {sheets.length > 1 ? (
-        <div className="flex shrink-0 gap-1 overflow-x-auto border-b border-border px-3 py-2">
+        <div className="flex shrink-0 gap-1 overflow-x-auto border-b border-border px-3 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {sheets.map((item, index) => (
             <Button
               key={item.name}
@@ -103,7 +104,7 @@ export function XlsxPreview({ buffer }: { buffer: ArrayBuffer }) {
           ))}
         </div>
       ) : null}
-      <div className="min-h-0 flex-1 overflow-auto">
+      <ScrollArea axis="both" className="min-h-0 flex-1" viewportClassName="pb-4">
         <table className="preview-table">
           <thead>
             <tr>
@@ -127,7 +128,7 @@ export function XlsxPreview({ buffer }: { buffer: ArrayBuffer }) {
             {t("仅显示前 {count} 行。", { count: MAX_ROWS })}
           </p>
         ) : null}
-      </div>
+      </ScrollArea>
     </div>
   );
 }

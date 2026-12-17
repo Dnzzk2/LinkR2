@@ -158,9 +158,36 @@ mod ffi {
             name_cap: usize,
         ) -> i32;
         pub fn linkr2_free_buffer(ptr: *mut u8);
+        pub fn linkr2_system_fonts(out_bytes: *mut *mut u8, out_len: *mut usize) -> i32;
         pub fn linkr2_set_hotkey_callback(callback: extern "C" fn());
         pub fn linkr2_register_hotkey(key_code: u32, modifiers: u32) -> i32;
     }
+}
+
+#[derive(Serialize, serde::Deserialize)]
+pub struct SystemFont {
+    family: String,
+    label: String,
+    mono: bool,
+}
+
+#[cfg(target_os = "macos")]
+pub fn system_fonts() -> Result<Vec<SystemFont>, String> {
+    let mut ptr = std::ptr::null_mut();
+    let mut len = 0;
+    let status = unsafe { ffi::linkr2_system_fonts(&mut ptr, &mut len) };
+    if status != 1 || ptr.is_null() {
+        return Err("无法读取系统字体。".into());
+    }
+    // The native bridge returns an owned malloc buffer. Deserialize before freeing it.
+    let result = serde_json::from_slice(unsafe { std::slice::from_raw_parts(ptr, len) });
+    unsafe { ffi::linkr2_free_buffer(ptr) };
+    result.map_err(|e| e.to_string())
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn system_fonts() -> Result<Vec<SystemFont>, String> {
+    Ok(Vec::new())
 }
 
 const KEYCHAIN_SERVICE: &str = "com.linkr2.desktop.vault";
@@ -447,6 +474,20 @@ pub fn notify(title: &str, message: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn system_fonts_returns_distinct_visible_families() {
+        let fonts = system_fonts().unwrap();
+        let mut names = std::collections::HashSet::new();
+        assert!(fonts.iter().any(|f| f.mono));
+        assert!(fonts.iter().any(|f| !f.mono));
+        for font in &fonts {
+            assert!(!font.family.is_empty() && !font.label.is_empty());
+            assert!(!font.family.starts_with('.'));
+            assert!(names.insert(&font.family));
+        }
+    }
 
     #[test]
     fn parse_shortcut_maps_common_macos_combos() {

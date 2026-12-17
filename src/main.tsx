@@ -5,6 +5,7 @@ import App from "./App";
 import { TrayPopoverApp } from "./components/TrayPopoverApp";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { I18nProvider } from "@/lib/i18n";
+import { FontProvider } from "@/hooks/useFonts";
 import "./styles.css";
 import { installWindowChrome } from "@/lib/windowChrome";
 
@@ -41,9 +42,11 @@ if (!container) {
 createRoot(container).render(
   <StrictMode>
     <I18nProvider>
-      <TooltipProvider delayDuration={350}>
-        {isPopover ? <TrayPopoverApp /> : <App />}
-      </TooltipProvider>
+      <FontProvider>
+        <TooltipProvider delayDuration={350}>
+          {isPopover ? <TrayPopoverApp /> : <App />}
+        </TooltipProvider>
+      </FontProvider>
     </I18nProvider>
   </StrictMode>,
 );

@@ -1,20 +1,21 @@
 "use client"
 
 import * as React from "react"
+import { StickyHorizontalScroll } from "@/components/ui/scroll-area"
 import { cn } from "@/lib/utils"
 
 function Table({ className, ...props }: React.ComponentProps<"table">) {
   return (
-    <div
+    <StickyHorizontalScroll
       data-slot="table-container"
-      className="relative w-full overflow-x-auto"
+      className="w-full"
     >
       <table
         data-slot="table"
         className={cn("w-full caption-bottom text-sm", className)}
         {...props}
       />
-    </div>
+    </StickyHorizontalScroll>
   )
 }
 

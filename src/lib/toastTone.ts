@@ -1,4 +1,4 @@
-export type ToastTone = "success" | "error" | "info" | "warning";
+export type ToastTone = "success" | "error" | "info" | "warning" | "loading";
 
 /**
  * Server messages arrive in Chinese; derive a tone from the text so callers do

@@ -31,13 +31,18 @@
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
-  --font-heading: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
-  --font-mono: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, "PingFang SC", monospace;
+  --font-sans: var(--app-ui-font);
+  --font-heading: var(--app-ui-font);
+  --font-mono: var(--app-mono-font);
   --font-brand: "Space Grotesk", "Space Grotesk Fallback", -apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif;
 }
 
 :root {
+  --system-ui-font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Helvetica Neue", Arial, sans-serif;
+  --system-mono-font: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, "PingFang SC", monospace;
+  --app-ui-font: var(--system-ui-font);
+  --app-mono-font: var(--system-mono-font);
+
   /* Console Bento & Frosted Glass system (taste/console-bento). */
   --radius: 0.75rem;
 
@@ -157,6 +162,34 @@
   --kpi-pill-bg: rgba(94, 106, 210, 0.16);
   --kpi-pill-fg: #93a4ff;
   --status-ok: #27c966;
+}
+
+@font-face {
+  font-family: "LinkR2 Geist";
+  src: url("/fonts/geist-latin-wght-normal.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "LinkR2 Inter";
+  src: url("/fonts/inter-latin-wght-normal.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "LinkR2 Geist Mono";
+  src: url("/fonts/geist-mono-latin-wght-normal.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "LinkR2 JetBrains Mono";
+  src: url("/fonts/jetbrains-mono-latin-wght-normal.woff2") format("woff2");
+  font-weight: 100 800;
+  font-display: swap;
 }
 
 @font-face {
@@ -293,7 +326,7 @@
 /* Sonner renders in a portal and otherwise falls back to the system font. */
 [data-sonner-toaster],
 [data-sonner-toaster] [data-sonner-toast] {
-  font-family: var(--font-sans) !important;
+  font-family: var(--app-ui-font) !important;
 }
 
 /* The floating selection bar: actions change ink, never a hover fill. */
@@ -398,7 +431,7 @@
 .markdown-preview code {
   background: var(--muted);
   border-radius: 0.3rem;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--app-mono-font);
   font-size: 0.85em;
   padding: 0.15em 0.35em;
 }
@@ -410,10 +443,8 @@
 
 .markdown-preview table {
   border-collapse: collapse;
-  display: block;
-  max-width: 100%;
-  overflow-x: auto;
   width: max-content;
+  min-width: 100%;
 }
 
 .markdown-preview th,
@@ -462,7 +493,7 @@
 .preview-code-fallback {
   background: var(--muted);
   color: var(--foreground);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--app-mono-font);
   font-size: 12px;
   line-height: 1.65;
 }
@@ -480,7 +511,7 @@
 
 .json-preview {
   color: var(--foreground);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--app-mono-font);
   line-height: 1.7;
 }
 
@@ -993,13 +1024,198 @@ html.view-mode-swap::view-transition-new(file-list) {
 
 /* Sonner toasts: short, role-appropriate motion. */
 [data-sonner-toast] {
-  transition-duration: var(--duration-sm) !important;
+  transition-duration: var(--duration-toast-in) !important;
   transition-timing-function: var(--ease-out) !important;
 }
 
 [data-sonner-toast][data-removed="true"] {
-  transition-duration: var(--duration-xs) !important;
+  transition-duration: var(--duration-toast-out) !important;
   transition-timing-function: var(--ease-in) !important;
+}
+
+/* LinkR2 dynamic-island notifications. */
+:root {
+  --toast-glass-bg: rgba(255, 255, 255, 0.82);
+  --toast-glass-border: rgba(15, 23, 42, 0.1);
+  --toast-glass-highlight: rgba(255, 255, 255, 0.9);
+  --toast-glass-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.06),
+    0 10px 30px -12px rgba(15, 23, 42, 0.3),
+    0 2px 8px rgba(15, 23, 42, 0.05);
+  --toast-glass-filter: blur(24px) saturate(165%);
+  --duration-toast-in: 260ms;
+  --duration-toast-out: 160ms;
+}
+
+.dark {
+  --toast-glass-bg: rgba(23, 24, 29, 0.82);
+  --toast-glass-border: rgba(255, 255, 255, 0.1);
+  --toast-glass-highlight: rgba(255, 255, 255, 0.07);
+  --toast-glass-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.45),
+    0 20px 48px -18px rgba(0, 0, 0, 0.85),
+    0 2px 10px rgba(0, 0, 0, 0.35);
+  --toast-glass-filter: blur(26px) saturate(145%);
+}
+
+.linkr2-toast {
+  background: var(--toast-glass-bg);
+  -webkit-backdrop-filter: var(--toast-glass-filter);
+  backdrop-filter: var(--toast-glass-filter);
+  box-shadow:
+    inset 0 0 0 1px var(--toast-glass-border),
+    inset 0 1px 0 var(--toast-glass-highlight),
+    var(--toast-glass-shadow);
+  transition:
+    border-radius var(--duration-toast-in) var(--ease-out),
+    background-color var(--duration-toast-in) var(--ease-out),
+    box-shadow var(--duration-toast-in) var(--ease-out);
+  isolation: isolate;
+}
+
+@keyframes toast-body-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.toast-morph-body {
+  animation: toast-body-in 200ms var(--ease-out) 40ms both;
+}
+
+/* Center each adaptive capsule inside Sonner's lane without blocking the
+   page around it. The outer element shrinks to the island's measurement. */
+[data-sonner-toast][data-styled="false"] {
+  left: 50% !important;
+  right: auto !important;
+  width: fit-content !important;
+  max-width: 100% !important;
+  height: auto !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  translate: -50% 0 !important;
+}
+
+[data-sonner-toast][data-styled="false"]:focus-visible {
+  box-shadow: none !important;
+  outline: none;
+}
+
+[data-sonner-toast][data-styled="false"]:focus-visible .linkr2-toast {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+[data-sonner-toaster]:focus-visible
+  [data-sonner-toast][data-visible="true"]
+  .linkr2-toast {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+/* Native Sonner calls stay supported and share the same island language. */
+[data-sonner-toaster][data-x-position="center"]
+  [data-sonner-toast][data-styled="true"] {
+  left: 50% !important;
+  right: auto !important;
+  width: fit-content !important;
+  max-width: 100% !important;
+  height: auto !important;
+  margin: 0 !important;
+  translate: -50% 0 !important;
+}
+
+[data-sonner-toast][data-styled="true"] {
+  min-height: 40px;
+  padding: 0 12px;
+  gap: 10px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--toast-glass-bg);
+  color: var(--foreground);
+  box-shadow:
+    inset 0 0 0 1px var(--toast-glass-border),
+    inset 0 1px 0 var(--toast-glass-highlight),
+    var(--toast-glass-shadow);
+  -webkit-backdrop-filter: var(--toast-glass-filter);
+  backdrop-filter: var(--toast-glass-filter);
+}
+
+[data-sonner-toast][data-styled="true"]:focus-visible {
+  box-shadow:
+    var(--toast-glass-shadow),
+    0 0 0 2px var(--ring);
+}
+
+/* Queued notifications stay mounted for Sonner's stack bookkeeping but must
+   not remain in the tab order or the accessibility tree. */
+[data-sonner-toast][data-visible="false"] {
+  visibility: hidden;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-sonner-toaster][data-y-position="top"] [data-sonner-toast] {
+    --y: translateY(-8px) scale(0.97);
+  }
+
+  [data-sonner-toaster][data-y-position="top"]
+    [data-sonner-toast][data-mounted="true"] {
+    --y: translateY(0) scale(1);
+  }
+
+  [data-sonner-toaster][data-y-position="top"]
+    [data-sonner-toast][data-removed="true"][data-front="true"] {
+    --y: translateY(-8px) scale(0.97);
+    opacity: 0;
+  }
+
+  [data-sonner-toaster][data-y-position="bottom"] [data-sonner-toast] {
+    --y: translateY(8px) scale(0.97);
+  }
+
+  [data-sonner-toaster][data-y-position="bottom"]
+    [data-sonner-toast][data-mounted="true"] {
+    --y: translateY(0) scale(1);
+  }
+
+  [data-sonner-toaster][data-y-position="bottom"]
+    [data-sonner-toast][data-removed="true"][data-front="true"] {
+    --y: translateY(8px) scale(0.97);
+    opacity: 0;
+  }
+}
+
+/* The island follows the main-content center, not the viewport center. The
+   sidebar only shifts the workspace from the md breakpoint upward. */
+@media (min-width: 768px) {
+  [data-sonner-toaster][data-x-position="center"] {
+    left: calc(50% + var(--toast-center-offset, 0px));
+  }
+}
+
+@media (min-width: 768px) and (prefers-reduced-motion: no-preference) {
+  [data-sonner-toaster][data-x-position="center"] {
+    transition:
+      left 250ms var(--ease-out),
+      transform 400ms ease;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-sonner-toaster],
+  [data-sonner-toaster] [data-sonner-toast],
+  [data-sonner-toaster] [data-sonner-toast] > *,
+  [data-sonner-toaster] [data-sonner-toast] * {
+    transition: none !important;
+    animation: none !important;
+  }
 }
 
 
@@ -1020,50 +1236,406 @@ html.view-mode-swap::view-transition-new(file-list) {
   }
 }
 
-/* shadcn-neutral thin scrollbars, applied to every scroll container. */
+/* Thin overlay scrollbars (shared ScrollArea system).
+   Never style ::-webkit-scrollbar globally: it forces classic layout-taking bars
+   on macOS and breaks system scrollbar-mode detection. */
 :root {
-  --scrollbar-thumb: oklch(0.556 0 0 / 0.35);
-  --scrollbar-thumb-hover: oklch(0.556 0 0 / 0.6);
+  --sb-ink-rgb: 22 24 29;
+  --sb-thumb-always: rgb(var(--sb-ink-rgb) / 0.4);
+  --sb-thumb-scrolling: rgb(var(--sb-ink-rgb) / 0.3);
+  --sb-thumb-hover: rgb(var(--sb-ink-rgb) / 0.5);
+  --sb-thumb-drag: rgb(var(--sb-ink-rgb) / 0.6);
+  --sb-track-hover: rgb(var(--sb-ink-rgb) / 0.06);
+  --sb-sticky-solid: #d6d6d6;
+  --sb-sticky-ring: var(--card);
+  --sb-landmark: rgb(var(--sb-ink-rgb) / 0.22);
+  --sb-landmark-active: rgb(var(--sb-ink-rgb) / 0.55);
+  --sb-bubble-bg: #16181d;
+  --sb-bubble-fg: #f7f8f8;
+  --sb-card-bg: #ffffff;
+  --sb-card-border: rgba(15, 23, 42, 0.09);
+  --sb-card-shadow: 0 10px 30px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.06);
 }
 
 .dark {
-  --scrollbar-thumb: oklch(0.708 0 0 / 0.3);
-  --scrollbar-thumb-hover: oklch(0.708 0 0 / 0.55);
+  --sb-ink-rgb: 247 248 248;
+  --sb-thumb-always: rgb(var(--sb-ink-rgb) / 0.4);
+  --sb-thumb-scrolling: rgb(var(--sb-ink-rgb) / 0.3);
+  --sb-thumb-hover: rgb(var(--sb-ink-rgb) / 0.5);
+  --sb-thumb-drag: rgb(var(--sb-ink-rgb) / 0.6);
+  --sb-track-hover: rgb(var(--sb-ink-rgb) / 0.06);
+  --sb-sticky-solid: #3a3d45;
+  --sb-sticky-ring: var(--card);
+  --sb-landmark: rgb(var(--sb-ink-rgb) / 0.22);
+  --sb-landmark-active: rgb(var(--sb-ink-rgb) / 0.55);
+  --sb-bubble-bg: #262932;
+  --sb-bubble-fg: #f7f8f8;
+  --sb-card-bg: #191b20;
+  --sb-card-border: rgba(255, 255, 255, 0.1);
+  --sb-card-shadow: 0 14px 36px rgba(0, 0, 0, 0.48), 0 2px 8px rgba(0, 0, 0, 0.28);
 }
 
-* {
-  scrollbar-color: var(--scrollbar-thumb) transparent;
-  scrollbar-width: thin;
-}
-
-*::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
-}
-
-*::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-*::-webkit-scrollbar-thumb {
-  background-color: var(--scrollbar-thumb);
-  background-clip: content-box;
-  border: 3px solid transparent;
-  border-radius: 9999px;
-}
-
-*::-webkit-scrollbar-thumb:hover {
-  background-color: var(--scrollbar-thumb-hover);
-}
-
-*::-webkit-scrollbar-corner {
-  background: transparent;
+@media (prefers-contrast: more) {
+  :root {
+    --sb-thumb-always: rgb(var(--sb-ink-rgb) / 0.72);
+    --sb-thumb-scrolling: rgb(var(--sb-ink-rgb) / 0.68);
+    --sb-thumb-hover: rgb(var(--sb-ink-rgb) / 0.88);
+    --sb-thumb-drag: rgb(var(--sb-ink-rgb) / 0.96);
+    --sb-track-hover: rgb(var(--sb-ink-rgb) / 0.14);
+    --sb-landmark: rgb(var(--sb-ink-rgb) / 0.52);
+    --sb-landmark-active: rgb(var(--sb-ink-rgb) / 0.92);
+  }
 }
 
 .app-scroll {
-  scrollbar-gutter: stable;
-  /* Keep the elastic overscroll out of the panes as well. */
+  /* Keep the elastic overscroll out of the panes without reserving a static gutter. */
   overscroll-behavior: none;
+}
+
+.sb-root {
+  position: relative;
+}
+
+.sb-viewport {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.sb-viewport::-webkit-scrollbar {
+  display: none;
+}
+
+/* Menu / popover lane: 10px lane so 4px thumb sits 6px from menu edge and 6px from row highlight. */
+.sb-root[data-variant="menu"][data-overflow-y="true"] > .sb-viewport {
+  padding-right: 16px;
+}
+
+/* Overlay hit zone — sits outside scrolling content, zero layout width. */
+.sb-rail {
+  position: absolute;
+  z-index: 25;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  opacity: 0;
+  transition: opacity 200ms var(--ease-out);
+}
+
+.sb-rail[data-visible="true"] {
+  opacity: 1;
+  transition: opacity 100ms var(--ease-out);
+}
+
+.sb-rail[data-overflow="false"] {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.sb-rail[data-axis="y"] {
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 16px;
+}
+
+.sb-rail[data-axis="y"][data-corner="true"] {
+  bottom: 16px;
+}
+
+.sb-rail[data-axis="x"] {
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 16px;
+}
+
+.sb-rail[data-axis="x"][data-corner="true"] {
+  right: 16px;
+}
+
+.sb-rail[data-touch="true"][data-axis="y"] {
+  width: 24px;
+}
+
+.sb-rail[data-touch="true"][data-axis="x"] {
+  height: 24px;
+}
+
+/* Sticky horizontal rail for wide blocks taller than the viewport. */
+.sb-sticky-rail {
+  position: sticky;
+  bottom: 2px;
+  z-index: 24;
+  height: 16px;
+  margin-top: -16px;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  opacity: 0;
+  transition: opacity 200ms var(--ease-out);
+}
+
+.sb-sticky-rail[data-visible="true"] {
+  opacity: 1;
+  transition: opacity 100ms var(--ease-out);
+}
+
+.sb-sticky-rail[data-overflow="false"] {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.sb-sticky-rail[data-touch="true"] {
+  height: 24px;
+  margin-top: -24px;
+}
+
+/* Track sits 3px from each end of the rail. */
+.sb-track {
+  position: absolute;
+  border-radius: 9999px;
+  background-color: transparent;
+  transition:
+    background-color 150ms var(--ease-out),
+    width 150ms var(--ease-out),
+    height 150ms var(--ease-out),
+    right 150ms var(--ease-out),
+    bottom 150ms var(--ease-out);
+}
+
+.sb-rail[data-axis="y"] .sb-track {
+  top: 3px;
+  right: 3px;
+  bottom: 3px;
+  width: 4px;
+}
+
+.sb-rail[data-axis="y"][data-variant="menu"] .sb-track {
+  right: 6px;
+}
+
+.sb-rail[data-axis="y"][data-hovered="true"] .sb-track,
+.sb-rail[data-axis="y"][data-dragging="true"] .sb-track {
+  width: 8px;
+  background-color: var(--sb-track-hover);
+}
+
+.sb-rail[data-axis="y"][data-variant="menu"][data-hovered="true"] .sb-track,
+.sb-rail[data-axis="y"][data-variant="menu"][data-dragging="true"] .sb-track {
+  right: 4px;
+}
+
+.sb-rail[data-axis="x"] .sb-track,
+.sb-sticky-rail .sb-track {
+  right: 3px;
+  bottom: 3px;
+  left: 3px;
+  height: 4px;
+}
+
+.sb-rail[data-axis="x"][data-hovered="true"] .sb-track,
+.sb-rail[data-axis="x"][data-dragging="true"] .sb-track,
+.sb-sticky-rail[data-hovered="true"] .sb-track,
+.sb-sticky-rail[data-dragging="true"] .sb-track {
+  height: 8px;
+  background-color: var(--sb-track-hover);
+}
+
+/* Thumb: 4px resting -> 8px hovered/dragged, ink 40% (always) or 30% (when-scrolling) -> 50% -> 60%. */
+.sb-thumb {
+  position: absolute;
+  border-radius: 9999px;
+  will-change: transform;
+  background-color: var(--sb-thumb-always);
+  transition:
+    background-color 150ms var(--ease-out),
+    width 150ms var(--ease-out),
+    height 150ms var(--ease-out),
+    right 150ms var(--ease-out),
+    bottom 150ms var(--ease-out),
+    box-shadow 150ms var(--ease-out);
+}
+
+[data-mode="when-scrolling"] .sb-thumb {
+  background-color: var(--sb-thumb-scrolling);
+}
+
+.sb-rail[data-axis="y"] .sb-thumb {
+  top: 0;
+  right: 0;
+  width: 4px;
+}
+
+.sb-rail[data-axis="y"][data-hovered="true"] .sb-thumb,
+.sb-rail[data-axis="y"][data-dragging="true"] .sb-thumb {
+  width: 8px;
+  background-color: var(--sb-thumb-hover);
+}
+
+.sb-rail[data-axis="y"][data-dragging="true"] .sb-thumb {
+  background-color: var(--sb-thumb-drag);
+}
+
+.sb-rail[data-axis="x"] .sb-thumb,
+.sb-sticky-rail .sb-thumb {
+  bottom: 0;
+  left: 0;
+  height: 4px;
+}
+
+.sb-rail[data-axis="x"][data-hovered="true"] .sb-thumb,
+.sb-rail[data-axis="x"][data-dragging="true"] .sb-thumb,
+.sb-sticky-rail[data-hovered="true"] .sb-thumb,
+.sb-sticky-rail[data-dragging="true"] .sb-thumb {
+  height: 8px;
+  background-color: var(--sb-thumb-hover);
+}
+
+.sb-rail[data-axis="x"][data-dragging="true"] .sb-thumb,
+.sb-sticky-rail[data-dragging="true"] .sb-thumb {
+  background-color: var(--sb-thumb-drag);
+}
+
+/* Section 4: solid opaque thumb with 2px surface ring while stuck over wide content. */
+.sb-sticky-rail[data-stuck="true"]:not([data-hovered="true"]):not([data-dragging="true"]) .sb-thumb {
+  background-color: var(--sb-sticky-solid);
+  box-shadow: 0 0 0 2px var(--sb-sticky-ring);
+}
+
+/* Section 6: Landmarks along the vertical track. */
+.sb-landmarks {
+  position: absolute;
+  top: 3px;
+  right: 14px;
+  bottom: 3px;
+  z-index: 26;
+  width: 28px;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.sb-landmarks[data-visible="true"] {
+  pointer-events: auto;
+}
+
+.sb-landmark-hit {
+  position: absolute;
+  right: -6px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  height: 14px;
+  padding-right: 6px;
+  width: 34px;
+  transform: translateY(-50%);
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 180ms var(--ease-out);
+}
+
+.sb-landmarks[data-visible="true"] .sb-landmark-hit {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.sb-landmark-tick {
+  display: block;
+  height: 3px;
+  border-radius: 9999px;
+  background-color: var(--sb-landmark);
+  transition:
+    background-color 150ms var(--ease-out),
+    width 90ms var(--ease-out);
+}
+
+.sb-landmark-hit[data-active="true"] .sb-landmark-tick,
+.sb-landmark-hit[data-hovered="true"] .sb-landmark-tick {
+  background-color: var(--sb-landmark-active);
+}
+
+/* Section 8: Hover card (330px wide, 16px padding, 18px radius, 44px from edge). */
+.sb-hover-card {
+  position: absolute;
+  right: 44px;
+  z-index: 40;
+  width: min(330px, calc(100% - 56px));
+  padding: 16px;
+  border-radius: 18px;
+  border: 1px solid var(--sb-card-border);
+  background-color: var(--sb-card-bg);
+  color: var(--foreground);
+  box-shadow: var(--sb-card-shadow);
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Section 7: Position bubble while dragging a grouped list's thumb. */
+.sb-bubble {
+  position: absolute;
+  right: 22px;
+  z-index: 35;
+  padding: 9px 14px;
+  border-radius: 9999px;
+  background-color: var(--sb-bubble-bg);
+  color: var(--sb-bubble-fg);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.1;
+  white-space: nowrap;
+  letter-spacing: -0.01em;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.22);
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  opacity: 0;
+  transition: opacity 140ms var(--ease-out);
+}
+
+.sb-bubble[data-visible="true"] {
+  opacity: 1;
+  transition: opacity 70ms var(--ease-out);
+}
+
+/* Section 8: Reduced motion — no fades or easing. */
+@media (prefers-reduced-motion: reduce) {
+  .sb-rail,
+  .sb-sticky-rail,
+  .sb-track,
+  .sb-thumb,
+  .sb-landmark-hit,
+  .sb-landmark-tick,
+  .sb-bubble {
+    transition: none !important;
+    transition-delay: 0ms !important;
+  }
+}
+
+/* Section 8: Windows High Contrast — restore native bars and hide custom ones. */
+@media (forced-colors: active) {
+  .sb-viewport {
+    scrollbar-width: auto !important;
+  }
+
+  .sb-viewport::-webkit-scrollbar {
+    display: initial !important;
+  }
+
+  .sb-rail,
+  .sb-sticky-rail,
+  .sb-landmarks,
+  .sb-hover-card,
+  .sb-bubble {
+    display: none !important;
+  }
 }
 
 /* Metrics charts: short, non-blocking draw-in. */
@@ -1701,4 +2273,40 @@ html[data-tauri] .app-drag-region {
   .data-refresh-in {
     animation: none;
   }
+}
+
+/* The tray shares the app glass, with one blue action and quiet file surfaces. */
+.tray-upload-theme {
+  --tray-upload-ink: #185ab7;
+  --tray-upload-tint: #2477e616;
+  --tray-upload-button: #2265cd;
+  --tray-upload-button-hover: #1959bd;
+}
+
+.dark .tray-upload-theme {
+  --tray-upload-ink: #9ac5ff;
+  --tray-upload-tint: #69a8ff21;
+  --tray-upload-button: #2769cc;
+  --tray-upload-button-hover: #2462c0;
+}
+
+.tray-dropzone {
+  border-color: color-mix(in srgb, var(--tray-upload-ink) 25%, transparent);
+  background-color: color-mix(in srgb, var(--tray-upload-tint) 58%, transparent);
+}
+
+.tray-dropzone:hover,
+.tray-dropzone.is-dragging {
+  border-color: var(--tray-upload-ink);
+  background-color: var(--tray-upload-tint);
+}
+
+.tray-upload-primary {
+  background-color: var(--tray-upload-button);
+  color: white;
+}
+
+.tray-upload-primary:hover {
+  background-color: var(--tray-upload-button-hover);
+  color: white;
 }

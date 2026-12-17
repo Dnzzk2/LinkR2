@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Copy, Download, Eye, Pencil, Plus, Trash2 } from "lucide-react";
-import { toast } from "sonner";
+import { notify } from "@/lib/notify";
 
 import { AsyncButton } from "@/components/AsyncButton";
 import { Badge } from "@/components/ui/badge";
@@ -311,7 +311,7 @@ export function DetailsDialog({
       );
       setMetadata(updated);
       setEditing(false);
-      toast.success(t("已更新对象响应头与元数据"));
+      notify(t("已更新对象响应头与元数据"), "success");
     } catch (cause) {
       setSaveError(messageOf(cause));
     } finally {
@@ -323,9 +323,9 @@ export function DetailsDialog({
     if (!displayFile) return;
     try {
       await navigator.clipboard.writeText(displayFile.key);
-      toast.success(t("已复制对象 key"));
+      notify(t("已复制对象 key"), "success");
     } catch {
-      toast.error(t("复制失败，请手动选择。"));
+      notify(t("复制失败，请手动选择。"), "error");
     }
   }
 

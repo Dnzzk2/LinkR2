@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { highlightCode } from "@/lib/shiki";
 
 const CODE_LINES: Array<{ indent: number; width: string }> = [
@@ -44,9 +45,11 @@ export function CodeSkeleton({ lines = 12 }: { lines?: number }) {
 export function CodeBlock({
   code,
   language,
+  embedded = false,
 }: {
   code: string;
   language?: string;
+  embedded?: boolean;
 }) {
   const [html, setHtml] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
@@ -89,16 +92,23 @@ export function CodeBlock({
 
   if (!html) {
     return (
-      <pre className="preview-code-fallback h-full overflow-auto p-4 text-xs leading-relaxed animate-in fade-in-0 duration-200">
-        {code}
-      </pre>
+      <ScrollArea
+        axis={embedded ? "x" : "both"}
+        className={embedded ? "w-full" : "h-full"}
+        viewportClassName="preview-code-fallback p-4 pr-6 text-xs leading-relaxed animate-in fade-in-0 duration-200"
+      >
+        <pre className="m-0">{code}</pre>
+      </ScrollArea>
     );
   }
 
   return (
-    <div
-      className="preview-code h-full overflow-auto animate-in fade-in-0 duration-200"
-      dangerouslySetInnerHTML={{ __html: html }}
-    />
+    <ScrollArea
+      axis={embedded ? "x" : "both"}
+      className={embedded ? "w-full" : "h-full"}
+      viewportClassName="preview-code animate-in fade-in-0 duration-200"
+    >
+      <div dangerouslySetInnerHTML={{ __html: html }} />
+    </ScrollArea>
   );
 }

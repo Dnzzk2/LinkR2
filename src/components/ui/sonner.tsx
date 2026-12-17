@@ -1,86 +1,145 @@
+import { useEffect, type CSSProperties } from "react";
 import {
   CircleCheckIcon,
+  CircleXIcon,
   InfoIcon,
   Loader2Icon,
-  OctagonXIcon,
   TriangleAlertIcon,
-} from "lucide-react"
-import { Toaster as Sonner, type ToasterProps } from "sonner"
+} from "lucide-react";
+import { Toaster as Sonner, type ToasterProps } from "sonner";
 
-import { cn } from "@/lib/utils"
+import { useToastTopOffset } from "@/hooks/useToastTopOffset";
+import { useI18n } from "@/lib/i18n";
 
-const iconTile = "flex size-6 shrink-0 items-center justify-center rounded-md"
+type AppToasterProps = ToasterProps & {
+  /** Sidebar state shifts the island with the main-content center. */
+  sidebarOpen?: boolean;
+  /** Measure the active page toolbar and anchor the lane below it. */
+  autoTopOffset?: boolean;
+  /** Lane width override for compact host windows. */
+  laneWidth?: string;
+};
 
-const Toaster = ({ ...props }: ToasterProps) => {
+const Toaster = ({
+  sidebarOpen = false,
+  autoTopOffset = false,
+  laneWidth,
+  style,
+  offset,
+  visibleToasts = 1,
+  expand = false,
+  ...props
+}: AppToasterProps) => {
+  const { t } = useI18n();
+  const measuredTop = useToastTopOffset(autoTopOffset);
+
+  // Sonner pauses on pointer interaction (`expanded`), but keyboard focus only
+  // moves its internal focus bookkeeping. Mirror focus within the live region
+  // through the same enter/leave path so timers pause for keyboard users too.
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+
+    const findLane = (target: EventTarget | null) => {
+      if (!(target instanceof Element)) return null;
+      return (
+        target.closest<HTMLElement>("[data-sonner-toaster]") ??
+        target.querySelector<HTMLElement>("[data-sonner-toaster]")
+      );
+    };
+
+    const handleFocusIn = (event: FocusEvent) => {
+      const lane = findLane(event.target);
+      if (!lane) return;
+      const related = event.relatedTarget;
+      if (related instanceof Node && lane.contains(related)) return;
+      lane.dispatchEvent(
+        new MouseEvent("mouseover", {
+          bubbles: true,
+          cancelable: true,
+          // React's enter/leave path needs a concrete outside target. A
+          // programmatic focus often reports `null`, which does not trigger
+          // the same expansion as a real pointer entering the lane.
+          relatedTarget: related instanceof Node ? related : document.body,
+        }),
+      );
+    };
+
+    const handleFocusOut = (event: FocusEvent) => {
+      const lane = findLane(event.target);
+      if (!lane) return;
+      const related = event.relatedTarget;
+      if (related instanceof Node && lane.contains(related)) return;
+      if (lane.matches(":hover")) return;
+      lane.dispatchEvent(
+        new MouseEvent("mouseout", {
+          bubbles: true,
+          cancelable: true,
+          relatedTarget: related instanceof Node ? related : document.body,
+        }),
+      );
+    };
+
+    document.addEventListener("focusin", handleFocusIn);
+    document.addEventListener("focusout", handleFocusOut);
+    return () => {
+      document.removeEventListener("focusin", handleFocusIn);
+      document.removeEventListener("focusout", handleFocusOut);
+    };
+  }, []);
+
+  const resolvedOffset = autoTopOffset
+    ? {
+        ...(offset && typeof offset === "object" ? offset : {}),
+        top: measuredTop,
+      }
+    : offset;
+
   return (
     <Sonner
       theme="light"
       className="toaster group"
+      containerAriaLabel={t("通知")}
       icons={{
         success: (
-          <span
-            className={cn(
-              iconTile,
-              "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
-            )}
-          >
-            <CircleCheckIcon className="size-3.5" />
-          </span>
+          <CircleCheckIcon className="size-4 text-emerald-600 dark:text-emerald-400" />
         ),
-        info: (
-          <span className={cn(iconTile, "bg-muted text-muted-foreground")}>
-            <InfoIcon className="size-3.5" />
-          </span>
-        ),
+        info: <InfoIcon className="size-4 text-muted-foreground" />,
         warning: (
-          <span
-            className={cn(
-              iconTile,
-              "bg-amber-500/10 text-amber-600 dark:text-amber-400",
-            )}
-          >
-            <TriangleAlertIcon className="size-3.5" />
-          </span>
+          <TriangleAlertIcon className="size-4 text-amber-600 dark:text-amber-400" />
         ),
-        error: (
-          <span className={cn(iconTile, "bg-destructive/10 text-destructive")}>
-            <OctagonXIcon className="size-3.5" />
-          </span>
-        ),
+        error: <CircleXIcon className="size-4 text-destructive" />,
         loading: (
-          <span className={cn(iconTile, "bg-muted text-muted-foreground")}>
-            <Loader2Icon className="size-3.5 animate-spin" />
-          </span>
+          <Loader2Icon className="size-4 animate-spin text-[var(--brand)] motion-reduce:animate-none" />
         ),
       }}
       toastOptions={{
-        duration: 3200,
+        duration: 3000,
         classNames: {
-          toast:
-            "toast-surface !items-start !gap-3.5 !rounded-xl !border !border-border/70 !bg-popover !px-3.5 !py-3 !text-popover-foreground !shadow-lg",
+          content: "!min-w-0 !flex-1",
           title:
-            "!text-[13px] !font-normal !leading-snug !break-words [overflow-wrap:anywhere]",
+            "!text-[13px] !font-semibold !leading-[18px] !break-words [overflow-wrap:anywhere]",
           description:
-            "!text-xs !leading-relaxed !break-words !text-muted-foreground [overflow-wrap:anywhere]",
+            "!mt-[3px] !text-xs !font-normal !leading-[18px] !break-words !text-muted-foreground [overflow-wrap:anywhere]",
           icon: "!m-0 !mt-px",
-          actionButton:
-            "!rounded-md !bg-secondary !px-2 !py-1 !text-[11px] !text-secondary-foreground",
-          cancelButton:
-            "!rounded-md !bg-transparent !px-2 !py-1 !text-[11px] !text-muted-foreground",
         },
       }}
       style={
         {
-          "--normal-bg": "var(--popover)",
-          "--normal-text": "var(--popover-foreground)",
-          "--normal-border": "var(--border)",
-          "--border-radius": "var(--radius)",
-          "--width": "min(23rem, calc(100vw - 2rem))",
-        } as React.CSSProperties
+          "--normal-bg": "var(--toast-glass-bg)",
+          "--normal-text": "var(--foreground)",
+          "--normal-border": "var(--toast-glass-border)",
+          "--border-radius": "18px",
+          "--width": laneWidth ?? "min(420px, calc(100vw - 32px))",
+          "--toast-center-offset": sidebarOpen ? "125px" : "0px",
+          ...style,
+        } as CSSProperties
       }
+      offset={resolvedOffset}
+      visibleToasts={visibleToasts}
+      expand={expand}
       {...props}
     />
-  )
-}
+  );
+};
 
-export { Toaster }
+export { Toaster };

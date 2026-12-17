@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 
+import { ScrollOverlay } from "@/components/ui/scroll-area";
 import { highlightCode } from "@/lib/shiki";
 
 type CodeEditorProps = {
@@ -89,17 +90,17 @@ export function CodeEditor({
   }
 
   return (
-    <div className="relative h-[calc(65vh-2.25rem)] w-full overflow-hidden bg-background">
+    <div className="sb-root relative h-[calc(65vh-2.25rem)] w-full overflow-hidden bg-background">
       <div
         ref={backdropRef}
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 overflow-hidden [&_pre]:m-0! [&_pre]:min-h-full! [&_pre]:w-max! [&_pre]:min-w-full! [&_pre]:bg-transparent! [&_pre]:p-4! [&_pre]:font-mono! [&_pre]:text-xs! [&_pre]:leading-relaxed! [&_pre]:whitespace-pre! [&_code]:font-mono! [&_code]:text-xs! [&_code]:leading-relaxed!"
+        className="pointer-events-none absolute inset-0 overflow-hidden [&_pre]:m-0! [&_pre]:min-h-full! [&_pre]:w-max! [&_pre]:min-w-full! [&_pre]:bg-transparent! [&_pre]:p-4! [&_pre]:pr-6! [&_pre]:font-mono! [&_pre]:text-xs! [&_pre]:leading-relaxed! [&_pre]:whitespace-pre! [&_code]:font-mono! [&_code]:text-xs! [&_code]:leading-relaxed!"
         style={{ tabSize: 2 }}
       >
         {html ? (
           <div dangerouslySetInnerHTML={{ __html: html }} />
         ) : (
-          <pre className="m-0 min-h-full p-4 font-mono text-xs leading-relaxed whitespace-pre text-foreground">
+          <pre className="m-0 min-h-full p-4 pr-6 font-mono text-xs leading-relaxed whitespace-pre text-foreground">
             {value.endsWith("\n") ? `${value} ` : value}
           </pre>
         )}
@@ -118,10 +119,11 @@ export function CodeEditor({
         aria-label={ariaLabel}
         style={{ tabSize: 2 }}
         className={
-          "relative z-10 h-full w-full resize-none overflow-auto bg-transparent p-4 font-mono text-xs leading-relaxed whitespace-pre outline-none " +
+          "sb-viewport relative z-10 h-full w-full resize-none overflow-auto bg-transparent p-4 pr-6 font-mono text-xs leading-relaxed whitespace-pre outline-none " +
           (html ? "text-transparent caret-foreground selection:bg-primary/25" : "text-foreground caret-foreground")
         }
       />
+      <ScrollOverlay viewportRef={textareaRef} axis="both" />
     </div>
   );
 }

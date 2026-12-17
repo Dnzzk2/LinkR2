@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { toast } from "sonner";
 
 import { api } from "@/lib/api";
 import { messageOf } from "@/lib/format";
@@ -193,7 +192,7 @@ export function useListing({ activeConnectionId, t, onMutate }: ListingInput) {
           commitListing(data);
           if (manualRefresh.current) {
             manualRefresh.current = false;
-            toast.success(t("已刷新"));
+            notify(t("已刷新"), "success");
           }
         }
       })

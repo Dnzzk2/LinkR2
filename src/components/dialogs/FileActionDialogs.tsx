@@ -3,6 +3,7 @@ import { Dialog } from "@/components/Dialog";
 import { KeyDialog } from "@/components/KeyDialog";
 import { ShareDialog } from "@/components/ShareDialog";
 import { Button } from "@/components/ui/button";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { useI18n } from "@/lib/i18n";
 import type { UseFileActionsApi } from "@/hooks/useFileActions";
 import type { BucketInfo } from "@/types";
@@ -172,12 +173,18 @@ export function FileActionDialogs({ actions, buckets, bucket, publicBaseUrl }: F
     }
   >
     <p className="text-sm text-muted-foreground">{t("删除后不可恢复。")}</p>
-    <pre className="mt-3 max-h-40 overflow-auto rounded-md bg-muted p-2 text-xs whitespace-pre-wrap break-all">
-      {batchKeys.slice(0, 8).join("\n")}
-      {batchKeys.length > 8
-        ? `\n${t("…还有 {count} 个", { count: batchKeys.length - 8 })}`
-        : ""}
-    </pre>
+    <ScrollArea
+      axis="both"
+      className="mt-3 max-h-40 rounded-md bg-muted"
+      viewportClassName="p-2 pr-5"
+    >
+      <pre className="m-0 text-xs whitespace-pre-wrap break-all">
+        {batchKeys.slice(0, 8).join("\n")}
+        {batchKeys.length > 8
+          ? `\n${t("…还有 {count} 个", { count: batchKeys.length - 8 })}`
+          : ""}
+      </pre>
+    </ScrollArea>
   </Dialog>
   <Dialog
     open={pendingDelete !== null}

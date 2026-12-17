@@ -23,6 +23,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { formatBytes, formatDate } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/utils";
 import type { FileEntry } from "@/types";
 import { FileIcon } from "./Icons";
@@ -174,7 +175,10 @@ export function GlobalSearchResults({
       </div>
 
       {state.results.length > 0 ? (
-        <div className="app-scroll max-h-[60vh] divide-y divide-border overflow-y-auto">
+        <ScrollArea
+          className="max-h-[60vh]"
+          viewportClassName="app-scroll divide-y divide-border"
+        >
           {state.results.map((file) => {
             const slash = file.key.lastIndexOf("/");
             const name = slash >= 0 ? file.key.slice(slash + 1) : file.key;
@@ -264,7 +268,7 @@ export function GlobalSearchResults({
               </div>
             );
           })}
-        </div>
+        </ScrollArea>
       ) : (
         <div className="px-4 py-8 text-center text-sm text-muted-foreground">
           {state.running

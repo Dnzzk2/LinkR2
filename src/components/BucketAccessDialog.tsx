@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Check, ChevronRight, Copy, Plus, Trash2 } from "lucide-react";
-import { toast } from "sonner";
+import { notify } from "@/lib/notify";
 
 import { AsyncButton } from "@/components/AsyncButton";
 import { Button } from "@/components/ui/button";
@@ -117,11 +117,11 @@ export function BucketAccessDialog({
       });
       onConnectionChange(result.connection);
       setManualUrl(normalized);
-      toast.success(
-        normalized ? t("已保存该桶的公开域名") : t("已清除该桶的公开域名"),
+      notify(
+        normalized ? t("已保存该桶的公开域名") : t("已清除该桶的公开域名"), "success"
       );
     } catch (cause) {
-      toast.error(messageOf(cause));
+      notify(messageOf(cause), "error");
     } finally {
       setSavingUrl(false);
     }
@@ -145,12 +145,12 @@ export function BucketAccessDialog({
             }
           : current,
       );
-      toast.success(nextEnabled ? t("已开启 r2.dev") : t("已关闭 r2.dev"));
+      notify(nextEnabled ? t("已开启 r2.dev") : t("已关闭 r2.dev"), "success");
       if (nextEnabled && result.domain && !resolvePublicBaseUrl(connection, bucket)) {
         await saveBucketUrl(`https://${result.domain}`);
       }
     } catch (cause) {
-      toast.error(messageOf(cause));
+      notify(messageOf(cause), "error");
     } finally {
       setTogglingManaged(false);
     }
@@ -168,12 +168,12 @@ export function BucketAccessDialog({
       await refreshAccess();
       setNewDomain("");
       setBindOpen(false);
-      toast.success(t("已绑定域名 {domain}", { domain: fqdn }));
+      notify(t("已绑定域名 {domain}", { domain: fqdn }), "success");
       if (!resolvePublicBaseUrl(connection, bucket)) {
         await saveBucketUrl(`https://${fqdn}`);
       }
     } catch (cause) {
-      toast.error(messageOf(cause));
+      notify(messageOf(cause), "error");
     } finally {
       setBindingDomain(false);
     }
@@ -195,9 +195,9 @@ export function BucketAccessDialog({
       if (resolvePublicBaseUrl(connection, bucket) === `https://${domain}`) {
         await saveBucketUrl("");
       }
-      toast.success(t("已解绑域名 {domain}", { domain }));
+      notify(t("已解绑域名 {domain}", { domain }), "success");
     } catch (cause) {
-      toast.error(messageOf(cause));
+      notify(messageOf(cause), "error");
     } finally {
       setRemovingDomain(null);
     }
@@ -206,9 +206,9 @@ export function BucketAccessDialog({
   async function copyUrl(url: string) {
     try {
       await navigator.clipboard.writeText(url);
-      toast.success(t("已复制"));
+      notify(t("已复制"), "success");
     } catch {
-      toast.error(t("复制失败，请手动选择。"));
+      notify(t("复制失败，请手动选择。"), "error");
     }
   }
 

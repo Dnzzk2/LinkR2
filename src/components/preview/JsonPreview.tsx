@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 
 import { InlineError } from "@/components/ui/error-state";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { useI18n } from "@/lib/i18n";
 
 const MAX_ENTRIES = 300;
@@ -76,18 +77,26 @@ export function JsonPreview({ text }: { text: string }) {
 
   if (parsed.error) {
     return (
-      <div className="space-y-3 p-5">
+      <div className="flex h-full flex-col space-y-3 p-5">
         <InlineError>{parsed.error}</InlineError>
-        <pre className="preview-code-fallback max-h-[55vh] overflow-auto p-4 text-xs">
-          {text}
-        </pre>
+        <ScrollArea
+          axis="both"
+          className="min-h-0 flex-1"
+          viewportClassName="preview-code-fallback p-4 pr-6 text-xs"
+        >
+          <pre className="m-0">{text}</pre>
+        </ScrollArea>
       </div>
     );
   }
 
   return (
-    <div className="json-preview max-h-[65vh] overflow-auto px-4 py-3 text-xs">
+    <ScrollArea
+      axis="both"
+      className="h-full"
+      viewportClassName="json-preview px-4 py-3 pr-6 text-xs"
+    >
       <Node label="" value={parsed.value} depth={0} />
-    </div>
+    </ScrollArea>
   );
 }

@@ -8,7 +8,7 @@ import {
   ShieldCheck,
   Upload,
 } from "lucide-react";
-import { toast } from "sonner";
+import { notify } from "@/lib/notify";
 
 import { AsyncButton } from "@/components/AsyncButton";
 import { SettingRow } from "@/components/preferences/SettingRow";
@@ -69,7 +69,7 @@ export function VaultSecurityCard({
   async function enableBiometrics() {
     if (bioBusy) return;
     if (!bioPassword) {
-      toast.error(t("请输入当前主密码。"));
+      notify(t("请输入当前主密码。"), "error");
       return;
     }
     setBioBusy(true);
@@ -80,9 +80,9 @@ export function VaultSecurityCard({
       }
       setBioPromptOpen(false);
       setBioPassword("");
-      toast.success(t("已启用 Touch ID 解锁"));
+      notify(t("已启用 Touch ID 解锁"), "success");
     } catch (cause) {
-      toast.error(messageOf(cause));
+      notify(messageOf(cause), "error");
     } finally {
       setBioBusy(false);
     }
@@ -96,9 +96,9 @@ export function VaultSecurityCard({
       if (vaultStatus) {
         onVaultStatusChange({ ...vaultStatus, biometrics: res.biometrics });
       }
-      toast.success(t("已关闭 Touch ID 解锁"));
+      notify(t("已关闭 Touch ID 解锁"), "success");
     } catch (cause) {
-      toast.error(messageOf(cause));
+      notify(messageOf(cause), "error");
     } finally {
       setBioBusy(false);
     }
@@ -107,15 +107,15 @@ export function VaultSecurityCard({
   async function submitPasswordChange() {
     if (pwBusy) return;
     if (!currentPassword) {
-      toast.error(t("请输入当前主密码。"));
+      notify(t("请输入当前主密码。"), "error");
       return;
     }
     if (newPassword.length < 8) {
-      toast.error(t("新主密码至少 8 位。"));
+      notify(t("新主密码至少 8 位。"), "error");
       return;
     }
     if (newPassword !== confirmPassword) {
-      toast.error(t("两次输入不一致。"));
+      notify(t("两次输入不一致。"), "error");
       return;
     }
     setPwBusy(true);
@@ -128,9 +128,9 @@ export function VaultSecurityCard({
       setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");
-      toast.success(t("主密码已更新，全部连接凭据已重新加密"));
+      notify(t("主密码已更新，全部连接凭据已重新加密"), "success");
     } catch (cause) {
-      toast.error(messageOf(cause));
+      notify(messageOf(cause), "error");
     } finally {
       setPwBusy(false);
     }
@@ -150,9 +150,9 @@ export function VaultSecurityCard({
       link.click();
       link.remove();
       URL.revokeObjectURL(url);
-      toast.success(t("已导出加密备份"));
+      notify(t("已导出加密备份"), "success");
     } catch (cause) {
-      toast.error(messageOf(cause));
+      notify(messageOf(cause), "error");
     } finally {
       setExportBusy(false);
     }
@@ -164,29 +164,29 @@ export function VaultSecurityCard({
     if (!file) return;
     setVerifyResult(null);
     if (file.size > 2 * 1024 * 1024) {
-      toast.error(t("备份文件过大。"));
+      notify(t("备份文件过大。"), "error");
       return;
     }
     try {
       backupRawRef.current = await file.text();
       setBackupName(file.name);
     } catch {
-      toast.error(t("读取备份文件失败。"));
+      notify(t("读取备份文件失败。"), "error");
     }
   }
 
   async function runBackupAction() {
     if (backupBusy || !backupOpen) return;
     if (!backupRawRef.current) {
-      toast.error(t("先选择备份文件。"));
+      notify(t("先选择备份文件。"), "error");
       return;
     }
     if (!backupPassword) {
-      toast.error(t("请输入该备份文件对应的主密码。"));
+      notify(t("请输入该备份文件对应的主密码。"), "error");
       return;
     }
     if (backupOpen === "restore" && !restoreCurrentPassword) {
-      toast.error(t("恢复前请输入当前主密码确认。"));
+      notify(t("恢复前请输入当前主密码确认。"), "error");
       return;
     }
 
@@ -196,8 +196,8 @@ export function VaultSecurityCard({
       if (backupOpen === "verify") {
         const res = await api.verifyVaultBackup(backupRawRef.current, backupPassword);
         setVerifyResult(res);
-        toast.success(
-          t("备份校验通过，包含 {count} 个连接", { count: res.connectionCount }),
+        notify(
+          t("备份校验通过，包含 {count} 个连接", { count: res.connectionCount }), "success"
         );
       } else {
         await api.restoreVaultBackup(backupRawRef.current, backupPassword, restoreCurrentPassword);
@@ -207,11 +207,11 @@ export function VaultSecurityCard({
         setBackupName("");
         setBackupPassword("");
         setRestoreCurrentPassword("");
-        toast.success(t("已从加密备份恢复"));
+        notify(t("已从加密备份恢复"), "success");
         await onReloadWorkspace();
       }
     } catch (cause) {
-      toast.error(messageOf(cause));
+      notify(messageOf(cause), "error");
     } finally {
       setBackupBusy(false);
     }

@@ -1,5 +1,13 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { ChevronRight, ExternalLink, KeyRound, ShieldCheck } from "lucide-react";
+import {
+  ChevronRight,
+  CircleAlert,
+  Clock3,
+  CloudOff,
+  ExternalLink,
+  KeyRound,
+  ShieldCheck,
+} from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -14,6 +22,10 @@ import { Input } from "@/components/ui/input";
 import { useLastValue } from "@/hooks/useLastValue";
 import { SegmentedControl } from "./SegmentedControl";
 import { api } from "@/lib/api";
+import {
+  classifyConnectionFailure,
+  sanitizeErrorDetail,
+} from "@/lib/errorFeedback";
 import { messageOf } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 import {
@@ -27,6 +39,33 @@ import type { ConnectionInfo, ConnectionInput } from "@/types";
 import { AsyncButton } from "./AsyncButton";
 import { Dialog } from "./Dialog";
 import { useAnimatedHeight } from "@/hooks/useAnimatedHeight";
+
+type ConnectionField =
+  | "endpoint"
+  | "analyticsToken"
+  | "accessKeyId"
+  | "secretAccessKey";
+
+type ConnectionFormAlert = {
+  kind: "timeout" | "network" | "unknown";
+  title: string;
+  description: string;
+};
+
+function ConnectionFieldError({
+  id,
+  message,
+}: {
+  id: string;
+  message?: string;
+}) {
+  if (!message) return null;
+  return (
+    <FieldError id={id} className="text-xs leading-[18px]">
+      {message}
+    </FieldError>
+  );
+}
 
 type ConnectionDialogProps = {
   open: boolean;
@@ -43,6 +82,9 @@ export function ConnectionDialog({
 }: ConnectionDialogProps) {
   const formId = useId();
   const endpointRef = useRef<HTMLInputElement>(null);
+  const tokenRef = useRef<HTMLInputElement>(null);
+  const accessKeyRef = useRef<HTMLInputElement>(null);
+  const secretKeyRef = useRef<HTMLInputElement>(null);
   const lastConnection = useLastValue(open ? (connection ?? null) : null);
   const shownConnection = open ? (connection ?? null) : lastConnection;
   const editing = Boolean(shownConnection);
@@ -60,7 +102,10 @@ export function ConnectionDialog({
   const [editingCfToken, setEditingCfToken] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<
+    Partial<Record<ConnectionField, string>>
+  >({});
+  const [formAlert, setFormAlert] = useState<ConnectionFormAlert | null>(null);
   const authModeHeightRef = useAnimatedHeight<HTMLDivElement>(260);
   const { t } = useI18n();
   const [busy, setBusy] = useState(false);
@@ -81,7 +126,8 @@ export function ConnectionDialog({
     setEditingCfToken(!connection);
     setHelpOpen(false);
     setAdvancedOpen(Boolean(connection?.bucket));
-    setError(null);
+    setFieldErrors({});
+    setFormAlert(null);
     if (connection) return;
     const frame = requestAnimationFrame(() => {
       endpointRef.current?.focus();
@@ -89,35 +135,75 @@ export function ConnectionDialog({
     return () => cancelAnimationFrame(frame);
   }, [open, connection]);
 
+  function clearFieldError(field: ConnectionField) {
+    setFieldErrors((current) => {
+      if (!(field in current)) return current;
+      const next = { ...current };
+      delete next[field];
+      return next;
+    });
+  }
+
+  function fieldErrorId(field: ConnectionField) {
+    return `${formId}-${field}-error`;
+  }
+
+  function focusField(field: ConnectionField) {
+    const ref =
+      field === "endpoint"
+        ? endpointRef
+        : field === "analyticsToken"
+          ? tokenRef
+          : field === "accessKeyId"
+            ? accessKeyRef
+            : secretKeyRef;
+    requestAnimationFrame(() => ref.current?.focus());
+  }
+
+  function inputErrorProps(field: ConnectionField) {
+    return fieldErrors[field]
+      ? { "aria-invalid": true as const, "aria-describedby": fieldErrorId(field) }
+      : {};
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
 
+    const useSingleTokenOnCreate = !editing && authMode === "single";
+    const nextErrors: Partial<Record<ConnectionField, string>> = {};
+    const invalidFields: ConnectionField[] = [];
+    const addError = (field: ConnectionField, message: string) => {
+      if (nextErrors[field]) return;
+      nextErrors[field] = message;
+      invalidFields.push(field);
+    };
+
     if (!endpoint.trim()) {
-      setError(t("Account ID 或 Endpoint 要填。"));
+      addError("endpoint", t("请输入账户 ID 或完整的 Endpoint 地址。"));
+    }
+    if (useSingleTokenOnCreate) {
+      if (!analyticsToken.trim()) {
+        addError("analyticsToken", t("请输入 Cloudflare API Token。"));
+      }
+    } else {
+      const access = accessKeyId.trim();
+      const secret = secretAccessKey.trim();
+      const accessMissing = !editing ? !access : Boolean(secret) && !access;
+      const secretMissing = !editing ? !secret : Boolean(access) && !secret;
+      if (accessMissing) addError("accessKeyId", t("请输入 Access Key ID。"));
+      if (secretMissing) addError("secretAccessKey", t("请输入 Secret Access Key。"));
+    }
+
+    if (invalidFields.length > 0) {
+      setFieldErrors(nextErrors);
+      setFormAlert(null);
+      focusField(invalidFields[0]);
       return;
     }
 
-    const useSingleTokenOnCreate = !editing && authMode === "single";
-    if (useSingleTokenOnCreate) {
-      if (!analyticsToken.trim()) {
-        setError(t("请填写 Cloudflare API Token。"));
-        return;
-      }
-    } else {
-      if (!editing && (!accessKeyId.trim() || !secretAccessKey.trim())) {
-        setError(t("Access Key 和 Secret 都要填。"));
-        return;
-      }
-      if (accessKeyId.trim() && !secretAccessKey.trim()) {
-        setError(t("还要填 Secret。"));
-        return;
-      }
-      if (!accessKeyId.trim() && secretAccessKey.trim()) {
-        setError(t("Access Key 和 Secret 都要填。"));
-        return;
-      }
-    }
+    setFieldErrors({});
+    setFormAlert(null);
 
     const input = endpoint.trim();
     const resolvedEndpoint = /^[0-9a-f]{32}$/i.test(input)
@@ -137,7 +223,6 @@ export function ConnectionDialog({
 
     const startedAt = performance.now();
     setBusy(true);
-    setError(null);
     try {
       const shouldDeriveOnEdit =
         Boolean(connection) &&
@@ -170,14 +255,31 @@ export function ConnectionDialog({
       onSaved(result.connection);
     } catch (cause) {
       const message = messageOf(cause);
+      const kind = classifyConnectionFailure(message);
+      const title =
+        kind === "timeout"
+          ? t("连接超时")
+          : kind === "network"
+            ? t("无法连接")
+            : t("无法保存连接");
+      const description =
+        kind === "timeout" || kind === "network"
+          ? t("请检查网络和 Endpoint 地址后重试。")
+          : sanitizeErrorDetail(message) || t("请检查连接信息后重试。");
       await settleSpinner(startedAt, 1000);
-      setError(message);
+      setFormAlert({ kind, title, description });
     } finally {
       setBusy(false);
     }
   }
 
   const hasSavedCfToken = Boolean(shownConnection?.hasAnalyticsToken && !clearToken);
+  const AlertIcon =
+    formAlert?.kind === "timeout"
+      ? Clock3
+      : formAlert?.kind === "network"
+        ? CloudOff
+        : CircleAlert;
 
   return (
     <Dialog
@@ -190,18 +292,44 @@ export function ConnectionDialog({
       }}
       className="sm:max-w-lg"
       footer={
-        <div className="flex justify-end gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            onClick={onClose}
-            disabled={busy}
-          >
-            {t("取消")}
-          </Button>
-          <AsyncButton type="submit" form={formId} busy={busy}>
-            {t("保存")}
-          </AsyncButton>
+        <div className="flex w-full flex-col gap-3">
+          {formAlert ? (
+            <div
+              role="alert"
+              className="flex w-full items-start gap-2 rounded-xl border border-border/60 bg-muted/35 px-3 py-2.5 text-left"
+            >
+              <AlertIcon
+                className={cn(
+                  "mt-0.5 size-4 shrink-0",
+                  formAlert.kind === "unknown"
+                    ? "text-muted-foreground"
+                    : "text-amber-600 dark:text-amber-400",
+                )}
+                aria-hidden="true"
+              />
+              <div className="min-w-0">
+                <p className="text-xs leading-[18px] font-medium text-foreground/85">
+                  {formAlert.title}
+                </p>
+                <p className="mt-0.5 text-xs leading-[18px] text-muted-foreground [overflow-wrap:anywhere]">
+                  {formAlert.description}
+                </p>
+              </div>
+            </div>
+          ) : null}
+          <div className="flex justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={onClose}
+              disabled={busy}
+            >
+              {t("取消")}
+            </Button>
+            <AsyncButton type="submit" form={formId} busy={busy}>
+              {t("保存")}
+            </AsyncButton>
+          </div>
         </div>
       }
     >
@@ -235,10 +363,19 @@ export function ConnectionDialog({
               id="connection-endpoint"
               ref={endpointRef}
               value={endpoint}
-              onChange={(event) => setEndpoint(event.target.value)}
+              onChange={(event) => {
+                setEndpoint(event.target.value);
+                clearFieldError("endpoint");
+                setFormAlert(null);
+              }}
+              {...inputErrorProps("endpoint")}
               placeholder={t("32 位 Account ID 或 https://…")}
               spellCheck={false}
               disabled={busy}
+            />
+            <ConnectionFieldError
+              id={fieldErrorId("endpoint")}
+              message={fieldErrors.endpoint}
             />
           </Field>
 
@@ -261,6 +398,9 @@ export function ConnectionDialog({
                     setEditingS3Keys((v) => !v);
                     setAccessKeyId("");
                     setSecretAccessKey("");
+                    clearFieldError("accessKeyId");
+                    clearFieldError("secretAccessKey");
+                    setFormAlert(null);
                   }}
                 >
                   {editingS3Keys ? t("取消更换") : t("更换密钥")}
@@ -279,24 +419,44 @@ export function ConnectionDialog({
                       <FieldLabel htmlFor="connection-access">Access Key ID</FieldLabel>
                       <Input
                         id="connection-access"
+                        ref={accessKeyRef}
                         value={accessKeyId}
-                        onChange={(event) => setAccessKeyId(event.target.value)}
+                        onChange={(event) => {
+                          setAccessKeyId(event.target.value);
+                          clearFieldError("accessKeyId");
+                          setFormAlert(null);
+                        }}
+                        {...inputErrorProps("accessKeyId")}
                         placeholder={t("输入新的 Access Key ID")}
                         autoComplete="off"
                         spellCheck={false}
                         disabled={busy || !editingS3Keys}
+                      />
+                      <ConnectionFieldError
+                        id={fieldErrorId("accessKeyId")}
+                        message={fieldErrors.accessKeyId}
                       />
                     </Field>
                     <Field>
                       <FieldLabel htmlFor="connection-secret">Secret Access Key</FieldLabel>
                       <Input
                         id="connection-secret"
+                        ref={secretKeyRef}
                         type="password"
                         value={secretAccessKey}
-                        onChange={(event) => setSecretAccessKey(event.target.value)}
+                        onChange={(event) => {
+                          setSecretAccessKey(event.target.value);
+                          clearFieldError("secretAccessKey");
+                          setFormAlert(null);
+                        }}
+                        {...inputErrorProps("secretAccessKey")}
                         placeholder={t("输入新的 Secret")}
                         autoComplete="off"
                         disabled={busy || !editingS3Keys}
+                      />
+                      <ConnectionFieldError
+                        id={fieldErrorId("secretAccessKey")}
+                        message={fieldErrors.secretAccessKey}
                       />
                     </Field>
                   </div>
@@ -326,6 +486,8 @@ export function ConnectionDialog({
                           setClearToken(true);
                           setAnalyticsToken("");
                           setEditingCfToken(false);
+                          clearFieldError("analyticsToken");
+                          setFormAlert(null);
                         }}
                       >
                         {t("清除")}
@@ -339,6 +501,8 @@ export function ConnectionDialog({
                       onClick={() => {
                         setEditingCfToken((v) => !v);
                         setAnalyticsToken("");
+                        clearFieldError("analyticsToken");
+                        setFormAlert(null);
                       }}
                     >
                       {editingCfToken
@@ -360,15 +524,23 @@ export function ConnectionDialog({
                     <div className="mt-2 space-y-2">
                       <Input
                         id="connection-cf-token"
+                        ref={tokenRef}
                         type="password"
                         value={analyticsToken}
                         onChange={(event) => {
                           setAnalyticsToken(event.target.value);
                           setClearToken(false);
+                          clearFieldError("analyticsToken");
+                          setFormAlert(null);
                         }}
+                        {...inputErrorProps("analyticsToken")}
                         placeholder={t("粘贴生成的 Cloudflare API Token")}
                         autoComplete="off"
                         disabled={busy || !editingCfToken}
+                      />
+                      <ConnectionFieldError
+                        id={fieldErrorId("analyticsToken")}
+                        message={fieldErrors.analyticsToken}
                       />
                       <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
                         <span>{t("已为你预选全部所需权限，打开后直接生成即可。")}</span>
@@ -406,7 +578,14 @@ export function ConnectionDialog({
                   value={authMode}
                   onChange={(next) => {
                     setAuthMode(next);
-                    setError(null);
+                    setFieldErrors((current) => {
+                      const nextErrors = { ...current };
+                      delete nextErrors.analyticsToken;
+                      delete nextErrors.accessKeyId;
+                      delete nextErrors.secretAccessKey;
+                      return nextErrors;
+                    });
+                    setFormAlert(null);
                   }}
                   options={[
                     { value: "single", label: t("单 Token（推荐）") },
@@ -435,12 +614,22 @@ export function ConnectionDialog({
                       </div>
                       <Input
                         id="connection-cf-token"
+                        ref={tokenRef}
                         type="password"
                         value={analyticsToken}
-                        onChange={(event) => setAnalyticsToken(event.target.value)}
+                        onChange={(event) => {
+                          setAnalyticsToken(event.target.value);
+                          clearFieldError("analyticsToken");
+                          setFormAlert(null);
+                        }}
+                        {...inputErrorProps("analyticsToken")}
                         placeholder={t("粘贴生成的 Cloudflare API Token")}
                         autoComplete="off"
                         disabled={busy}
+                      />
+                      <ConnectionFieldError
+                        id={fieldErrorId("analyticsToken")}
+                        message={fieldErrors.analyticsToken}
                       />
                       <p className="text-[11px] leading-relaxed text-muted-foreground text-pretty">
                         {t(
@@ -464,11 +653,21 @@ export function ConnectionDialog({
                         </div>
                         <Input
                           id="connection-access"
+                          ref={accessKeyRef}
                           value={accessKeyId}
-                          onChange={(event) => setAccessKeyId(event.target.value)}
+                          onChange={(event) => {
+                            setAccessKeyId(event.target.value);
+                            clearFieldError("accessKeyId");
+                            setFormAlert(null);
+                          }}
+                          {...inputErrorProps("accessKeyId")}
                           autoComplete="off"
                           spellCheck={false}
                           disabled={busy}
+                        />
+                        <ConnectionFieldError
+                          id={fieldErrorId("accessKeyId")}
+                          message={fieldErrors.accessKeyId}
                         />
                       </Field>
 
@@ -476,11 +675,21 @@ export function ConnectionDialog({
                         <FieldLabel htmlFor="connection-secret">Secret Access Key</FieldLabel>
                         <Input
                           id="connection-secret"
+                          ref={secretKeyRef}
                           type="password"
                           value={secretAccessKey}
-                          onChange={(event) => setSecretAccessKey(event.target.value)}
+                          onChange={(event) => {
+                            setSecretAccessKey(event.target.value);
+                            clearFieldError("secretAccessKey");
+                            setFormAlert(null);
+                          }}
+                          {...inputErrorProps("secretAccessKey")}
                           autoComplete="off"
                           disabled={busy}
+                        />
+                        <ConnectionFieldError
+                          id={fieldErrorId("secretAccessKey")}
+                          message={fieldErrors.secretAccessKey}
                         />
                       </Field>
 
@@ -500,12 +709,22 @@ export function ConnectionDialog({
                         </div>
                         <Input
                           id="connection-cf-token"
+                          ref={tokenRef}
                           type="password"
                           value={analyticsToken}
-                          onChange={(event) => setAnalyticsToken(event.target.value)}
+                          onChange={(event) => {
+                            setAnalyticsToken(event.target.value);
+                            clearFieldError("analyticsToken");
+                            setFormAlert(null);
+                          }}
+                          {...inputErrorProps("analyticsToken")}
                           placeholder={t("粘贴生成的 Cloudflare API Token")}
                           autoComplete="off"
                           disabled={busy}
+                        />
+                        <ConnectionFieldError
+                          id={fieldErrorId("analyticsToken")}
+                          message={fieldErrors.analyticsToken}
                         />
                         <p className="text-[11px] leading-relaxed text-muted-foreground text-pretty">
                           {t(
@@ -519,10 +738,6 @@ export function ConnectionDialog({
               </div>
             </>
           )}
-
-          <div className="sm:col-span-2">
-            <FieldError reserveSpace>{error}</FieldError>
-          </div>
 
           <div className="divide-y divide-border/60 border-t border-border/60 sm:col-span-2">
             {/* Help disclosure */}

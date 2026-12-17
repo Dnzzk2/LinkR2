@@ -1,5 +1,6 @@
 #import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>
+#import <CoreText/CoreText.h>
 #import <Foundation/Foundation.h>
 #import <LocalAuthentication/LocalAuthentication.h>
 #import <QuartzCore/QuartzCore.h>
@@ -189,6 +190,32 @@ static int export_malloc_data(NSData *data, const char *kind, const char *name,
         copy_nsstring_utf8([NSString stringWithUTF8String:name ?: ""], name_buf, name_cap);
     }
     return 1;
+}
+
+int linkr2_system_fonts(uint8_t **out_bytes, size_t *out_len) {
+    @autoreleasepool {
+        CTFontCollectionRef collection = CTFontCollectionCreateFromAvailableFonts(NULL);
+        if (!collection) return -1;
+        NSArray *faces = CFBridgingRelease(CTFontCollectionCreateMatchingFontDescriptors(collection));
+        CFRelease(collection);
+        if (!faces) return -1;
+        NSMutableDictionary *families = [NSMutableDictionary dictionary];
+        for (id face in faces) {
+            CTFontDescriptorRef descriptor = (__bridge CTFontDescriptorRef)face;
+            NSString *name = CFBridgingRelease(CTFontDescriptorCopyAttribute(descriptor, kCTFontFamilyNameAttribute));
+            if (!name.length || [name hasPrefix:@"."] || [name hasPrefix:@"#"]) continue;
+            NSDictionary *traits = CFBridgingRelease(CTFontDescriptorCopyAttribute(descriptor, kCTFontTraitsAttribute));
+            BOOL mono = ([traits[(__bridge NSString *)kCTFontSymbolicTrait] unsignedIntValue] & kCTFontTraitMonoSpace) != 0;
+            if (families[name]) {
+                if (mono) families[name][@"mono"] = @YES;
+                continue;
+            }
+            NSString *label = CFBridgingRelease(CTFontDescriptorCopyLocalizedAttribute(descriptor, kCTFontFamilyNameAttribute, NULL));
+            families[name] = [@{@"family": name, @"label": label ?: name, @"mono": @(mono)} mutableCopy];
+        }
+        NSData *data = [NSJSONSerialization dataWithJSONObject:families.allValues options:0 error:NULL];
+        return export_malloc_data(data, NULL, NULL, out_bytes, out_len, NULL, 0, NULL, 0);
+    }
 }
 
 int linkr2_clipboard_read(uint8_t **out_bytes, size_t *out_len,

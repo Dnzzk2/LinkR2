@@ -30,7 +30,6 @@ import { GlobalSearchResults } from "@/components/GlobalSearchResults";
 import { ObjectsGrid } from "@/components/ObjectsGrid";
 import { PageHeader } from "@/components/PageHeader";
 import { useI18n } from "@/lib/i18n";
-import { notify } from "@/lib/notify";
 import { bucketDisplayName } from "@/lib/paths";
 import { cn } from "@/lib/utils";
 import type { UseFileActionsApi } from "@/hooks/useFileActions";
@@ -145,7 +144,8 @@ export function FileBrowserView({
     handleZipInput,
     cancelUpload,
     retryUpload,
-    setUploads,
+    dismissUpload,
+    reportVisibleUploads,
   } = uploads;
 
   useEffect(() => {
@@ -187,10 +187,6 @@ export function FileBrowserView({
 
       if (candidates.length === 0) return;
       event.preventDefault();
-      notify(
-        t("正在上传剪贴板中的 {count} 个文件", { count: candidates.length }),
-        "info",
-      );
       void uploadFiles(candidates);
     }
 
@@ -591,11 +587,10 @@ export function FileBrowserView({
                 busyKeys={busyKeys}
                 onClearQuery={() => setQuery("")}
                 uploads={visibleUploads}
+                onVisibleUploadsChange={reportVisibleUploads}
                 onCancelUpload={cancelUpload}
                 onRetryUpload={(upload) => void retryUpload(upload)}
-                onDismissUpload={(id) =>
-                  setUploads((current) => current.filter((item) => item.id !== id))
-                }
+                onDismissUpload={dismissUpload}
               />
             </div>
           ) : loading ? (

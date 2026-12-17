@@ -7,7 +7,7 @@ import {
   Globe,
   Save,
 } from "lucide-react";
-import { toast } from "sonner";
+import { notify } from "@/lib/notify";
 
 import { AsyncButton } from "@/components/AsyncButton";
 import { Button } from "@/components/ui/button";
@@ -18,6 +18,7 @@ import { api, putFile } from "@/lib/api";
 import { adjacentFiles, findFileIndex, stepGalleryIndex } from "@/lib/gallery";
 import { useI18n } from "@/lib/i18n";
 import { buildPublicUrl, contentTypeForFilename } from "@/lib/paths";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { Dialog } from "./Dialog";
 import { extensionOf, fileKind, formatBytes, messageOf } from "@/lib/format";
 import {
@@ -376,7 +377,17 @@ export function PreviewDialog({
         blob.size,
         connectionId || undefined,
       );
-      await putFile(uploadUrl, blob, contentType, () => {});
+      try {
+        await putFile(uploadUrl, blob, contentType, () => {});
+      } catch (cause) {
+        await api
+          .releaseSingleUpload(bucket, displayFile.key, connectionId || undefined)
+          .catch(() => {});
+        throw cause;
+      }
+      await api
+        .completeSingleUpload(bucket, displayFile.key, connectionId || undefined)
+        .catch(() => {});
       const lastModified = new Date().toISOString();
       const updatedFile: FileEntry = {
         ...displayFile,
@@ -396,11 +407,11 @@ export function PreviewDialog({
         });
       }
       onSaved?.(displayFile, { size: blob.size, lastModified });
-      toast.success(t("已保存更改"));
+      notify(t("已保存更改"), "success");
     } catch (cause) {
       const message = messageOf(cause);
       setSaveError(message);
-      toast.error(message);
+      notify(message, "error");
     } finally {
       setSaving(false);
     }
@@ -409,9 +420,9 @@ export function PreviewDialog({
   async function copyText(value: string, message: string) {
     try {
       await navigator.clipboard.writeText(value);
-      toast.success(message);
+      notify(message, "success");
     } catch {
-      toast.error(t("复制内容失败"));
+      notify(t("复制内容失败"), "error");
     }
   }
 
@@ -472,9 +483,15 @@ export function PreviewDialog({
     }
     if (sourceMode) {
       return (
-        <pre className="h-[65vh] overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-background p-4 text-xs leading-relaxed">
-          {text}
-        </pre>
+        <ScrollArea
+          axis="both"
+          className="h-full rounded-lg border border-border bg-background"
+          viewportClassName="p-4 pr-6"
+        >
+          <pre className="whitespace-pre-wrap break-words text-xs leading-relaxed">
+            {text}
+          </pre>
+        </ScrollArea>
       );
     }
     if (kind === "image") {
@@ -525,16 +542,28 @@ export function PreviewDialog({
     }
     if (kind === "text" && text !== null) {
       return (
-        <pre className="max-h-[65vh] overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-background p-4 text-xs leading-relaxed">
-          {text}
-        </pre>
+        <ScrollArea
+          axis="both"
+          className="h-full rounded-lg border border-border bg-background"
+          viewportClassName="p-4 pr-6"
+        >
+          <pre className="whitespace-pre-wrap break-words text-xs leading-relaxed">
+            {text}
+          </pre>
+        </ScrollArea>
       );
     }
     if (kind === "html" && text !== null) {
       return (
-        <pre className="max-h-[65vh] overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-background p-4 text-xs leading-relaxed">
-          {text}
-        </pre>
+        <ScrollArea
+          axis="both"
+          className="h-full rounded-lg border border-border bg-background"
+          viewportClassName="p-4 pr-6"
+        >
+          <pre className="whitespace-pre-wrap break-words text-xs leading-relaxed">
+            {text}
+          </pre>
+        </ScrollArea>
       );
     }
     if (kind === "xlsx" && buffer) return <XlsxPreview buffer={buffer} />;
@@ -861,12 +890,7 @@ export function PreviewDialog({
           </div>
 
           <div className="flex flex-col gap-3 sm:flex-row">
-            <div
-              className={
-                "group/stage relative h-[65vh] min-w-0 flex-1 rounded-lg bg-muted/40 " +
-                (kind === "image" ? "overflow-hidden" : "overflow-auto")
-              }
-            >
+            <div className="group/stage relative h-[65vh] min-w-0 flex-1 overflow-hidden rounded-lg bg-muted/40">
               {hasGallery && !editMode ? (
                 <>
                   <Button
@@ -889,7 +913,7 @@ export function PreviewDialog({
                     onMouseDown={(event) => event.preventDefault()}
                     aria-label={t("下一个文件")}
                     onClick={() => stepGallery(1)}
-                    className="absolute top-1/2 right-2.5 z-10 -translate-y-1/2 rounded-full bg-background/80 opacity-0 shadow-sm backdrop-blur-sm transition-opacity group-hover/stage:opacity-100 focus-visible:ring-0 focus-visible:outline-none"
+                    className="absolute top-1/2 right-5 z-10 -translate-y-1/2 rounded-full bg-background/80 opacity-0 shadow-sm backdrop-blur-sm transition-opacity group-hover/stage:opacity-100 focus-visible:ring-0 focus-visible:outline-none"
                   >
                     <ChevronRight className="size-4" />
                   </Button>

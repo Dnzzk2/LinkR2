@@ -7,7 +7,7 @@ import {
   RefreshCw,
   Trash2,
 } from "lucide-react";
-import { toast } from "sonner";
+import { notify } from "@/lib/notify";
 
 import { AsyncButton } from "@/components/AsyncButton";
 import { Dialog } from "@/components/Dialog";
@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { InlineError } from "@/components/ui/error-state";
 import { Input } from "@/components/ui/input";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAnimatedHeight } from "@/hooks/useAnimatedHeight";
 import { api, type IncompleteUpload, type LifecycleRule } from "@/lib/api";
@@ -86,9 +87,9 @@ function MultipartTab({
     try {
       await api.abortMultipart(bucket, item.key, item.uploadId, connectionId);
       setUploads((list) => list.filter((u) => u.uploadId !== item.uploadId));
-      toast.success(t("已中止未完成分片 {key}", { key: item.key }));
+      notify(t("已中止未完成分片 {key}", { key: item.key }), "success");
     } catch (cause) {
-      toast.error(messageOf(cause));
+      notify(messageOf(cause), "error");
     } finally {
       setBusyId(null);
     }
@@ -101,18 +102,18 @@ function MultipartTab({
       const res = await api.abortAllMultipartUploads(bucket, connectionId);
       if (res.failed.length === 0) {
         setUploads([]);
-        toast.success(t("已清理全部 {count} 个未完成分片", { count: res.aborted }));
+        notify(t("已清理全部 {count} 个未完成分片", { count: res.aborted }), "success");
       } else {
         setAttempt((v) => v + 1);
-        toast.warning(
+        notify(
           t("已清理 {ok} 个分片，{fail} 个失败", {
             ok: res.aborted,
             fail: res.failed.length,
-          }),
+          }), "warning"
         );
       }
     } catch (cause) {
-      toast.error(messageOf(cause));
+      notify(messageOf(cause), "error");
     } finally {
       setClearingAll(false);
     }
@@ -170,7 +171,10 @@ function MultipartTab({
           </p>
         </div>
       ) : (
-        <div className="app-scroll max-h-72 divide-y divide-border/60 overflow-y-auto rounded-lg border border-border/70">
+        <ScrollArea
+          className="max-h-72 rounded-lg border border-border/70"
+          viewportClassName="app-scroll divide-y divide-border/60 pr-2"
+        >
           {uploads.map((item) => (
             <div
               key={item.uploadId}
@@ -202,7 +206,7 @@ function MultipartTab({
               </AsyncButton>
             </div>
           ))}
-        </div>
+        </ScrollArea>
       )}
       </div>
     </div>
@@ -391,7 +395,7 @@ export function BucketMaintenanceDialog({
     try {
       const payload: LifecycleRule[] = rules.map(({ _uid: _ignored, ...rest }) => rest);
       await api.putBucketLifecycle(bucket, payload, connectionId);
-      toast.success(t("已保存生命周期规则"));
+      notify(t("已保存生命周期规则"), "success");
     } catch (cause) {
       setLcError(messageOf(cause));
     } finally {
@@ -532,7 +536,10 @@ export function BucketMaintenanceDialog({
                 </p>
               </div>
             ) : (
-              <div className="app-scroll max-h-72 space-y-2.5 overflow-y-auto pr-0.5">
+              <ScrollArea
+                className="max-h-72"
+                viewportClassName="app-scroll space-y-2.5 pr-4"
+              >
                 {rules.map((rule) => (
                   <LifecycleRuleCard
                     key={rule._uid}
@@ -541,7 +548,7 @@ export function BucketMaintenanceDialog({
                     onRemove={() => removeRule(rule._uid)}
                   />
                 ))}
-              </div>
+              </ScrollArea>
             )}
           </div>
         )}

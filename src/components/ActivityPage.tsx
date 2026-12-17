@@ -20,6 +20,11 @@ import { Button } from "@/components/ui/button";
 import { ErrorBanner, InlineError } from "@/components/ui/error-state";
 import { Input } from "@/components/ui/input";
 import {
+  useRegisterScrollExtras,
+  type ScrollExtras,
+  type ScrollLandmark,
+} from "@/components/ui/scroll-area";
+import {
   Select,
   SelectContent,
   SelectItem,
@@ -227,6 +232,54 @@ export function ActivityPage({
     }
     return groups;
   }, [filtered, locale, t]);
+
+  const groupRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+
+  const scrollExtras = useMemo<ScrollExtras | null>(() => {
+    if (grouped.length === 0) return null;
+
+    const landmarks: ScrollLandmark[] =
+      grouped.length >= 2
+        ? grouped.map((group) => {
+            const first = group.items[0];
+            const firstMeta = first ? (ACTIVITY_META[first.type] ?? ACTIVITY_META.move) : null;
+            const firstTarget = first ? activityTargetLabel(first, t) : "";
+            const preview =
+              first && firstMeta
+                ? `${t(firstMeta.label)} · ${firstTarget}`
+                : undefined;
+            return {
+              id: `activity-day-${group.key}`,
+              getElement: () => groupRefs.current.get(group.key) ?? null,
+              title: group.label,
+              preview,
+              tag: t("{count} 条", { count: group.items.length }),
+            };
+          })
+        : [];
+
+    return {
+      landmarks,
+      resolveDragGroup: (viewportY, viewport) => {
+        const vpRect = viewport.getBoundingClientRect();
+        const targetClientY = vpRect.top + viewportY;
+        let currentLabel: string | null = grouped[0]?.label ?? null;
+        for (const group of grouped) {
+          const el = groupRefs.current.get(group.key);
+          if (!el) continue;
+          const rect = el.getBoundingClientRect();
+          if (rect.top <= targetClientY) {
+            currentLabel = group.label;
+          } else {
+            break;
+          }
+        }
+        return currentLabel;
+      },
+    };
+  }, [grouped, t]);
+
+  useRegisterScrollExtras(scrollExtras);
 
   const failedCount = useMemo(
     () => events.filter((event) => event.status === "failed").length,
@@ -514,7 +567,13 @@ export function ActivityPage({
           ) : (
             <div>
               {grouped.map((group, groupIndex) => (
-                <div key={group.key}>
+                <div
+                  key={group.key}
+                  ref={(node) => {
+                    if (node) groupRefs.current.set(group.key, node);
+                    else groupRefs.current.delete(group.key);
+                  }}
+                >
                   <div
                     className={cn(
                       "flex items-center justify-between border-b border-border/65 bg-slate-100/75 px-5 py-1.5 text-[11px] font-medium select-none dark:border-white/[0.08] dark:bg-[#1b1d24]",

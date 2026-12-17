@@ -5,7 +5,7 @@ import {
   RotateCcw,
   Save,
 } from "lucide-react";
-import { toast } from "sonner";
+import { notify } from "@/lib/notify";
 
 import { AsyncButton } from "./AsyncButton";
 import { SegmentedControl } from "./SegmentedControl";
@@ -249,16 +249,16 @@ export function PreferencesPanel({
           maxAgeDays: thumbStats?.maxAgeDays ?? 14,
         },
       );
-      toast.success(
+      notify(
         result.removedCount > 0
           ? t("已清理 {count} 张缩略图缓存（释放 {size}）", {
               count: result.removedCount,
               size: formatBytes(result.freedBytes),
             })
-          : t("缩略图缓存已是空的"),
+          : t("缩略图缓存已是空的"), "success"
       );
     } catch (cause) {
-      toast.error(messageOf(cause));
+      notify(messageOf(cause), "error");
     } finally {
       setClearingThumbs(false);
     }
@@ -292,7 +292,7 @@ export function PreferencesPanel({
       const result = await api.updatePreferences(next);
       setForm(result.preferences);
       onSaved(result.preferences);
-      toast.success(t("偏好已保存"));
+      notify(t("偏好已保存"), "success");
     } catch (cause) {
       const message = messageOf(cause);
       await settleSpinner(startedAt, 1000);

@@ -1,12 +1,13 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Plus, Shield, Sparkles, Trash2 } from "lucide-react";
-import { toast } from "sonner";
+import { notify } from "@/lib/notify";
 
 import { AsyncButton } from "@/components/AsyncButton";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { Button } from "@/components/ui/button";
 import { InlineError } from "@/components/ui/error-state";
 import { Input } from "@/components/ui/input";
+import { ScrollArea, ScrollOverlay } from "@/components/ui/scroll-area";
 import { useAnimatedHeight } from "@/hooks/useAnimatedHeight";
 import { api, type CorsRule } from "@/lib/api";
 import { messageOf } from "@/lib/format";
@@ -109,6 +110,7 @@ export function BucketCorsDialog({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const bodyHeightRef = useAnimatedHeight<HTMLDivElement>(260);
+  const jsonTextareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
     if (!open || !connection || !bucket) return;
@@ -251,7 +253,7 @@ export function BucketCorsDialog({
       const result = await api.putBucketCors(bucket, payload, connection.id);
       setRules(withUids(result.rules));
       setJsonText(JSON.stringify(result.rules, null, 2));
-      toast.success(t("已保存 CORS 策略"));
+      notify(t("已保存 CORS 策略"), "success");
       onClose();
     } catch (cause) {
       setError(messageOf(cause));
@@ -268,7 +270,7 @@ export function BucketCorsDialog({
       await api.deleteBucketCors(bucket, connection.id);
       setRules([]);
       setJsonText("[]");
-      toast.success(t("已清空 CORS 策略"));
+      notify(t("已清空 CORS 策略"), "success");
     } catch (cause) {
       setError(messageOf(cause));
     } finally {
@@ -396,22 +398,29 @@ export function BucketCorsDialog({
 
             {mode === "json" ? (
               <div className="space-y-1.5">
-                <textarea
-                  value={jsonText}
-                  onChange={(event) => {
-                    setJsonText(event.target.value);
-                    if (error) setError(null);
-                  }}
-                  spellCheck={false}
-                  aria-label="CORS JSON"
-                  className="h-72 w-full resize-y rounded-lg border border-border bg-background p-3 font-mono text-xs leading-relaxed outline-none"
-                />
+                <div className="sb-root relative rounded-lg border border-border bg-background">
+                  <textarea
+                    ref={jsonTextareaRef}
+                    value={jsonText}
+                    onChange={(event) => {
+                      setJsonText(event.target.value);
+                      if (error) setError(null);
+                    }}
+                    spellCheck={false}
+                    aria-label="CORS JSON"
+                    className="sb-viewport block h-72 w-full resize-y rounded-lg bg-transparent p-3 pr-5 font-mono text-xs leading-relaxed outline-none"
+                  />
+                  <ScrollOverlay viewportRef={jsonTextareaRef} axis="y" />
+                </div>
                 <p className="text-[11px] text-muted-foreground">
                   {t("支持直接粘贴 Cloudflare R2 控制台的 CORS JSON 数组。")}
                 </p>
               </div>
             ) : (
-              <div className="app-scroll max-h-[55vh] space-y-3 overflow-y-auto pr-1">
+              <ScrollArea
+                className="max-h-[55vh]"
+                viewportClassName="app-scroll space-y-3 pr-4"
+              >
                 {rules.length === 0 ? (
                   <div className="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border py-8 text-center">
                     <Shield className="size-5 text-muted-foreground" />
@@ -567,7 +576,7 @@ export function BucketCorsDialog({
                     </Button>
                   </>
                 )}
-              </div>
+              </ScrollArea>
             )}
           </div>
         )}

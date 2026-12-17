@@ -7,6 +7,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/utils";
 
 type DialogProps = {
@@ -49,9 +50,12 @@ export function Dialog({
           <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
 
-        <div className="app-scroll -mx-6 min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-6 py-1.5">
+        <ScrollArea
+          className="-mx-6 min-h-0 flex-1"
+          viewportClassName="app-scroll overscroll-contain px-6 py-1.5"
+        >
           {children}
-        </div>
+        </ScrollArea>
 
         {footer ? <DialogFooter className="shrink-0">{footer}</DialogFooter> : null}
       </DialogContent>

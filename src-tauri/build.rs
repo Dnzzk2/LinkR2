@@ -9,6 +9,7 @@ fn main() {
         for framework in [
             "Foundation",
             "AppKit",
+            "CoreText",
             "QuartzCore",
             "LocalAuthentication",
             "Security",

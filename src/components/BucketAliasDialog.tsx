@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { toast } from "sonner";
+import { notify } from "@/lib/notify";
 
 import { AsyncButton } from "@/components/AsyncButton";
 import { Dialog } from "@/components/Dialog";
@@ -50,7 +50,7 @@ export function BucketAliasDialog({
         bucketAliases: { [bucket]: trimmed },
       });
       onConnectionChange(result.connection);
-      toast.success(trimmed ? t("已设置桶别名") : t("已恢复默认桶名"));
+      notify(trimmed ? t("已设置桶别名") : t("已恢复默认桶名"), "success");
       onClose();
     } catch (cause) {
       setError(messageOf(cause));

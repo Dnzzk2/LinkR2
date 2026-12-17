@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { useI18n } from "@/lib/i18n";
 
 const MAX_ROWS = 500;
@@ -68,7 +69,7 @@ export function CsvPreview({
   const [header, ...body] = rows;
 
   return (
-    <div className="max-h-[65vh] overflow-auto">
+    <ScrollArea axis="both" className="h-full" viewportClassName="pb-4">
       <table className="preview-table">
         <thead>
           <tr>
@@ -92,6 +93,6 @@ export function CsvPreview({
           {t("仅显示前 {count} 行。", { count: MAX_ROWS })}
         </p>
       ) : null}
-    </div>
+    </ScrollArea>
   );
 }

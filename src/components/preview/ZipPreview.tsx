@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { ErrorState } from "@/components/ui/error-state";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { formatBytes } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 
@@ -63,7 +64,7 @@ export function ZipPreview({ buffer }: { buffer: ArrayBuffer }) {
   }
 
   return (
-    <div className="max-h-[65vh] overflow-auto">
+    <ScrollArea axis="both" className="h-full" viewportClassName="pr-1">
       <div className="divide-y divide-border">
         {entries.map((entry) => (
           <div
@@ -85,6 +86,6 @@ export function ZipPreview({ buffer }: { buffer: ArrayBuffer }) {
           {t("仅列出部分条目，单文件超过 5 MB 的不展开。")}
         </p>
       ) : null}
-    </div>
+    </ScrollArea>
   );
 }

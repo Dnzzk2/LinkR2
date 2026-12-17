@@ -273,7 +273,11 @@ export function AppGate({
               }}
               onSaved={(connection) => void onConnectionSaved(connection)}
             />
-            <Toaster theme={theme} position="bottom-right" />
+            <Toaster
+              theme={theme}
+              position="top-center"
+              offset={{ top: 20, bottom: 20 }}
+            />
           </>
         ) : null}
       </>
@@ -305,7 +309,11 @@ export function AppGate({
           }}
           onSaved={(connection) => void onConnectionSaved(connection)}
         />
-        <Toaster theme={theme} position="bottom-right" />
+        <Toaster
+          theme={theme}
+          position="top-center"
+          offset={{ top: 20, bottom: 20 }}
+        />
       </div>,
     );
   }

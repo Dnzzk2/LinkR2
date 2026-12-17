@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 
 import { Brand } from "@/components/Brand";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Globe, PanelLeftClose } from "lucide-react";
 import { THEME_MODE_LABEL, ThemeModeIcon } from "@/components/ThemeModeMenu";
@@ -212,7 +213,10 @@ export function AppSidebar({
             </Tooltip>
           </div>
         </div>
-        <div className="app-scroll min-h-0 flex-1 space-y-5 overflow-x-hidden overflow-y-auto pb-3">
+        <ScrollArea
+          className="-mx-3 min-h-0 flex-1"
+          viewportClassName="app-scroll space-y-5 pl-3 pr-4 pb-3"
+        >
           <Brand className="px-2.5 pt-1" />
 
           <div className="space-y-1">
@@ -468,7 +472,7 @@ export function AppSidebar({
               );
             })
           )}
-        </div>
+        </ScrollArea>
 
         {guardrail ? (
           <button

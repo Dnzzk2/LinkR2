@@ -23,4 +23,28 @@ export default defineConfig({
       },
     },
   },
+  build: {
+    // The two large chunks above this limit are lazily loaded Shiki grammar
+    // chunks (C++ / Emacs Lisp); they are not part of the initial JS payload.
+    // The entry and vendor chunks stay well below the 500 kB default.
+    chunkSizeWarningLimit: 800,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: "react-vendor",
+              test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/,
+              priority: 30,
+            },
+            {
+              name: "radix-vendor",
+              test: /node_modules[\\/](@radix-ui|@floating-ui|radix-ui|react-remove-scroll|aria-hidden)[\\/]/,
+              priority: 20,
+            },
+          ],
+        },
+      },
+    },
+  },
 });

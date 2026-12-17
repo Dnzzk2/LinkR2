@@ -4,6 +4,7 @@ import { AsyncButton } from "@/components/AsyncButton";
 import { Brand } from "@/components/Brand";
 import { GitHubIcon } from "@/components/Icons";
 import { SegmentedControl } from "@/components/SegmentedControl";
+import { FontSettings } from "@/components/preferences/FontSettings";
 import { SettingRow } from "@/components/preferences/SettingRow";
 import {
   SettingsCardFooter,
@@ -80,6 +81,8 @@ export function GeneralSettingsCard({
           />
         </div>
       </SettingsSection>
+
+      <FontSettings />
 
       <SettingsSection
         title={t("缓存与清理")}
