@@ -51,7 +51,9 @@ export function GateSplitLayout({
           </Button>
         </div>
 
-        <div className="relative isolate z-20 h-64 overflow-hidden rounded-[14px] bg-black [clip-path:inset(0_round_14px)] md:h-auto">
+        {/* Desktop: this panel starts below the native macOS traffic lights
+            (see `html[data-tauri] .gate-media` in styles.css). */}
+        <div className="gate-media relative isolate z-20 h-64 overflow-hidden rounded-[14px] bg-black [clip-path:inset(0_round_14px)] md:h-auto">
           <ButterflyEffect
             src={BUTTERFLY_VIDEO}
             poster={BUTTERFLY_POSTER}

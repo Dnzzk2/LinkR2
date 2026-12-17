@@ -2060,6 +2060,15 @@ html[data-tauri] .app-gate {
   --gate-inset: 0px;
 }
 
+/* Overlay title bar: the native traffic lights float over the sheet's top-left, so
+   the gate's cloud video starts below them instead of underneath them. The margin
+   makes the video begin exactly where the stage's existing 48px drag strip ends
+   (48px strip - 10px stage padding), which is the app-wide title-bar axis the
+   traffic lights are centered on. */
+html[data-tauri] .gate-media {
+  margin-top: 2.375rem;
+}
+
 /* macOS menu bar tray popover: transparent native NSWindow + NSVisualEffectView
    behind-window vibrancy, clipped to a 16px continuous squircle. */
 html[data-popover="true"],

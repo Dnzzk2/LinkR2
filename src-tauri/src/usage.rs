@@ -155,6 +155,100 @@ fn month_window() -> (String, String) {
     (start, end)
 }
 
+fn current_hour_key() -> String {
+    let iso = format_iso(now_secs());
+    format!("{}:00:00.000Z", &iso[..13])
+}
+
+fn hour_key(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    let bytes = trimmed.as_bytes();
+    if bytes.len() >= 13 && bytes[10] == b'T' {
+        return Some(format!("{}:00:00.000Z", &trimmed[..13]));
+    }
+    None
+}
+
+#[derive(Default)]
+struct StorageBucketSamples {
+    total_bytes: f64,
+    samples: f64,
+    latest_any: Option<(String, f64, f64)>,
+    latest_complete: Option<(String, f64, f64)>,
+}
+
+struct StorageUsageSummary {
+    bucket_count: usize,
+    storage_bytes: f64,
+    average_storage_bytes: f64,
+    object_count: f64,
+}
+
+/// Cloudflare's current hourly storage bucket is still partially aggregated,
+/// and can temporarily read as zero. Use the latest sample from a completed
+/// hour for the "current" numbers (falling back to the latest sample for a
+/// brand-new bucket with no completed hour yet), matching the metrics view.
+fn aggregate_cloudflare_storage(
+    groups: &[StorageGroup],
+    current_hour: &str,
+) -> StorageUsageSummary {
+    let mut storage: HashMap<String, StorageBucketSamples> = HashMap::new();
+    for group in groups {
+        let Some(dimensions) = group.dimensions.as_ref() else {
+            continue;
+        };
+        let (Some(bucket), Some(datetime)) = (
+            dimensions.bucket_name.as_ref(),
+            dimensions.datetime.as_ref(),
+        ) else {
+            continue;
+        };
+        let Some(hour) = hour_key(datetime) else {
+            continue;
+        };
+        let max = group.max.as_ref();
+        let bytes = max.and_then(|value| value.payload_size).unwrap_or(0.0)
+            + max.and_then(|value| value.metadata_size).unwrap_or(0.0);
+        let objects = max.and_then(|value| value.object_count).unwrap_or(0.0);
+        let entry = storage.entry(bucket.clone()).or_default();
+        entry.total_bytes += bytes;
+        entry.samples += 1.0;
+        if entry
+            .latest_any
+            .as_ref()
+            .map_or(true, |(latest, _, _)| datetime > latest)
+        {
+            entry.latest_any = Some((datetime.clone(), bytes, objects));
+        }
+        if hour.as_str() < current_hour
+            && entry
+                .latest_complete
+                .as_ref()
+                .map_or(true, |(latest, _, _)| datetime > latest)
+        {
+            entry.latest_complete = Some((datetime.clone(), bytes, objects));
+        }
+    }
+
+    let mut storage_bytes = 0f64;
+    let mut average_storage_bytes = 0f64;
+    let mut object_count = 0f64;
+    for entry in storage.values() {
+        average_storage_bytes += entry.total_bytes / entry.samples.max(1.0);
+        let latest = entry.latest_complete.as_ref().or(entry.latest_any.as_ref());
+        if let Some((_, bytes, objects)) = latest {
+            storage_bytes += bytes;
+            object_count += objects;
+        }
+    }
+    StorageUsageSummary {
+        bucket_count: storage.len(),
+        storage_bytes,
+        average_storage_bytes,
+        object_count,
+    }
+}
+
 pub(crate) fn civil_from_days(days: i64) -> (i64, u32, u32) {
     let z = days + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
@@ -393,6 +487,11 @@ async fn fetch_cloudflare_usage(account_id: &str, token: &str) -> Result<Value, 
             UsageError::Upstream("Cloudflare Analytics 没有返回这个账户的数据。".to_string())
         })?;
 
+    let storage = aggregate_cloudflare_storage(
+        account.storage.as_deref().unwrap_or(&[]),
+        &current_hour_key(),
+    );
+
     let mut class_a = 0f64;
     let mut class_b = 0f64;
     let mut total_ops = 0f64;
@@ -410,49 +509,15 @@ async fn fetch_cloudflare_usage(account_id: &str, token: &str) -> Result<Value, 
         }
     }
 
-    // Per bucket: (sum_bytes, sample_count, latest_datetime, latest_bytes, latest_objects)
-    let mut storage: HashMap<String, (f64, f64, String, f64, f64)> = HashMap::new();
-    for group in account.storage.unwrap_or_default() {
-        let Some(dimensions) = group.dimensions else {
-            continue;
-        };
-        let (Some(bucket), Some(datetime)) = (dimensions.bucket_name, dimensions.datetime) else {
-            continue;
-        };
-        let max = group.max;
-        let bytes = max.as_ref().and_then(|value| value.payload_size).unwrap_or(0.0)
-            + max.as_ref().and_then(|value| value.metadata_size).unwrap_or(0.0);
-        let objects = max.and_then(|value| value.object_count).unwrap_or(0.0);
-        let entry = storage
-            .entry(bucket)
-            .or_insert((0.0, 0.0, String::new(), 0.0, 0.0));
-        entry.0 += bytes;
-        entry.1 += 1.0;
-        if datetime > entry.2 {
-            entry.2 = datetime;
-            entry.3 = bytes;
-            entry.4 = objects;
-        }
-    }
-
-    let mut current_storage_bytes = 0f64;
-    let mut average_storage_bytes = 0f64;
-    let mut object_count = 0f64;
-    for (total, samples, _, latest_bytes, objects) in storage.values() {
-        current_storage_bytes += latest_bytes;
-        average_storage_bytes += total / samples.max(1.0);
-        object_count += objects;
-    }
-
     Ok(json!({
         "source": "cloudflare",
-        "storageBytes": current_storage_bytes,
-        "averageStorageBytes": average_storage_bytes,
-        "objectCount": object_count,
+        "storageBytes": storage.storage_bytes,
+        "averageStorageBytes": storage.average_storage_bytes,
+        "objectCount": storage.object_count,
         "classA": class_a,
         "classB": class_b,
         "totalOps": total_ops,
-        "bucketCount": storage.len(),
+        "bucketCount": storage.bucket_count,
         "periodStart": start,
         "periodEnd": end,
     }))
@@ -1088,6 +1153,53 @@ fn write_cache(key: &str, value: Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn usage_storage_ignores_partially_aggregated_current_hour() {
+        let account: Account = serde_json::from_value(json!({
+            "r2StorageAdaptiveGroups": [
+                // Completed hour: this is the value that should be shown.
+                {"max": {"payloadSize": 120, "metadataSize": 20, "objectCount": 3},
+                 "dimensions": {"bucketName": "a", "datetime": "2026-12-17T09:05:00Z"}},
+                // The current hour is still partial and may temporarily be zero.
+                {"max": {"payloadSize": 0, "metadataSize": 0, "objectCount": 0},
+                 "dimensions": {"bucketName": "a", "datetime": "2026-12-17T10:05:00Z"}},
+                {"max": {"payloadSize": 80, "metadataSize": 0, "objectCount": 2},
+                 "dimensions": {"bucketName": "b", "datetime": "2026-12-17T09:10:00Z"}},
+                // No completed sample yet: keep the new bucket's latest sample as fallback.
+                {"max": {"payloadSize": 50, "metadataSize": 0, "objectCount": 1},
+                 "dimensions": {"bucketName": "c", "datetime": "2026-12-17T10:05:00Z"}}
+            ]
+        }))
+        .expect("account");
+
+        let summary = aggregate_cloudflare_storage(
+            account.storage.as_deref().unwrap_or(&[]),
+            "2026-12-17T10:00:00.000Z",
+        );
+        assert_eq!(summary.storage_bytes, 270.0);
+        assert_eq!(summary.object_count, 6.0);
+        assert_eq!(summary.bucket_count, 3);
+    }
+
+    #[test]
+    fn usage_storage_picks_the_latest_completed_sample_per_bucket() {
+        let account: Account = serde_json::from_value(json!({
+            "r2StorageAdaptiveGroups": [
+                {"max": {"payloadSize": 10, "metadataSize": 0, "objectCount": 1},
+                 "dimensions": {"bucketName": "a", "datetime": "2026-12-17T08:05:00Z"}},
+                {"max": {"payloadSize": 20, "metadataSize": 5, "objectCount": 4},
+                 "dimensions": {"bucketName": "a", "datetime": "2026-12-17T09:55:00Z"}}
+            ]
+        }))
+        .expect("account");
+        let summary = aggregate_cloudflare_storage(
+            account.storage.as_deref().unwrap_or(&[]),
+            "2026-12-17T10:00:00.000Z",
+        );
+        assert_eq!(summary.storage_bytes, 25.0);
+        assert_eq!(summary.object_count, 4.0);
+    }
 
     #[test]
     fn evaluate_quota_enforces_presets_early_block_and_expected_bytes() {
