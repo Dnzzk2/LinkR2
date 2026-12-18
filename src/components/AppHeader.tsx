@@ -35,7 +35,7 @@ import {
 } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useI18n } from "@/lib/i18n";
-import { bucketAliasOf, bucketDisplayName } from "@/lib/paths";
+import { bucketDisplayName } from "@/lib/paths";
 import { COMMAND_KEYS } from "@/lib/platform";
 import { useLastInputWasPointer } from "@/hooks/useLastInputWasPointer";
 import { cn } from "@/lib/utils";
@@ -116,7 +116,6 @@ export function AppHeader({
   const lastInputWasPointer = useLastInputWasPointer();
   const activeConnection =
     connections.find((item) => item.id === activeConnectionId) ?? null;
-  const activeBucketAlias = bucketAliasOf(activeConnection, bucket);
   const activeBucketLabel = bucketDisplayName(activeConnection, bucket);
 
   const issueConnections = connections.filter(
@@ -207,7 +206,7 @@ export function AppHeader({
                         ? "text-muted-foreground hover:text-foreground"
                         : "text-foreground",
                     )}
-                    title={activeBucketAlias ? `${activeBucketAlias} (${bucket})` : bucket}
+                    
                     onClick={() => {
                       if (bucketTab === "usage") {
                         onBucketTabChange?.("files");
@@ -279,7 +278,7 @@ export function AppHeader({
             type="button"
             onClick={() => setCommandOpen(true)}
             aria-label={t("搜索连接、存储桶或页面")}
-            title={t("搜索连接、存储桶或页面")}
+            
             className={cn(
               HEADER_ACTION_PILL,
               "gap-2 text-muted-foreground hover:text-foreground",
@@ -313,11 +312,7 @@ export function AppHeader({
                 HEADER_ACTION_PILL,
                 "min-w-[5.25rem] justify-center gap-1.5 font-medium text-foreground tabular-nums",
               )}
-              title={
-                issueCount > 0
-                  ? t("{count} 个连接需要处理", { count: issueCount })
-                  : t("所有连接状态正常")
-              }
+              
             >
               <span
                 className={cn(

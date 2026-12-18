@@ -1,5 +1,6 @@
 import type {
   ActivityInput,
+  ActivityType,
   BatchTransferItem,
   BatchTransferOrigin,
   BatchTransferResult,
@@ -348,9 +349,10 @@ export function batchTransferActivityEntries(
   result: BatchTransferResult,
   origin: BatchTransferOrigin,
   targetBucket: string,
+  activityType?: ActivityType,
 ): ActivityInput[] {
   const sizes = new Map(origin.files.map((file) => [file.key, file.size]));
-  const type = result.move ? "move" : "copy";
+  const type: ActivityType = activityType ?? (result.move ? "move" : "copy");
   const entries: ActivityInput[] = [];
   const seen = new Set<string>();
   for (const item of result.items) {
@@ -360,6 +362,8 @@ export function batchTransferActivityEntries(
     const base = {
       type,
       connectionId: origin.connectionId,
+      sourceBucket: origin.bucket,
+      sourceKey: item.from,
       bucket: targetBucket,
       key: item.to,
       size: sizes.get(item.from),

@@ -1133,7 +1133,7 @@ function UploadGridTile({
       data-grid-upload="true"
       data-upload-id={upload.id}
       aria-busy={upload.status === "uploading"}
-      title={upload.status === "uploading" && upload.detail ? upload.detail : inlineFailure}
+      
       style={{ "--tile-delay": `${lockedDelayMs}ms` } as CSSProperties}
       className="file-tile-enter relative flex flex-col items-center text-center"
     >
@@ -1144,7 +1144,7 @@ function UploadGridTile({
             variant="ghost"
             size="icon-xs"
             aria-label={t("取消上传")}
-            title={t("取消上传")}
+            
             onClick={() => onCancel(upload.id)}
           >
             <X />
@@ -1157,7 +1157,7 @@ function UploadGridTile({
             size="xs"
             className="h-6 px-1.5 text-[11px] font-medium text-foreground/80 hover:text-foreground"
             aria-label={t("重试")}
-            title={t("重试")}
+            
             onClick={() => onRetry(upload)}
           >
             {t("重试")}
@@ -1169,7 +1169,7 @@ function UploadGridTile({
             variant="ghost"
             size="icon-xs"
             aria-label={t("移除")}
-            title={t("移除")}
+            
             onClick={() => onDismiss(upload.id)}
           >
             <X />
@@ -1212,7 +1212,7 @@ function UploadGridTile({
         {upload.status === "uploading" && upload.detail ? (
           <p
             className="mt-0.5 truncate text-[10px] leading-[13px] text-muted-foreground/75"
-            title={upload.detail}
+            
           >
             {upload.detail}
           </p>

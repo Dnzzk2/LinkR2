@@ -30,6 +30,7 @@ import { Input } from "@/components/ui/input";
 import {
   ACTIVITY_META,
   ACTIVITY_TONE_STYLES,
+  activitySourceBucket,
   activityTargetLabel,
 } from "@/lib/activityMeta";
 import { api } from "@/lib/api";
@@ -45,8 +46,6 @@ import { bucketAliasOf, bucketDisplayName } from "@/lib/paths";
 import { cn } from "@/lib/utils";
 import { useDelayedFlag } from "@/lib/useDelayedFlag";
 import { ConnectionStatusDot } from "@/components/ConnectionStatusDot";
-import type { ConnectionTone } from "@/lib/connectionStatus";
-import { CONNECTION_TONE_LABEL, connectionTone } from "@/lib/connectionStatus";
 import type {
   ActivityEvent,
   ConnectionHealth,
@@ -63,10 +62,6 @@ const OVERVIEW_NUMBER_FORMATS = {
   zh: new Intl.NumberFormat("zh-CN"),
   en: new Intl.NumberFormat("en"),
 };
-
-function statusLabel(tone: ConnectionTone, t: (key: string) => string): string {
-  return t(CONNECTION_TONE_LABEL[tone]);
-}
 
 function formatCompactTime(
   iso: string,
@@ -155,6 +150,9 @@ export function OverviewPage({
     py: number;
     width: number;
   } | null>(null);
+  const storageHoverIndexRef = useRef<number | null>(null);
+  const objectsHoverIndexRef = useRef<number | null>(null);
+  const activityHoverIndexRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (refreshRevision > lastRefreshRevision.current) {
@@ -562,15 +560,13 @@ export function OverviewPage({
 
                   {connections.map((connection) => {
                     const row = overview.connections.find((item) => item.id === connection.id);
-                    const tone = connectionTone(health[connection.id], issues?.[connection.id]);
-                    const label = statusLabel(tone, t);
                     const active = connectionFilter === connection.id;
                     return (
                       <button
                         key={connection.id}
                         type="button"
                         aria-pressed={active}
-                        title={`${connection.name} · ${label}`}
+                        
                         onClick={() =>
                           setConnectionFilter((current) =>
                             current === connection.id ? "all" : connection.id,
@@ -629,7 +625,7 @@ export function OverviewPage({
                       <button
                         key={`${bucket.connectionId}:${bucket.name}`}
                         type="button"
-                        title={alias ? `${alias} (${bucket.name})` : bucket.name}
+                        
                         className="group grid w-full grid-cols-[minmax(0,1.6fr)_84px_104px_20px] items-center gap-3 px-5 py-2.5 text-left transition-colors hover:bg-muted/35 sm:grid-cols-[minmax(0,1.6fr)_96px_112px_104px_20px]"
                         onClick={() => connection && onOpenBucket(connection, bucket.name)}
                       >
@@ -686,8 +682,9 @@ export function OverviewPage({
               </CardHeader>
               <CardContent className="flex flex-1 flex-col px-5">
                 <div
-                  className="relative flex flex-col justify-end"
+                  className="overview-chart-surface relative flex flex-col justify-end"
                   onPointerLeave={() => {
+                    activityHoverIndexRef.current = null;
                     setHovered(null);
                     setCursor(null);
                   }}
@@ -698,9 +695,13 @@ export function OverviewPage({
                       1,
                       Math.max(0, (event.clientX - rect.left) / rect.width),
                     );
-                    setHovered(
-                      Math.min(activity.length - 1, Math.round(ratio * (activity.length - 1))),
+                    const next = Math.min(
+                      activity.length - 1,
+                      Math.round(ratio * (activity.length - 1)),
                     );
+                    if (activityHoverIndexRef.current === next) return;
+                    activityHoverIndexRef.current = next;
+                    setHovered(next);
                     setCursor({
                       px: event.clientX - rect.left,
                       py: event.clientY - rect.top,
@@ -806,7 +807,7 @@ export function OverviewPage({
                       return (
                         <div key={`${bucket.connectionId}:${bucket.name}`}>
                           <div className="flex items-baseline justify-between gap-2 text-xs">
-                            <span className="truncate font-medium text-foreground" title={bucket.name}>
+                            <span className="truncate font-medium text-foreground" >
                               {displayName}
                             </span>
                             <span className="shrink-0 tabular-nums text-muted-foreground">
@@ -847,8 +848,11 @@ export function OverviewPage({
                 {storageSeries.length > 1 ? (
                   <>
                     <div
-                      className="relative"
-                      onPointerLeave={() => setStorageHover(null)}
+                      className="overview-chart-surface relative"
+                      onPointerLeave={() => {
+                        storageHoverIndexRef.current = null;
+                        setStorageHover(null);
+                      }}
                       onPointerMove={(event) => {
                         const rect = event.currentTarget.getBoundingClientRect();
                         if (rect.width <= 0 || storageSeries.length < 2) return;
@@ -863,11 +867,14 @@ export function OverviewPage({
                         const yAt = (bytes: number) =>
                           114 - ((bytes - storageMin) / storageSpan) * 108;
                         const y = yAt(storageSeries[before].bytes) * (1 - t) + yAt(storageSeries[after].bytes) * t;
+                        const index = Math.min(
+                          storageSeries.length - 1,
+                          Math.round(position),
+                        );
+                        if (storageHoverIndexRef.current === index) return;
+                        storageHoverIndexRef.current = index;
                         setStorageHover({
-                          index: Math.min(
-                            storageSeries.length - 1,
-                            Math.round(position),
-                          ),
+                          index,
                           x: ratio * 100,
                           y: (y / 120) * 100,
                           px: event.clientX - rect.left,
@@ -980,8 +987,11 @@ export function OverviewPage({
                 {objectsSeries.length > 1 ? (
                   <>
                     <div
-                      className="relative"
-                      onPointerLeave={() => setObjectsHover(null)}
+                      className="overview-chart-surface relative"
+                      onPointerLeave={() => {
+                        objectsHoverIndexRef.current = null;
+                        setObjectsHover(null);
+                      }}
                       onPointerMove={(event) => {
                         const rect = event.currentTarget.getBoundingClientRect();
                         if (rect.width <= 0 || objectsSeries.length === 0) return;
@@ -993,6 +1003,8 @@ export function OverviewPage({
                           objectsSeries.length - 1,
                           Math.round(ratio * (objectsSeries.length - 1)),
                         );
+                        if (objectsHoverIndexRef.current === index) return;
+                        objectsHoverIndexRef.current = index;
                         setObjectsHover({
                           index,
                           px: event.clientX - rect.left,
@@ -1153,6 +1165,10 @@ export function OverviewPage({
                               const meta = ACTIVITY_META[event.type] ?? ACTIVITY_META.move;
                               const tone = ACTIVITY_TONE_STYLES[meta.tone];
                               const targetLabel = activityTargetLabel(event, t);
+                              const sourceBucket = activitySourceBucket(event);
+                              const bucketLabel = sourceBucket
+                                ? `${sourceBucket} → ${event.bucket}`
+                                : event.bucket;
                               const isFailed = event.status === "failed";
                               return (
                                 <div
@@ -1180,15 +1196,15 @@ export function OverviewPage({
                                       </span>
                                     ) : (
                                       <span
-                                        title={event.bucket}
+                                        
                                         className="hidden max-w-24 truncate rounded-[5px] bg-muted/70 px-1.5 py-0.5 font-mono text-[11px] leading-tight text-muted-foreground sm:inline-flex"
                                       >
-                                        {event.bucket}
+                                        {bucketLabel}
                                       </span>
                                     )}
                                     <time
                                       dateTime={event.at}
-                                      title={formatDate(event.at)}
+                                      
                                       className="min-w-[44px] text-right font-mono text-[11px] text-muted-foreground/75 tabular-nums"
                                     >
                                       {formatCompactTime(event.at, locale, t)}

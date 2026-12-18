@@ -477,7 +477,7 @@ export function QuickUploadDestinationDialog({
                 <button
                   type="button"
                   aria-label={t("返回上一级")}
-                  title={t("返回上一级")}
+                  
                   onClick={() => navigateDirectory(parentUploadDirectory(pending.directory))}
                   className="inline-flex size-5 items-center justify-center rounded-[6px] text-foreground/55 transition-colors hover:bg-black/[0.05] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 dark:text-white/55 dark:hover:bg-white/[0.08] dark:hover:text-white"
                 >
@@ -547,7 +547,7 @@ export function QuickUploadDestinationDialog({
             variant="ghost"
             size="sm"
             className="h-8 min-w-0 rounded-md px-2 text-[11px] text-muted-foreground hover:text-foreground"
-            title={t("设为默认，将更改全局快捷键的上传目标")}
+            
             disabled={!canApply || savingDefault}
             onClick={() => void setAsDefault()}
           >
@@ -559,7 +559,7 @@ export function QuickUploadDestinationDialog({
             size="sm"
             variant="ghost"
             className="tray-upload-primary h-8 rounded-md px-3 text-[11px]"
-            title={t("只用于这一次上传，不修改全局快捷键目标")}
+            
             disabled={!canApply || savingDefault}
             onClick={useOnce}
           >

@@ -263,7 +263,7 @@ export function ShareDialog({
                         variant="ghost"
                         size="icon-xs"
                         aria-label={t("复制公开链接")}
-                        title={t("复制公开链接")}
+                        
                         onClick={() => void copy(publicUrl, urlId)}
                       >
                         {copied === urlId ? <Check /> : <Copy />}

@@ -434,7 +434,7 @@ export function TrayPopoverApp() {
             onClick={togglePin}
             aria-pressed={pinned}
             aria-label={pinned ? t("取消固定") : t("固定在最前")}
-            title={pinned ? t("取消固定") : t("固定在最前")}
+            
             className={cn(
               "inline-flex size-7 cursor-pointer items-center justify-center rounded-lg border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
               pinned
@@ -449,7 +449,7 @@ export function TrayPopoverApp() {
             <button
               type="button"
               aria-label={t("快捷图床设置")}
-              title={t("快捷图床设置")}
+              
               onClick={() => void api.desktopWindowAction("open_quick_upload_prefs")}
               className="inline-flex size-7 cursor-pointer items-center justify-center rounded-lg text-foreground/65 transition-colors hover:bg-black/[0.05] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 dark:text-white/65 dark:hover:bg-white/[0.08] dark:hover:text-white"
             >
@@ -526,7 +526,7 @@ export function TrayPopoverApp() {
                 aria-haspopup="dialog"
                 aria-expanded={destinationOpen}
                 aria-label={destinationSummary}
-                title={destinationSummary}
+                
                 className="group flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 text-left transition-colors hover:bg-foreground/[0.05] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
               >
                 <Folder className="size-[17px] shrink-0 text-[var(--tray-upload-ink)]" strokeWidth={1.65} aria-hidden />
@@ -626,7 +626,7 @@ export function TrayPopoverApp() {
                           <button
                             type="button"
                             aria-label={isCopied ? t("已复制") : t("复制")}
-                            title={isCopied ? t("已复制") : t("复制")}
+                            
                             onClick={() => void copyItemLink(item.id, item.formattedLink)}
                             className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-foreground/60 transition-colors hover:bg-black/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 dark:text-white/60 dark:hover:bg-white/[0.10] dark:hover:text-white"
                           >

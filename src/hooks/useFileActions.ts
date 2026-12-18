@@ -27,6 +27,7 @@ import {
 import { holdAction, holdDeleteIndicator, settleSpinner } from "@/lib/timing";
 import { useLastValue } from "@/hooks/useLastValue";
 import type {
+  ActivityType,
   BatchTransferOrigin,
   BatchTransferResult,
   FileEntry,
@@ -45,6 +46,7 @@ type FileActionsInput = {
   patchListing: (mutate: (listing: Listing) => Listing) => void;
   patchResults: (mutate: (results: FileEntry[]) => FileEntry[]) => void;
   fileEntryFor: (key: string, size: number) => FileEntry;
+  fileSizeFor: (key: string) => number | undefined;
   clearListingCache: () => void;
   refresh: () => void;
   searchSelectedFiles: () => FileEntry[];
@@ -70,8 +72,9 @@ function logTransferActivities(
   result: BatchTransferResult,
   origin: BatchTransferOrigin,
   targetBucket: string,
+  activityType?: ActivityType,
 ) {
-  for (const entry of batchTransferActivityEntries(result, origin, targetBucket)) {
+  for (const entry of batchTransferActivityEntries(result, origin, targetBucket, activityType)) {
     logActivity(entry);
   }
 }
@@ -118,6 +121,7 @@ export function useFileActions({
   clearListingCache,
   refresh,
   searchSelectedFiles,
+  fileSizeFor,
 }: FileActionsInput) {
   const locationRef = useRef({ connectionId: activeConnectionId, bucket, prefix });
   locationRef.current = { connectionId: activeConnectionId, bucket, prefix };
@@ -243,12 +247,21 @@ export function useFileActions({
     if (!pendingDelete || !bucket) return;
 
     const deletedKey = pendingDelete.key;
+    const deletedSize = pendingDelete.size;
     const startedAt = performance.now();
     setDeleting(true);
     try {
       await api.deleteObject(bucket, deletedKey);
       await holdDeleteIndicator(startedAt);
-      if (activeConnectionId) logActivity({ type: "delete", connectionId: activeConnectionId, bucket, key: deletedKey });
+      if (activeConnectionId) {
+        logActivity({
+          type: "delete",
+          connectionId: activeConnectionId,
+          bucket,
+          key: deletedKey,
+          size: deletedSize,
+        });
+      }
       notify(t("已删除 {name}", { name: pendingDelete.name }), "success");
       setPendingDelete(null);
       setSelected((current) => {
@@ -272,6 +285,17 @@ export function useFileActions({
       }
     } catch (cause) {
       const message = messageOf(cause);
+      if (activeConnectionId) {
+        logActivity({
+          type: "delete",
+          status: "failed",
+          connectionId: activeConnectionId,
+          bucket,
+          key: deletedKey,
+          size: deletedSize,
+          error: message,
+        });
+      }
       await settleSpinner(startedAt);
       notify(message, "error");
     } finally {
@@ -549,6 +573,8 @@ export function useFileActions({
     if (!bucket || batchKeys.length === 0) return;
 
     const keys = [...batchKeys];
+    const selectedSizes = new Map(searchSelectedFiles().map((file) => [file.key, file.size]));
+    const sizeFor = (key: string) => selectedSizes.get(key) ?? fileSizeFor(key);
     const startedAt = performance.now();
     setBatchDeleting(true);
     try {
@@ -559,7 +585,24 @@ export function useFileActions({
       setSelected(failed);
       if (activeConnectionId) {
         for (const key of result.deleted) {
-          logActivity({ type: "delete", connectionId: activeConnectionId, bucket, key });
+          logActivity({
+            type: "delete",
+            connectionId: activeConnectionId,
+            bucket,
+            key,
+            size: sizeFor(key),
+          });
+        }
+        for (const failure of result.errors) {
+          if (!failure.key) continue;
+          logActivity({
+            type: "delete",
+            status: "failed",
+            connectionId: activeConnectionId,
+            bucket,
+            key: failure.key,
+            error: failure.message ?? failure.code ?? t("未知错误"),
+          });
         }
       }
       await holdDeleteIndicator(startedAt);
@@ -606,8 +649,29 @@ export function useFileActions({
       const result = await api.deleteObjects(bucket, [pendingFolderDelete.prefix]);
       await holdDeleteIndicator(startedAt);
       if (result.errors.length > 0) {
+        if (activeConnectionId) {
+          logActivity({
+            type: "delete",
+            status: "failed",
+            connectionId: activeConnectionId,
+            bucket,
+            key: pendingFolderDelete.prefix,
+            error:
+              result.errors[0]?.message ??
+              result.errors[0]?.code ??
+              t("删除文件夹失败，详情见服务端日志。"),
+          });
+        }
         setFolderDeleteError(t("删除文件夹失败，详情见服务端日志。"));
         return;
+      }
+      if (activeConnectionId) {
+        logActivity({
+          type: "delete",
+          connectionId: activeConnectionId,
+          bucket,
+          key: pendingFolderDelete.prefix,
+        });
       }
       notify(t("已删除文件夹 {name}/", { name: pendingFolderDelete.name }), "success");
       const removedPrefix = pendingFolderDelete.prefix;
@@ -618,6 +682,16 @@ export function useFileActions({
       }));
     } catch (cause) {
       const message = messageOf(cause);
+      if (activeConnectionId) {
+        logActivity({
+          type: "delete",
+          status: "failed",
+          connectionId: activeConnectionId,
+          bucket,
+          key: pendingFolderDelete.prefix,
+          error: message,
+        });
+      }
       await settleSpinner(startedAt);
       setFolderDeleteError(message);
     } finally {
@@ -632,12 +706,12 @@ export function useFileActions({
     targetBucket: string,
     targetPrefix: string,
     origin: BatchTransferOrigin,
-    options?: { notify?: boolean },
+    options?: { notify?: boolean; activityType?: ActivityType },
   ) {
     // Single place that records transfer activity for every caller (drag,
     // menu single-file operations and the multi-select dialog), so a result
     // cannot be logged twice by different code paths.
-    logTransferActivities(result, origin, targetBucket);
+    logTransferActivities(result, origin, targetBucket, options?.activityType);
     const moved = result.move;
     const current = locationRef.current;
     const sameLocation =
@@ -759,6 +833,7 @@ export function useFileActions({
       if (status === "source_delete_failed") {
         handleBatchTransferDone(batch, bucket, finalTargetPrefix, origin, {
           notify: false,
+          activityType: "rename",
         });
         setTransferNotice({
           result: batch,
@@ -773,6 +848,7 @@ export function useFileActions({
       if (status !== "moved") {
         handleBatchTransferDone(batch, bucket, finalTargetPrefix, origin, {
           notify: false,
+          activityType: "rename",
         });
         notify(items[0]?.error ?? t("重命名未完成，请核对文件状态。"), "error");
         return false;
@@ -802,6 +878,7 @@ export function useFileActions({
       }
       handleBatchTransferDone(batch, bucket, finalTargetPrefix, origin, {
         notify: false,
+        activityType: "rename",
       });
       notify(t("已重命名为 {name}", { name: finalName }), "success");
       return true;

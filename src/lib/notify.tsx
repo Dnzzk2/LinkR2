@@ -323,7 +323,7 @@ function StructuredToast({
             className={cn(
               "min-w-0 flex-auto truncate text-[13px] leading-[18px] font-semibold tracking-[-0.005em] text-foreground",
             )}
-            title={typeof title === "string" ? title : undefined}
+            
           >
             {title}
           </div>
@@ -336,7 +336,7 @@ function StructuredToast({
               type="button"
               aria-expanded={false}
               aria-label={t("查看详情")}
-              title={t("查看详情")}
+              
               onClick={toggleDetails}
               className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground/80 transition-colors duration-[var(--duration-xs)] ease-[var(--ease-out)] hover:bg-black/[0.05] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 dark:hover:bg-white/[0.08] dark:hover:text-white"
             >
@@ -348,7 +348,7 @@ function StructuredToast({
             <button
               type="button"
               aria-label={t("关闭通知")}
-              title={t("关闭通知")}
+              
               onClick={closeToast}
               className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground/70 transition-colors duration-[var(--duration-xs)] ease-[var(--ease-out)] hover:bg-black/[0.05] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 dark:hover:bg-white/[0.08] dark:hover:text-white"
             >
@@ -416,7 +416,7 @@ function StructuredToast({
                 type="button"
                 aria-expanded={true}
                 aria-label={t("收起详情")}
-                title={t("收起详情")}
+                
                 onClick={toggleDetails}
                 className="inline-flex h-6 cursor-pointer items-center rounded-full px-1.5 text-[12px] font-medium text-muted-foreground transition-colors duration-[var(--duration-xs)] ease-[var(--ease-out)] hover:bg-black/[0.05] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 dark:hover:bg-white/[0.08] dark:hover:text-white"
               >

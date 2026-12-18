@@ -107,7 +107,7 @@ export function ErrorState({
           <button
             type="button"
             onClick={handleCopy}
-            title={copied ? t("已复制") : t("复制错误信息")}
+            
             aria-label={copied ? t("已复制") : t("复制错误信息")}
             className="mt-0.5 flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground/70 transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
           >

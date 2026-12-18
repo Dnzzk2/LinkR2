@@ -222,7 +222,7 @@ function UploadRow({
         upload.status === "done" && "bg-emerald-500/5",
       )}
       aria-busy={upload.status === "uploading"}
-      title={upload.status === "uploading" && upload.detail ? upload.detail : inlineFailure}
+      
     >
       <TableCell className="pl-3.5">
         <UploadRing progress={upload.progress} status={upload.status} />
@@ -242,7 +242,7 @@ function UploadRow({
             upload.status === "error" ? "normal-case" : "tabular-nums",
             "block truncate",
           )}
-          title={upload.status === "uploading" && upload.detail ? upload.detail : inlineFailure}
+          
         >
           {upload.status === "uploading"
             ? (upload.detail ?? `${Math.round(upload.progress * 100)}%`)
@@ -261,7 +261,7 @@ function UploadRow({
               variant="ghost"
               size="icon-sm"
               aria-label={t("取消上传")}
-              title={t("取消上传")}
+              
               onClick={() => onCancel(upload.id)}
             >
               <X />
@@ -274,7 +274,7 @@ function UploadRow({
               size="xs"
               className="h-6 px-1.5 text-[11px] font-medium text-foreground/80 hover:text-foreground"
               aria-label={t("重试")}
-              title={t("重试")}
+              
               onClick={() => onRetry(upload)}
             >
               {t("重试")}
@@ -286,7 +286,7 @@ function UploadRow({
               variant="ghost"
               size="icon-sm"
               aria-label={t("移除")}
-              title={t("移除")}
+              
               onClick={() => onDismiss(upload.id)}
             >
               <X />
@@ -829,7 +829,7 @@ export function ObjectsTable({
                     size="icon-xs"
                     className="hidden text-muted-foreground hover:text-foreground sm:inline-flex"
                     aria-label={t("分享链接")}
-                    title={t("分享链接")}
+                    
                     onClick={(event) => {
                       event.stopPropagation();
                       onCopyLink(file);
@@ -843,7 +843,7 @@ export function ObjectsTable({
                     size="icon-xs"
                     className="hidden text-muted-foreground hover:text-foreground sm:inline-flex"
                     aria-label={t("下载")}
-                    title={t("下载")}
+                    
                     onClick={(event) => {
                       event.stopPropagation();
                       onDownload(file);

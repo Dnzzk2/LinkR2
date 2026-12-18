@@ -63,6 +63,7 @@ type FileBrowserViewProps = {
   onDownloadMany: (files: FileEntry[], zipPrefix: string) => void;
   onDownloadSelected: () => void;
   onOpenUsageSettings?: () => void;
+  usageRevision?: number;
 };
 
 /**
@@ -87,6 +88,7 @@ export function FileBrowserView({
   onDownloadMany,
   onDownloadSelected,
   onOpenUsageSettings,
+  usageRevision = 0,
 }: FileBrowserViewProps) {
   const { t } = useI18n();
   const [searchFocused, setSearchFocused] = useState(false);
@@ -364,7 +366,7 @@ export function FileBrowserView({
               <button
                 type="button"
                 aria-label={t("新建文件夹")}
-                title={t("新建文件夹")}
+                
                 onClick={openFolderDialog}
                 className="btn-toolbar-secondary inline-flex size-8 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:text-foreground"
               >
@@ -374,7 +376,7 @@ export function FileBrowserView({
               <button
                 type="button"
                 aria-label={t("刷新文件")}
-                title={t("刷新文件")}
+                
                 aria-busy={loading}
                 onClick={() => refresh(true)}
                 className="btn-toolbar-secondary inline-flex size-8 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:text-foreground"
@@ -441,7 +443,7 @@ export function FileBrowserView({
                 bucket={bucket}
                 quota={quota}
                 mode="expanded"
-                refreshRevision={usageRefreshTick}
+                refreshRevision={usageRefreshTick + usageRevision}
                 onStateChange={handleUsageStateChange}
               />
               <UsageMetricsPanel
@@ -449,7 +451,7 @@ export function FileBrowserView({
                 buckets={[bucket]}
                 lockedBucket={bucket}
                 quotaStorage={quota.storageGB * 1024 * 1024 * 1024}
-                refreshRevision={usageRefreshTick}
+                refreshRevision={usageRefreshTick + usageRevision}
                 onConfigure={onOpenUsageSettings}
               />
             </div>

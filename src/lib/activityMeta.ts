@@ -141,7 +141,22 @@ export function activityTargetLabel(
   if (event.type === "archive") {
     return t("打包 {count} 个文件", { count: event.count ?? 0 });
   }
+  if (
+    (event.type === "move" || event.type === "copy" || event.type === "rename") &&
+    event.sourceKey &&
+    event.key &&
+    event.sourceKey !== event.key
+  ) {
+    return `${event.sourceKey} → ${event.key}`;
+  }
   return event.key || event.bucket;
+}
+
+/** Cross-bucket moves/copies are shown as a route instead of only the target. */
+export function activitySourceBucket(event: ActivityEvent): string | null {
+  return event.sourceBucket && event.sourceBucket !== event.bucket
+    ? event.sourceBucket
+    : null;
 }
 
 /**

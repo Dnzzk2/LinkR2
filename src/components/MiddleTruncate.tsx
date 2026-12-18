@@ -43,7 +43,7 @@ export function MiddleTruncate({
 
   if (!parts) {
     return (
-      <span className={cn("block min-w-0 truncate", className)} title={text}>
+      <span className={cn("block min-w-0 truncate", className)} >
         {text}
       </span>
     );
@@ -52,7 +52,7 @@ export function MiddleTruncate({
   return (
     <span
       className={cn("inline-flex min-w-0 max-w-full items-baseline align-bottom", className)}
-      title={text}
+      
     >
       <span className="min-w-0 shrink truncate">{parts.head}</span>
       <span className="max-w-[60%] shrink-0 truncate whitespace-pre">{parts.tail}</span>

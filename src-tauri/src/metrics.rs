@@ -159,6 +159,12 @@ fn now_hour() -> String {
 #[derive(Default)]
 struct StorageAgg {
     sum: f64,
+    objects: f64,
+}
+
+#[derive(Default)]
+struct HourBucketAgg {
+    sum: f64,
     count: f64,
     objects: f64,
 }
@@ -170,6 +176,19 @@ struct BucketAgg {
     objects: f64,
     latest: String,
     current_bytes: f64,
+    latest_any: String,
+    any_bytes: f64,
+    any_objects: f64,
+}
+
+impl BucketAgg {
+    fn current(&self) -> (f64, f64) {
+        if self.latest.is_empty() {
+            (self.any_bytes, self.any_objects)
+        } else {
+            (self.current_bytes, self.objects)
+        }
+    }
 }
 
 #[derive(Default)]
@@ -186,6 +205,7 @@ struct BwAgg {
 
 pub fn aggregate(account: &Account, range: &str, period_start: &str, period_end: &str) -> Value {
     let current_hour = now_hour();
+    let mut hour_buckets: BTreeMap<(String, String), HourBucketAgg> = BTreeMap::new();
     let mut storage: BTreeMap<String, StorageAgg> = BTreeMap::new();
     let mut bucket_storage: BTreeMap<String, BucketAgg> = BTreeMap::new();
     let mut operations: BTreeMap<String, OpAgg> = BTreeMap::new();
@@ -204,24 +224,40 @@ pub fn aggregate(account: &Account, range: &str, period_start: &str, period_end:
             + max.and_then(|m| m.metadata_size).unwrap_or(0.0);
         let objects = max.and_then(|m| m.object_count).unwrap_or(0.0);
 
-        let point = storage.entry(key).or_default();
-        point.sum += bytes;
-        point.count += 1.0;
-        point.objects = objects;
-
         let bucket = group
             .dimensions
             .as_ref()
             .and_then(|d| d.bucket_name.clone())
             .unwrap_or_else(|| "__account".to_string());
+        let hour_bucket = hour_buckets.entry((key, bucket.clone())).or_default();
+        hour_bucket.sum += bytes;
+        hour_bucket.count += 1.0;
+        hour_bucket.objects += objects;
+
         let entry = bucket_storage.entry(bucket).or_default();
         entry.sum += bytes;
         entry.count += 1.0;
+        if datetime > entry.latest_any {
+            entry.latest_any = datetime.clone();
+            entry.any_bytes = bytes;
+            entry.any_objects = objects;
+        }
         if datetime < current_hour && datetime > entry.latest {
             entry.latest = datetime;
             entry.objects = objects;
             entry.current_bytes = bytes;
         }
+    }
+
+    // A Cloudflare storage group is per bucket. The account chart needs the
+    // sum of all buckets, not the average across buckets. Average each
+    // bucket's samples within an hour first so one bucket changing more often
+    // than another does not bias the total.
+    for ((key, _bucket), bucket) in hour_buckets {
+        let point = storage.entry(key).or_default();
+        let count = bucket.count.max(1.0);
+        point.sum += bucket.sum / count;
+        point.objects += bucket.objects / count;
     }
 
     for group in &account.operations {
@@ -265,8 +301,6 @@ pub fn aggregate(account: &Account, range: &str, period_start: &str, period_end:
 
     let mut last_storage = 0.0;
     let mut last_objects = 0.0;
-    let mut complete_storage = 0.0;
-    let mut complete_objects = 0.0;
     let mut class_a = 0.0;
     let mut class_b = 0.0;
     let mut bytes_upload = 0.0;
@@ -275,12 +309,8 @@ pub fn aggregate(account: &Account, range: &str, period_start: &str, period_end:
 
     for time in times {
         if let Some(point) = storage.get(&time) {
-            last_storage = point.sum / point.count.max(1.0);
+            last_storage = point.sum;
             last_objects = point.objects;
-            if time < current_hour {
-                complete_storage = last_storage;
-                complete_objects = last_objects;
-            }
         }
         let op_a = operations.get(&time).map(|op| op.class_a).unwrap_or(0.0);
         let op_b = operations.get(&time).map(|op| op.class_b).unwrap_or(0.0);
@@ -312,13 +342,24 @@ pub fn aggregate(account: &Account, range: &str, period_start: &str, period_end:
     let buckets: Vec<Value> = bucket_storage
         .iter()
         .map(|(name, bucket)| {
+            let (storage_bytes, object_count) = bucket.current();
             json!({
                 "name": name,
-                "storageBytes": bucket.current_bytes,
-                "objectCount": bucket.objects,
+                "storageBytes": storage_bytes,
+                "objectCount": object_count,
             })
         })
         .collect();
+
+    // Keep the Overview total aligned with the sum of the per-bucket values
+    // above (and with the account usage endpoint). The hourly chart can be an
+    // average, but the current number must be the real account total.
+    let (mut current_storage, mut current_objects) = (0.0, 0.0);
+    for bucket in bucket_storage.values() {
+        let (storage_bytes, object_count) = bucket.current();
+        current_storage += storage_bytes;
+        current_objects += object_count;
+    }
 
     json!({
         "source": "cloudflare",
@@ -332,8 +373,8 @@ pub fn aggregate(account: &Account, range: &str, period_start: &str, period_end:
             .collect::<Vec<_>>(),
         "buckets": buckets,
         "storageAverage": storage_average,
-        "storageCurrent": if complete_storage != 0.0 { complete_storage } else { last_storage },
-        "objectCount": if complete_storage != 0.0 { complete_objects } else { last_objects },
+        "storageCurrent": current_storage,
+        "objectCount": current_objects,
         "classA": class_a,
         "classB": class_b,
         "bytesUpload": bytes_upload,
@@ -376,7 +417,8 @@ pub async fn for_connection(
 ) -> Result<Value, String> {
     let cache_key = format!("{connection_id}:{range}:{bucket}");
     if !refresh {
-        if let Some(cached) = read_cache(&cache_key) {
+        if let Some(mut cached) = read_cache(&cache_key) {
+            crate::usage_overlay::apply_metrics_payload(connection_id, &mut cached, bucket);
             return Ok(cached);
         }
     }
@@ -431,8 +473,9 @@ pub async fn for_connection(
         .ok_or_else(|| "Cloudflare Analytics 没有返回这个账户的数据。".to_string())?;
 
     let metrics = aggregate(&account, range, &period_start, &period_end);
-    let payload = json!({ "metrics": metrics });
+    let mut payload = json!({ "metrics": metrics });
     write_cache(&cache_key, payload.clone());
+    crate::usage_overlay::apply_metrics_payload(connection_id, &mut payload, bucket);
     Ok(payload)
 }
 
@@ -498,10 +541,12 @@ mod tests {
         let points = value["points"].as_array().expect("points");
         assert_eq!(points.len(), 1);
         assert_eq!(points[0]["t"], "2026-01-01T00:00:00.000Z");
-        // The hourly storage point is sum/count across the hour's bucket rows,
-        // which is the North Star of the Node sidecar's chart: (150 + 300) / 2.
-        assert_eq!(points[0]["storageBytes"], 225.0);
-        assert_eq!(points[0]["objectCount"], 4.0);
+        // The hourly total is the sum of every bucket's average for the hour:
+        // 150 + 300. It must not average the bucket values against each other.
+        assert_eq!(points[0]["storageBytes"], 450.0);
+        assert_eq!(points[0]["objectCount"], 7.0);
+        assert_eq!(value["storageCurrent"], 450.0);
+        assert_eq!(value["objectCount"], 7.0);
         assert_eq!(points[0]["classA"], 10.0);
         assert_eq!(points[0]["classB"], 4.0);
         assert_eq!(points[0]["bytesUpload"], 1000.0);
@@ -511,6 +556,33 @@ mod tests {
         // storageAverage sums each bucket's own mean: 150 + 300.
         assert_eq!(value["storageAverage"], 450.0);
         assert_eq!(value["buckets"].as_array().map(|b| b.len()), Some(2));
+    }
+
+    #[test]
+    fn hourly_storage_adds_bucket_averages_and_current_adds_bucket_latests() {
+        let data = account(json!({
+            "r2StorageAdaptiveGroups": [
+                {"max": {"payloadSize": 100, "objectCount": 2},
+                 "dimensions": {"datetime": "2020-01-01T00:05:00Z", "bucketName": "a"}},
+                {"max": {"payloadSize": 140, "objectCount": 4},
+                 "dimensions": {"datetime": "2020-01-01T00:20:00Z", "bucketName": "a"}},
+                {"max": {"payloadSize": 50, "objectCount": 1},
+                 "dimensions": {"datetime": "2020-01-01T00:10:00Z", "bucketName": "b"}},
+                {"max": {"payloadSize": 70, "objectCount": 3},
+                 "dimensions": {"datetime": "2020-01-01T00:30:00Z", "bucketName": "b"}}
+            ]
+        }));
+
+        let value = aggregate(&data, "30d", "start", "end");
+        let point = &value["points"][0];
+        // (100 + 140) / 2 + (50 + 70) / 2 = 180 for the hourly chart point.
+        assert_eq!(point["storageBytes"], 180.0);
+        assert_eq!(point["objectCount"], 5.0);
+        // Current totals use each bucket's latest completed sample: 140 + 70.
+        assert_eq!(value["storageCurrent"], 210.0);
+        assert_eq!(value["objectCount"], 7.0);
+        assert_eq!(value["buckets"][0]["storageBytes"], 140.0);
+        assert_eq!(value["buckets"][1]["storageBytes"], 70.0);
     }
 
     #[test]

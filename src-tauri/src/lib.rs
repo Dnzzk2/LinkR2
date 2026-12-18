@@ -16,6 +16,7 @@ pub mod session;
 pub mod sigv4;
 pub mod thumbnails;
 pub mod usage;
+pub mod usage_overlay;
 pub mod vault;
 pub mod window_state;
 

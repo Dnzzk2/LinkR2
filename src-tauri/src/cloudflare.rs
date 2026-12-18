@@ -270,7 +270,159 @@ pub async fn list_zones(connection_id: &str) -> Result<Value, String> {
     Ok(json!({ "zones": zones }))
 }
 
+fn encode_query_component(raw: &str) -> String {
+    let mut encoded = String::with_capacity(raw.len());
+    for byte in raw.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            encoded.push(byte as char);
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    encoded
+}
+
+/// Existing DNS records at the same hostname are what Cloudflare's R2 custom
+/// domain endpoint may overwrite (or reject). Check before the write so the
+/// UI can show the user exactly what is in the way.
+pub async fn custom_domain_dns_conflicts(
+    connection_id: &str,
+    zone_id: &str,
+    domain: &str,
+) -> Result<Value, String> {
+    let (account_id, token) = vault::analytics_target(connection_id)
+        .ok_or_else(|| "这个连接没有配置 Cloudflare API Token。".to_string())?;
+    let path = format!(
+        "/zones/{zone_id}/dns_records?name={}&per_page=100",
+        encode_query_component(domain)
+    );
+    let payload = get(&account_id, &token, &path).await?;
+    let records = dns_conflict_records(&payload, domain);
+    Ok(json!({ "records": records }))
+}
+
+fn dns_conflict_records(payload: &Value, domain: &str) -> Vec<Value> {
+    payload
+        .get("result")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let name = item.get("name").and_then(Value::as_str)?;
+                    if !name.eq_ignore_ascii_case(domain) {
+                        return None;
+                    }
+                    let record_type = item.get("type").and_then(Value::as_str)?;
+                    Some(json!({
+                        "id": item.get("id").and_then(Value::as_str),
+                        "type": record_type,
+                        "name": name,
+                        "content": item.get("content").and_then(Value::as_str).unwrap_or(""),
+                        "proxied": item.get("proxied").and_then(Value::as_bool),
+                    }))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn wildcard_matches(pattern: &str, value: &str) -> bool {
+    let pattern = pattern.to_ascii_lowercase();
+    let value = value.to_ascii_lowercase();
+    let pattern = pattern.as_bytes();
+    let value = value.as_bytes();
+    let (mut p, mut v) = (0usize, 0usize);
+    let (mut star, mut matched) = (None, 0usize);
+    while v < value.len() {
+        if p < pattern.len() && (pattern[p] == value[v] || pattern[p] == b'?') {
+            p += 1;
+            v += 1;
+        } else if p < pattern.len() && pattern[p] == b'*' {
+            star = Some(p);
+            matched = v;
+            p += 1;
+        } else if let Some(star_index) = star {
+            p = star_index + 1;
+            matched += 1;
+            v = matched;
+        } else {
+            return false;
+        }
+    }
+    while p < pattern.len() && pattern[p] == b'*' {
+        p += 1;
+    }
+    p == pattern.len()
+}
+
+fn worker_route_matches_host(pattern: &str, host: &str) -> bool {
+    let route = pattern
+        .trim()
+        .strip_prefix("https://")
+        .or_else(|| pattern.trim().strip_prefix("http://"))
+        .unwrap_or(pattern.trim());
+    let host_pattern = route.split('/').next().unwrap_or("").trim();
+    wildcard_matches(host_pattern, host.trim())
+}
+
+fn worker_route_conflicts(payload: &Value, host: &str) -> Vec<Value> {
+    payload
+        .get("result")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let pattern = item.get("pattern").and_then(Value::as_str)?;
+                    let script = item
+                        .get("script")
+                        .and_then(Value::as_str)
+                        .filter(|value| !value.trim().is_empty())?;
+                    if !worker_route_matches_host(pattern, host) {
+                        return None;
+                    }
+                    Some(json!({
+                        "id": item.get("id").and_then(Value::as_str),
+                        "pattern": pattern,
+                        "script": script,
+                    }))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Worker Routes run before an R2 custom domain on the same hostname. List
+/// routes that could intercept a custom-domain hostname so the UI can warn.
+pub async fn custom_domain_worker_routes(
+    connection_id: &str,
+    zone_id: &str,
+    domain: &str,
+) -> Result<Value, String> {
+    let (account_id, token) = vault::analytics_target(connection_id)
+        .ok_or_else(|| "这个连接没有配置 Cloudflare API Token。".to_string())?;
+    let payload = get(
+        &account_id,
+        &token,
+        &format!("/zones/{zone_id}/workers/routes"),
+    )
+    .await?;
+    Ok(json!({ "routes": worker_route_conflicts(&payload, domain) }))
+}
+
 /// Bind a custom domain (from a Cloudflare zone in the same account) to an R2 bucket.
+fn explain_custom_domain_bind_error(message: &str) -> String {
+    let lower = message.to_ascii_lowercase();
+    if lower.contains("externally managed dns records")
+        || (lower.contains("already") && lower.contains("dns record"))
+        || lower.contains("record already exists")
+    {
+        return "该主机名已有其他 DNS 记录，R2 无法绑定。请先在 Cloudflare DNS 中删除同名的 A / AAAA / CNAME 记录，或者换一个子域名。".to_string();
+    }
+    message.to_string()
+}
+
 pub async fn add_custom_domain(
     connection_id: &str,
     bucket: &str,
@@ -285,7 +437,9 @@ pub async fn add_custom_domain(
         "zoneId": zone_id,
         "enabled": true,
     });
-    let payload = request(&account_id, reqwest::Method::POST, &token, &path, Some(&body)).await?;
+    let payload = request(&account_id, reqwest::Method::POST, &token, &path, Some(&body))
+        .await
+        .map_err(|cause| explain_custom_domain_bind_error(&cause))?;
     let result = payload.get("result");
     Ok(json!({
         "domain": result
@@ -413,6 +567,68 @@ pub async fn put_bucket_cors(
     )
     .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dns_conflict_records_are_scoped_to_the_requested_hostname() {
+        let payload = json!({
+            "result": [
+                {"id": "1", "type": "A", "name": "cdn.example.com", "content": "192.0.2.10", "proxied": true},
+                {"id": "2", "type": "CNAME", "name": "other.example.com", "content": "example.com"},
+                {"id": "3", "type": "CNAME", "name": "CDN.EXAMPLE.COM", "content": "example.com"}
+            ]
+        });
+        let records = dns_conflict_records(&payload, "cdn.example.com");
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0]["type"], "A");
+        assert_eq!(records[0]["proxied"], true);
+        assert_eq!(records[1]["id"], "3");
+    }
+
+    #[test]
+    fn dns_conflict_query_encodes_hostname_characters() {
+        assert_eq!(encode_query_component("cdn.example.com"), "cdn.example.com");
+        assert_eq!(encode_query_component("a b&c"), "a%20b%26c");
+    }
+
+    #[test]
+    fn dns_conflict_bind_errors_get_an_actionable_message() {
+        let translated = explain_custom_domain_bind_error(
+            "Hostname 'cdn.example.com' already has externally managed DNS records (A, CNAME, etc). Delete them first or try a different hostname.（HTTP 409）",
+        );
+        assert!(translated.contains("已有其他 DNS 记录"), "{translated}");
+        assert!(translated.contains("A / AAAA / CNAME"), "{translated}");
+        assert_eq!(
+            explain_custom_domain_bind_error("Authentication error（HTTP 403）"),
+            "Authentication error（HTTP 403）"
+        );
+    }
+
+    #[test]
+    fn worker_route_conflicts_match_the_hostname_not_unrelated_routes() {
+        let payload = json!({
+            "result": [
+                {"id": "1", "pattern": "*.dnzzk2.me/*", "script": "portfolio"},
+                {"id": "2", "pattern": "ph.dnzzk2.me/*", "script": "portfolio"},
+                {"id": "3", "pattern": "dnzzk2.me/*", "script": "portfolio"},
+                {"id": "4", "pattern": "example.com/*", "script": "other"},
+                {"id": "5", "pattern": "ph.dnzzk2.me/*", "script": ""}
+            ]
+        });
+        let routes = worker_route_conflicts(&payload, "ph.dnzzk2.me");
+        assert_eq!(routes.len(), 2);
+        assert_eq!(routes[0]["pattern"], "*.dnzzk2.me/*");
+        assert_eq!(routes[1]["script"], "portfolio");
+        assert!(!worker_route_matches_host("dnzzk2.me/*", "ph.dnzzk2.me"));
+        assert!(worker_route_matches_host(
+            "https://ph.dnzzk2.me/assets/*",
+            "ph.dnzzk2.me"
+        ));
+    }
 }
 
 /// Fallback for `DeleteBucketCors` via Cloudflare REST API.

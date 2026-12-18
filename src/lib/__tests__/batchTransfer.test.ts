@@ -387,6 +387,30 @@ test("activity entries cover every failure status once without double-counting d
   assert.equal(new Set(entries.map((entry) => entry.key)).size, entries.length);
 });
 
+test("activity entries keep both source and destination locations", () => {
+  const files = [file("work/a.txt", 10)];
+  const copied = batchTransferActivityEntries(
+    result([{ from: "work/a.txt", to: "out/a.txt", status: "copied" }], false),
+    origin(files, "src", "work/"),
+    "dst",
+  );
+  assert.equal(copied[0].type, "copy");
+  assert.equal(copied[0].sourceBucket, "src");
+  assert.equal(copied[0].sourceKey, "work/a.txt");
+  assert.equal(copied[0].bucket, "dst");
+  assert.equal(copied[0].key, "out/a.txt");
+
+  const renamed = batchTransferActivityEntries(
+    result([{ from: "work/a.txt", to: "work/b.txt", status: "moved" }], true),
+    origin(files, "src", "work/"),
+    "src",
+    "rename",
+  );
+  assert.equal(renamed[0].type, "rename");
+  assert.equal(renamed[0].sourceKey, "work/a.txt");
+  assert.equal(renamed[0].key, "work/b.txt");
+});
+
 test("a copy failure is recorded as a failed copy, not a successful or source-deleting move", () => {
   const transfer = result(
     [

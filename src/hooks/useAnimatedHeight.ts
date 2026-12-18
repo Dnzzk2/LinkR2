@@ -28,6 +28,23 @@ export function useAnimatedHeight<T extends HTMLElement>(duration = 280) {
   const previousHeight = useRef<number | null>(null);
   const running = useRef<Animation | null>(null);
 
+  // A child may animate its own height without causing this component to
+  // re-render (for example an expanding activity row). Keep `previousHeight`
+  // in sync with that rendered height. Otherwise the next click starts from a
+  // stale height and briefly animates in the wrong direction, making the list
+  // jump before it settles.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (running.current === null) {
+        previousHeight.current = el.getBoundingClientRect().height;
+      }
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;

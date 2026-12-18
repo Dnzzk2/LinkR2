@@ -23,6 +23,21 @@ import { Dialog } from "./Dialog";
 
 type Access = Awaited<ReturnType<typeof api.publicAccess>>;
 type Zone = { id: string; name: string };
+type CustomDomainConflict = {
+  domain: string;
+  records: Array<{
+    id: string | null;
+    type: string;
+    name: string;
+    content: string;
+    proxied: boolean | null;
+  }>;
+  workerRoutes: Array<{
+    id: string | null;
+    pattern: string;
+    script: string;
+  }>;
+};
 
 type BucketAccessDialogProps = {
   open: boolean;
@@ -56,6 +71,7 @@ export function BucketAccessDialog({
   const [bindOpen, setBindOpen] = useState(false);
   const [newDomain, setNewDomain] = useState("");
   const [selectedZoneId, setSelectedZoneId] = useState("");
+  const [domainConflicts, setDomainConflicts] = useState<CustomDomainConflict | null>(null);
   const [manualOpen, setManualOpen] = useState(false);
   const accessHeightRef = useAnimatedHeight<HTMLDivElement>(260);
   const [manualUrl, setManualUrl] = useState("");
@@ -67,6 +83,7 @@ export function BucketAccessDialog({
     setBindOpen(false);
     setManualOpen(false);
     setNewDomain("");
+    setDomainConflicts(null);
     let cancelled = false;
     setLoading(true);
     setError(null);
@@ -99,7 +116,7 @@ export function BucketAccessDialog({
     return () => {
       cancelled = true;
     };
-  }, [open, connection, bucket]);
+  }, [open, connection?.id, bucket]);
 
   async function refreshAccess() {
     if (!connection || !bucket) return;
@@ -156,7 +173,7 @@ export function BucketAccessDialog({
     }
   }
 
-  async function bindCustomDomain() {
+  async function bindCustomDomain(confirmed = false) {
     if (!connection || !bucket || bindingDomain) return;
     const zone = zones.find((item) => item.id === selectedZoneId);
     const raw = newDomain.trim().replace(/^https?:\/\//i, "").replace(/\/+$/, "");
@@ -164,6 +181,29 @@ export function BucketAccessDialog({
     const fqdn = raw.includes(".") ? raw : `${raw}.${zone.name}`;
     setBindingDomain(true);
     try {
+      if (!confirmed) {
+        try {
+          const check = await api.customDomainConflicts(
+            bucket,
+            fqdn,
+            zone.id,
+            connection.id,
+          );
+          if (check.records.length > 0 || check.workerRoutes.length > 0) {
+            setDomainConflicts({
+              domain: fqdn,
+              records: check.records,
+              workerRoutes: check.workerRoutes,
+            });
+            return;
+          }
+        } catch {
+          // DNS record listing needs Zone DNS:Read, which the R2 token does not
+          // always have. Let Cloudflare's bind endpoint validate the conflict
+          // itself instead of blocking with an "unable to check" warning.
+        }
+      }
+      setDomainConflicts(null);
       await api.addCustomDomain(bucket, fqdn, zone.id, connection.id);
       await refreshAccess();
       setNewDomain("");
@@ -345,7 +385,11 @@ export function BucketAccessDialog({
                     variant="ghost"
                     size="xs"
                     className="gap-1 text-xs text-muted-foreground hover:text-foreground"
-                    onClick={() => setBindOpen((v) => !v)}
+                    onClick={() => {
+                      const next = !bindOpen;
+                      setBindOpen(next);
+                      if (!next) setDomainConflicts(null);
+                    }}
                   >
                     <Plus className="size-3.5" />
                     {bindOpen ? t("取消") : t("绑定域名")}
@@ -364,7 +408,10 @@ export function BucketAccessDialog({
                     <div className="flex flex-col gap-2 sm:flex-row">
                       <Input
                         value={newDomain}
-                        onChange={(event) => setNewDomain(event.target.value)}
+                        onChange={(event) => {
+                          setNewDomain(event.target.value);
+                          setDomainConflicts(null);
+                        }}
                         placeholder={
                           selectedZone ? `cdn.${selectedZone.name}` : "cdn.example.com"
                         }
@@ -375,7 +422,10 @@ export function BucketAccessDialog({
                       {zones.length > 1 ? (
                         <Select
                           value={selectedZoneId}
-                          onValueChange={setSelectedZoneId}
+                          onValueChange={(value) => {
+                            setSelectedZoneId(value);
+                            setDomainConflicts(null);
+                          }}
                           disabled={bindingDomain}
                         >
                           <SelectTrigger size="sm" className="h-8 w-full text-xs sm:w-40">
@@ -395,15 +445,101 @@ export function BucketAccessDialog({
                         size="sm"
                         className="h-8 shrink-0"
                         busy={bindingDomain}
-                        disabled={!newDomain.trim() || !selectedZoneId}
+                        disabled={
+                          !newDomain.trim() ||
+                          !selectedZoneId ||
+                          Boolean(domainConflicts)
+                        }
                         onClick={() => void bindCustomDomain()}
                       >
                         {t("绑定")}
                       </AsyncButton>
                     </div>
                     <p className="text-[11px] text-muted-foreground">
-                      {t("将在 Cloudflare 自动添加 DNS 记录并签发 HTTPS 证书。")}
+                      {t(
+                        "将在 Cloudflare 自动添加 DNS 记录并签发 HTTPS 证书；如果该主机名已有记录，会被替换。",
+                      )}
                     </p>
+                    {domainConflicts ? (
+                      <div
+                        role="alert"
+                        className="rounded-md border border-amber-500/30 bg-amber-500/10 p-2.5 text-[11px] leading-relaxed text-amber-800 dark:text-amber-200"
+                      >
+                        {domainConflicts.records.length > 0 ? (
+                          <>
+                            <p className="font-medium">
+                              {t("这个主机名已经有 DNS 记录：{domain}", {
+                                domain: domainConflicts.domain,
+                              })}
+                            </p>
+                            <p className="mt-1">
+                              {t(
+                                "继续绑定会覆盖 Cloudflare 中的这些记录。如果它属于其他服务，请先修改子域名或到 Cloudflare DNS 删除记录。",
+                              )}
+                            </p>
+                            <ul className="mt-1.5 space-y-0.5 font-mono">
+                              {domainConflicts.records.slice(0, 4).map((record) => (
+                                <li
+                                  key={
+                                    record.id ??
+                                    `${record.type}:${record.name}:${record.content}`
+                                  }
+                                  
+                                  className="truncate"
+                                >
+                                  {record.type} · {record.content || "—"}
+                                </li>
+                              ))}
+                              {domainConflicts.records.length > 4 ? (
+                                <li>+{domainConflicts.records.length - 4}</li>
+                              ) : null}
+                            </ul>
+                          </>
+                        ) : null}
+                        {domainConflicts.workerRoutes.length > 0 ? (
+                          <div className={domainConflicts.records.length > 0 ? "mt-2" : undefined}>
+                            <p className="font-medium">
+                              {t("这个域名会被以下 Worker 路由优先接管：")}
+                            </p>
+                            <ul className="mt-1.5 space-y-0.5 font-mono">
+                              {domainConflicts.workerRoutes.slice(0, 4).map((route) => (
+                                <li key={route.id ?? route.pattern} className="truncate">
+                                  {route.pattern} → {route.script}
+                                </li>
+                              ))}
+                              {domainConflicts.workerRoutes.length > 4 ? (
+                                <li>+{domainConflicts.workerRoutes.length - 4}</li>
+                              ) : null}
+                            </ul>
+                            <p className="mt-1">
+                              {t(
+                                "Worker Routes 会先于 R2 自定义域名处理请求，访问可能返回 Worker 的 404。请到 Workers Routes 删除或缩小匹配该域名的路由。",
+                              )}
+                            </p>
+                          </div>
+                        ) : null}
+                        <div className="mt-2 flex items-center justify-end gap-2">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            className="h-8"
+                            onClick={() => setDomainConflicts(null)}
+                          >
+                            {t("取消")}
+                          </Button>
+                          <AsyncButton
+                            type="button"
+                            size="sm"
+                            className="h-8"
+                            busy={bindingDomain}
+                            onClick={() => void bindCustomDomain(true)}
+                          >
+                            {t("仍然绑定")}
+                          </AsyncButton>
+                        </div>
+                      </div>
+                    ) : null}
                   </div>
                 </div>
               </div>

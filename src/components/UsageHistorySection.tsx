@@ -445,7 +445,7 @@ export function UsageHistorySection({
             variant="ghost"
             size="icon-xs"
             aria-label={t("刷新")}
-            title={t("刷新")}
+            
             onClick={() => setAttempt((v) => v + 1)}
             disabled={loading}
           >

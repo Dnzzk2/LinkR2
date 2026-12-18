@@ -198,6 +198,10 @@ pub fn router() -> Router {
             post(add_public_access_custom),
         )
         .route(
+            "/api/buckets/{bucket}/public-access/custom-domain-conflicts",
+            post(public_access_custom_dns_conflicts),
+        )
+        .route(
             "/api/buckets/{bucket}/public-access/custom/{domain}",
             axum::routing::delete(remove_public_access_custom),
         )
@@ -1479,6 +1483,44 @@ async fn add_public_access_custom(
     }
 }
 
+async fn public_access_custom_dns_conflicts(
+    Path(bucket): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let target = match resolve_target(&headers, None, Some(&bucket)) {
+        Ok(target) => target,
+        Err(response) => return response,
+    };
+    let domain = body
+        .get("domain")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    let zone_id = body
+        .get("zoneId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    if domain.is_empty() || zone_id.is_empty() {
+        return error(StatusCode::BAD_REQUEST, "缺少域名或 Zone。");
+    }
+    let (dns, routes) = tokio::join!(
+        cloudflare::custom_domain_dns_conflicts(&target.connection_id, zone_id, domain),
+        cloudflare::custom_domain_worker_routes(&target.connection_id, zone_id, domain),
+    );
+    // These preflights are best-effort. Their endpoints need optional token
+    // permissions (DNS:Read / Workers Routes:Read); a permission error must
+    // not block the real bind call, which Cloudflare still validates.
+    Json(json!({
+        "records": dns.ok().and_then(|payload| payload.get("records").cloned())
+            .unwrap_or_else(|| json!([])),
+        "workerRoutes": routes.ok().and_then(|payload| payload.get("routes").cloned())
+            .unwrap_or_else(|| json!([])),
+    }))
+    .into_response()
+}
+
 async fn remove_public_access_custom(
     Path((bucket, domain)): Path<(String, String)>,
     headers: HeaderMap,
@@ -2368,7 +2410,10 @@ async fn connection_usage(
     let refresh = params.get("refresh").map(|value| value == "1").unwrap_or(false);
     let bucket = params.get("bucket").map(String::as_str).unwrap_or("");
     match usage::for_connection(&id, bucket, refresh).await {
-        Ok(payload) => Json(payload).into_response(),
+        Ok(mut payload) => {
+            crate::usage_overlay::apply_usage_payload(&id, &mut payload);
+            Json(payload).into_response()
+        }
         Err(usage::UsageError::NotFound) => error(StatusCode::NOT_FOUND, "连接不存在。"),
         Err(usage::UsageError::Upstream(cause)) => error(StatusCode::BAD_GATEWAY, &cause),
     }

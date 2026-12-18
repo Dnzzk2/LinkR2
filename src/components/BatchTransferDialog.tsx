@@ -71,13 +71,13 @@ export function IncompleteTransferItem({
       <div className="mt-1 grid gap-0.5 text-[11px] leading-4 text-muted-foreground sm:grid-cols-2">
         <p className="flex min-w-0 items-baseline gap-1.5">
           <span className="shrink-0">{t("源目录")}</span>
-          <span className="min-w-0 truncate" title={sourcePath}>
+          <span className="min-w-0 truncate" >
             {sourcePath}
           </span>
         </p>
         <p className="flex min-w-0 items-baseline gap-1.5">
           <span className="shrink-0">{t("目标目录")}</span>
-          <span className="min-w-0 truncate" title={targetPath}>
+          <span className="min-w-0 truncate" >
             {targetPath}
           </span>
         </p>

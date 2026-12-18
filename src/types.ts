@@ -375,6 +375,9 @@ export type ActivityInput = {
   connectionId: string;
   bucket: string;
   key?: string;
+  /** Original bucket/key for move, copy, and rename operations. */
+  sourceBucket?: string;
+  sourceKey?: string;
   size?: number;
   count?: number;
   error?: string;
@@ -388,6 +391,9 @@ export type ActivityEvent = {
   connectionId: string;
   bucket: string;
   key?: string;
+  /** Present on new move/copy/rename records; older records may not have it. */
+  sourceBucket?: string;
+  sourceKey?: string;
   size?: number;
   count?: number;
   error?: string;

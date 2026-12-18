@@ -48,7 +48,19 @@ export function useDownloads({
         });
       }
     } catch (cause) {
-      notify(messageOf(cause), "error");
+      const message = messageOf(cause);
+      if (activeConnectionId) {
+        logActivity({
+          type: "download",
+          status: "failed",
+          connectionId: activeConnectionId,
+          bucket,
+          key: file.key,
+          size: file.size,
+          error: message,
+        });
+      }
+      notify(message, "error");
     }
   }
 

@@ -39,6 +39,7 @@ import {
   ACTIVITY_TONE_STYLES,
   ACTIVITY_TYPES,
   activityFolderPrefix,
+  activitySourceBucket,
   activityTargetLabel,
 } from "@/lib/activityMeta";
 import { api } from "@/lib/api";
@@ -189,11 +190,17 @@ export function ActivityPage({
       if (!needle) return true;
       const conn = connectionsById.get(event.connectionId);
       const displayBucket = bucketDisplayName(conn, event.bucket);
+      const displaySourceBucket = event.sourceBucket
+        ? bucketDisplayName(conn, event.sourceBucket)
+        : "";
       const meta = ACTIVITY_META[event.type] ?? ACTIVITY_META.move;
       const haystack = [
         event.key ?? "",
+        event.sourceKey ?? "",
         event.bucket,
         displayBucket,
+        event.sourceBucket ?? "",
+        displaySourceBucket,
         conn?.name ?? "",
         event.error ?? "",
         t(meta.label),
@@ -412,7 +419,7 @@ export function ActivityPage({
               >
                 <SelectValue placeholder={t("全部类型")} />
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent position="popper" align="start">
                 <SelectItem value="all">{t("全部类型")}</SelectItem>
                 {ACTIVITY_TYPES.map((type) => {
                   const meta = ACTIVITY_META[type];
@@ -439,7 +446,7 @@ export function ActivityPage({
                 >
                   <SelectValue placeholder={t("All connections")} />
                 </SelectTrigger>
-                <SelectContent>
+                <SelectContent position="popper" align="start">
                   <SelectItem value="all">{t("All connections")}</SelectItem>
                   {connections.map((conn) => (
                     <SelectItem key={conn.id} value={conn.id}>
@@ -594,6 +601,27 @@ export function ActivityPage({
                       const conn = connectionsById.get(event.connectionId);
                       const targetLabel = activityTargetLabel(event, t);
                       const bucketLabel = bucketDisplayName(conn, event.bucket);
+                      const crossBucket = activitySourceBucket(event);
+                      const sourceBucketLabel = crossBucket
+                        ? bucketDisplayName(conn, crossBucket)
+                        : null;
+                      const bucketRouteLabel = sourceBucketLabel
+                        ? `${sourceBucketLabel} → ${bucketLabel}`
+                        : bucketLabel;
+                      const sourceBucketForPath = event.sourceBucket
+                        ? bucketDisplayName(conn, event.sourceBucket)
+                        : bucketLabel;
+                      const hasTransferSource = Boolean(
+                        event.sourceBucket || event.sourceKey,
+                      );
+                      const sourcePath = event.sourceKey ?? event.key ?? "";
+                      const targetPath = event.key ?? "";
+                      const sourceLocation = sourcePath
+                        ? `${sourceBucketForPath}/${sourcePath}`
+                        : sourceBucketForPath;
+                      const targetLocation = targetPath
+                        ? `${bucketLabel}/${targetPath}`
+                        : bucketLabel;
                       const canOpen =
                         Boolean(onOpenLocation) &&
                         Boolean(conn) &&
@@ -669,7 +697,7 @@ export function ActivityPage({
                                 className="text-[13px] font-medium text-foreground"
                               />
                               <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground md:hidden">
-                                <span className="truncate">{bucketLabel}</span>
+                                <span className="truncate">{bucketRouteLabel}</span>
                                 {typeof event.size === "number" && event.size > 0 ? (
                                   <>
                                     <span aria-hidden>·</span>
@@ -690,9 +718,9 @@ export function ActivityPage({
                             <div className="hidden min-w-0 md:block">
                               <span
                                 className="block truncate text-xs text-muted-foreground"
-                                title={conn ? `${conn.name} / ${event.bucket}` : event.bucket}
+                                
                               >
-                                {bucketLabel}
+                                {bucketRouteLabel}
                               </span>
                             </div>
 
@@ -706,7 +734,7 @@ export function ActivityPage({
                             {/* 6. Time */}
                             <time
                               dateTime={event.at}
-                              title={formatDate(event.at)}
+                              
                               className="text-right font-mono text-[11.5px] text-muted-foreground tabular-nums"
                             >
                               {timeText}
@@ -764,9 +792,19 @@ export function ActivityPage({
                                     value: conn.name,
                                   });
                                 }
+                                if (hasTransferSource && event.sourceBucket) {
+                                  metaCells.push({
+                                    label: t("来源 Bucket"),
+                                    value: sourceBucketForPath,
+                                    mono: true,
+                                  });
+                                }
                                 metaCells.push({
-                                  label: t("Bucket"),
-                                  value: event.bucket,
+                                  label:
+                                    hasTransferSource && event.sourceBucket
+                                      ? t("目标 Bucket")
+                                      : t("Bucket"),
+                                  value: bucketLabel,
                                   mono: true,
                                 });
                                 metaCells.push({
@@ -782,7 +820,9 @@ export function ActivityPage({
                                   });
                                 }
                                 const gridColsClass =
-                                  metaCells.length >= 4
+                                  metaCells.length >= 5
+                                    ? "grid-cols-2 sm:grid-cols-3 lg:grid-cols-5"
+                                    : metaCells.length === 4
                                     ? "grid-cols-2 sm:grid-cols-4"
                                     : metaCells.length === 3
                                       ? "grid-cols-2 sm:grid-cols-3"
@@ -793,7 +833,9 @@ export function ActivityPage({
                                     {/* Top bar: section label + aligned action group */}
                                     <div className="flex flex-wrap items-center justify-between gap-2">
                                       <span className="text-[11px] font-medium tracking-[0.02em] text-muted-foreground">
-                                        {t("完整路径")}
+                                        {hasTransferSource
+                                          ? t("来源 → 目标")
+                                          : t("完整路径")}
                                       </span>
                                       <div className="flex items-center gap-1.5">
                                         <Button
@@ -836,11 +878,32 @@ export function ActivityPage({
                                     </div>
 
                                     {/* Full-width recessed path well */}
-                                    <div className="rounded-lg border border-border/70 bg-background/85 px-3 py-2 dark:border-white/[0.08] dark:bg-white/[0.025]">
-                                      <code className="block break-all font-mono text-[12px] leading-[1.6] text-foreground/95 select-all">
-                                        {event.key || targetLabel}
-                                      </code>
-                                    </div>
+                                    {hasTransferSource ? (
+                                      <div className="space-y-1.5 rounded-lg border border-border/70 bg-background/85 px-3 py-2 dark:border-white/[0.08] dark:bg-white/[0.025]">
+                                        <div className="flex items-start gap-2">
+                                          <span className="w-8 shrink-0 pt-px text-[10.5px] font-medium text-muted-foreground">
+                                            {t("来源")}
+                                          </span>
+                                          <code className="block min-w-0 break-all font-mono text-[12px] leading-[1.6] text-foreground/95 select-all">
+                                            {sourceLocation}
+                                          </code>
+                                        </div>
+                                        <div className="flex items-start gap-2">
+                                          <span className="w-8 shrink-0 pt-px text-[10.5px] font-medium text-muted-foreground">
+                                            {t("目标")}
+                                          </span>
+                                          <code className="block min-w-0 break-all font-mono text-[12px] leading-[1.6] text-foreground/95 select-all">
+                                            {targetLocation}
+                                          </code>
+                                        </div>
+                                      </div>
+                                    ) : (
+                                      <div className="rounded-lg border border-border/70 bg-background/85 px-3 py-2 dark:border-white/[0.08] dark:bg-white/[0.025]">
+                                        <code className="block break-all font-mono text-[12px] leading-[1.6] text-foreground/95 select-all">
+                                          {event.key || targetLabel}
+                                        </code>
+                                      </div>
+                                    )}
 
                                     {/* Hairline-divided key-value metadata strip */}
                                     <dl
@@ -855,7 +918,7 @@ export function ActivityPage({
                                             {cell.label}
                                           </dt>
                                           <dd
-                                            title={cell.value}
+                                            
                                             className={cn(
                                               "mt-0.5 truncate font-medium text-foreground tabular-nums",
                                               cell.mono ? "font-mono text-[11.5px]" : "text-[12px]",

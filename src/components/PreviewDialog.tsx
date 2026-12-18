@@ -522,7 +522,7 @@ export function PreviewDialog({
         <iframe
           className="h-[65vh] w-full rounded-lg border-0 bg-white"
           src={url ?? undefined}
-          title={displayFile.name}
+          aria-label={displayFile.name}
           sandbox="allow-same-origin"
         />
       );
@@ -799,7 +799,7 @@ export function PreviewDialog({
                 variant="ghost"
                 size="icon-sm"
                 aria-label={t("复制内容")}
-                title={t("复制内容")}
+                
                 disabled={!isTextKind || text === null}
                 aria-hidden={!isTextKind}
                 tabIndex={isTextKind ? undefined : -1}
@@ -819,7 +819,7 @@ export function PreviewDialog({
                     onMouseDown={(event) => event.preventDefault()}
                     className="size-6 focus-visible:ring-0 focus-visible:outline-none"
                     aria-label={t("上一个文件")}
-                    title={t("上一个文件 (←)")}
+                    
                     onClick={() => stepGallery(-1)}
                   >
                     <ChevronLeft className="size-3.5" />
@@ -835,7 +835,7 @@ export function PreviewDialog({
                     onMouseDown={(event) => event.preventDefault()}
                     className="size-6 focus-visible:ring-0 focus-visible:outline-none"
                     aria-label={t("下一个文件")}
-                    title={t("下一个文件 (→)")}
+                    
                     onClick={() => stepGallery(1)}
                   >
                     <ChevronRight className="size-3.5" />

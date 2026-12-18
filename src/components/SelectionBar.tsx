@@ -69,7 +69,7 @@ export function SelectionBar({
           variant="ghost"
           size="sm"
           aria-label={t("下载")}
-          title={t("下载")}
+          
           className="selection-action shrink-0 px-2 @[580px]:px-2.5 hover:text-foreground/70"
           onClick={onDownload}
         >
@@ -80,7 +80,7 @@ export function SelectionBar({
           variant="ghost"
           size="sm"
           aria-label={t("分享")}
-          title={t("分享")}
+          
           className="selection-action shrink-0 px-2 @[580px]:px-2.5 hover:text-foreground/70"
           onClick={onShare}
         >
@@ -91,7 +91,7 @@ export function SelectionBar({
           variant="ghost"
           size="sm"
           aria-label={t("移动")}
-          title={t("移动")}
+          
           className="selection-action shrink-0 px-2 @[580px]:px-2.5 hover:text-foreground/70"
           onClick={onMove}
         >
@@ -102,7 +102,7 @@ export function SelectionBar({
           variant="ghost"
           size="sm"
           aria-label={t("复制")}
-          title={t("复制")}
+          
           className="selection-action shrink-0 px-2 @[580px]:px-2.5 hover:text-foreground/70"
           onClick={onCopy}
         >
@@ -113,7 +113,7 @@ export function SelectionBar({
           variant="ghost"
           size="sm"
           aria-label={t("删除")}
-          title={t("删除")}
+          
           className="selection-action shrink-0 px-2 @[580px]:px-2.5 text-destructive hover:text-destructive/70"
           onClick={onDelete}
         >
@@ -124,7 +124,7 @@ export function SelectionBar({
           variant="ghost"
           size="sm"
           aria-label={t("取消")}
-          title={t("取消")}
+          
           className="selection-action shrink-0 px-2 @[580px]:px-2.5 text-muted-foreground hover:text-foreground"
           onClick={onClear}
         >

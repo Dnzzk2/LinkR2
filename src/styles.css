@@ -2258,14 +2258,14 @@ html[data-tauri] .app-drag-region {
   animation: onboarding-cta-swap 220ms var(--ease-out-strong) both;
 }
 
+/* Refresh should settle in place: the KPI grid is re-mounted after loading
+   finishes, so a translate here makes already-loaded content twitch upwards. */
 @keyframes data-refresh-in {
   from {
     opacity: 0;
-    transform: translateY(4px);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
   }
 }
 
@@ -2318,4 +2318,23 @@ html[data-tauri] .app-drag-region {
 .tray-upload-primary:hover {
   background-color: var(--tray-upload-button-hover);
   color: white;
+}
+
+
+/* tw-animate-css includes a no-op filter layer in every enter/exit keyframe.
+   On WebKit that filtered layer makes the small menu/select transforms visibly
+   stutter. Keep the shared opacity/scale/translate motion but opt out of the
+   filter; `!important` beats the animation's animated filter declaration. */
+[data-state="open"][class*="animate-in"],
+[data-state="closed"][class*="animate-out"] {
+  filter: none !important;
+}
+
+
+/* Overview chart hover tooltips are absolutely positioned descendants. Isolate
+   their layout so pointer tracking cannot feed back into the scroll container
+   (WebKit may otherwise re-anchor or reflow around the live hover surface). */
+.overview-chart-surface {
+  contain: layout;
+  overflow-anchor: none;
 }

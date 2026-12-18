@@ -31,9 +31,9 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { formatBytes, maskAccount } from "@/lib/format";
+import { formatBytes } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
-import { bucketAliasOf, bucketDisplayName } from "@/lib/paths";
+import { bucketDisplayName } from "@/lib/paths";
 import { cn } from "@/lib/utils";
 import { useAnimatedHeight } from "@/hooks/useAnimatedHeight";
 import type { ThemeMode } from "@/hooks/useTheme";
@@ -270,9 +270,6 @@ export function AppSidebar({
               const health = connectionHealth[connection.id] ?? "unknown";
               const issue = connectionIssues[connection.id];
               const connectionBuckets = bucketsByConnection[connection.id];
-              const accountHint =
-                connection.accountLabel?.trim() ||
-                maskAccount(connection.accountId ?? connection.accountKey);
               return (
                 <div key={connection.id} className="space-y-0.5">
                   <div className="group/conn relative flex h-7 items-center justify-between px-2.5">
@@ -282,11 +279,7 @@ export function AppSidebar({
                       onClick={() => {
                         if (issue) onFix(connection);
                       }}
-                      title={
-                        issue
-                          ? `${connection.name} (${accountHint}) — ${issue.message}`
-                          : `${connection.name} · ${accountHint}`
-                      }
+                      
                     >
                       <span className="truncate">{connection.name}</span>
                       <ConnectionStatusDot
@@ -368,7 +361,6 @@ export function AppSidebar({
                     {connectionBuckets ? (
                       connectionBuckets.length > 0 ? (
                         connectionBuckets.map((item) => {
-                          const alias = bucketAliasOf(connection, item.name);
                           const displayName = bucketDisplayName(connection, item.name);
                           const isActiveBucket =
                             connection.id === activeConnectionId &&
@@ -380,7 +372,7 @@ export function AppSidebar({
                                 type="button"
                                 variant="ghost"
                                 aria-current={isActiveBucket ? "page" : undefined}
-                                title={alias ? `${alias} (${item.name})` : item.name}
+                                
                                 className={cn(
                                   "h-8 w-full justify-start gap-2.5 rounded-[9px] px-2.5 pr-7 text-[13px] font-medium",
                                   isActiveBucket

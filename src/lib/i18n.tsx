@@ -1829,3 +1829,32 @@ Object.assign(EN, {
   "限流等待，将于 {time} 重试（约 {seconds} 秒）":
     "Rate limited; retrying at {time} (about {seconds}s)",
 });
+
+Object.assign(EN, {
+  "将在 Cloudflare 自动添加 DNS 记录并签发 HTTPS 证书；如果该主机名已有记录，会被替换。":
+    "Cloudflare will add a DNS record and issue an HTTPS certificate. If this hostname already has a record, it will be replaced.",
+  "这个主机名已经有 DNS 记录：{domain}":
+    "This hostname already has DNS records: {domain}",
+  "继续绑定会覆盖 Cloudflare 中的这些记录。如果它属于其他服务，请先修改子域名或到 Cloudflare DNS 删除记录。":
+    "Continuing will overwrite these Cloudflare DNS records. If they belong to another service, change the subdomain or remove them in Cloudflare DNS first.",
+  "仍然绑定": "Bind anyway",
+});
+
+Object.assign(EN, {
+  "这个域名会被以下 Worker 路由优先接管：":
+    "This hostname is intercepted by these Worker routes:",
+  "Worker Routes 会先于 R2 自定义域名处理请求，访问可能返回 Worker 的 404。请到 Workers Routes 删除或缩小匹配该域名的路由。":
+    "Worker Routes take precedence over an R2 custom domain on the same hostname, so requests may return the Worker's 404 page. Remove or narrow the matching route in Workers Routes.",
+});
+
+Object.assign(EN, {
+  "可选：Account Analytics:Read + Workers R2 Storage:Edit（查自定义域名加 Zone:Read；冲突预检另加 Zone DNS:Read + Workers Routes:Read）":
+    "Optional: Account Analytics:Read + Workers R2 Storage:Edit (add Zone:Read for custom domains; add Zone DNS:Read + Workers Routes:Read for conflict preflight)",
+});
+
+Object.assign(EN, {
+  "来源 → 目标": "Source → destination",
+  "来源 Bucket": "Source bucket",
+  "目标 Bucket": "Target bucket",
+  "来源": "Source",
+});

@@ -66,6 +66,18 @@ pub fn record(input: &Value) -> Option<Value> {
     if let Some(key) = text(input, "key") {
         event.insert("key".into(), json!(key.chars().take(1024).collect::<String>()));
     }
+    if let Some(source_bucket) = text(input, "sourceBucket") {
+        event.insert(
+            "sourceBucket".into(),
+            json!(source_bucket.chars().take(256).collect::<String>()),
+        );
+    }
+    if let Some(source_key) = text(input, "sourceKey") {
+        event.insert(
+            "sourceKey".into(),
+            json!(source_key.chars().take(1024).collect::<String>()),
+        );
+    }
     if let Some(size) = input.get("size").and_then(Value::as_f64).filter(|value| *value >= 0.0) {
         event.insert("size".into(), json!(size.floor() as i64));
     }
@@ -76,6 +88,7 @@ pub fn record(input: &Value) -> Option<Value> {
         event.insert("error".into(), json!(error.chars().take(500).collect::<String>()));
     }
     let event = Value::Object(event);
+    crate::usage_overlay::record_activity(&event);
 
     let mut line = serde_json::to_vec(&event).unwrap_or_default();
     line.push(b'\n');
@@ -163,11 +176,15 @@ mod tests {
         let success = record(&json!({
             "type": "move",
             "connectionId": "conn-1",
+            "sourceBucket": "src",
+            "sourceKey": "in/b.txt",
             "bucket": "dst",
             "key": "out/b.txt",
         }))
         .expect("successful move must be recorded");
         assert_eq!(success["status"], "success");
+        assert_eq!(success["sourceBucket"], "src");
+        assert_eq!(success["sourceKey"], "in/b.txt");
 
         let events = list(10, Some("conn-1"), Some("dst"), Some("move"));
         assert_eq!(events.len(), 2);

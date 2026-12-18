@@ -43,6 +43,21 @@ function formatNumber(value: number): string {
   return EN_INT_FORMAT.format(value);
 }
 
+/** Keep sub-1/s rates visible instead of rounding them all to "0/s". */
+function formatRate(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return "0";
+  if (value >= 100) return formatNumber(value);
+  if (value >= 1) return EN_DECIMAL_FORMAT.format(value);
+  return EN_SIGNIFICANT_FORMAT.format(value);
+}
+
+const EN_DECIMAL_FORMAT = new Intl.NumberFormat("en", {
+  maximumFractionDigits: 2,
+});
+const EN_SIGNIFICANT_FORMAT = new Intl.NumberFormat("en", {
+  maximumSignificantDigits: 2,
+});
+
 function MetricChart({
   points,
   series,
@@ -354,7 +369,15 @@ export function UsageMetricsPanel({
               { label: t("下载"), color: "var(--accent-read)", value: (point) => point.bytesDownload },
             ];
 
-  const formatter = tab === "storage" || tab === "bandwidth" ? formatBytes : formatNumber;
+  // The rate toggle belongs to Operations. Switching to another tab must not
+  // keep dividing storage/object/bandwidth values by seconds.
+  const rateActive = tab === "operations" && rate;
+  const formatter =
+    tab === "storage" || tab === "bandwidth"
+      ? formatBytes
+      : rateActive
+        ? formatRate
+        : formatNumber;
 
   const summaryItems = useMemo<Array<{ label: string; value: string }>>(() => {
     if (points.length === 0) return [];
@@ -400,7 +423,7 @@ export function UsageMetricsPanel({
         { label: t("总操作数"), value: formatNumber(sumA + sumB) },
         {
           label: t(rate ? "峰值速率" : "峰值小时"),
-          value: rate ? `${formatNumber(peakRaw / 3600)}/s` : formatNumber(peakRaw),
+          value: rateActive ? `${formatRate(peakRaw / 3600)}/s` : formatNumber(peakRaw),
         },
       ];
     }
@@ -413,7 +436,7 @@ export function UsageMetricsPanel({
       { label: t("总流量"), value: formatBytes(up + down) },
       { label: t("峰值小时"), value: formatBytes(peak) },
     ];
-  }, [points, tab, rate, t]);
+  }, [points, tab, rateActive, t]);
 
   return (
     <div className="space-y-4">
@@ -497,7 +520,7 @@ export function UsageMetricsPanel({
                 size="icon-xs"
                 className="size-7 text-muted-foreground hover:text-foreground"
                 aria-label={t("刷新")}
-                title={t("刷新")}
+                
                 onClick={() => setAttempt((value) => value + 1)}
                 disabled={loading}
               >
@@ -509,7 +532,7 @@ export function UsageMetricsPanel({
                 size="icon-xs"
                 className="size-7 text-muted-foreground hover:text-foreground"
                 aria-label={t("全屏")}
-                title={t("全屏")}
+                
                 onClick={() => setFullscreen(true)}
                 disabled={!metrics}
               >
@@ -553,7 +576,7 @@ export function UsageMetricsPanel({
                   <span key={item.label} className="inline-flex items-center gap-1.5">
                     <span className="size-2 rounded-full" style={{ backgroundColor: item.color }} />
                     <span>{item.label}</span>
-                    {rate ? <span className="opacity-70">/s</span> : null}
+                    {rateActive ? <span className="opacity-70">/s</span> : null}
                   </span>
                 ))
               : null}
@@ -596,12 +619,12 @@ export function UsageMetricsPanel({
             </div>
           ) : (
             <MetricChart
-              key={`${tab}-${range}-${bucket}-${rate ? "rate" : "count"}`}
+              key={`${tab}-${range}-${bucket}-${rateActive ? "rate" : "count"}`}
               points={points}
               series={series}
               kind={tab === "operations" || tab === "bandwidth" ? "bar" : "line"}
               quota={tab === "storage" && quotaStorage > 0 ? quotaStorage : undefined}
-              rate={rate}
+              rate={rateActive}
               formatValue={formatter}
             />
           )}
@@ -623,12 +646,12 @@ export function UsageMetricsPanel({
       >
         {metrics && points.length > 0 ? (
           <MetricChart
-            key={`${tab}-${range}-${bucket}-full`}
+            key={`${tab}-${range}-${bucket}-full-${rateActive ? "rate" : "count"}`}
             points={points}
             series={series}
             kind={tab === "operations" || tab === "bandwidth" ? "bar" : "line"}
             quota={tab === "storage" && quotaStorage > 0 ? quotaStorage : undefined}
-            rate={rate}
+            rate={rateActive}
             formatValue={formatter}
             expanded
           />

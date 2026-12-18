@@ -411,7 +411,7 @@ function AccountRow({
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
             <span
-              title={group.key}
+              
               className="min-w-0 truncate text-[13px] font-medium tracking-tight text-foreground"
             >
               {accountTitle(group, t)}
@@ -436,7 +436,7 @@ function AccountRow({
               onClick={() => void copyAccount()}
               className="ml-0.5 shrink-0 cursor-pointer opacity-0 transition-opacity hover:text-foreground group-hover/row:opacity-100 focus-visible:opacity-100"
               aria-label={t("复制账号 ID")}
-              title={t("复制账号 ID")}
+              
             >
               <Copy className="size-3" />
             </button>

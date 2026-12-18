@@ -49,6 +49,7 @@ import { countResumable } from "./lib/upload";
 import { api } from "./lib/api";
 import { messageOf } from "./lib/format";
 import { useI18n } from "./lib/i18n";
+import { USAGE_CHANGED_EVENT } from "./lib/activity";
 import { notify } from "./lib/notify";
 import { ArchiveJobNotice } from "./components/ArchiveJobNotice";
 import { useDownloads } from "./hooks/useDownloads";
@@ -94,6 +95,7 @@ export default function App() {
   const [commandOpen, setCommandOpen] = useState(false);
   const [view, setView] = useState<AppView>("objects");
   const [bucketTab, setBucketTab] = useState<"files" | "usage">("files");
+  const [usageRevision, setUsageRevision] = useState(0);
   const [bucketAccessTarget, setBucketAccessTarget] = useState<{
     connection: ConnectionInfo;
     bucket: string;
@@ -170,6 +172,11 @@ export default function App() {
     clearListingCache,
   } = browser;
 
+  const fileSizeFor = useCallback(
+    (key: string) => listing?.files.find((file) => file.key === key)?.size,
+    [listing],
+  );
+
   const openPreview = useCallback(
     (file: FileEntry, list?: FileEntry[]) => {
       setPreview(file);
@@ -244,6 +251,7 @@ export default function App() {
     patchListing,
     patchResults: patchSearchResults,
     fileEntryFor,
+    fileSizeFor,
     clearListingCache,
     refresh,
     searchSelectedFiles,
@@ -343,6 +351,23 @@ export default function App() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [credentialsRevision]);
+
+  useEffect(() => {
+    let timer: number | undefined;
+    const onUsageChanged = () => {
+      if (timer !== undefined) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        setUsageRevision((value) => value + 1);
+        void syncAllUsage(false);
+      }, 250);
+    };
+    window.addEventListener(USAGE_CHANGED_EVENT, onUsageChanged);
+    return () => {
+      window.removeEventListener(USAGE_CHANGED_EVENT, onUsageChanged);
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [syncAllUsage]);
 
   const uploadsVisible =
     view === "objects" &&
@@ -555,6 +580,8 @@ export default function App() {
         clearListingCache();
         if (bucket) refresh();
       }
+      setUsageRevision((value) => value + 1);
+      void syncAllUsage(false);
     }
 
     appEventsRef.current = { onNavigateEvent, onQuickUploadDone };
@@ -851,7 +878,7 @@ export default function App() {
                 setConnectionOpen(true);
               }}
               onUse={(connection) => void changeConnection(connection)}
-              refreshRevision={credentialsRevision}
+              refreshRevision={credentialsRevision + usageRevision}
               helpOpen={usageHelpOpen}
               onHelpOpenChange={setUsageHelpOpen}
             />
@@ -895,6 +922,7 @@ export default function App() {
               onDownload={(file) => void downloadFile(file)}
               onDownloadMany={downloadFiles}
               onDownloadSelected={downloadSelected}
+              usageRevision={usageRevision}
               onOpenUsageSettings={
                 activeConnectionForIssue
                   ? () => setUsageSettings(activeConnectionForIssue)
@@ -934,7 +962,7 @@ export default function App() {
               }}
               onConfigureAnalytics={(connection) => setUsageSettings(connection)}
               onViewAllActivity={() => setView("activity")}
-              refreshRevision={credentialsRevision}
+              refreshRevision={credentialsRevision + usageRevision}
             />
           )}
           </Suspense>
@@ -1059,7 +1087,12 @@ export default function App() {
 
       <BucketAccessDialog
         open={bucketAccessTarget !== null}
-        connection={bucketAccessTarget?.connection ?? null}
+        connection={
+          bucketAccessTarget
+            ? connections.find((item) => item.id === bucketAccessTarget.connection.id) ??
+              bucketAccessTarget.connection
+            : null
+        }
         bucket={bucketAccessTarget?.bucket ?? ""}
         onClose={() => setBucketAccessTarget(null)}
         onConnectionChange={(connection) =>

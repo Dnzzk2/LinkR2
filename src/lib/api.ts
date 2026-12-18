@@ -490,6 +490,31 @@ export const api = {
       connectionId,
     ),
 
+  customDomainConflicts: (
+    bucket: string,
+    domain: string,
+    zoneId: string,
+    connectionId?: string,
+  ) =>
+    request<{
+      records: Array<{
+        id: string | null;
+        type: string;
+        name: string;
+        content: string;
+        proxied: boolean | null;
+      }>;
+      workerRoutes: Array<{
+        id: string | null;
+        pattern: string;
+        script: string;
+      }>;
+    }>(
+      `/api/buckets/${encodeURIComponent(bucket)}/public-access/custom-domain-conflicts`,
+      { method: "POST", body: JSON.stringify({ domain, zoneId }) },
+      connectionId,
+    ),
+
   removeCustomDomain: (bucket: string, domain: string, connectionId?: string) =>
     request<{ ok: true }>(
       `/api/buckets/${encodeURIComponent(bucket)}/public-access/custom/${encodeURIComponent(domain)}`,

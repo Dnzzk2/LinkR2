@@ -181,7 +181,7 @@ function MultipartTab({
               className="flex items-center justify-between gap-3 px-3 py-2.5 text-xs"
             >
               <div className="min-w-0 flex-1">
-                <p className="truncate font-mono font-medium text-foreground" title={item.key}>
+                <p className="truncate font-mono font-medium text-foreground" >
                   {item.key}
                 </p>
                 <p className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground tabular-nums">
