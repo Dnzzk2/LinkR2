@@ -4,7 +4,7 @@ A local-first desktop console for **Cloudflare R2** — built with Tauri v2, Rea
 
 **[Download the latest macOS build »](https://github.com/Dnzzk2/LinkR2/releases/latest)**
 
-> **Install on macOS:** The release is a ZIP — unzip it and drag **LinkR2.app** to **Applications**. Builds are ad-hoc signed and not notarized. If macOS blocks the first open, right-click LinkR2 → **Open**, or use **System Settings → Privacy & Security → Open Anyway**. If an older downloaded DMG reports the app as damaged, discard it and use the current ZIP; a fresh copy can also be cleared with `xattr -dr com.apple.quarantine /Applications/LinkR2.app`. Requires macOS 12+ on Apple Silicon.
+> **Install on macOS:** Open the release DMG and drag **LinkR2.app** to **Applications**. Builds are ad-hoc signed and not notarized. If macOS blocks the first open, right-click LinkR2 → **Open**, or use **System Settings → Privacy & Security → Open Anyway**. If the app reports as damaged, clear the quarantine flag with `xattr -dr com.apple.quarantine /Applications/LinkR2.app`. Requires macOS 12+ on Apple Silicon.
 
 ---
 
