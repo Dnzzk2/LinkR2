@@ -67,6 +67,7 @@ export function useListing({ activeConnectionId, t, onMutate }: ListingInput) {
     if (manual) manualRefresh.current = true;
     setRefreshKey((value) => value + 1);
   }, []);
+
   const patchListing = useCallback(
     (mutate: (listing: Listing) => Listing) => {
       onMutate();

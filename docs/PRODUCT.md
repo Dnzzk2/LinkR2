@@ -1,8 +1,8 @@
-# LinkR2 — Product Spec (draft)
+# LinkR2 — Product Spec
 
-Status: decisions locked 2026-11-21. Backend is usable. The shadcn/ui neutral
-shell, vault setup/unlock, encrypted local vault, multiple R2 connections, and
-usage/quota v0 and rich browser previews are implemented. Next: desktop packaging.
+Status: implemented. The shipping desktop app uses Tauri v2 with an embedded
+Rust backend; desktop packaging is complete. Product decisions below describe
+v1.
 
 ## 1. Product
 
@@ -21,7 +21,7 @@ isolation without changing the R2 connection model.
 | Deployment | Desktop app per user. Local web/dev server is the development shell. |
 | Credentials | Local vault protected by a master password. |
 | Usage data | Optional Cloudflare Analytics API token; otherwise local estimates. |
-| UI | shadcn/ui default neutral theme + KingHwaOldSong font. |
+| UI | shadcn/ui neutral theme + system UI fonts; Instrument Serif for display headlines. |
 | User system | Not in v1. Add later for hosted/multi-user mode. |
 | Hard quota | App-level enforcement only; cannot block other clients. |
 
@@ -35,19 +35,20 @@ isolation without changing the R2 connection model.
 
 ## 4. Desktop architecture
 
-Target: **Tauri v2 + Node sidecar** (recommended), with Electron as a fallback
-if sidecar packaging becomes a blocker.
+Shipping architecture: **Tauri v2 + an embedded Rust backend**.
 
-- Tauri window loads the React UI from the bundled sidecar over loopback.
-- The Node sidecar hosts the existing Hono API, AWS SDK, vault store, and
-  (later) a local usage ledger.
-- Sidecar binds an ephemeral `127.0.0.1` port and requires a per-launch token
-  from the Tauri shell, so other local processes cannot call it freely.
-- The UI never receives R2 secrets; it only receives presigned URLs.
-- The sidecar is the only process that decrypts the vault.
-
-The current Vite/Hono setup stays as the development transport. Desktop
-packaging is a later phase; no API rewrite is required.
+- The Tauri shell hosts a single Axum API (`r2lab-api`) and serves the bundled
+  React frontend from `dist/` over loopback; there is no Node runtime or sidecar.
+- The Rust backend owns the encrypted vault, SigV4 signing, S3 access,
+  Cloudflare API and Analytics calls, the local usage ledger, encrypted
+  thumbnails, and the quota reservation book.
+- The UI never receives R2 secrets; it only receives metadata and short-lived
+  presigned URLs. API sessions are bound to the loopback interface, use a signed
+  cookie, and reject cross-origin mutations.
+- The same backend runs beside Vite during development and inside the packaged
+  app for release builds. Development-only Node tooling is not shipped.
+- The macOS shell adds Touch ID / Keychain, a global hotkey, a tray popover, and
+  the native overlay title bar.
 
 ## 5. Accounts, connections, and data model
 
@@ -171,32 +172,43 @@ Enforcement (v0):
   source of truth; the ledger is a local estimate. Presigned URLs remain valid
   until expiry even after a policy change.
 
-## 7.5 Caching
+## 7.5 Caching and freshness
 
-- Client directory cache: 30 second TTL per connection/bucket/prefix; manual
-  refresh clears it. Re-entering a folder within the window does not issue
-  another ListObjects request.
-- Server bucket-list cache: 5 minute TTL per connection, invalidated when a
-  connection is added, edited, deleted, or tested. Reused by the overview so
-  refreshing the dashboard does not re-issue `ListBuckets`.
-- Mutations patch the current listing in place (delete, create folder, move,
-  copy, folder delete), so they cost no extra `ListObjects`; uploads trigger one
-  debounced refresh per batch instead of one per file.
-- Server directory cache: 20 second TTL per connection/bucket/prefix/token,
-  capped at 200 entries, invalidated by upload/copy/delete/folder mutations and
-  by `refresh=1`. It sends `x-listing-cache: hit|miss`.
-- Preview cache: small text-like content is cached in memory by connection,
-  bucket, key and ETag. It is not written to disk. Re-opening a preview skips
-  both the presign call and the GET.
-- Server usage cache: 5 minute TTL, account-keyed, with in-flight deduplication
-  for concurrent syncs. Current storage and object counts use the last completed
-  hour, because Cloudflare's newest hourly bucket is still partially aggregated.
-- Planned: ETag/if-none-match for binary previews and an optional Worker +
-  Cache API layer for public objects. Presigned download URLs are short-lived
-  and are not a meaningful R2 quota saving by themselves.
-- Edge caching is only safe for public assets. Private console downloads should
-  not be put in a shared public cache; use authenticated Workers or short-lived
-  presigned URLs.
+LinkR2 is optimistic where it can be and snapshot-cached where a network call is
+expensive. Mutations, not page lifecycles, are the invalidation trigger.
+
+- Client directory cache: 30 second TTL per connection/bucket/prefix. Manual
+  refresh clears it. Mutations patch the current listing in place (delete,
+  create folder, move, copy, folder delete), so they cost no extra `ListObjects`;
+  uploads trigger one debounced refresh per batch instead of one per file.
+- Client search cache: 60 second TTL per connection/bucket/prefix/query.
+- Server snapshots: overview (300s), metrics (300s), and usage (300s). The
+  overview is a composite of live bucket lists and Cloudflare Analytics and is
+  cached as one payload; Cloudflare hourly buckets are read from the last
+  completed hour so a partially aggregated current hour cannot paint a zero.
+- Local usage overlay: successful upload/delete/copy/move activity records a
+  per-account storage/object delta that is applied to cached usage and metrics
+  reads until Cloudflare catches up.
+- Successful content writes (upload, delete, copy, move, rename, metadata edit,
+  quick upload, folder creation) clear the overview snapshot; the activity hook
+  invalidates again after the overlay is updated. Bucket or connection CRUD,
+  vault setup/unlock/restore, and lock clear overview, metrics, and usage
+  snapshots.
+- Cache invalidation never clears in-flight upload reservations. Only a full
+  vault session reset does. Structural invalidation uses a dedicated
+  `invalidate_snapshots()` path; `clear_cache()` additionally clears the quota
+  reservation book.
+- Bucket deletion is account-scoped: every connection to the same Cloudflare
+  account drops the bucket from its list, and stale aliases, public base URLs,
+  and a quick-upload target aimed at that bucket are removed.
+- External freshness: the app calls a lightweight revalidate endpoint on
+  bootstrap, on unlock, and when the window regains focus (60 second throttle),
+  then re-lists buckets and clears stale snapshots. `GET /api/overview?refresh=1`
+  and usage sync force a fresh Cloudflare Analytics read when needed; Analytics
+  can still lag behind R2.
+- Preview cache: text-like content in memory, keyed by connection, bucket, key,
+  and ETag, never written to disk. Thumbnails are encrypted on disk with LRU
+  eviction.
 
 ## 8. Preview matrix
 
@@ -274,8 +286,9 @@ Large files: size caps, lazy-loaded renderers, download fallback.
 - The top bar keeps refresh and connection/bucket selection. The S3 endpoint is
   shown only in connection details, not in the main chrome.
 - shadcn/ui default neutral theme, Tailwind v4, `@/` aliases.
-- KingHwaOldSong stays the UI font. Data/monospace areas may opt into a mono
-  stack later if readability requires it.
+- System UI fonts (SF Pro Text / PingFang SC) are used for the app; Instrument
+  Serif is reserved for display headlines. Interface and monospace fonts are
+  user-configurable.
 - Bencho-inspired interactions, implemented ourselves (Bencho blocks are mostly
   Pro; use them as reference, not copied source):
   - Upload dropzone: drag physics, refusal when over quota.

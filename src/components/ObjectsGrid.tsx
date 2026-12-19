@@ -39,7 +39,6 @@ import {
   EmptyContent,
   EmptyDescription,
   EmptyHeader,
-  EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
 import { api } from "@/lib/api";
@@ -50,6 +49,7 @@ import {
 import { extensionOf, fileKind, formatBytes } from "@/lib/format";
 import { attachGridMarquee } from "@/lib/gridMarquee";
 import { useI18n } from "@/lib/i18n";
+import { BucketEmptyState } from "./BucketEmptyState";
 import { FileTypeIcon } from "./FileTypeIcon";
 import documentDark from "@/assets/spacedrive-icons/Document.webp";
 import documentLight from "@/assets/spacedrive-icons/Document_Light.webp";
@@ -57,7 +57,6 @@ import { thumbnailUrl } from "@/lib/thumbnailCache";
 import { cn } from "@/lib/utils";
 import { MiddleTruncate } from "@/components/MiddleTruncate";
 import type { FileEntry, FolderEntry, UploadItem } from "@/types";
-import { FolderIcon } from "./Icons";
 
 const DRAG_MIME = "application/x-linkr2-keys";
 
@@ -83,6 +82,8 @@ type ObjectsGridProps = {
   onCopyLink: (file: FileEntry) => void;
   onCopyMarkdown: (file: FileEntry) => void;
   onDelete: (file: FileEntry) => void;
+  onUploadClick?: () => void;
+  onCreateFolderClick?: () => void;
   onDownloadSelected?: () => void;
   onShareSelected?: () => void;
   onMoveSelected?: () => void;
@@ -1106,6 +1107,8 @@ export function ObjectsGrid({
   onMoveSelected,
   onCopySelected,
   onDeleteSelected,
+  onUploadClick,
+  onCreateFolderClick,
   onMoveToFolder,
   busyKeys,
   onClearQuery,
@@ -1604,17 +1607,11 @@ export function ObjectsGrid({
 
   if (folders.length + files.length === 0 && visibleUploads.length === 0) {
     return (
-      <Empty className="bg-card/70">
-        <EmptyHeader>
-          <EmptyMedia variant="icon">
-            <FolderIcon size={20} />
-          </EmptyMedia>
-          <EmptyTitle>{t(hasPrefix ? "这里没有文件" : "这个桶是空的")}</EmptyTitle>
-          <EmptyDescription>
-            {t("拖入文件、按 ⌘V 粘贴上传，或点右上角上传。")}
-          </EmptyDescription>
-        </EmptyHeader>
-      </Empty>
+      <BucketEmptyState
+        hasPrefix={hasPrefix}
+        onUploadClick={onUploadClick}
+        onCreateFolderClick={onCreateFolderClick}
+      />
     );
   }
 

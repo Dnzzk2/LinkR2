@@ -567,6 +567,8 @@ export function FileBrowserView({
                 onDownload={(file) => void downloadFile(file)}
                 onCopyLink={(file) => openShare([file])}
                 onCopyMarkdown={(file) => void copyMarkdown(file, publicBaseUrl)}
+                onUploadClick={() => fileInput.current?.click()}
+                onCreateFolderClick={openFolderDialog}
                 onDelete={setPendingDelete}
                 onDownloadSelected={onDownloadSelected}
                 onShareSelected={() =>

@@ -81,8 +81,8 @@ export function BucketDialog({
       }
     >
       <form id="bucket-create-form" onSubmit={submit}>
-        <FieldGroup>
-          <Field data-invalid={Boolean(error)}>
+        <FieldGroup className="gap-3">
+          <Field data-invalid={Boolean(error)} className="gap-2">
             <FieldLabel htmlFor="bucket-name">{t("桶名")}</FieldLabel>
             <Input
               id="bucket-name"
@@ -92,28 +92,29 @@ export function BucketDialog({
               spellCheck={false}
               autoComplete="off"
               disabled={busy}
+              aria-invalid={Boolean(error)}
             />
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-[11px] leading-4 text-muted-foreground">
               {t("小写字母、数字和连字符，3-63 位。创建后不能改名。")}
             </p>
-            <FieldError reserveSpace>{error}</FieldError>
+            <FieldError>{error}</FieldError>
           </Field>
-          <p className="text-[11px] text-muted-foreground">
-            {t("创建和删除存储桶需要 Admin Read & Write 权限的 Token。")}
-          </p>
-          {pinned ? (
-            <p className="rounded-md bg-muted px-3 py-2 text-[11px] text-muted-foreground">
-              {t("这个连接限定了桶 {bucket}，创建新桶需要先在连接设置里清除 Bucket。", {
-                bucket: pinned,
-              })}
-            </p>
-          ) : connection ? (
-            <p className="text-[11px] text-muted-foreground">
-              {t("将创建在连接 {name} 所属的 Cloudflare 账号下。", {
-                name: connection.name,
-              })}
-            </p>
-          ) : null}
+          <div className="space-y-1 text-[11px] leading-4 text-muted-foreground">
+            <p>{t("创建和删除存储桶需要 Admin Read & Write 权限的 Token。")}</p>
+            {pinned ? (
+              <p className="rounded-md bg-muted px-3 py-2">
+                {t("这个连接限定了桶 {bucket}，创建新桶需要先在连接设置里清除 Bucket。", {
+                  bucket: pinned,
+                })}
+              </p>
+            ) : connection ? (
+              <p>
+                {t("将创建在连接 {name} 所属的 Cloudflare 账号下。", {
+                  name: connection.name,
+                })}
+              </p>
+            ) : null}
+          </div>
         </FieldGroup>
       </form>
     </Dialog>

@@ -110,7 +110,7 @@ export function ShareDialog({
     return t("{count} 秒", { count: Math.max(1, Math.floor(left / 1000)) });
   }
 
-  async function copy(text: string, id: string) {
+  async function copy(text: string, id: string): Promise<void> {
     try {
       await navigator.clipboard.writeText(text);
       setCopied(id);

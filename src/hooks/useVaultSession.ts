@@ -134,6 +134,15 @@ export function useVaultSession({
         return;
       }
 
+      // A webview reload keeps the Rust process alive. Drop its snapshots so
+      // first paint reflects cloud state rather than a previous 5-minute read.
+      clearOverviewCache();
+      try {
+        await api.revalidateWorkspace();
+      } catch {
+        // Best-effort; the normal requests below still handle auth and errors.
+      }
+
       try {
         const prefs = await api.preferences();
         setPreferences(prefs.preferences);

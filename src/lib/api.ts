@@ -412,6 +412,10 @@ export const api = {
       `/api/overview${query({ refresh: refresh ? "1" : undefined })}`,
     ),
 
+  /** Clear server-side snapshot caches before re-reading cloud state. */
+  revalidateWorkspace: () =>
+    request<{ ok: boolean }>("/api/workspace/revalidate", { method: "POST" }),
+
   metrics: (
     id: string,
     range: import("@/types").UsageRange,
@@ -813,7 +817,11 @@ export const api = {
     prefix?: string,
   ) =>
     request<{ files: FileEntry[]; nextToken?: string; scanned: number }>(
-      `/api/buckets/${encodeURIComponent(bucket)}/search${query({ q, token, prefix })}`,
+      `/api/buckets/${encodeURIComponent(bucket)}/search${query({
+        q,
+        token,
+        prefix,
+      })}`,
       { signal },
       connectionId,
     ),

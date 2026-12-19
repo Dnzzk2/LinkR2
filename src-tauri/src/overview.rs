@@ -21,6 +21,13 @@ fn text(value: &Value, name: &str) -> Option<String> {
     value.get(name).and_then(Value::as_str).map(str::to_string)
 }
 
+/// Drop the cached overview so the next read reflects the current workspace.
+pub fn invalidate() {
+    if let Ok(mut guard) = CACHE.lock() {
+        *guard = None;
+    }
+}
+
 pub async fn fetch(refresh: bool) -> Value {
     if !refresh {
         if let Ok(guard) = CACHE.lock() {
@@ -254,4 +261,18 @@ pub async fn fetch(refresh: bool) -> Value {
         ));
     }
     data
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalidate_drops_cached_overview() {
+        if let Ok(mut guard) = CACHE.lock() {
+            *guard = Some((Instant::now(), json!({ "buckets": [] }), TTL));
+        }
+        invalidate();
+        assert!(CACHE.lock().map(|guard| guard.is_none()).unwrap_or(false));
+    }
 }

@@ -5,6 +5,7 @@ pub mod batch_transfer;
 pub mod cloudflare;
 pub mod desktop_native;
 pub mod env_file;
+pub mod invalidation;
 pub mod ledger;
 pub mod metrics;
 pub mod overview;
@@ -333,7 +334,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
             "quick_upload_prefs" => open_quick_upload_prefs(app),
             "lock" => {
                 vault::lock();
-                usage::clear_cache();
+                crate::invalidation::session_reset();
                 quick_upload::clear_history();
                 emit_vault_state(app, false);
             }

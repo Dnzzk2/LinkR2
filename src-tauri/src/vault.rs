@@ -217,6 +217,10 @@ pub struct VaultFile {
     pub quota_policy: Option<QuotaPolicy>,
     #[serde(default, rename = "quickUpload", skip_serializing_if = "Option::is_none")]
     pub quick_upload: Option<QuickUploadConfig>,
+    /// Legacy Collections manifest retained on disk for recovery; the feature
+    /// is no longer exposed in the app.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collections: Option<Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1030,12 +1034,36 @@ fn cleanup_bucket_metadata_at(path: &Path, connection_id: &str, bucket: &str) {
     let Ok(mut file) = read_vault_at(path) else {
         return;
     };
-    let Some(conn) = file.connections.iter_mut().find(|item| item.id == connection_id) else {
+    let Some(target) = file.connections.iter().find(|item| item.id == connection_id) else {
         return;
     };
-    let removed_alias = conn.bucket_aliases.remove(bucket).is_some();
-    let removed_url = conn.public_base_urls.remove(bucket).is_some();
-    if removed_alias || removed_url {
+    // Buckets are account-scoped: another connection to the same account must
+    // not keep a dead alias or public URL for the deleted bucket.
+    let account_key = account_key_of(&target.endpoint, target.account_id.as_deref());
+    let mut changed = false;
+    for conn in &mut file.connections {
+        if account_key_of(&conn.endpoint, conn.account_id.as_deref()) != account_key {
+            continue;
+        }
+        changed |= conn.bucket_aliases.remove(bucket).is_some();
+        changed |= conn.public_base_urls.remove(bucket).is_some();
+    }
+    let quick_upload_bucket = file.quick_upload.as_ref().and_then(|config| {
+        (config.bucket == bucket).then(|| {
+            file.connections
+                .iter()
+                .find(|conn| conn.id == config.connection_id)
+                .map(|conn| account_key_of(&conn.endpoint, conn.account_id.as_deref()) == account_key)
+                .unwrap_or(false)
+        })
+    });
+    if quick_upload_bucket == Some(true) {
+        if let Some(config) = file.quick_upload.as_mut() {
+            config.bucket.clear();
+            changed = true;
+        }
+    }
+    if changed {
         let _ = write_vault_at(path, &file);
     }
 }
@@ -1518,16 +1546,35 @@ mod tests {
             secret_access_key: seal(&key, b"SECRET", b"conn:conn-1:secret"),
             created_at: "2026-11-30T00:00:00Z".to_string(),
         });
+        // A second connection to the same account must lose the same bucket
+        // metadata; a connection to another account must keep it.
+        let mut second = file.connections[0].clone();
+        second.id = "conn-2".to_string();
+        file.connections.push(second);
+        let mut outsider = file.connections[0].clone();
+        outsider.id = "conn-3".to_string();
+        outsider.account_id = Some("other".to_string());
+        outsider.endpoint = "https://other.r2.cloudflarestorage.com".to_string();
+        file.connections.push(outsider);
+        file.quick_upload = Some(QuickUploadConfig {
+            connection_id: "conn-1".to_string(),
+            bucket: "media-prod".to_string(),
+            ..QuickUploadConfig::default()
+        });
         write_vault_at(&path, &file).unwrap();
 
         cleanup_bucket_metadata_at(&path, "conn-1", "media-prod");
         let updated = read_vault_at(&path).unwrap();
         assert!(!updated.connections[0].bucket_aliases.contains_key("media-prod"));
         assert!(!updated.connections[0].public_base_urls.contains_key("media-prod"));
+        assert!(!updated.connections[1].bucket_aliases.contains_key("media-prod"));
+        assert!(!updated.connections[1].public_base_urls.contains_key("media-prod"));
+        assert!(updated.connections[2].bucket_aliases.contains_key("media-prod"));
         assert_eq!(
             updated.connections[0].bucket_aliases.get("keep-me").map(String::as_str),
             Some("保留")
         );
+        assert!(updated.quick_upload.as_ref().unwrap().bucket.is_empty());
 
         let _ = fs::remove_file(&path);
     }

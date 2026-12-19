@@ -51,6 +51,9 @@ import { messageOf } from "./lib/format";
 import { useI18n } from "./lib/i18n";
 import { USAGE_CHANGED_EVENT } from "./lib/activity";
 import { notify } from "./lib/notify";
+import { clearBucketUsageCache } from "./lib/bucketUsageCache";
+import { clearOverviewCache } from "./lib/overviewCache";
+import { clearPreviewCache } from "./lib/previewCache";
 import { ArchiveJobNotice } from "./components/ArchiveJobNotice";
 import { useDownloads } from "./hooks/useDownloads";
 import { useVaultSession } from "./hooks/useVaultSession";
@@ -318,6 +321,7 @@ export default function App() {
     suppressLocationSave,
     activateConnection,
     openOverview,
+    loadConnectionBuckets,
     changeBucket,
     changeConnection,
     toggleConnectionGroup,
@@ -348,20 +352,79 @@ export default function App() {
     resetUsage,
   } = usage;
 
-  // Automatically re-sync usage whenever tokens or connection credentials change.
+  // A structural change (bucket or connection CRUD) can affect every surface:
+  // clear the client-side caches, then force a fresh usage sync.
   useEffect(() => {
-    if (credentialsRevision > 0 && connections.length > 0) {
+    if (credentialsRevision === 0) return;
+    clearListingCache();
+    clearSearchCacheRef.current();
+    clearBucketUsageCache();
+    clearPreviewCache();
+    clearOverviewCache();
+    if (connections.length > 0) {
       void syncAllUsage(true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [credentialsRevision]);
 
+  const revalidateCloudRef = useRef<() => Promise<void>>(async () => {});
+  revalidateCloudRef.current = async () => {
+    if (connections.length === 0) return;
+    await api.revalidateWorkspace().catch(() => {});
+    const results = await Promise.all(
+      connections.map(async (connection) => {
+        try {
+          return { id: connection.id, buckets: await loadConnectionBuckets(connection, true) };
+        } catch {
+          return { id: connection.id, buckets: null };
+        }
+      }),
+    );
+    const active = results.find((result) => result.id === activeConnectionId);
+    if (active?.buckets) {
+      setBuckets(active.buckets);
+      if (bucket && !active.buckets.some((item) => item.name === bucket)) {
+        if (view === "objects") {
+          openOverview();
+        } else {
+          setBucket("");
+          setPrefix("");
+          setQuery("");
+          setListing(null);
+          setSelected(new Set());
+        }
+      }
+    }
+    bumpCredentialsRevision();
+  };
+  const lastCloudRevalidationRef = useRef(Date.now());
+  const cloudRevalidationInFlightRef = useRef(false);
+  useEffect(() => {
+    const revalidate = () => {
+      if (document.visibilityState !== "visible") return;
+      if (cloudRevalidationInFlightRef.current) return;
+      const now = Date.now();
+      if (now - lastCloudRevalidationRef.current < 60_000) return;
+      lastCloudRevalidationRef.current = now;
+      cloudRevalidationInFlightRef.current = true;
+      void revalidateCloudRef.current().finally(() => {
+        cloudRevalidationInFlightRef.current = false;
+      });
+    };
+    window.addEventListener("focus", revalidate);
+    document.addEventListener("visibilitychange", revalidate);
+    return () => {
+      window.removeEventListener("focus", revalidate);
+      document.removeEventListener("visibilitychange", revalidate);
+    };
+  }, []);
   useEffect(() => {
     let timer: number | undefined;
     const onUsageChanged = () => {
       if (timer !== undefined) window.clearTimeout(timer);
       timer = window.setTimeout(() => {
         timer = undefined;
+        clearOverviewCache();
         setUsageRevision((value) => value + 1);
         void syncAllUsage(false);
       }, 250);
@@ -988,6 +1051,7 @@ export default function App() {
                 bucket={bucket}
                 quota={activeBucketQuota}
                 mode="footer"
+                refreshRevision={credentialsRevision + usageRevision}
                 onOpenUsage={() => changeBucketTab("usage")}
               />
             </div>

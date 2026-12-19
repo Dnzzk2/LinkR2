@@ -436,6 +436,15 @@ query R2Metrics($accountTag: string!, $start: Time!, $end: Time!{variable}) {{
     )
 }
 
+/// Drop all cached analytics snapshots after a structural change.
+pub fn invalidate() {
+    if let Ok(mut guard) = CACHE.lock() {
+        if let Some(map) = guard.as_mut() {
+            map.clear();
+        }
+    }
+}
+
 pub async fn for_connection(
     connection_id: &str,
     range: &str,
@@ -526,6 +535,14 @@ mod tests {
 
     fn account(json: Value) -> Account {
         serde_json::from_value(json).expect("account")
+    }
+
+    #[test]
+    fn invalidate_clears_cached_metrics() {
+        write_cache("invalidate-test", json!({ "metrics": {} }));
+        assert!(read_cache("invalidate-test").is_some());
+        invalidate();
+        assert!(read_cache("invalidate-test").is_none());
     }
 
     #[test]

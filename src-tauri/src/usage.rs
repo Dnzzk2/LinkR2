@@ -328,12 +328,17 @@ impl QuotaAction {
     }
 }
 
-pub fn clear_cache() {
+/// Drop cached usage snapshots without touching in-flight upload reservations.
+pub fn invalidate_snapshots() {
     if let Ok(mut guard) = CACHE.lock() {
         if let Some(map) = guard.as_mut() {
             map.clear();
         }
     }
+}
+
+pub fn clear_cache() {
+    invalidate_snapshots();
     quota::book().clear();
 }
 
@@ -1165,6 +1170,14 @@ fn write_cache(key: &str, value: Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invalidate_snapshots_clears_cached_usage() {
+        write_cache("invalidate-test", json!({ "usage": {} }));
+        assert!(read_cache("invalidate-test").is_some());
+        invalidate_snapshots();
+        assert!(read_cache("invalidate-test").is_none());
+    }
 
     #[test]
     fn usage_storage_ignores_partially_aggregated_current_hour() {

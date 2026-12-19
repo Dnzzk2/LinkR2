@@ -85,7 +85,21 @@ echo "==> 4/4 Creating ${DMG_PATH}..."
 mkdir -p "${DMG_STAGING}"
 cp -R "${APP_PATH}" "${DMG_STAGING}/"
 ln -s /Applications "${DMG_STAGING}/Applications"
-hdiutil create -volname "${APP_NAME}" -srcfolder "${DMG_STAGING}" -ov -format UDZO "${DMG_PATH}" >/dev/null
+if ! hdiutil create -volname "${APP_NAME}" -srcfolder "${DMG_STAGING}" -ov -format UDZO "${DMG_PATH}" >/dev/null; then
+  # Some macOS/sandbox environments deny hdiutil's privileges to create a new
+  # filesystem on a loopback device. A hybrid HFS+/ISO image is equally
+  # drag-installable and needs no privileged mount during packaging.
+  echo "    hdiutil create unavailable; falling back to HFS+/ISO hybrid DMG..."
+  FALLBACK_ISO="${DMG_PATH}.iso"
+  rm -f "${FALLBACK_ISO}" "${DMG_PATH}"
+  hdiutil makehybrid -hfs -iso \
+    -hfs-volume-name "${APP_NAME}" \
+    -iso-volume-name "${APP_NAME}" \
+    -default-volume-name "${APP_NAME}" \
+    -o "${FALLBACK_ISO}" "${DMG_STAGING}" >/dev/null
+  hdiutil convert "${FALLBACK_ISO}" -format UDZO -ov -o "${DMG_PATH}" >/dev/null
+  rm -f "${FALLBACK_ISO}"
+fi
 rm -rf "${DMG_STAGING}"
 
 echo ""

@@ -45,8 +45,18 @@ Configure appearance (Light / Dark / System), Chinese / English UI, default buck
 - **Encrypted Local Vault & Thumbnail Cache**: `scrypt` (`N=32768, r=8, p=1`) + `AES-256-GCM` vault with Touch ID unlock, password rotation, integrity-checked JSON backup/restore, and vault-scoped encrypted 256px thumbnail caching with automatic LRU eviction.
 - **Quota Guardrails & Analytics**: Free-tier tracking via Cloudflare Analytics with local bucket scan + operation ledger fallback, observe / balanced / strict quota presets, and manual upload targeting that never switches accounts automatically.
 - **Global Search**: Prefix search and cancellable recursive whole-bucket scan with explicit Class A cost awareness.
+- **Always-current workspace**: Changes appear without manual refreshes; deleting a bucket updates every connection to the same account; returning to the app re-checks cloud state and stale snapshots.
 
 See [docs/PRODUCT.md](docs/PRODUCT.md) for the full product spec, data model, security model, and preview matrix.
+
+## Data freshness
+
+LinkR2 keeps the console and the cloud in step without making every view fetch everything:
+
+- Every successful write invalidates the snapshots that depend on it. Uploads, deletes, copies, moves, metadata edits, and quick uploads clear the overview; bucket or connection changes and vault session changes clear the overview, metrics, and usage snapshots.
+- Bucket deletion is account-scoped. All connections to the same Cloudflare account drop the bucket from their lists, and stale aliases, public URLs, and a quick-upload target pointing at that bucket are removed.
+- External changes are checked when the window regains focus (throttled) and whenever the workspace is re-entered or reloaded. Bucket lists are re-listed from R2 and stale snapshots are cleared before the UI reads them.
+- Usage invalidation never clears in-flight upload reservations. Cloudflare Analytics can still lag behind R2; the **Refresh** and **Sync all** controls force a fresh Analytics read when you need one immediately.
 
 ---
 

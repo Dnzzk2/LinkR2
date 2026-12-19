@@ -87,13 +87,21 @@ fn query_string(params: &[(String, String)]) -> String {
         .join("&")
 }
 
+#[derive(Debug)]
+struct RawS3Response {
+    status: reqwest::StatusCode,
+    retry_after: Option<String>,
+    etag: Option<String>,
+    body: String,
+}
+
 async fn send_once(
     method: &reqwest::Method,
     url: &str,
     headers: &[(String, String)],
     body: Option<&Vec<u8>>,
     is_write_body: bool,
-) -> Result<(reqwest::StatusCode, Option<String>, String), String> {
+) -> Result<RawS3Response, String> {
     let mut request = http_client().request(method.clone(), url);
     for (name, value) in headers {
         request = request.header(name, value);
@@ -112,18 +120,28 @@ async fn send_once(
         .get(reqwest::header::RETRY_AFTER)
         .and_then(|value| value.to_str().ok())
         .map(str::to_string);
-    let text = response.text().await.map_err(|cause| cause.to_string())?;
-    Ok((status, retry_after, text))
+    let etag = response
+        .headers()
+        .get("etag")
+        .and_then(|value| value.to_str().ok())
+        .map(|value| value.trim().trim_matches('"').to_string());
+    let body = response.text().await.map_err(|cause| cause.to_string())?;
+    Ok(RawS3Response {
+        status,
+        retry_after,
+        etag,
+        body,
+    })
 }
 
-async fn send(
+async fn send_response(
     target: &Target,
     method: &str,
     path: &str,
     params: &[(String, String)],
     body: Option<Vec<u8>>,
     extra_headers: &[(String, String)],
-) -> Result<String, String> {
+) -> Result<RawS3Response, String> {
     let host = host_of(&target.endpoint).ok_or_else(|| "Endpoint 无效。".to_string())?;
     let query = query_string(params);
     let payload_hash = sigv4::sha256_hex(body.as_deref().unwrap_or(b""));
@@ -185,21 +203,17 @@ async fn send(
         drop(permit);
 
         match result {
-            Ok((status, _, text)) if status.is_success() => return Ok(text),
-            Ok((status, retry_after, text)) => {
+            Ok(response) => {
                 if is_read
-                    && rate_limit::retryable_status(status.as_u16())
+                    && rate_limit::retryable_status(response.status.as_u16())
                     && attempt + 1 < attempts
                 {
-                    let wait = rate_limit::retry_delay(attempt as u32, retry_after.as_deref());
+                    let wait =
+                        rate_limit::retry_delay(attempt as u32, response.retry_after.as_deref());
                     tokio::time::sleep(wait).await;
                     continue;
                 }
-                let mut message = format_s3_error(status.as_u16(), &text);
-                if let Some(value) = retry_after {
-                    message.push_str(&format!("（Retry-After: {value}）"));
-                }
-                return Err(message);
+                return Ok(response);
             }
             Err(cause) => {
                 last_error = cause;
@@ -217,6 +231,26 @@ async fn send(
         }
     }
     Err(last_error)
+}
+
+async fn send(
+    target: &Target,
+    method: &str,
+    path: &str,
+    params: &[(String, String)],
+    body: Option<Vec<u8>>,
+    extra_headers: &[(String, String)],
+) -> Result<String, String> {
+    let response =
+        send_response(target, method, path, params, body, extra_headers).await?;
+    if response.status.is_success() {
+        return Ok(response.body);
+    }
+    let mut message = format_s3_error(response.status.as_u16(), &response.body);
+    if let Some(value) = response.retry_after {
+        message.push_str(&format!("（Retry-After: {value}）"));
+    }
+    Err(message)
 }
 
 /// Extract `<Code>` and `<Message>` from an S3 XML error body so the UI never
@@ -1351,6 +1385,103 @@ pub async fn put_object(
     Ok(())
 }
 
+/// Preconditions accepted by [`put_object_conditional`]. R2 supports these
+/// natively; write requests are never retried, so a 412 cannot be masked.
+#[derive(Debug, Clone, Copy)]
+pub enum PutCondition<'a> {
+    None,
+    IfNoneMatchStar,
+    IfMatch(&'a str),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConditionalPutResult {
+    Success { etag: Option<String> },
+    PreconditionFailed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConditionalGetResult {
+    Modified { body: String, etag: Option<String> },
+    NotModified { etag: Option<String> },
+    NotFound,
+}
+
+fn quoted_etag(etag: &str) -> String {
+    let trimmed = etag.trim();
+    let bare = trimmed.trim_matches('"');
+    format!("\"{bare}\"")
+}
+
+/// PUT with optional If-Match / If-None-Match and the response ETag.
+pub async fn put_object_conditional(
+    target: &Target,
+    bucket: &str,
+    key: &str,
+    body: Vec<u8>,
+    content_type: &str,
+    condition: PutCondition<'_>,
+) -> Result<ConditionalPutResult, String> {
+    let mut extra = vec![("content-type".to_string(), content_type.to_string())];
+    match condition {
+        PutCondition::None => {}
+        PutCondition::IfNoneMatchStar => {
+            extra.push(("if-none-match".to_string(), "*".to_string()));
+        }
+        PutCondition::IfMatch(etag) => {
+            extra.push(("if-match".to_string(), quoted_etag(etag)));
+        }
+    }
+    let response = send_response(
+        target,
+        "PUT",
+        &object_path(bucket, key),
+        &[],
+        Some(body),
+        &extra,
+    )
+    .await?;
+    if response.status.is_success() {
+        return Ok(ConditionalPutResult::Success { etag: response.etag });
+    }
+    if response.status.as_u16() == 412 {
+        return Ok(ConditionalPutResult::PreconditionFailed);
+    }
+    Err(format_s3_error(response.status.as_u16(), &response.body))
+}
+
+/// GET with an optional If-None-Match, distinguishing 304, 200 and 404.
+pub async fn get_object_conditional(
+    target: &Target,
+    bucket: &str,
+    key: &str,
+    etag: Option<&str>,
+) -> Result<ConditionalGetResult, String> {
+    let extra: Vec<(String, String)> = etag
+        .map(|value| vec![("if-none-match".to_string(), quoted_etag(value))])
+        .unwrap_or_default();
+    let response = send_response(
+        target,
+        "GET",
+        &object_path(bucket, key),
+        &[],
+        None,
+        &extra,
+    )
+    .await?;
+    match response.status.as_u16() {
+        200 => Ok(ConditionalGetResult::Modified {
+            body: response.body,
+            etag: response.etag,
+        }),
+        304 => Ok(ConditionalGetResult::NotModified {
+            etag: response.etag.or_else(|| etag.map(str::to_string)),
+        }),
+        404 => Ok(ConditionalGetResult::NotFound),
+        status => Err(format_s3_error(status, &response.body)),
+    }
+}
+
 pub async fn create_bucket(target: &Target, bucket: &str) -> Result<(), String> {
     send(target, "PUT", &format!("/{bucket}"), &[], Some(Vec::new()), &[]).await?;
     Ok(())
@@ -1584,6 +1715,41 @@ mod tests {
         }
     }
 
+    fn serve_once_with_etag(
+        status: u16,
+        reason: &str,
+        etag: &'static str,
+        body: &'static str,
+    ) -> (SocketAddr, Receiver<String>, std::thread::JoinHandle<()>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (tx, rx) = mpsc::channel::<String>();
+        let response = format!(
+            "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nETag: \"{etag}\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+            let mut request = Vec::new();
+            let mut buf = [0u8; 4096];
+            loop {
+                let read = stream.read(&mut buf).unwrap_or(0);
+                if read == 0 {
+                    break;
+                }
+                request.extend_from_slice(&buf[..read]);
+                if request.windows(4).any(|window| window == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            let _ = tx.send(String::from_utf8_lossy(&request).to_string());
+            let _ = stream.write_all(response.as_bytes());
+            let _ = stream.flush();
+        });
+        (addr, rx, handle)
+    }
+
     #[test]
     fn parses_list_buckets() {
         let xml = r#"<?xml version="1.0"?><ListAllMyBucketsResult><Buckets><Bucket><Name>alpha</Name><CreationDate>2026-01-02T03:04:05.000Z</CreationDate></Bucket><Bucket><Name>beta</Name></Bucket></Buckets></ListAllMyBucketsResult>"#;
@@ -1720,6 +1886,113 @@ mod tests {
         assert!(cause.contains("412 PreconditionFailed"), "{cause}");
         assert!(cause.contains("未覆盖目标"), "{cause}");
         assert!(cause.contains("已保留源文件"), "{cause}");
+        server.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn conditional_put_sends_preconditions_and_collects_etag() {
+        let (addr, request, server) = serve_once_with_etag(200, "OK", "abc123", "{}");
+        let result = put_object_conditional(
+            &local_target(addr),
+            "bucket",
+            "manifest.json",
+            b"{}".to_vec(),
+            "application/json",
+            PutCondition::IfNoneMatchStar,
+        )
+        .await
+        .expect("conditional create");
+        assert_eq!(
+            result,
+            ConditionalPutResult::Success {
+                etag: Some("abc123".to_string())
+            }
+        );
+        let headers = request.recv().unwrap().to_ascii_lowercase();
+        assert!(headers.contains("if-none-match: *"), "{headers}");
+        server.join().unwrap();
+
+        let (addr, request, server) = serve_once_with_etag(200, "OK", "def456", "{}");
+        let result = put_object_conditional(
+            &local_target(addr),
+            "bucket",
+            "manifest.json",
+            b"{}".to_vec(),
+            "application/json",
+            PutCondition::IfMatch("abc123"),
+        )
+        .await
+        .expect("conditional update");
+        assert_eq!(
+            result,
+            ConditionalPutResult::Success {
+                etag: Some("def456".to_string())
+            }
+        );
+        let headers = request.recv().unwrap().to_ascii_lowercase();
+        assert!(headers.contains("if-match: \"abc123\""), "{headers}");
+        server.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn conditional_put_reports_412_as_a_distinct_result() {
+        let conflict = r#"<Error><Code>PreconditionFailed</Code><Message>stale</Message></Error>"#;
+        let (addr, request, server) = serve_once(412, "Precondition Failed", conflict);
+        let result = put_object_conditional(
+            &local_target(addr),
+            "bucket",
+            "manifest.json",
+            b"{}".to_vec(),
+            "application/json",
+            PutCondition::IfMatch("abc123"),
+        )
+        .await
+        .expect("412 must be a result, not a generic error");
+        assert_eq!(result, ConditionalPutResult::PreconditionFailed);
+        assert!(request.recv().unwrap().to_ascii_lowercase().contains("if-match: \"abc123\""));
+        server.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn conditional_get_distinguishes_304_and_404() {
+        let (addr, request, server) = serve_once(304, "Not Modified", "");
+        let result = get_object_conditional(
+            &local_target(addr),
+            "bucket",
+            "manifest.json",
+            Some("abc123"),
+        )
+        .await
+        .expect("304 response");
+        assert_eq!(
+            result,
+            ConditionalGetResult::NotModified {
+                etag: Some("abc123".to_string())
+            }
+        );
+        let headers = request.recv().unwrap().to_ascii_lowercase();
+        assert!(headers.contains("if-none-match: \"abc123\""), "{headers}");
+        server.join().unwrap();
+
+        let (addr, _request, server) = serve_once_with_etag(200, "OK", "def456", "{}");
+        let result = get_object_conditional(&local_target(addr), "bucket", "manifest.json", None)
+            .await
+            .expect("200 response");
+        assert_eq!(
+            result,
+            ConditionalGetResult::Modified {
+                body: "{}".to_string(),
+                etag: Some("def456".to_string())
+            }
+        );
+        server.join().unwrap();
+
+        let not_found = r#"<Error><Code>NoSuchKey</Code><Message>missing</Message></Error>"#;
+        let (addr, _request, server) = serve_once(404, "Not Found", not_found);
+        let result = get_object_conditional(&local_target(addr), "bucket", "manifest.json", None)
+            .await
+            .expect("404 response");
+        assert_eq!(result, ConditionalGetResult::NotFound);
         server.join().unwrap();
     }
 

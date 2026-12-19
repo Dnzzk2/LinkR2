@@ -88,7 +88,14 @@ pub fn record(input: &Value) -> Option<Value> {
         event.insert("error".into(), json!(error.chars().take(500).collect::<String>()));
     }
     let event = Value::Object(event);
+    let changes_content = matches!(
+        kind.as_str(),
+        "upload" | "delete" | "rename" | "copy" | "move" | "mkdir"
+    ) && event.get("status").and_then(Value::as_str) == Some("success");
     crate::usage_overlay::record_activity(&event);
+    if changes_content {
+        crate::invalidation::content_changed();
+    }
 
     let mut line = serde_json::to_vec(&event).unwrap_or_default();
     line.push(b'\n');

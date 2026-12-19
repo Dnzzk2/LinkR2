@@ -319,14 +319,29 @@ export function useConnections({
   }
 
   async function handleBucketCreated(connection: ConnectionInfo, name: string) {
-    setBucketsByConnection((current) => ({
-      ...current,
-      [connection.id]: [...(current[connection.id] ?? []), { name }],
-    }));
-    if (connection.id === activeConnectionId) {
-      setBuckets((current) => [...current, { name }]);
+    const activeConnection = connections.find((item) => item.id === activeConnectionId);
+    const shared = connections.filter(
+      (item) => item.accountKey === connection.accountKey && !item.bucket,
+    );
+    setBucketsByConnection((current) => {
+      const next = { ...current };
+      for (const item of shared) {
+        if (!next[item.id]) continue;
+        next[item.id] = [...next[item.id], { name }];
+      }
+      return next;
+    });
+    if (
+      activeConnection &&
+      activeConnection.accountKey === connection.accountKey &&
+      !activeConnection.bucket
+    ) {
+      setBuckets((current) =>
+        current.some((item) => item.name === name) ? current : [...current, { name }],
+      );
     }
     setExpandedConnections((current) => new Set(current).add(connection.id));
+    bumpCredentialsRevision();
     notify(t("已创建存储桶 {name}", { name }), "success");
     await openBucketEntry(connection, name);
   }
@@ -337,13 +352,22 @@ export function useConnections({
     setBucketDeleting(true);
     try {
       await api.deleteBucket(name, connection.id);
-      setBucketsByConnection((current) => ({
-        ...current,
-        [connection.id]: (current[connection.id] ?? []).filter((item) => item.name !== name),
-      }));
+      const shared = connections.filter((item) => item.accountKey === connection.accountKey);
+      const sharedIds = new Set(shared.map((item) => item.id));
+      const activeConnection = connections.find((item) => item.id === activeConnectionId);
+      const activeSharesAccount =
+        activeConnection?.accountKey === connection.accountKey;
+      setBucketsByConnection((current) => {
+        const next = { ...current };
+        for (const item of shared) {
+          if (!next[item.id]) continue;
+          next[item.id] = next[item.id].filter((entry) => entry.name !== name);
+        }
+        return next;
+      });
       setConnections((current) =>
         current.map((item) => {
-          if (item.id !== connection.id) return item;
+          if (!sharedIds.has(item.id)) return item;
           const nextAliases = item.bucketAliases
             ? Object.fromEntries(Object.entries(item.bucketAliases).filter(([k]) => k !== name))
             : undefined;
@@ -357,10 +381,11 @@ export function useConnections({
           };
         }),
       );
-      if (connection.id === activeConnectionId) {
+      if (activeSharesAccount) {
         setBuckets((current) => current.filter((item) => item.name !== name));
         if (bucket === name) openOverview();
       }
+      bumpCredentialsRevision();
       notify(t("已删除存储桶 {name}", { name }), "success");
       setPendingBucketDelete(null);
       setBucketDeleteInput("");

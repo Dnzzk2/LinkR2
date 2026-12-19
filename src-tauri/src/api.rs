@@ -155,6 +155,7 @@ pub fn router() -> Router {
         .route("/api/desktop/sync-session", post(desktop_sync_session))
         .route("/api/vault/lock", post(vault_lock))
         .route("/api/overview", get(overview_page))
+        .route("/api/workspace/revalidate", post(workspace_revalidate))
         .route("/api/preferences", get(preferences).patch(update_preferences))
         .route(
             "/api/connections",
@@ -446,6 +447,7 @@ async fn vault_setup(Json(body): Json<Value>) -> Response {
     match vault::setup(password) {
         Ok(()) => {
             thumbnails::clear_all();
+            crate::invalidation::structural_changed();
             notify_vault_state(true);
             session_response(json!({
                 "ok": true,
@@ -490,6 +492,7 @@ async fn vault_unlock(Json(body): Json<Value>) -> Response {
                 .filter_map(|conn| conn.get("id").and_then(Value::as_str).map(str::to_string))
                 .collect();
             thumbnails::prune_unknown_connections(&valid_ids);
+            crate::invalidation::structural_changed();
             notify_vault_state(true);
             session_response(json!({
                 "ok": true,
@@ -652,7 +655,7 @@ async fn vault_restore_backup(headers: HeaderMap, Json(body): Json<Value>) -> Re
             UNLOCK_ATTEMPTS.lock().expect("unlock window").reset();
             thumbnails::clear_all();
             quick_upload::clear_history();
-            usage::clear_cache();
+            crate::invalidation::session_reset();
             let account = vault::vault_keychain_account();
             desktop_native::keychain_clear_vault_key(&account);
             let cfg = vault::quick_upload_config_typed();
@@ -830,6 +833,7 @@ async fn vault_unlock_biometrics() -> Response {
             thumbnails::prune_unknown_connections(&valid_ids);
             let cfg = vault::quick_upload_config_typed();
             desktop_native::sync_hotkey(cfg.enabled && cfg.shortcut_enabled, &cfg.shortcut);
+            crate::invalidation::structural_changed();
             notify_vault_state(true);
             session_response(json!({
                 "ok": true,
@@ -1100,6 +1104,7 @@ fn resolve_target(
     Ok(target)
 }
 
+
 async fn presign_upload(
     Path(bucket): Path<String>,
     headers: HeaderMap,
@@ -1192,6 +1197,9 @@ async fn proxy_s3_put(headers: HeaderMap, body: axum::body::Bytes) -> Response {
     };
 
     let status = StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+    if status.is_success() {
+        crate::invalidation::content_changed();
+    }
     let etag = upstream
         .headers()
         .get(header::ETAG)
@@ -1820,6 +1828,7 @@ async fn update_object_metadata(
     match s3::update_object_metadata(&target, &bucket, key, &update).await {
         Ok(meta) => {
             usage::record_operation(Some(&target.connection_id), 'A', 1);
+            crate::invalidation::content_changed();
             Json(meta).into_response()
         }
         Err(cause) => error(StatusCode::BAD_GATEWAY, &cause),
@@ -2196,6 +2205,7 @@ async fn batch_copy(
     if moved {
         preserve_parent_folders(&target, &bucket, &moved_deleted).await;
     }
+    crate::invalidation::content_changed();
 
     Json(output).into_response()
 }
@@ -2248,6 +2258,9 @@ async fn batch_delete(
         }
     }
     preserve_parent_folders(&target, &bucket, &deleted_keys).await;
+    if !deleted.is_empty() {
+        crate::invalidation::content_changed();
+    }
 
     Json(json!({ "deleted": deleted, "errors": errors })).into_response()
 }
@@ -2302,6 +2315,7 @@ async fn copy_object(
     {
         Ok(()) => {
             usage::record_operation(Some(&target.connection_id), 'A', 1);
+            crate::invalidation::content_changed();
             thumbnails::remove_key(&target.connection_id, &target_bucket, destination_key);
             if moved {
                 match s3::delete_object(&target, &bucket, source_key).await {
@@ -2392,6 +2406,7 @@ async fn create_folder(
     match s3::create_folder(&target, &bucket, &key).await {
         Ok(()) => {
             usage::record_operation(Some(&target.connection_id), 'A', 1);
+            crate::invalidation::content_changed();
             Json(json!({ "key": key })).into_response()
         }
         Err(cause) => error(StatusCode::BAD_GATEWAY, &cause),
@@ -2479,6 +2494,7 @@ async fn complete_single_upload(
         Err(response) => return response,
     };
     usage::complete_single_upload(Some(&target.connection_id), &bucket, &key);
+    crate::invalidation::content_changed();
     Json(json!({ "ok": true })).into_response()
 }
 
@@ -2548,7 +2564,6 @@ async fn activity_record(headers: HeaderMap, Json(body): Json<Value>) -> Respons
     }
 }
 
-
 async fn overview_page(
     headers: HeaderMap,
     Query(params): Query<std::collections::HashMap<String, String>>,
@@ -2558,6 +2573,17 @@ async fn overview_page(
     }
     let refresh = params.get("refresh").map(|value| value == "1").unwrap_or(false);
     Json(overview::fetch(refresh).await).into_response()
+}
+
+/// Best-effort external freshness hook: the window was reloaded or returned to
+/// the foreground, so stop serving snapshots produced before that moment. The
+/// frontend will re-list buckets and bump its own revision afterwards.
+async fn workspace_revalidate(headers: HeaderMap) -> Response {
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
+    }
+    crate::invalidation::structural_changed();
+    Json(json!({ "ok": true })).into_response()
 }
 
 async fn preferences(headers: HeaderMap) -> Response {
@@ -2700,6 +2726,7 @@ async fn create_connection(headers: HeaderMap, Json(mut body): Json<Value>) -> R
                     wait_for_derived_s3_propagation(id).await;
                 }
             }
+            crate::invalidation::structural_changed();
             (
                 StatusCode::CREATED,
                 Json(json!({ "connection": connection })),
@@ -2724,7 +2751,7 @@ async fn update_connection(
     };
     match vault::update_connection(&id, &body) {
         Ok(connection) => {
-            usage::clear_cache();
+            crate::invalidation::structural_changed();
             if body.get("endpoint").is_some() {
                 thumbnails::remove_connection(&id);
             }
@@ -2743,7 +2770,7 @@ async fn delete_connection(Path(id): Path<String>, headers: HeaderMap) -> Respon
     }
     match vault::delete_connection(&id) {
         Ok(()) => {
-            usage::clear_cache();
+            crate::invalidation::structural_changed();
             thumbnails::remove_connection(&id);
             Json(json!({ "ok": true })).into_response()
         }
@@ -2827,7 +2854,11 @@ async fn objects(
             let files: Vec<Value> = listing
                 .files
                 .iter()
-                .filter(|file| !file.key.is_empty() && file.key != prefix && !file.key.ends_with('/'))
+                .filter(|file| {
+                    !file.key.is_empty()
+                        && file.key != prefix
+                        && !file.key.ends_with('/')
+                })
                 .map(|file| {
                     let mut map = serde_json::Map::new();
                     map.insert("key".into(), json!(file.key));
@@ -2848,7 +2879,11 @@ async fn objects(
                 for file in listing
                     .files
                     .iter()
-                    .filter(|file| !file.key.is_empty() && file.key != prefix && !file.key.ends_with('/'))
+                    .filter(|file| {
+                        !file.key.is_empty()
+                            && file.key != prefix
+                            && !file.key.ends_with('/')
+                    })
                 {
                     let version = file
                         .etag
@@ -2856,7 +2891,11 @@ async fn objects(
                         .unwrap_or_else(|| format!("{}:{}", file.last_modified, file.size));
                     live_files.insert(file.key.clone(), version);
                 }
-                let live_folders: HashSet<String> = listing.folders.iter().cloned().collect();
+                let live_folders: HashSet<String> = listing
+                    .folders
+                    .iter()
+                    .cloned()
+                    .collect();
                 thumbnails::reconcile_listing(
                     &target.connection_id,
                     &bucket,
@@ -3047,6 +3086,7 @@ async fn multipart_complete(
             usage::record_operation(Some(&target.connection_id), 'A', 1);
             usage::complete_multipart_upload(Some(&target.connection_id), &bucket, &upload_id);
             thumbnails::remove_key(&target.connection_id, &bucket, &key);
+            crate::invalidation::content_changed();
         },
     ) {
         Ok(etag) => Json(json!({ "key": key, "etag": etag })).into_response(),
@@ -3156,6 +3196,7 @@ async fn delete_object(
         Ok(()) => {
             thumbnails::remove_key(&target.connection_id, &bucket, key);
             preserve_parent_folders(&target, &bucket, &[key.to_string()]).await;
+            crate::invalidation::content_changed();
             Json(json!({ "deleted": true })).into_response()
         }
         Err(cause) => error(StatusCode::BAD_GATEWAY, &cause),
@@ -3255,6 +3296,7 @@ async fn create_bucket(headers: HeaderMap, Json(body): Json<Value>) -> Response 
     match s3::create_bucket(&target, &name).await {
         Ok(()) => {
             usage::record_operation(Some(&target.connection_id), 'A', 1);
+            crate::invalidation::structural_changed();
             Json(json!({ "ok": true, "name": name })).into_response()
         }
         Err(cause) if is_access_denied(&cause) => error(
@@ -3274,6 +3316,7 @@ async fn delete_bucket(Path(bucket): Path<String>, headers: HeaderMap) -> Respon
         Ok(()) => {
             thumbnails::remove_bucket(&target.connection_id, &bucket);
             vault::cleanup_bucket_metadata(&target.connection_id, &bucket);
+            crate::invalidation::structural_changed();
             Json(json!({ "ok": true })).into_response()
         }
         Err(cause) => {
@@ -3292,7 +3335,7 @@ async fn delete_bucket(Path(bucket): Path<String>, headers: HeaderMap) -> Respon
 
 async fn vault_lock() -> Response {
     vault::lock();
-    usage::clear_cache();
+    crate::invalidation::session_reset();
     quick_upload::clear_history();
     notify_vault_state(false);
     let mut response = Json(json!({ "ok": true })).into_response();
