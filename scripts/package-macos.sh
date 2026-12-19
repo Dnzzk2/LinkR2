@@ -81,27 +81,25 @@ EOF
 # Ad-hoc sign so macOS Gatekeeper / local launch runs smoothly.
 codesign --force --deep --sign - "${APP_PATH}" 2>/dev/null || true
 
+ARTIFACT_PATH="${DMG_PATH}"
 echo "==> 4/4 Creating ${DMG_PATH}..."
 mkdir -p "${DMG_STAGING}"
 cp -R "${APP_PATH}" "${DMG_STAGING}/"
 ln -s /Applications "${DMG_STAGING}/Applications"
 if ! hdiutil create -volname "${APP_NAME}" -srcfolder "${DMG_STAGING}" -ov -format UDZO "${DMG_PATH}" >/dev/null; then
   # Some macOS/sandbox environments deny hdiutil's privileges to create a new
-  # filesystem on a loopback device. A UDF image needs no privileged mount and,
-  # unlike a HFS+ hybrid image, does not add FinderInfo xattrs to the app—those
-  # would invalidate its code signature and make macOS report it as damaged.
-  echo "    hdiutil create unavailable; falling back to UDF/UDZO DMG..."
-  FALLBACK_ISO="${DMG_PATH}.iso"
-  rm -f "${FALLBACK_ISO}" "${DMG_PATH}"
-  hdiutil makehybrid -udf -udf-version 1.50 \
-    -udf-volume-name "${APP_NAME}" \
-    -default-volume-name "${APP_NAME}" \
-    -o "${FALLBACK_ISO}" "${DMG_STAGING}" >/dev/null
-  hdiutil convert "${FALLBACK_ISO}" -format UDZO -ov -o "${DMG_PATH}" >/dev/null
-  rm -f "${FALLBACK_ISO}"
+  # filesystem on a loopback device. The HFS/UDF fallback images either add
+  # FinderInfo to the app (breaking its signature) or expose an unresolvable
+  # Applications shortcut. A plain zip preserves the signed bundle; the user
+  # unzips it and drags LinkR2.app to Applications.
+  echo "    hdiutil create unavailable; falling back to ZIP distribution..."
+  ZIP_PATH="${BUNDLE_DIR}/${APP_NAME}_${VERSION}_${ARCH}.zip"
+  rm -f "${DMG_PATH}" "${ZIP_PATH}"
+  ditto -c -k --sequesterRsrc --keepParent "${APP_PATH}" "${ZIP_PATH}" >/dev/null
+  ARTIFACT_PATH="${ZIP_PATH}"
 fi
 rm -rf "${DMG_STAGING}"
 
 echo ""
 echo "Done!"
-du -sh "${APP_PATH}" "${DMG_PATH}"
+du -sh "${APP_PATH}" "${ARTIFACT_PATH}"
