@@ -182,6 +182,7 @@ struct StorageUsageSummary {
     storage_bytes: f64,
     average_storage_bytes: f64,
     object_count: f64,
+    buckets: Vec<Value>,
 }
 
 /// Cloudflare's current hourly storage bucket is still partially aggregated,
@@ -233,19 +234,29 @@ fn aggregate_cloudflare_storage(
     let mut storage_bytes = 0f64;
     let mut average_storage_bytes = 0f64;
     let mut object_count = 0f64;
-    for entry in storage.values() {
-        average_storage_bytes += entry.total_bytes / entry.samples.max(1.0);
+    let mut buckets = Vec::new();
+    for (name, entry) in &storage {
+        let average_bytes = entry.total_bytes / entry.samples.max(1.0);
+        average_storage_bytes += average_bytes;
         let latest = entry.latest_complete.as_ref().or(entry.latest_any.as_ref());
-        if let Some((_, bytes, objects)) = latest {
-            storage_bytes += bytes;
-            object_count += objects;
-        }
+        let (bytes, objects) = latest
+            .map(|(_, bytes, objects)| (*bytes, *objects))
+            .unwrap_or((0.0, 0.0));
+        storage_bytes += bytes;
+        object_count += objects;
+        buckets.push(json!({
+            "name": name,
+            "storageBytes": bytes,
+            "objectCount": objects,
+            "averageStorageBytes": average_bytes,
+        }));
     }
     StorageUsageSummary {
         bucket_count: storage.len(),
         storage_bytes,
         average_storage_bytes,
         object_count,
+        buckets,
     }
 }
 
@@ -494,10 +505,8 @@ async fn fetch_cloudflare_usage(account_id: &str, token: &str) -> Result<Value, 
 
     let mut class_a = 0f64;
     let mut class_b = 0f64;
-    let mut total_ops = 0f64;
     for group in account.operations.unwrap_or_default() {
         let requests = group.sum.and_then(|sum| sum.requests).unwrap_or(0.0);
-        total_ops += requests;
         match group
             .dimensions
             .and_then(|dimensions| dimensions.action_type)
@@ -516,8 +525,11 @@ async fn fetch_cloudflare_usage(account_id: &str, token: &str) -> Result<Value, 
         "objectCount": storage.object_count,
         "classA": class_a,
         "classB": class_b,
-        "totalOps": total_ops,
+        // Match the local fallback and the operations chart: Class A + B are
+        // the operations we can attribute to Cloudflare billing classes.
+        "totalOps": class_a + class_b,
         "bucketCount": storage.bucket_count,
+        "buckets": storage.buckets,
         "periodStart": start,
         "periodEnd": end,
     }))
@@ -1199,6 +1211,36 @@ mod tests {
         );
         assert_eq!(summary.storage_bytes, 25.0);
         assert_eq!(summary.object_count, 4.0);
+    }
+
+    #[test]
+    fn usage_storage_exposes_bucket_snapshots_for_bucket_cards() {
+        let account: Account = serde_json::from_value(json!({
+            "r2StorageAdaptiveGroups": [
+                {"max": {"payloadSize": 100, "metadataSize": 0, "objectCount": 2},
+                 "dimensions": {"bucketName": "a", "datetime": "2026-12-17T09:05:00Z"}},
+                {"max": {"payloadSize": 50, "metadataSize": 0, "objectCount": 1},
+                 "dimensions": {"bucketName": "b", "datetime": "2026-12-17T09:10:00Z"}},
+                {"max": {"payloadSize": 999, "metadataSize": 0, "objectCount": 9},
+                 "dimensions": {"bucketName": "a", "datetime": "2026-12-17T10:05:00Z"}}
+            ]
+        }))
+        .expect("account");
+        let summary = aggregate_cloudflare_storage(
+            account.storage.as_deref().unwrap_or(&[]),
+            "2026-12-17T10:00:00.000Z",
+        );
+        let snapshot = |name: &str| {
+            summary
+                .buckets
+                .iter()
+                .find(|bucket| bucket["name"] == name)
+                .unwrap_or_else(|| panic!("missing bucket {name}"))
+        };
+        assert_eq!(snapshot("a")["storageBytes"], 100.0);
+        assert_eq!(snapshot("a")["objectCount"], 2.0);
+        assert_eq!(snapshot("b")["storageBytes"], 50.0);
+        assert_eq!(snapshot("b")["objectCount"], 1.0);
     }
 
     #[test]

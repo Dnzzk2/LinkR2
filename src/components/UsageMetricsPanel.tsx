@@ -325,6 +325,8 @@ export function UsageMetricsPanel({
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [fullscreen, setFullscreen] = useState(false);
+  const lastAttempt = useRef(attempt);
+  const lastRefreshRevision = useRef(refreshRevision);
 
   const options = useMemo(() => [...new Set(buckets.filter(Boolean))], [buckets]);
 
@@ -335,10 +337,17 @@ export function UsageMetricsPanel({
   useEffect(() => {
     if (!connectionId) return;
     let cancelled = false;
+    // Range/bucket switches can reuse the server cache; explicit sync and the
+    // panel refresh button must bypass it so the chart matches the freshly
+    // fetched quota totals instead of showing stale class totals for 5 minutes.
+    const forceRefresh =
+      attempt !== lastAttempt.current || refreshRevision !== lastRefreshRevision.current;
+    lastAttempt.current = attempt;
+    lastRefreshRevision.current = refreshRevision;
     setLoading(true);
     setError(null);
     api
-      .metrics(connectionId, range, bucket === "all" ? "" : bucket)
+      .metrics(connectionId, range, bucket === "all" ? "" : bucket, forceRefresh)
       .then((result) => {
         if (!cancelled) setMetrics(result.metrics);
       })
@@ -420,7 +429,7 @@ export function UsageMetricsPanel({
       return [
         { label: t("Class A 总计"), value: formatNumber(sumA) },
         { label: t("Class B 总计"), value: formatNumber(sumB) },
-        { label: t("总操作数"), value: formatNumber(sumA + sumB) },
+        { label: t("Class A + B"), value: formatNumber(sumA + sumB) },
         {
           label: t(rate ? "峰值速率" : "峰值小时"),
           value: rateActive ? `${formatRate(peakRaw / 3600)}/s` : formatNumber(peakRaw),

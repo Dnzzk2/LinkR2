@@ -272,6 +272,36 @@ fn apply_usage_payload_for_account(account: &str, payload: &mut Value) {
         usage["localDeltaBytes"] = serde_json::json!(storage_delta);
         usage["localDeltaObjects"] = serde_json::json!(object_delta);
     }
+    // The bucket strip reads the per-bucket snapshots, so keep those in step
+    // with the same pending local mutations as the account-level numbers.
+    if let Some(buckets) = usage.get_mut("buckets").and_then(Value::as_array_mut) {
+        apply_bucket_deltas(buckets, &all_bucket_deltas(account));
+    }
+}
+
+fn apply_bucket_deltas(buckets: &mut Vec<Value>, deltas: &[(String, Delta)]) {
+    for (name, delta) in deltas {
+        if delta.storage.abs() <= EPSILON && delta.objects.abs() <= EPSILON {
+            continue;
+        }
+        if let Some(bucket) = buckets
+            .iter_mut()
+            .find(|bucket| bucket.get("name").and_then(Value::as_str) == Some(name.as_str()))
+        {
+            if let Some(value) = bucket.get("storageBytes").and_then(Value::as_f64) {
+                bucket["storageBytes"] = serde_json::json!((value + delta.storage).max(0.0));
+            }
+            if let Some(value) = bucket.get("objectCount").and_then(Value::as_f64) {
+                bucket["objectCount"] = serde_json::json!((value + delta.objects).max(0.0));
+            }
+        } else {
+            buckets.push(serde_json::json!({
+                "name": name,
+                "storageBytes": delta.storage.max(0.0),
+                "objectCount": delta.objects.max(0.0),
+            }));
+        }
+    }
 }
 
 /// Apply the same overlay to metrics (Overview and Usage -> charts). The
@@ -334,25 +364,7 @@ fn apply_metrics_payload_for_account(account: &str, payload: &mut Value, bucket_
     }
 
     if let Some(buckets) = metrics.get_mut("buckets").and_then(Value::as_array_mut) {
-        for (name, delta) in &total_bucket_deltas {
-            if let Some(bucket) = buckets
-                .iter_mut()
-                .find(|bucket| bucket.get("name").and_then(Value::as_str) == Some(name.as_str()))
-            {
-                if let Some(value) = bucket.get("storageBytes").and_then(Value::as_f64) {
-                    bucket["storageBytes"] = serde_json::json!((value + delta.storage).max(0.0));
-                }
-                if let Some(value) = bucket.get("objectCount").and_then(Value::as_f64) {
-                    bucket["objectCount"] = serde_json::json!((value + delta.objects).max(0.0));
-                }
-            } else if delta.storage.abs() > EPSILON || delta.objects.abs() > EPSILON {
-                buckets.push(serde_json::json!({
-                    "name": name,
-                    "storageBytes": delta.storage.max(0.0),
-                    "objectCount": delta.objects.max(0.0),
-                }));
-            }
-        }
+        apply_bucket_deltas(buckets, &total_bucket_deltas);
     }
 }
 
@@ -430,12 +442,21 @@ mod tests {
         record_delta(account, "mem", 100.0, 1.0, true);
 
         let mut usage = serde_json::json!({
-            "usage": {"source": "cloudflare", "storageBytes": 1000.0, "objectCount": 10.0}
+            "usage": {
+                "source": "cloudflare",
+                "storageBytes": 1000.0,
+                "objectCount": 10.0,
+                "buckets": [
+                    {"name": "mem", "storageBytes": 1000.0, "objectCount": 10.0, "averageStorageBytes": 500.0}
+                ]
+            }
         });
         apply_usage_payload_for_account(account, &mut usage);
         assert_eq!(usage["usage"]["storageBytes"], 1100.0);
         assert_eq!(usage["usage"]["objectCount"], 11.0);
         assert_eq!(usage["usage"]["localDeltaBytes"], 100.0);
+        assert_eq!(usage["usage"]["buckets"][0]["storageBytes"], 1100.0);
+        assert_eq!(usage["usage"]["buckets"][0]["objectCount"], 11.0);
 
         let mut metrics = serde_json::json!({
             "metrics": {

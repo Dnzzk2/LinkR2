@@ -62,19 +62,12 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { shortUploadFailureReason } from "@/lib/errorFeedback";
-import { fileKind, formatBytes, formatDate } from "@/lib/format";
+import { formatBytes, formatDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { MiddleTruncate } from "@/components/MiddleTruncate";
 import type { FileEntry, FolderEntry, UploadItem } from "@/types";
-import {
-  ArchiveIcon,
-  AudioIcon,
-  FileIcon,
-  FolderIcon,
-  ImageIcon,
-  PdfIcon,
-  VideoIcon,
-} from "./Icons";
+import { FolderIcon } from "./Icons";
+import { FileTypeIcon } from "./FileTypeIcon";
 
 type FileSortField = "name" | "size" | "lastModified";
 type FileSortDir = "asc" | "desc";
@@ -117,25 +110,7 @@ type ObjectsTableProps = {
 };
 
 function KindIcon({ name }: { name: string }) {
-  const kind = fileKind(name);
-  const size = 16;
-
-  const icon =
-    kind === "image" ? (
-      <ImageIcon size={size} />
-    ) : kind === "video" ? (
-      <VideoIcon size={size} />
-    ) : kind === "audio" ? (
-      <AudioIcon size={size} />
-    ) : kind === "pdf" ? (
-      <PdfIcon size={size} />
-    ) : kind === "archive" ? (
-      <ArchiveIcon size={size} />
-    ) : (
-      <FileIcon size={size} />
-    );
-
-  return <span className="shrink-0 text-muted-foreground">{icon}</span>;
+  return <FileTypeIcon name={name} size={16} />;
 }
 
 
@@ -800,7 +775,7 @@ export function ObjectsTable({
                 ) : (
                   <div className="flex w-full min-w-0 items-center gap-2.5">
                     <KindIcon name={file.name} />
-                    <span className="truncate text-sm">{file.name}</span>
+                    <MiddleTruncate text={file.name} className="text-sm" />
                   </div>
                 )}
               </TableCell>

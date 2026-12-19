@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import {
   Activity,
   ArrowRight,
@@ -17,6 +17,7 @@ import { ErrorBanner, ErrorState } from "@/components/ui/error-state";
 import { MiddleTruncate } from "@/components/MiddleTruncate";
 import { BucketIcon } from "./Icons";
 import { PageHeader } from "./PageHeader";
+import { OverviewSkeleton } from "./OverviewSkeleton";
 import { useAnimatedHeight } from "@/hooks/useAnimatedHeight";
 import type { ReactNode } from "react";
 import {
@@ -44,7 +45,6 @@ import { formatBytes, formatDate, messageOf } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 import { bucketAliasOf, bucketDisplayName } from "@/lib/paths";
 import { cn } from "@/lib/utils";
-import { useDelayedFlag } from "@/lib/useDelayedFlag";
 import { ConnectionStatusDot } from "@/components/ConnectionStatusDot";
 import type {
   ActivityEvent,
@@ -58,6 +58,11 @@ const OVERVIEW_DATE_FORMATS = {
   zh: new Intl.DateTimeFormat("zh-CN", { month: "short", day: "numeric" }),
   en: new Intl.DateTimeFormat("en", { month: "short", day: "numeric" }),
 };
+function parseDayKey(key: string): Date {
+  const [year, month, day] = key.split("-").map(Number);
+  return new Date(year, (month ?? 1) - 1, day ?? 1, 12);
+}
+
 const OVERVIEW_NUMBER_FORMATS = {
   zh: new Intl.NumberFormat("zh-CN"),
   en: new Intl.NumberFormat("en"),
@@ -132,27 +137,8 @@ export function OverviewPage({
   const lastRefreshRevision = useRef(refreshRevision);
   const retriedRef = useRef(false);
   const hadCacheOnMount = useRef(Boolean(getCachedOverview()));
-  const showSkeleton = useDelayedFlag(loading && !overview, 140, 260);
   const [query, setQuery] = useState("");
   const [connectionFilter, setConnectionFilter] = useState("all");
-  const [storageHover, setStorageHover] = useState<{
-    index: number;
-    x: number;
-    y: number;
-    px: number;
-    py: number;
-    width: number;
-    height: number;
-  } | null>(null);
-  const [objectsHover, setObjectsHover] = useState<{
-    index: number;
-    px: number;
-    py: number;
-    width: number;
-  } | null>(null);
-  const storageHoverIndexRef = useRef<number | null>(null);
-  const objectsHoverIndexRef = useRef<number | null>(null);
-  const activityHoverIndexRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (refreshRevision > lastRefreshRevision.current) {
@@ -166,12 +152,22 @@ export function OverviewPage({
     let cancelled = false;
     setLoading(true);
     setError(null);
-    api
-      .overview(attempt > 0)
-      .then((data) => {
+    // Overview and recent activity feed the same two-column row. If they land
+    // separately, the Recent Operations card grows from its empty state after
+    // the rest of the page has painted and the whole row jumps a few pixels.
+    // Wait for both requests so the page reveals complete in one commit.
+    const eventsRequest = api.activity.list({ limit: 8 }).catch(() => null);
+    Promise.all([api.overview(attempt > 0), eventsRequest])
+      .then(([data, activity]) => {
         if (cancelled) return;
         setCachedOverview(data);
         setOverview(data);
+        if (activity) {
+          setCachedEvents(activity.events);
+          setEvents(activity.events);
+        } else {
+          setEvents([]);
+        }
         if (attempt > 0) {
           setRevealEpoch((epoch) => epoch + 1);
         }
@@ -212,24 +208,6 @@ export function OverviewPage({
     };
   }, [overview]);
 
-  useEffect(() => {
-    let cancelled = false;
-    api.activity
-      .list({ limit: 8 })
-      .then((result) => {
-        if (!cancelled) {
-          setCachedEvents(result.events);
-          setEvents(result.events);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setEvents([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [attempt]);
-
   const buckets = useMemo(() => {
     const normalized = query.trim().toLowerCase();
     return (overview?.buckets ?? [])
@@ -250,8 +228,8 @@ export function OverviewPage({
 
   const activity = useMemo(() => {
     const map = new Map((overview?.activity ?? []).map((day) => [day.date, day]));
-    const today = new Date();
-    today.setHours(12, 0, 0, 0);
+    const now = new Date();
+    const todayUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
     const days: Array<{
       key: string;
       date: Date;
@@ -260,28 +238,26 @@ export function OverviewPage({
       count: number;
     }> = [];
     for (let offset = 29; offset >= 0; offset -= 1) {
-      const date = new Date(today);
-      date.setDate(today.getDate() - offset);
-      const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+      // Analytics day keys are UTC dates. Build the 30-day window on the same
+      // calendar so the sum matches the API 30d totals at every local hour.
+      const date = new Date(todayUtc - offset * 86_400_000);
+      const key = date.toISOString().slice(0, 10);
       const point = map.get(key);
       const classA = point?.classA ?? 0;
       const classB = point?.classB ?? 0;
-      days.push({ key, date, classA, classB, count: classA + classB });
+      days.push({
+        key,
+        date: parseDayKey(key),
+        classA,
+        classB,
+        count: classA + classB,
+      });
     }
     return days;
   }, [overview]);
 
   const maxActivity = Math.max(1, ...activity.map((day) => day.count));
   const activityTotal = activity.reduce((sum, day) => sum + day.count, 0);
-
-  const [hovered, setHovered] = useState<number | null>(null);
-  const [cursor, setCursor] = useState<{
-    px: number;
-    py: number;
-    width: number;
-  } | null>(null);
-
-  const hoveredDay = hovered === null ? null : activity[hovered];
 
   const storageBuckets = (overview?.buckets ?? []).filter(
     (bucket) => bucket.storageBytes !== null && bucket.storageBytes > 0,
@@ -307,15 +283,11 @@ export function OverviewPage({
     storageFirst !== undefined && storageLast !== undefined ? storageLast - storageFirst : null;
   const storagePercent =
     storageDelta !== null && storageFirst ? (storageDelta / storageFirst) * 100 : null;
-  const storageMax = Math.max(1, ...storageSeries.map((point) => point.bytes));
-  const storageMin = Math.min(...storageSeries.map((point) => point.bytes));
-  const storageSpan = Math.max(1, storageMax - storageMin);
   const objectsSeries = overview?.objects ?? [];
   const objectsFirst = objectsSeries[0]?.objects;
   const objectsLast = objectsSeries[objectsSeries.length - 1]?.objects;
   const objectsDelta =
     objectsFirst !== undefined && objectsLast !== undefined ? objectsLast - objectsFirst : null;
-  const maxObjects = Math.max(1, ...objectsSeries.map((point) => point.objects));
   const totalBucketStorage = (overview?.buckets ?? []).reduce(
     (sum, bucket) => sum + (bucket.storageBytes ?? 0),
     0,
@@ -379,10 +351,8 @@ export function OverviewPage({
 
       <div ref={noticeHeightRef}>{notice}</div>
 
-      {showSkeleton && !overview ? (
+      {loading && !overview ? (
         <OverviewSkeleton />
-      ) : loading && !overview ? (
-        <div className="min-h-[60vh]" />
       ) : error ? (
         <Card className="overview-card">
           <CardContent className="p-0">
@@ -673,7 +643,7 @@ export function OverviewPage({
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <CardTitle className="text-sm font-semibold">{t("Activity")}</CardTitle>
-                    <CardDescription className="font-mono text-[11px]">30d</CardDescription>
+                    <CardDescription className="font-mono text-[11px]">30d · Class A + B</CardDescription>
                   </div>
                   <span className="kpi-pill rounded-full px-2.5 py-1 text-xs font-medium tabular-nums">
                     {number.format(activityTotal)} {t("operations")}
@@ -681,87 +651,7 @@ export function OverviewPage({
                 </div>
               </CardHeader>
               <CardContent className="flex flex-1 flex-col px-5">
-                <div
-                  className="overview-chart-surface relative flex flex-col justify-end"
-                  onPointerLeave={() => {
-                    activityHoverIndexRef.current = null;
-                    setHovered(null);
-                    setCursor(null);
-                  }}
-                  onPointerMove={(event) => {
-                    const rect = event.currentTarget.getBoundingClientRect();
-                    if (rect.width <= 0 || activity.length === 0) return;
-                    const ratio = Math.min(
-                      1,
-                      Math.max(0, (event.clientX - rect.left) / rect.width),
-                    );
-                    const next = Math.min(
-                      activity.length - 1,
-                      Math.round(ratio * (activity.length - 1)),
-                    );
-                    if (activityHoverIndexRef.current === next) return;
-                    activityHoverIndexRef.current = next;
-                    setHovered(next);
-                    setCursor({
-                      px: event.clientX - rect.left,
-                      py: event.clientY - rect.top,
-                      width: rect.width,
-                    });
-                  }}
-                >
-                  <div className="chart-hatch flex h-40 items-end gap-[3px] rounded-xl px-2 pt-3 pb-1">
-                    {activity.map((day, index) => {
-                      const height =
-                        day.count === 0 ? 0 : Math.max(4, (day.count / maxActivity) * 100);
-                      const classAShare =
-                        day.count > 0 ? (day.classA / day.count) * 100 : 0;
-                      return (
-                        <div
-                          key={day.key}
-                          className={cn(
-                            "relative flex h-full min-w-0 flex-1 flex-col justify-end transition-opacity duration-150 ease-[var(--ease-out)]",
-                            hovered !== null && hovered !== index ? "opacity-55" : "opacity-100",
-                          )}
-                          aria-label={`${dateFormat.format(day.date)} · ${number.format(day.count)} ${t("operations")} · Class A ${number.format(day.classA)} · Class B ${number.format(day.classB)}`}
-                        >
-                          {day.count === 0 ? (
-                            <span className="h-[3px] w-full rounded-[1px] bg-muted" />
-                          ) : (
-                            <span
-                              className="relative block w-full overflow-hidden rounded-[2px]"
-                              style={{ height: `${height}%` }}
-                            >
-                              <span
-                                className="absolute inset-x-0 bottom-0 w-full bg-[var(--brand)]"
-                                style={{ height: `${classAShare}%` }}
-                              />
-                              <span
-                                className="absolute inset-x-0 top-0 w-full bg-[var(--brand-muted)]"
-                                style={{ height: `${100 - classAShare}%` }}
-                              />
-                            </span>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                  {hoveredDay && cursor ? (
-                    <div
-                      className="pointer-events-none absolute z-20 -translate-x-1/2 -translate-y-full"
-                      style={{
-                        left: Math.min(Math.max(cursor.px, 56), Math.max(56, cursor.width - 56)),
-                        top: Math.max(4, cursor.py - 10),
-                      }}
-                      role="tooltip"
-                    >
-                      <div className="activity-tip relative flex h-6 items-center gap-1.5 rounded-md bg-foreground px-2.5 text-xs leading-none whitespace-nowrap text-background shadow-lg">
-                        <span className="tabular-nums opacity-70">{dateFormat.format(hoveredDay.date)}</span>
-                        <span className="font-medium tabular-nums">{number.format(hoveredDay.count)}</span>
-                        <span className="absolute top-full left-1/2 size-1.5 -translate-x-1/2 -translate-y-1/2 rotate-45 rounded-[1px] bg-foreground" />
-                      </div>
-                    </div>
-                  ) : null}
-                </div>
+                <ActivityChart activity={activity} maxActivity={maxActivity} />
                 <div className="mt-3 flex items-center justify-between gap-2 text-xs text-muted-foreground">
                   <div className="flex items-center gap-4">
                     <span className="flex items-center gap-1.5">
@@ -847,116 +737,7 @@ export function OverviewPage({
               <CardContent className="px-5">
                 {storageSeries.length > 1 ? (
                   <>
-                    <div
-                      className="overview-chart-surface relative"
-                      onPointerLeave={() => {
-                        storageHoverIndexRef.current = null;
-                        setStorageHover(null);
-                      }}
-                      onPointerMove={(event) => {
-                        const rect = event.currentTarget.getBoundingClientRect();
-                        if (rect.width <= 0 || storageSeries.length < 2) return;
-                        const ratio = Math.min(
-                          1,
-                          Math.max(0, (event.clientX - rect.left) / rect.width),
-                        );
-                        const position = ratio * (storageSeries.length - 1);
-                        const before = Math.floor(position);
-                        const after = Math.min(storageSeries.length - 1, before + 1);
-                        const t = position - before;
-                        const yAt = (bytes: number) =>
-                          114 - ((bytes - storageMin) / storageSpan) * 108;
-                        const y = yAt(storageSeries[before].bytes) * (1 - t) + yAt(storageSeries[after].bytes) * t;
-                        const index = Math.min(
-                          storageSeries.length - 1,
-                          Math.round(position),
-                        );
-                        if (storageHoverIndexRef.current === index) return;
-                        storageHoverIndexRef.current = index;
-                        setStorageHover({
-                          index,
-                          x: ratio * 100,
-                          y: (y / 120) * 100,
-                          px: event.clientX - rect.left,
-                          py: event.clientY - rect.top,
-                          width: rect.width,
-                          height: rect.height,
-                        });
-                      }}
-                    >
-                    <svg
-                      viewBox="0 0 600 120"
-                      preserveAspectRatio="none"
-                      className="h-24 w-full"
-                      shapeRendering="geometricPrecision"
-                      aria-hidden
-                    >
-                      <defs>
-                        <linearGradient id="overview-storage-gradient" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="0%" stopColor="var(--brand)" stopOpacity="0.22" />
-                          <stop offset="100%" stopColor="var(--brand)" stopOpacity="0" />
-                        </linearGradient>
-                      </defs>
-                      {(() => {
-                        const width = 600;
-                        const height = 120;
-                        const pad = 6;
-                        const max = Math.max(...storageSeries.map((point) => point.bytes));
-                        const min = Math.min(...storageSeries.map((point) => point.bytes));
-                        const span = Math.max(1, max - min);
-                        const step = width / Math.max(1, storageSeries.length - 1);
-                        const coords = storageSeries.map((point, index) => {
-                          const x = (index * step).toFixed(2);
-                          const y = (
-                            height -
-                            pad -
-                            ((point.bytes - min) / span) * (height - pad * 2)
-                          ).toFixed(2);
-                          return `${x},${y}`;
-                        });
-                        const line = `M${coords.join(" L")}`;
-                        return (
-                          <>
-                            <path d={`${line} L${width},${height} L0,${height} Z`} fill="url(#overview-storage-gradient)" />
-                            <path
-                              d={line}
-                              fill="none"
-                              stroke="var(--brand)"
-                              strokeWidth="2"
-                              vectorEffect="non-scaling-stroke"
-                              strokeLinejoin="round"
-                              strokeLinecap="round"
-                            />
-                          </>
-                        );
-                      })()}
-                    </svg>
-                    {storageHover && storageSeries[storageHover.index] ? (
-                      <>
-                        <span
-                          className="pointer-events-none absolute top-0 bottom-0 w-px bg-[var(--brand)]/35"
-                          style={{ left: `${storageHover.x}%` }}
-                        />
-                        <span
-                          className="pointer-events-none absolute size-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[var(--brand)] ring-2 ring-[var(--card)]"
-                          style={{ left: `${storageHover.x}%`, top: `${storageHover.y}%` }}
-                        />
-                        <div
-                          className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full rounded-md bg-foreground px-2 py-1 text-xs leading-none whitespace-nowrap text-background tabular-nums shadow-sm"
-                          style={{
-                            left: Math.min(
-                              Math.max(storageHover.px, 44),
-                              Math.max(44, storageHover.width - 44),
-                            ),
-                            top: Math.max(2, storageHover.py - 10),
-                          }}
-                        >
-                          {dateFormat.format(new Date(storageSeries[storageHover.index].date))} ·{" "}
-                          {formatBytes(storageSeries[storageHover.index].bytes)}
-                        </div>
-                      </>
-                    ) : null}
-                    </div>
+                    <StorageTrendChart series={storageSeries} />
                     <div className="mt-2.5 flex items-baseline justify-between text-xs text-muted-foreground tabular-nums">
                       <span>{t("30 天前")} <strong className="font-medium text-foreground/85">{formatBytes(storageFirst ?? 0)}</strong></span>
                       <span>{t("现在")} <strong className="font-medium text-foreground/85">{formatBytes(storageLast ?? 0)}</strong></span>
@@ -986,62 +767,7 @@ export function OverviewPage({
               <CardContent className="px-5">
                 {objectsSeries.length > 1 ? (
                   <>
-                    <div
-                      className="overview-chart-surface relative"
-                      onPointerLeave={() => {
-                        objectsHoverIndexRef.current = null;
-                        setObjectsHover(null);
-                      }}
-                      onPointerMove={(event) => {
-                        const rect = event.currentTarget.getBoundingClientRect();
-                        if (rect.width <= 0 || objectsSeries.length === 0) return;
-                        const ratio = Math.min(
-                          1,
-                          Math.max(0, (event.clientX - rect.left) / rect.width),
-                        );
-                        const index = Math.min(
-                          objectsSeries.length - 1,
-                          Math.round(ratio * (objectsSeries.length - 1)),
-                        );
-                        if (objectsHoverIndexRef.current === index) return;
-                        objectsHoverIndexRef.current = index;
-                        setObjectsHover({
-                          index,
-                          px: event.clientX - rect.left,
-                          py: event.clientY - rect.top,
-                          width: rect.width,
-                        });
-                      }}
-                    >
-                      <div className="chart-hatch flex h-24 items-end gap-[3px] rounded-xl px-2 pt-2 pb-1" aria-hidden>
-                        {objectsSeries.map((point, index) => (
-                          <span
-                            key={point.date}
-                            className={`min-w-0 flex-1 rounded-[2px] transition-[background-color] duration-150 ${
-                              objectsHover?.index === index
-                                ? "bg-[var(--brand)]"
-                                : "bg-[var(--brand-muted)]"
-                            }`}
-                            style={{ height: `${Math.max(4, (point.objects / maxObjects) * 100)}%` }}
-                          />
-                        ))}
-                      </div>
-                      {objectsHover && objectsSeries[objectsHover.index] ? (
-                        <div
-                          className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full rounded-md bg-foreground px-2 py-1 text-xs leading-none whitespace-nowrap text-background tabular-nums shadow-sm"
-                          style={{
-                            left: Math.min(
-                              Math.max(objectsHover.px, 44),
-                              Math.max(44, objectsHover.width - 44),
-                            ),
-                            top: Math.max(2, objectsHover.py - 10),
-                          }}
-                        >
-                          {dateFormat.format(new Date(objectsSeries[objectsHover.index].date))} ·{" "}
-                          {number.format(objectsSeries[objectsHover.index].objects)}
-                        </div>
-                      ) : null}
-                    </div>
+                    <ObjectsTrendChart series={objectsSeries} />
                     <div className="mt-2.5 flex items-baseline justify-between text-xs text-muted-foreground tabular-nums">
                       <span>{t("30 天前")} <strong className="font-medium text-foreground/85">{number.format(objectsFirst ?? 0)}</strong></span>
                       <span>{t("现在")} <strong className="font-medium text-foreground/85">{number.format(objectsLast ?? 0)}</strong></span>
@@ -1242,111 +968,253 @@ export function OverviewPage({
   );
 }
 
-function OverviewSkeleton() {
+
+type ChartHover = {
+  index: number;
+  x: number;
+  y: number;
+  /** Horizontal center of the hovered column, in percent of the chart width. */
+  centerX: number;
+};
+
+/** Pointer coordinates stay local to the chart, so hovering cannot rerender the page. */
+function useChartHover(count: number) {
+  const [hover, setHover] = useState<ChartHover | null>(null);
+  return {
+    hover,
+    handlers: {
+      onPointerMove: (event: ReactPointerEvent<HTMLDivElement>) => {
+        const rect = event.currentTarget.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0 || count <= 0) return;
+        const ratio = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
+        const index = Math.min(count - 1, Math.round(ratio * (count - 1)));
+        // Bar columns are inset by the chart padding and separated by gaps, so
+        // use the real column center for the guide line rather than the cursor x.
+        const column = event.currentTarget.querySelector<HTMLElement>(
+          `[data-chart-index="${index}"]`,
+        );
+        const columnRect = column?.getBoundingClientRect();
+        setHover({
+          index,
+          x: ratio * 100,
+          y: Math.min(1, Math.max(0, (event.clientY - rect.top) / rect.height)) * 100,
+          centerX: columnRect
+            ? ((columnRect.left + columnRect.width / 2 - rect.left) / rect.width) * 100
+            : ratio * 100,
+        });
+      },
+      onPointerLeave: () => setHover(null),
+    },
+  };
+}
+
+/**
+ * Same cursor-following tooltip geometry as the Usage metrics chart: the
+ * tooltip is positioned at the pointer in percentages and flips to the other
+ * side near the right or bottom edge instead of snapping between data points.
+ */
+function ChartTooltip({ hover, children }: { hover: ChartHover; children: ReactNode }) {
   return (
-    <div className="space-y-6" aria-hidden>
-      <div className="bento-card grid grid-cols-2 divide-y divide-border/60 sm:grid-cols-4 sm:divide-x sm:divide-y-0">
-        {Array.from({ length: 4 }, (_, index) => (
-          <div key={index} className="px-6 py-5">
-            <div className="flex items-center gap-2">
-              <div className="size-6 shrink-0 animate-pulse rounded-[7px] bg-muted" />
-              <div className="h-3 w-16 animate-pulse rounded-full bg-muted" />
-            </div>
-            <div className="mt-3 h-[26px] w-20 animate-pulse rounded-md bg-muted" />
-          </div>
-        ))}
-      </div>
+    <div
+      role="tooltip"
+      className="pointer-events-none absolute z-20 rounded-md bg-foreground px-2 py-1 text-xs leading-none whitespace-nowrap text-background tabular-nums shadow-sm"
+      style={{
+        left: `${hover.x}%`,
+        top: `${hover.y}%`,
+        transform: `translate(${hover.x > 68 ? "calc(-100% - 12px)" : "12px"}, ${hover.y > 68 ? "calc(-100% - 12px)" : "12px"})`,
+      }}
+    >
+      {children}
+    </div>
+  );
+}
 
-      <section className="overview-card overflow-hidden">
-        <div className="flex items-center justify-between gap-2 border-b border-border/60 px-5 py-3">
-          <div className="flex items-center gap-2">
-            <div className="h-4 w-14 animate-pulse rounded bg-muted" />
-            <div className="h-6 w-24 animate-pulse rounded-md bg-muted" />
-          </div>
-          <div className="h-7 w-48 animate-pulse rounded-md bg-muted" />
-        </div>
-        <div className="h-8 border-b border-border/60 bg-muted/20" />
-        <div className="divide-y divide-border/50">
-          {Array.from({ length: 3 }, (_, row) => (
-            <div key={row} className="flex items-center justify-between px-5 py-3">
-              <div className="h-4 w-36 animate-pulse rounded bg-muted" />
-              <div className="flex items-center gap-8">
-                <div className="h-3.5 w-10 animate-pulse rounded bg-muted" />
-                <div className="h-3.5 w-14 animate-pulse rounded bg-muted" />
-              </div>
-            </div>
-          ))}
-        </div>
-      </section>
+function ActivityChart({
+  activity,
+  maxActivity,
+}: {
+  activity: Array<{
+    key: string;
+    date: Date;
+    classA: number;
+    classB: number;
+    count: number;
+  }>;
+  maxActivity: number;
+}) {
+  const { t, locale } = useI18n();
+  const dateFormat = locale === "zh" ? OVERVIEW_DATE_FORMATS.zh : OVERVIEW_DATE_FORMATS.en;
+  const number = locale === "zh" ? OVERVIEW_NUMBER_FORMATS.zh : OVERVIEW_NUMBER_FORMATS.en;
+  const { hover, handlers } = useChartHover(activity.length);
+  const hoveredDay = hover ? activity[hover.index] : null;
 
-      <div className="overview-card p-6">
-        <div className="flex items-start justify-between gap-2">
-          <div className="space-y-1.5">
-            <div className="h-4 w-20 animate-pulse rounded bg-muted" />
-            <div className="h-3 w-10 animate-pulse rounded bg-muted" />
-          </div>
-          <div className="h-6 w-24 animate-pulse rounded-full bg-muted" />
-        </div>
-        <div className="mt-4 flex h-40 items-end gap-[3px] rounded-xl bg-muted/20 px-2 pt-3 pb-1">
-          {Array.from({ length: 30 }, (_, cell) => (
+  return (
+    <div className="overview-chart-surface relative flex flex-col justify-end" {...handlers}>
+      <div className="chart-hatch flex h-40 items-end gap-[3px] rounded-xl px-2 pt-3 pb-1">
+        {activity.map((day, index) => {
+          const height =
+            day.count === 0 ? 0 : Math.max(4, (day.count / maxActivity) * 100);
+          const classAShare = day.count > 0 ? (day.classA / day.count) * 100 : 0;
+          return (
             <div
-              key={cell}
-              className="flex-1 animate-pulse rounded-[2px] bg-muted"
-              style={{ height: `${18 + ((cell * 29) % 72)}%` }}
-            />
-          ))}
-        </div>
-        <div className="mt-3 flex items-center justify-between">
-          <div className="h-3 w-32 animate-pulse rounded-full bg-muted" />
-          <div className="h-3 w-20 animate-pulse rounded-full bg-muted" />
-        </div>
+              key={day.key}
+              data-chart-index={index}
+              className={cn(
+                "relative flex h-full min-w-0 flex-1 flex-col justify-end transition-opacity duration-150 ease-[var(--ease-out)]",
+                hover && hover.index !== index ? "opacity-55" : "opacity-100",
+              )}
+              aria-label={`${dateFormat.format(day.date)} · ${number.format(day.count)} ${t("operations")} · Class A ${number.format(day.classA)} · Class B ${number.format(day.classB)}`}
+            >
+              {day.count === 0 ? (
+                <span className="h-[3px] w-full rounded-[1px] bg-muted" />
+              ) : (
+                <span
+                  className="relative block w-full overflow-hidden rounded-[2px]"
+                  style={{ height: `${height}%` }}
+                >
+                  <span
+                    className="absolute inset-x-0 bottom-0 w-full bg-[var(--brand)]"
+                    style={{ height: `${classAShare}%` }}
+                  />
+                  <span
+                    className="absolute inset-x-0 top-0 w-full bg-[var(--brand-muted)]"
+                    style={{ height: `${100 - classAShare}%` }}
+                  />
+                </span>
+              )}
+            </div>
+          );
+        })}
       </div>
+      {hover && hoveredDay ? (
+        <>
+          <span
+            className="pointer-events-none absolute top-0 bottom-0 w-px -translate-x-1/2 bg-foreground/20"
+            style={{ left: `${hover.centerX}%` }}
+          />
+          <ChartTooltip hover={hover}>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="opacity-70">{dateFormat.format(hoveredDay.date)}</span>
+              <span className="font-medium">{number.format(hoveredDay.count)}</span>
+            </span>
+          </ChartTooltip>
+        </>
+      ) : null}
+    </div>
+  );
+}
 
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-        {[0, 1].map((idx) => (
-          <div key={idx} className="overview-card p-6">
-            <div className="flex items-start justify-between">
-              <div className="space-y-1.5">
-                <div className="h-4 w-24 animate-pulse rounded bg-muted" />
-                <div className="h-3 w-10 animate-pulse rounded bg-muted" />
-              </div>
-              <div className="h-6 w-16 animate-pulse rounded-full bg-muted" />
-            </div>
-            <div className="mt-4 h-28 animate-pulse rounded-xl bg-muted/60" />
-            <div className="mt-2.5 flex justify-between">
-              <div className="h-3 w-14 animate-pulse rounded bg-muted" />
-              <div className="h-3 w-12 animate-pulse rounded bg-muted" />
-            </div>
+function StorageTrendChart({ series }: { series: NonNullable<Overview["storage"]> }) {
+  const { locale } = useI18n();
+  const dateFormat = locale === "zh" ? OVERVIEW_DATE_FORMATS.zh : OVERVIEW_DATE_FORMATS.en;
+  const { hover, handlers } = useChartHover(series.length);
+  const width = 600;
+  const height = 120;
+  const pad = 6;
+  const max = Math.max(...series.map((point) => point.bytes));
+  const min = Math.min(...series.map((point) => point.bytes));
+  const span = Math.max(1, max - min);
+  const step = width / Math.max(1, series.length - 1);
+  const yAt = (bytes: number) =>
+    height - pad - ((bytes - min) / span) * (height - pad * 2);
+  const coords = series.map(
+    (point, index) => `${(index * step).toFixed(2)},${yAt(point.bytes).toFixed(2)}`,
+  );
+  const line = `M${coords.join(" L")}`;
+  const hovered = hover ? series[hover.index] : null;
+  const hoverLeft = hover ? (hover.index / Math.max(1, series.length - 1)) * 100 : 0;
+
+  return (
+    <div className="overview-chart-surface relative" {...handlers}>
+      <svg
+        viewBox="0 0 600 120"
+        preserveAspectRatio="none"
+        className="h-24 w-full"
+        shapeRendering="geometricPrecision"
+        aria-hidden
+      >
+        <defs>
+          <linearGradient id="overview-storage-gradient" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="var(--brand)" stopOpacity="0.22" />
+            <stop offset="100%" stopColor="var(--brand)" stopOpacity="0" />
+          </linearGradient>
+        </defs>
+        <path d={`${line} L${width},${height} L0,${height} Z`} fill="url(#overview-storage-gradient)" />
+        <path
+          d={line}
+          fill="none"
+          stroke="var(--brand)"
+          strokeWidth="2"
+          vectorEffect="non-scaling-stroke"
+          strokeLinejoin="round"
+          strokeLinecap="round"
+        />
+      </svg>
+      {hover && hovered ? (
+        <>
+          <span
+            className="pointer-events-none absolute top-0 bottom-0 w-px -translate-x-1/2 bg-[var(--brand)]/35"
+            style={{ left: `${hoverLeft}%` }}
+          />
+          <span
+            className="pointer-events-none absolute size-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[var(--brand)] ring-2 ring-[var(--card)]"
+            style={{ left: `${hoverLeft}%`, top: `${(yAt(hovered.bytes) / height) * 100}%` }}
+          />
+          <ChartTooltip hover={hover}>
+            {dateFormat.format(parseDayKey(hovered.date))} · {formatBytes(hovered.bytes)}
+          </ChartTooltip>
+        </>
+      ) : null}
+      <ul className="sr-only">
+        {series.map((point) => (
+          <li key={point.date}>
+            {dateFormat.format(parseDayKey(point.date))} · {formatBytes(point.bytes)}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function ObjectsTrendChart({ series }: { series: NonNullable<Overview["objects"]> }) {
+  const { locale } = useI18n();
+  const dateFormat = locale === "zh" ? OVERVIEW_DATE_FORMATS.zh : OVERVIEW_DATE_FORMATS.en;
+  const number = locale === "zh" ? OVERVIEW_NUMBER_FORMATS.zh : OVERVIEW_NUMBER_FORMATS.en;
+  const { hover, handlers } = useChartHover(series.length);
+  const maxObjects = Math.max(1, ...series.map((point) => point.objects));
+  const hovered = hover ? series[hover.index] : null;
+
+  return (
+    <div className="overview-chart-surface relative" {...handlers}>
+      <div className="chart-hatch flex h-24 items-end gap-[3px] rounded-xl px-2 pt-2 pb-1">
+        {series.map((point, index) => (
+          <div
+            key={point.date}
+            data-chart-index={index}
+            className="relative flex h-full min-w-0 flex-1 items-end"
+            aria-label={`${dateFormat.format(parseDayKey(point.date))} · ${number.format(point.objects)}`}
+          >
+            <span
+              className={cn(
+                "block w-full rounded-[2px] transition-[background-color] duration-150",
+                hover && hover.index === index ? "bg-[var(--brand)]" : "bg-[var(--brand-muted)]",
+              )}
+              style={{ height: `${Math.max(4, (point.objects / maxObjects) * 100)}%` }}
+            />
           </div>
         ))}
       </div>
-
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-        <div className="overview-card p-6">
-          <div className="h-4 w-24 animate-pulse rounded bg-muted" />
-          <div className="mt-4 h-6 w-24 animate-pulse rounded-md bg-muted" />
-          <div className="mt-5 space-y-4">
-            {Array.from({ length: 5 }, (_, row) => (
-              <div key={row} className="space-y-1.5">
-                <div className="h-2.5 w-full animate-pulse rounded-full bg-muted" />
-                <div className="h-1.5 w-full animate-pulse rounded-full bg-muted" />
-              </div>
-            ))}
-          </div>
-        </div>
-        <div className="overview-card p-6">
-          <div className="h-4 w-28 animate-pulse rounded bg-muted" />
-          <div className="mt-5 divide-y divide-border/50 border-t border-border/60">
-            {Array.from({ length: 7 }, (_, row) => (
-              <div key={row} className="grid h-11 grid-cols-[76px_minmax(0,1fr)_auto] items-center gap-3">
-                <div className="h-5 w-14 animate-pulse rounded-md bg-muted" />
-                <div className="h-3.5 w-3/4 animate-pulse rounded bg-muted" />
-                <div className="h-3 w-11 animate-pulse rounded bg-muted" />
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
+      {hover && hovered ? (
+        <>
+          <span
+            className="pointer-events-none absolute top-0 bottom-0 w-px -translate-x-1/2 bg-foreground/20"
+            style={{ left: `${hover.centerX}%` }}
+          />
+          <ChartTooltip hover={hover}>
+            {dateFormat.format(parseDayKey(hovered.date))} · {number.format(hovered.objects)}
+          </ChartTooltip>
+        </>
+      ) : null}
     </div>
   );
 }

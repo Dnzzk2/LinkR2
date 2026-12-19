@@ -123,8 +123,30 @@ export function BucketUsageStrip({
   }, [usage?.source, loading, onStateChange]);
 
   const quotaBytes = Math.max(0, quota.storageGB) * 1024 * 1024 * 1024;
+  // Cloudflare Analytics is account-wide, but its storage feed still contains a
+  // snapshot per bucket. Prefer that for the two bucket-scoped cards; Class A/B
+  // stay account-wide because the quota is shared and operations such as
+  // ListBuckets cannot be attributed to one bucket. Local fallback scans are
+  // already bucket-scoped in the top-level fields.
+  const bucketSnapshot = usage?.buckets?.find((item) => item.name === bucket);
+  const hasBucketSnapshots = Boolean(usage?.buckets);
+  const bucketStorageBytes = usage
+    ? hasBucketSnapshots
+      ? (bucketSnapshot?.storageBytes ?? 0)
+      : usage.storageBytes
+    : 0;
+  const bucketObjectCount = usage
+    ? hasBucketSnapshots
+      ? (bucketSnapshot?.objectCount ?? 0)
+      : usage.objectCount
+    : 0;
+  const bucketAverageStorageBytes = usage
+    ? hasBucketSnapshots
+      ? bucketSnapshot?.averageStorageBytes
+      : usage.averageStorageBytes
+    : undefined;
   const storageRatio =
-    usage && quotaBytes > 0 ? Math.min(100, (usage.storageBytes / quotaBytes) * 100) : 0;
+    usage && quotaBytes > 0 ? Math.min(100, (bucketStorageBytes / quotaBytes) * 100) : 0;
 
   const isLoading = loading || (!usage && !error);
 
@@ -206,7 +228,7 @@ export function BucketUsageStrip({
           >
             <div className="flex shrink-0 items-center gap-2">
               <span className="font-medium text-foreground tabular-nums">
-                {formatBytes(usage.storageBytes)}
+                {formatBytes(bucketStorageBytes)}
               </span>
               {quotaBytes > 0 ? (
                 <div
@@ -225,7 +247,7 @@ export function BucketUsageStrip({
               ·
             </span>
             <span className="shrink-0 tabular-nums">
-              {t("{count} 个对象", { count: formatCount(usage.objectCount) })}
+              {t("{count} 个对象", { count: formatCount(bucketObjectCount) })}
             </span>
             {usage.classA !== null ? (
               <>
@@ -306,7 +328,7 @@ export function BucketUsageStrip({
               <>
                 <div className="mt-3 flex items-baseline gap-1.5 tabular-nums">
                   <span className="font-heading text-[22px] font-semibold leading-[1.2] tracking-[-0.025em] text-foreground">
-                    {usage ? formatBytes(usage.storageBytes) : "—"}
+                    {usage ? formatBytes(bucketStorageBytes) : "—"}
                   </span>
                   <span className="text-xs text-muted-foreground">/ {quota.storageGB} GB</span>
                 </div>
@@ -335,11 +357,11 @@ export function BucketUsageStrip({
             ) : (
               <>
                 <p className="font-heading mt-3 text-[22px] font-semibold leading-[1.2] tracking-[-0.025em] text-foreground tabular-nums">
-                  {usage ? formatCount(usage.objectCount) : "—"}
+                  {usage ? formatCount(bucketObjectCount) : "—"}
                 </p>
                 <p className="mt-2.5 truncate text-[11px] text-muted-foreground tabular-nums">
-                  {usage?.averageStorageBytes !== undefined
-                    ? t("本月计费均值 {avg}", { avg: formatBytes(usage.averageStorageBytes) })
+                  {bucketAverageStorageBytes !== undefined
+                    ? t("本月计费均值 {avg}", { avg: formatBytes(bucketAverageStorageBytes) })
                     : t("当前桶内对象总数")}
                 </p>
               </>
@@ -351,7 +373,7 @@ export function BucketUsageStrip({
               <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-foreground/[0.05] text-foreground/75 dark:bg-white/[0.06]">
                 <ArrowUpRight className="size-3.5" />
               </span>
-              <span className="font-medium text-foreground/85">{t("本月 Class A")}</span>
+              <span className="font-medium text-foreground/85">{`${t("账号")} · ${t("本月 Class A")}`}</span>
             </div>
             {isLoading ? (
               <>
@@ -380,7 +402,7 @@ export function BucketUsageStrip({
               <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-foreground/[0.05] text-foreground/75 dark:bg-white/[0.06]">
                 <ArrowDownLeft className="size-3.5" />
               </span>
-              <span className="font-medium text-foreground/85">{t("本月 Class B")}</span>
+              <span className="font-medium text-foreground/85">{`${t("账号")} · ${t("本月 Class B")}`}</span>
             </div>
             {isLoading ? (
               <>

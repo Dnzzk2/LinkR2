@@ -412,9 +412,18 @@ export const api = {
       `/api/overview${query({ refresh: refresh ? "1" : undefined })}`,
     ),
 
-  metrics: (id: string, range: import("@/types").UsageRange, bucket: string) =>
+  metrics: (
+    id: string,
+    range: import("@/types").UsageRange,
+    bucket: string,
+    refresh = false,
+  ) =>
     request<{ metrics: import("@/types").UsageMetrics }>(
-      `/api/connections/${encodeURIComponent(id)}/metrics${query({ range, bucket: bucket || undefined })}`,
+      `/api/connections/${encodeURIComponent(id)}/metrics${query({
+        range,
+        bucket: bucket || undefined,
+        refresh: refresh ? "1" : undefined,
+      })}`,
     ),
 
   usage: (id: string, bucket: string, refresh = false) =>

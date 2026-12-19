@@ -122,6 +122,13 @@ export type Usage = {
   classB: number | null;
   totalOps: number;
   bucketCount: number;
+  /** Per-bucket storage snapshots when Cloudflare Analytics is the source. */
+  buckets?: Array<{
+    name: string;
+    storageBytes: number;
+    objectCount: number;
+    averageStorageBytes?: number;
+  }>;
   periodStart: string | null;
   periodEnd: string | null;
 };

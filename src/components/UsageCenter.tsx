@@ -26,6 +26,7 @@ import { cn } from "@/lib/utils";
 import { formatBytes, maskAccount } from "@/lib/format";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { notify } from "@/lib/notify";
+import { requestNightMeteor } from "@/lib/nightSky";
 
 import { useAnimatedHeight } from "@/hooks/useAnimatedHeight";
 import { useI18n } from "@/lib/i18n";
@@ -568,6 +569,8 @@ export function UsageCenter({
   const [kpiRevealEpoch, setKpiRevealEpoch] = useState(0);
   const [now, setNow] = useState(() => Date.now());
   const wasLoading = useRef(loading);
+  /** Set only by the "sync all" button so an automatic sync stays quiet. */
+  const manualSync = useRef(false);
   const alertHeightRef = useAnimatedHeight<HTMLDivElement>(240);
 
   useEffect(() => {
@@ -575,11 +578,15 @@ export function UsageCenter({
       setLastSyncedAt(Date.now());
       setNow(Date.now());
       setKpiRevealEpoch((epoch) => epoch + 1);
+      if (manualSync.current) {
+        manualSync.current = false;
+        if (Object.keys(errors).length === 0) requestNightMeteor();
+      }
     } else if (!lastSyncedAt && Object.keys(usages).length > 0) {
       setLastSyncedAt(Date.now());
     }
     wasLoading.current = loading;
-  }, [loading, usages, lastSyncedAt]);
+  }, [loading, usages, lastSyncedAt, errors]);
 
   useEffect(() => {
     if (!lastSyncedAt) return;
@@ -700,6 +707,7 @@ export function UsageCenter({
     : [];
 
   function handleSyncAll() {
+    manualSync.current = true;
     onSync();
     setSyncRevision((n) => n + 1);
   }
@@ -785,7 +793,7 @@ export function UsageCenter({
       >
         <SummaryKpiCard
           icon={<HardDrive className="size-3.5" />}
-          label={t("存储")}
+          label={`${t("本月")} · ${t("存储")}`}
           used={storageKnown ? formatBytes(totalStorage) : "—"}
           limit={`${totalStorageGB} GB`}
           percent={totalStoragePercent}
@@ -794,7 +802,7 @@ export function UsageCenter({
         />
         <SummaryKpiCard
           icon={<ArrowUpRight className="size-3.5" />}
-          label={t("Class A · 写入")}
+          label={`${t("本月")} · ${t("Class A · 写入")}`}
           used={classAKnown ? formatCount(totalClassA) : "—"}
           limit={formatCompactLimit(totalClassALimit)}
           percent={totalClassAPercent}
@@ -803,7 +811,7 @@ export function UsageCenter({
         />
         <SummaryKpiCard
           icon={<ArrowDownLeft className="size-3.5" />}
-          label={t("Class B · 读取")}
+          label={`${t("本月")} · ${t("Class B · 读取")}`}
           used={classBKnown ? formatCount(totalClassB) : "—"}
           limit={formatCompactLimit(totalClassBLimit)}
           percent={totalClassBPercent}

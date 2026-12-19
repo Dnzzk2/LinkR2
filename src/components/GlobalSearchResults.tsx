@@ -26,7 +26,8 @@ import { useI18n } from "@/lib/i18n";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/utils";
 import type { FileEntry } from "@/types";
-import { FileIcon } from "./Icons";
+import { FileTypeIcon } from "./FileTypeIcon";
+import { MiddleTruncate } from "./MiddleTruncate";
 
 export type GlobalSearchState = {
   query: string;
@@ -194,14 +195,14 @@ export function GlobalSearchResults({
                   onCheckedChange={(value) => onToggle(file.key, value === true)}
                   aria-label={t("选择 {name}", { name })}
                 />
-                <FileIcon size={16} className="shrink-0 text-muted-foreground" />
+                <FileTypeIcon name={file.key} size={16} className="shrink-0" />
                 <div className="min-w-0 flex-1">
                   <button
                     type="button"
-                    className="block max-w-full truncate text-left text-sm hover:underline"
+                    className="block max-w-full text-left text-sm hover:underline"
                     onClick={() => onPreview(file, state.results)}
                   >
-                    {name}
+                    <MiddleTruncate text={name} />
                   </button>
                   <button
                     type="button"

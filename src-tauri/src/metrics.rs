@@ -164,8 +164,7 @@ struct StorageAgg {
 
 #[derive(Default)]
 struct HourBucketAgg {
-    sum: f64,
-    count: f64,
+    storage_bytes: f64,
     objects: f64,
 }
 
@@ -204,7 +203,16 @@ struct BwAgg {
 }
 
 pub fn aggregate(account: &Account, range: &str, period_start: &str, period_end: &str) -> Value {
-    let current_hour = now_hour();
+    aggregate_at(account, range, period_start, period_end, &now_hour())
+}
+
+fn aggregate_at(
+    account: &Account,
+    range: &str,
+    period_start: &str,
+    period_end: &str,
+    current_hour: &str,
+) -> Value {
     let mut hour_buckets: BTreeMap<(String, String), HourBucketAgg> = BTreeMap::new();
     let mut storage: BTreeMap<String, StorageAgg> = BTreeMap::new();
     let mut bucket_storage: BTreeMap<String, BucketAgg> = BTreeMap::new();
@@ -230,9 +238,15 @@ pub fn aggregate(account: &Account, range: &str, period_start: &str, period_end:
             .and_then(|d| d.bucket_name.clone())
             .unwrap_or_else(|| "__account".to_string());
         let hour_bucket = hour_buckets.entry((key, bucket.clone())).or_default();
-        hour_bucket.sum += bytes;
-        hour_bucket.count += 1.0;
-        hour_bucket.objects += objects;
+        // Storage and objectCount are gauges, not counters. Cloudflare emits
+        // several adaptive samples per bucket/hour and occasionally emits a
+        // transient all-zero sample for a non-empty bucket. Averaging produced
+        // values nobody observed, while taking the latest could draw a false
+        // zero dip until the next hour corrects it. Use the observed high-water
+        // mark for the hour; the final point is still aligned with the
+        // latest-completed-sample current snapshot below.
+        hour_bucket.storage_bytes = hour_bucket.storage_bytes.max(bytes);
+        hour_bucket.objects = hour_bucket.objects.max(objects);
 
         let entry = bucket_storage.entry(bucket).or_default();
         entry.sum += bytes;
@@ -242,7 +256,7 @@ pub fn aggregate(account: &Account, range: &str, period_start: &str, period_end:
             entry.any_bytes = bytes;
             entry.any_objects = objects;
         }
-        if datetime < current_hour && datetime > entry.latest {
+        if datetime.as_str() < current_hour && datetime > entry.latest {
             entry.latest = datetime;
             entry.objects = objects;
             entry.current_bytes = bytes;
@@ -250,14 +264,12 @@ pub fn aggregate(account: &Account, range: &str, period_start: &str, period_end:
     }
 
     // A Cloudflare storage group is per bucket. The account chart needs the
-    // sum of all buckets, not the average across buckets. Average each
-    // bucket's samples within an hour first so one bucket changing more often
-    // than another does not bias the total.
+    // sum of all buckets, not the average across buckets. Each bucket's
+    // snapshot for the hour is its observed high-water mark (see above).
     for ((key, _bucket), bucket) in hour_buckets {
         let point = storage.entry(key).or_default();
-        let count = bucket.count.max(1.0);
-        point.sum += bucket.sum / count;
-        point.objects += bucket.objects / count;
+        point.sum += bucket.storage_bytes;
+        point.objects += bucket.objects;
     }
 
     for group in &account.operations {
@@ -308,9 +320,15 @@ pub fn aggregate(account: &Account, range: &str, period_start: &str, period_end:
     let mut points: Vec<Value> = Vec::new();
 
     for time in times {
-        if let Some(point) = storage.get(&time) {
-            last_storage = point.sum;
-            last_objects = point.objects;
+        // Cloudflare's newest hourly bucket is partially aggregated (it can
+        // temporarily read 0 or miss buckets). The current snapshot already
+        // ignores it; the chart must carry the last completed hour forward
+        // for that tick instead of drawing the partial value.
+        if time.as_str() < current_hour {
+            if let Some(point) = storage.get(&time) {
+                last_storage = point.sum;
+                last_objects = point.objects;
+            }
         }
         let op_a = operations.get(&time).map(|op| op.class_a).unwrap_or(0.0);
         let op_b = operations.get(&time).map(|op| op.class_b).unwrap_or(0.0);
@@ -352,13 +370,22 @@ pub fn aggregate(account: &Account, range: &str, period_start: &str, period_end:
         .collect();
 
     // Keep the Overview total aligned with the sum of the per-bucket values
-    // above (and with the account usage endpoint). The hourly chart can be an
-    // average, but the current number must be the real account total.
+    // above (and with the account usage endpoint). The chart now ends on the
+    // same snapshot, so "now" in every view is the same number.
     let (mut current_storage, mut current_objects) = (0.0, 0.0);
     for bucket in bucket_storage.values() {
         let (storage_bytes, object_count) = bucket.current();
         current_storage += storage_bytes;
         current_objects += object_count;
+    }
+
+    // The newest chart point must agree with the current snapshot (and the
+    // per-bucket row totals). This also covers a brand-new bucket that has no
+    // completed hour yet, where current() intentionally falls back to its
+    // latest partial sample.
+    if let Some(last) = points.last_mut() {
+        last["storageBytes"] = json!(current_storage);
+        last["objectCount"] = json!(current_objects);
     }
 
     json!({
@@ -559,7 +586,7 @@ mod tests {
     }
 
     #[test]
-    fn hourly_storage_adds_bucket_averages_and_current_adds_bucket_latests() {
+    fn hourly_storage_uses_the_hiwater_bucket_snapshot_and_matches_current() {
         let data = account(json!({
             "r2StorageAdaptiveGroups": [
                 {"max": {"payloadSize": 100, "objectCount": 2},
@@ -575,14 +602,76 @@ mod tests {
 
         let value = aggregate(&data, "30d", "start", "end");
         let point = &value["points"][0];
-        // (100 + 140) / 2 + (50 + 70) / 2 = 180 for the hourly chart point.
-        assert_eq!(point["storageBytes"], 180.0);
-        assert_eq!(point["objectCount"], 5.0);
-        // Current totals use each bucket's latest completed sample: 140 + 70.
+        // Gauges use each bucket's observed high-water mark, not an average of
+        // samples: 140 + 70 = 210 and 4 + 3 = 7 — the same snapshot as
+        // storageCurrent here.
+        assert_eq!(point["storageBytes"], 210.0);
+        assert_eq!(point["objectCount"], 7.0);
         assert_eq!(value["storageCurrent"], 210.0);
         assert_eq!(value["objectCount"], 7.0);
         assert_eq!(value["buckets"][0]["storageBytes"], 140.0);
         assert_eq!(value["buckets"][1]["storageBytes"], 70.0);
+    }
+
+    #[test]
+    fn ignores_transient_zero_samples_in_hourly_gauges() {
+        let data = account(json!({
+            "r2StorageAdaptiveGroups": [
+                {"max": {"payloadSize": 7004840, "metadataSize": 72, "objectCount": 2},
+                 "dimensions": {"datetime": "2026-12-18T10:20:00Z", "bucketName": "a"}},
+                // Cloudflare occasionally emits an all-zero adaptive sample for a
+                // bucket that still exists; the next hour reports 2 objects again.
+                {"max": {"payloadSize": 0, "metadataSize": 0, "objectCount": 0},
+                 "dimensions": {"datetime": "2026-12-18T10:40:00Z", "bucketName": "a"}},
+                {"max": {"payloadSize": 7004912, "metadataSize": 72, "objectCount": 2},
+                 "dimensions": {"datetime": "2026-12-18T11:10:00Z", "bucketName": "a"}}
+            ]
+        }));
+
+        let value = aggregate_at(&data, "24h", "start", "end", "2026-12-18T12:00:00.000Z");
+        let points = value["points"].as_array().expect("points");
+        assert_eq!(points.len(), 2);
+        assert_eq!(points[0]["objectCount"], 2.0);
+        assert_eq!(points[0]["storageBytes"], 7004912.0);
+        assert_eq!(points[1]["objectCount"], 2.0);
+        assert_eq!(points[1]["storageBytes"], 7004984.0);
+        assert_eq!(value["objectCount"], 2.0);
+        assert_eq!(value["storageCurrent"], 7004984.0);
+    }
+
+    #[test]
+    fn ignores_the_partial_current_hour_in_the_gauge_series() {
+        let data = account(json!({
+            "r2StorageAdaptiveGroups": [
+                {"max": {"payloadSize": 120, "metadataSize": 20, "objectCount": 3},
+                 "dimensions": {"datetime": "2026-12-17T09:05:00Z", "bucketName": "a"}},
+                // The current hour is still partial and temporarily reads low.
+                {"max": {"payloadSize": 90, "metadataSize": 10, "objectCount": 1},
+                 "dimensions": {"datetime": "2026-12-17T10:05:00Z", "bucketName": "a"}},
+                {"max": {"payloadSize": 80, "metadataSize": 0, "objectCount": 2},
+                 "dimensions": {"datetime": "2026-12-17T09:10:00Z", "bucketName": "b"}},
+                {"max": {"payloadSize": 40, "metadataSize": 0, "objectCount": 1},
+                 "dimensions": {"datetime": "2026-12-17T10:05:00Z", "bucketName": "b"}}
+            ],
+            "r2OperationsAdaptiveGroups": [
+                {"sum": {"requests": 5}, "dimensions": {"actionType": "GetObject", "datetime": "2026-12-17T10:05:00Z"}}
+            ]
+        }));
+
+        let value = aggregate_at(&data, "24h", "start", "end", "2026-12-17T10:00:00.000Z");
+        let points = value["points"].as_array().expect("points");
+        assert_eq!(points.len(), 2);
+        // Both buckets keep their last completed snapshot for the current tick;
+        // the partial current-hour sample must not leak into the trend.
+        assert_eq!(points[1]["storageBytes"], 220.0);
+        assert_eq!(points[1]["objectCount"], 5.0);
+        assert_eq!(value["storageCurrent"], 220.0);
+        assert_eq!(value["objectCount"], 5.0);
+        assert_eq!(points[0]["storageBytes"], 220.0);
+        assert_eq!(points[0]["objectCount"], 5.0);
+        // Operations are counters, so the current hour still counts toward them.
+        assert_eq!(points[1]["classB"], 5.0);
+        assert_eq!(value["classB"], 5.0);
     }
 
     #[test]

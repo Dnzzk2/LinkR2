@@ -10,6 +10,19 @@ function prefersReducedMotion() {
 }
 
 /**
+ * `scrollHeight` excludes the border, while the WAAPI `height` keyframes
+ * animate the border box (Tailwind sets `box-sizing: border-box` globally).
+ * It is also rounded to whole pixels. Using the bare scrollHeight for a
+ * bordered card can therefore differ from its rendered height by ~1.5px,
+ * which makes the next render start a spurious one-and-a-half-pixel height
+ * animation. Add the measured border so both measurements use the same box.
+ */
+function naturalHeight(el: HTMLElement) {
+  const border = el.getBoundingClientRect().height - el.clientHeight;
+  return el.scrollHeight + Math.max(0, border);
+}
+
+/**
  * Animates an element's height when its content grows or shrinks (a filtered
  * list, a row added or removed).
  *
@@ -19,9 +32,10 @@ function prefersReducedMotion() {
  * between the rendered and the natural height; WAAPI also handles interruption
  * (a second keystroke mid-animation) without stacking animations.
  *
- * Point the ref at an element with no vertical padding or border (e.g.
- * `CardContent`) so `scrollHeight` is the content height and `overflow: hidden`
- * clips rows cleanly. The card's own auto height follows the animation.
+ * Point the ref at an element whose height is driven by its content and has
+ * no fixed height. Its border box is measured (not just scrollHeight) so
+ * bordered cards do not animate to a slightly smaller height on the next
+ * render. The card's own auto height follows the animation.
  */
 export function useAnimatedHeight<T extends HTMLElement>(duration = 280) {
   const ref = useRef<T>(null);
@@ -38,7 +52,7 @@ export function useAnimatedHeight<T extends HTMLElement>(duration = 280) {
     if (!el || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
       if (running.current === null) {
-        previousHeight.current = el.getBoundingClientRect().height;
+        previousHeight.current = naturalHeight(el);
       }
     });
     observer.observe(el);
@@ -50,7 +64,7 @@ export function useAnimatedHeight<T extends HTMLElement>(duration = 280) {
     if (!el) return;
 
     // Natural content height, unaffected by any height animation in flight.
-    const natural = el.scrollHeight;
+    const natural = naturalHeight(el);
     // Where the element currently sits (mid-animation aware).
     const current = el.getBoundingClientRect().height;
     const wasRunning = running.current !== null;

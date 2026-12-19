@@ -64,6 +64,10 @@ import { bucketDisplayName, resolvePublicBaseUrl } from "./lib/paths";
 import { ConnectionFixDialog } from "./components/ConnectionFixDialog";
 import { AppHeader } from "./components/AppHeader";
 import { AppSidebar } from "./components/AppSidebar";
+import { NightSky } from "./components/NightSky";
+import { FileTypeIconSprite } from "./components/FileTypeIcon";
+import { OverviewSkeleton } from "./components/OverviewSkeleton";
+import { ViewLoading } from "./components/ViewLoading";
 import { useArchive } from "./hooks/useArchive";
 import { useConnections } from "./hooks/useConnections";
 import { useDocumentTitle } from "./hooks/useDocumentTitle";
@@ -798,6 +802,8 @@ export default function App() {
           session.workspaceEntering && "workspace-enter-right",
         )}
       >
+        <NightSky />
+        <FileTypeIconSprite />
         <AppHeader
           themeMode={mode}
           setThemeMode={setMode}
@@ -844,7 +850,11 @@ export default function App() {
               viewAnimState.switched && "view-enter",
             )}
           >
-          <Suspense fallback={null}>
+          <Suspense
+            fallback={
+              view === "objects" && !bucket ? <OverviewSkeleton /> : <ViewLoading />
+            }
+          >
           {view === "preferences" ? (
             <PreferencesPanel
               policy={preferences}

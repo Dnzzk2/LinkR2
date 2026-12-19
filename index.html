@@ -40,9 +40,37 @@
       } catch {}
     </script>
     <link rel="icon" type="image/svg+xml" href="/linkr2-icon.svg" />
+    <!-- Pre-React boot: the app renders almost immediately, but paint the same
+         quiet brand mark instead of an empty document while the entry JS loads. -->
+    <style>
+      html { background-color: #f5f6f9; }
+      html.dark { background-color: #08090a; }
+      .boot-splash {
+        display: flex;
+        min-height: 100dvh;
+        align-items: center;
+        justify-content: center;
+        gap: 12px;
+        color: #172033;
+        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", sans-serif;
+      }
+      html.dark .boot-splash { color: #eef3ff; }
+      .boot-splash img { width: 36px; height: 36px; border-radius: 10px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14); }
+      html.dark .boot-splash img { box-shadow: 0 0 18px rgba(111, 153, 255, 0.24), 0 8px 28px rgba(0, 0, 0, 0.45); }
+      .boot-splash-word { font-size: 20px; font-weight: 650; letter-spacing: -0.03em; }
+      .boot-splash-dot { width: 4px; height: 4px; border-radius: 999px; background: #5b8cf7; box-shadow: 0 0 10px 2px rgba(91, 140, 247, 0.55); animation: boot-pulse 1.3s ease-in-out infinite; }
+      @keyframes boot-pulse { 0%, 100% { opacity: 0.25; transform: scale(0.8); } 50% { opacity: 1; transform: scale(1); } }
+      @media (prefers-reduced-motion: reduce) { .boot-splash-dot { animation: none; } }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div class="boot-splash" aria-hidden="true">
+        <img src="/linkr2-icon.svg" width="36" height="36" alt="" />
+        <span class="boot-splash-word">LinkR2</span>
+        <span class="boot-splash-dot"></span>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

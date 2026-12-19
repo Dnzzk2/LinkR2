@@ -2258,14 +2258,15 @@ html[data-tauri] .app-drag-region {
   animation: onboarding-cta-swap 220ms var(--ease-out-strong) both;
 }
 
-/* Refresh should settle in place: the KPI grid is re-mounted after loading
-   finishes, so a translate here makes already-loaded content twitch upwards. */
+/* Content reveal after loading completes: a quiet fade and 4px rise. */
 @keyframes data-refresh-in {
   from {
     opacity: 0;
+    transform: translateY(4px);
   }
   to {
     opacity: 1;
+    transform: translateY(0);
   }
 }
 
@@ -2338,3 +2339,168 @@ html[data-tauri] .app-drag-region {
   contain: layout;
   overflow-anchor: none;
 }
+
+/* Night-mode easter eggs: a quiet star map behind the glass stage, plus one
+   meteor after a successful "sync all". Light mode never renders the layer. */
+.night-sky {
+  display: none;
+}
+
+.dark .night-sky {
+  display: block;
+}
+
+.night-sky-glow {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(46% 42% at 84% -6%, rgba(118, 153, 255, 0.115) 0%, transparent 70%),
+    radial-gradient(34% 34% at 6% 106%, rgba(106, 128, 218, 0.062) 0%, transparent 72%);
+}
+
+.night-meteor {
+  position: absolute;
+  top: 12%;
+  right: 9%;
+  width: 124px;
+  height: 1px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(198, 220, 255, 0) 0%, rgba(198, 220, 255, 0.14) 30%, rgba(222, 235, 255, 0.72) 73%, #f5f9ff 100%);
+  filter: drop-shadow(0 0 5px rgba(156, 188, 255, 0.55));
+  transform-origin: right center;
+  animation: night-meteor-fall 760ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
+}
+
+.night-meteor::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: -2px;
+  width: 3px;
+  height: 3px;
+  border-radius: 999px;
+  background: #f4f8ff;
+  box-shadow: 0 0 10px 2px rgba(172, 203, 255, 0.75);
+  transform: translateY(-50%);
+}
+
+@keyframes night-meteor-fall {
+  0% {
+    opacity: 0;
+    transform: translate3d(44px, -18px, 0) rotate(-18deg) scaleX(0.35);
+  }
+  16% { opacity: 0.95; }
+  68% { opacity: 0.7; }
+  100% {
+    opacity: 0;
+    transform: translate3d(-330px, 152px, 0) rotate(-18deg) scaleX(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .night-meteor {
+    animation: none;
+  }
+  .night-meteor {
+    display: none;
+  }
+}
+
+/* @pierre/trees colored file-icon palette (Apache-2.0; artwork: Pierre VS Code Icons, MIT). */
+:root {
+  --file-icon-gray: #84848a;
+  --file-icon-red: #d52c36;
+  --file-icon-vermilion: #ff8c5b;
+  --file-icon-orange: #d47628;
+  --file-icon-yellow: #d5a910;
+  --file-icon-green: #199f43;
+  --file-icon-teal: #17a5af;
+  --file-icon-cyan: #1ca1c7;
+  --file-icon-blue: #1a85d4;
+  --file-icon-indigo: #693acf;
+  --file-icon-purple: #a631be;
+  --file-icon-pink: #d32a61;
+  --file-icon-mauve: #594c5b;
+}
+.dark {
+  --file-icon-gray: #adadb1;
+  --file-icon-red: #ff6762;
+  --file-icon-vermilion: #d5512f;
+  --file-icon-orange: #ffa359;
+  --file-icon-yellow: #ffd452;
+  --file-icon-green: #5ecc71;
+  --file-icon-teal: #64d1db;
+  --file-icon-cyan: #68cdf2;
+  --file-icon-blue: #69b1ff;
+  --file-icon-indigo: #9d6afb;
+  --file-icon-purple: #d568ea;
+  --file-icon-pink: #ff678d;
+  --file-icon-mauve: #79697b;
+}
+.file-type-icon { display: block; color: var(--file-icon-gray); }
+.file-type-icon[data-icon-token="default"] { color: var(--file-icon-gray); }
+.file-type-icon[data-icon-token="folder"] { color: var(--file-icon-gray); }
+.file-type-icon[data-icon-token="folder-open"] { color: var(--file-icon-gray); }
+.file-type-icon[data-icon-token="javascript-test"] { color: var(--file-icon-red); }
+.file-type-icon[data-icon-token="typescript-test"] { color: var(--file-icon-red); }
+.file-type-icon[data-icon-token="csharp"] { color: var(--file-icon-purple); }
+.file-type-icon[data-icon-token="objc"] { color: #d5512f; }
+.file-type-icon[data-icon-token="file-symlink"] { color: var(--file-icon-gray); }
+.file-type-icon[data-icon-token="elixir"] { color: var(--file-icon-purple); }
+.file-type-icon[data-icon-token="kotlin"] { color: var(--file-icon-pink); }
+.file-type-icon[data-icon-token="prisma-legacy"] { color: var(--file-icon-indigo); }
+.file-type-icon[data-icon-token="pnpm"] { color: var(--file-icon-orange); }
+.file-type-icon[data-icon-token="vitest"] { color: var(--file-icon-green); }
+.file-type-icon[data-icon-token="rolldown"] { color: #d5512f; }
+.file-type-icon[data-icon-token="agents"] { color: var(--file-icon-gray); }
+.file-type-icon[data-icon-token="drizzle"] { color: var(--file-icon-green); }
+.file-type-icon[data-icon-token="mise"] { color: var(--file-icon-purple); }
+.file-type-icon[data-icon-token="nuxt"] { color: var(--file-icon-green); }
+.file-type-icon[data-icon-token="prisma"] { color: var(--file-icon-cyan); }
+.file-type-icon[data-icon-token="astro"] { color: var(--file-icon-purple); }
+.file-type-icon[data-icon-token="babel"] { color: var(--file-icon-yellow); }
+.file-type-icon[data-icon-token="bash"] { color: var(--file-icon-green); }
+.file-type-icon[data-icon-token="biome"] { color: var(--file-icon-blue); }
+.file-type-icon[data-icon-token="bootstrap"] { color: var(--file-icon-indigo); }
+.file-type-icon[data-icon-token="browserslist"] { color: var(--file-icon-yellow); }
+.file-type-icon[data-icon-token="bun"] { color: var(--file-icon-mauve); }
+.file-type-icon[data-icon-token="c"] { color: var(--file-icon-blue); }
+.file-type-icon[data-icon-token="cpp"] { color: var(--file-icon-blue); }
+.file-type-icon[data-icon-token="claude"] { color: var(--file-icon-orange); }
+.file-type-icon[data-icon-token="css"] { color: var(--file-icon-indigo); }
+.file-type-icon[data-icon-token="database"] { color: var(--file-icon-purple); }
+.file-type-icon[data-icon-token="docker"] { color: var(--file-icon-blue); }
+.file-type-icon[data-icon-token="eslint"] { color: var(--file-icon-indigo); }
+.file-type-icon[data-icon-token="go"] { color: var(--file-icon-cyan); }
+.file-type-icon[data-icon-token="graphql"] { color: var(--file-icon-pink); }
+.file-type-icon[data-icon-token="html"] { color: var(--file-icon-orange); }
+.file-type-icon[data-icon-token="image"] { color: var(--file-icon-pink); }
+.file-type-icon[data-icon-token="javascript"] { color: var(--file-icon-yellow); }
+.file-type-icon[data-icon-token="json"] { color: var(--file-icon-orange); }
+.file-type-icon[data-icon-token="markdown"] { color: var(--file-icon-green); }
+.file-type-icon[data-icon-token="mcp"] { color: var(--file-icon-teal); }
+.file-type-icon[data-icon-token="npm"] { color: var(--file-icon-red); }
+.file-type-icon[data-icon-token="postcss"] { color: var(--file-icon-red); }
+.file-type-icon[data-icon-token="prettier"] { color: var(--file-icon-teal); }
+.file-type-icon[data-icon-token="python"] { color: var(--file-icon-blue); }
+.file-type-icon[data-icon-token="react"] { color: var(--file-icon-cyan); }
+.file-type-icon[data-icon-token="ruby"] { color: var(--file-icon-red); }
+.file-type-icon[data-icon-token="rust"] { color: var(--file-icon-orange); }
+.file-type-icon[data-icon-token="sass"] { color: var(--file-icon-pink); }
+.file-type-icon[data-icon-token="svg"] { color: var(--file-icon-orange); }
+.file-type-icon[data-icon-token="svelte"] { color: var(--file-icon-red); }
+.file-type-icon[data-icon-token="svgo"] { color: var(--file-icon-green); }
+.file-type-icon[data-icon-token="swift"] { color: var(--file-icon-orange); }
+.file-type-icon[data-icon-token="table"] { color: var(--file-icon-teal); }
+.file-type-icon[data-icon-token="text"] { color: var(--file-icon-gray); }
+.file-type-icon[data-icon-token="tailwind"] { color: var(--file-icon-cyan); }
+.file-type-icon[data-icon-token="terraform"] { color: var(--file-icon-indigo); }
+.file-type-icon[data-icon-token="typescript"] { color: var(--file-icon-blue); }
+.file-type-icon[data-icon-token="vite"] { color: var(--file-icon-purple); }
+.file-type-icon[data-icon-token="vscode"] { color: var(--file-icon-blue); }
+.file-type-icon[data-icon-token="vue"] { color: var(--file-icon-green); }
+.file-type-icon[data-icon-token="wasm"] { color: var(--file-icon-indigo); }
+.file-type-icon[data-icon-token="webpack"] { color: var(--file-icon-blue); }
+.file-type-icon[data-icon-token="yml"] { color: var(--file-icon-red); }
+.file-type-icon[data-icon-token="zig"] { color: var(--file-icon-orange); }
+.file-type-icon[data-icon-token="zip"] { color: var(--file-icon-orange); }

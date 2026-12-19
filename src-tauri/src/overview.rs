@@ -1,7 +1,7 @@
 //! Overview aggregation: per-connection bucket lists plus each account's 30d
 //! metrics, merged into the shape the overview page renders.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -43,6 +43,7 @@ pub async fn fetch(refresh: bool) -> Value {
     let mut overview_buckets: Vec<Value> = Vec::new();
     let mut bucket_lists: HashMap<String, Vec<(String, Option<String>)>> = HashMap::new();
     let mut errors: HashMap<String, String> = HashMap::new();
+    let mut seen_buckets: HashSet<(String, String)> = HashSet::new();
 
     for connection in &connections {
         let Some(id) = text(connection, "id") else {
@@ -77,7 +78,10 @@ pub async fn fetch(refresh: bool) -> Value {
     let mut storage_by_date: BTreeMap<String, f64> = BTreeMap::new();
     let mut objects_by_date: BTreeMap<String, f64> = BTreeMap::new();
     let mut action_totals: BTreeMap<String, f64> = BTreeMap::new();
-    let mut metric_buckets: HashMap<String, (f64, f64)> = HashMap::new();
+    // Metrics are account scoped, while bucket names are only unique inside an
+    // account. Key by (account, bucket) so two accounts with a bucket named
+    // "assets" do not display each other's storage and object counts.
+    let mut metric_buckets: HashMap<(String, String), (f64, f64)> = HashMap::new();
 
     for (account_key, group) in &groups {
         let primary = group
@@ -137,7 +141,7 @@ pub async fn fetch(refresh: bool) -> Value {
                     continue;
                 };
                 metric_buckets.insert(
-                    name.to_string(),
+                    (account_key.clone(), name.to_string()),
                     (
                         bucket.get("storageBytes").and_then(Value::as_f64).unwrap_or(0.0),
                         bucket.get("objectCount").and_then(Value::as_f64).unwrap_or(0.0),
@@ -174,7 +178,12 @@ pub async fn fetch(refresh: bool) -> Value {
             rows.push(Value::Object(row));
 
             for (name, creation_date) in bucket_lists.get(&id).cloned().unwrap_or_default() {
-                let metric = metric_buckets.get(&name);
+                // The same bucket can be reachable from more than one connection
+                // in an account. Count and chart it once, just like usage does.
+                if !seen_buckets.insert((account_key.clone(), name.clone())) {
+                    continue;
+                }
+                let metric = metric_buckets.get(&(account_key.clone(), name.clone()));
                 let mut bucket = Map::new();
                 bucket.insert("name".into(), json!(name));
                 bucket.insert("connectionId".into(), json!(id));
@@ -195,7 +204,10 @@ pub async fn fetch(refresh: bool) -> Value {
         }
     }
 
-    let partial = accounts_with_analytics > 0 && !storage_available;
+    // Analytics is present but every account reported zero storage: Cloudflare
+    // can briefly return an empty snapshot while the newest hour settles. Ask
+    // the UI to retry once instead of painting a permanent 0 B chart.
+    let partial = accounts_with_analytics > 0 && storage_bytes <= 0.0;
     // BTreeMap iteration is alphabetical; rank by request count so the UI's
     // "Top 5" really is the top five operations.
     let mut actions: Vec<(String, f64)> = action_totals.into_iter().collect();

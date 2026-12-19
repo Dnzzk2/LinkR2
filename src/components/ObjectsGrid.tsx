@@ -6,7 +6,6 @@ import {
   useState,
   type CSSProperties,
   type MouseEvent,
-  type ReactNode,
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
@@ -19,7 +18,6 @@ import {
   Eye,
   FileText,
   FolderOpen,
-  Image as ImageIcon,
   Info,
   Link2,
   Pencil,
@@ -52,20 +50,14 @@ import {
 import { extensionOf, fileKind, formatBytes } from "@/lib/format";
 import { attachGridMarquee } from "@/lib/gridMarquee";
 import { useI18n } from "@/lib/i18n";
-import { resolveSpacedriveIcon } from "@/lib/spacedriveIcons";
+import { FileTypeIcon } from "./FileTypeIcon";
+import documentDark from "@/assets/spacedrive-icons/Document.webp";
+import documentLight from "@/assets/spacedrive-icons/Document_Light.webp";
 import { thumbnailUrl } from "@/lib/thumbnailCache";
 import { cn } from "@/lib/utils";
 import { MiddleTruncate } from "@/components/MiddleTruncate";
 import type { FileEntry, FolderEntry, UploadItem } from "@/types";
-import {
-  ArchiveIcon,
-  AudioIcon,
-  FileIcon,
-  FolderIcon,
-  ImageIcon as DocumentImageIcon,
-  PdfIcon,
-  VideoIcon,
-} from "./Icons";
+import { FolderIcon } from "./Icons";
 
 const DRAG_MIME = "application/x-linkr2-keys";
 
@@ -485,129 +477,6 @@ function UnifiedFolderArt({
   );
 }
 
-/** Clean MIT-licensed language/format badge overlaid at Spacedrive's exact top-[55%] 40% slot on generic Document.webp. */
-function CodeBadgeOverlay({ name }: { name: string }) {
-  const ext = extensionOf(name);
-  const lower = name.toLowerCase();
-
-  let badge: ReactNode = null;
-  if (ext === "tsx" || ext === "jsx") {
-    badge = (
-      <svg viewBox="0 0 36 36" className="size-8" aria-hidden="true">
-        <g transform="translate(18 18)" stroke="#38bdf8" strokeWidth="1.9" fill="none">
-          <ellipse rx="13" ry="5.2" />
-          <ellipse rx="13" ry="5.2" transform="rotate(60)" />
-          <ellipse rx="13" ry="5.2" transform="rotate(120)" />
-          <circle r="2.2" fill="#38bdf8" stroke="none" />
-        </g>
-      </svg>
-    );
-  } else if (ext === "rs") {
-    badge = (
-      <svg viewBox="0 0 36 36" className="size-8" aria-hidden="true">
-        <g transform="translate(18 18)">
-          <circle r="12" fill="none" stroke="#f97316" strokeWidth="2.1" strokeDasharray="3.5 2.2" />
-          <text
-            x="0"
-            y="5"
-            textAnchor="middle"
-            fill="#f97316"
-            fontSize="13.5"
-            fontWeight="800"
-            fontFamily="ui-serif, Georgia, serif"
-          >
-            R
-          </text>
-        </g>
-      </svg>
-    );
-  } else if (ext === "css" || ext === "scss" || ext === "less") {
-    badge = (
-      <svg viewBox="0 0 36 36" className="size-7" aria-hidden="true">
-        <g transform="translate(18 18)">
-          <path
-            d="M -10 -11 L 10 -11 L 8 7 L 0 12 L -8 7 Z"
-            fill="none"
-            stroke="#0ea5e9"
-            strokeWidth="2.2"
-            strokeLinejoin="round"
-          />
-          <text
-            x="0"
-            y="4"
-            textAnchor="middle"
-            fill="#0ea5e9"
-            fontSize="11"
-            fontWeight="800"
-            fontFamily="ui-sans-serif, -apple-system, sans-serif"
-          >
-            3
-          </text>
-        </g>
-      </svg>
-    );
-  } else if (lower === "dockerfile") {
-    badge = (
-      <svg viewBox="0 0 36 36" className="size-8" aria-hidden="true">
-        <g transform="translate(18 19)" fill="#38bdf8">
-          <rect x="-9" y="-9" width="4.5" height="3.6" rx="0.7" />
-          <rect x="-3.5" y="-9" width="4.5" height="3.6" rx="0.7" />
-          <rect x="2" y="-9" width="4.5" height="3.6" rx="0.7" />
-          <rect x="-3.5" y="-13.5" width="4.5" height="3.6" rx="0.7" />
-          <path d="M -13 -3.5 L 10 -3.5 C 12.5 -3.5 14.5 -6 16 -8 C 17 -4.5 16 1 11.5 4.5 C 7 8 -3.5 8 -9 4.5 C -12.5 2 -13.5 -1 -13 -3.5 Z" />
-        </g>
-      </svg>
-    );
-  } else if (ext === "ts" || ext === "js" || ext === "mjs" || ext === "cjs") {
-    badge = (
-      <span
-        className={cn(
-          "font-sans text-[14px] font-extrabold tracking-tight",
-          ext === "ts" ? "text-blue-500" : "text-amber-500",
-        )}
-      >
-        {ext.toUpperCase().slice(0, 2)}
-      </span>
-    );
-  } else if (ext === "html" || ext === "htm") {
-    badge = (
-      <span className="font-mono text-[13px] font-bold text-orange-500">{"</>"}</span>
-    );
-  } else if (ext === "json") {
-    badge = (
-      <span className="font-mono text-[14px] font-bold text-slate-500 dark:text-slate-300">
-        {"{ }"}
-      </span>
-    );
-  } else if (ext === "toml") {
-    badge = (
-      <span className="font-mono text-[14px] font-bold text-orange-500">[T]</span>
-    );
-  } else if (fileKind(name) === "archive" || fileKind(name) === "zip") {
-    badge = (
-      <span className="rounded bg-amber-500 px-1.5 py-0.5 font-mono text-[10px] font-bold tracking-wider text-white shadow-xs">
-        {extensionBadge(name).slice(0, 3)}
-      </span>
-    );
-  } else if (ext === "py" || ext === "go" || ext === "swift" || ext === "sh" || ext === "md") {
-    badge = (
-      <span className="font-mono text-[12px] font-bold text-slate-500 dark:text-slate-300">
-        {ext.toUpperCase()}
-      </span>
-    );
-  }
-
-  if (!badge) return null;
-  return (
-    <span
-      aria-hidden="true"
-      className="pointer-events-none absolute top-[56%] left-1/2 -translate-x-1/2 -translate-y-1/2"
-    >
-      {badge}
-    </span>
-  );
-}
-
 /** Minimalist image placeholder + Spacedrive 3D webp document/media icons + natural-aspect-ratio thumbnail. */
 function FinderFileArt({
   file,
@@ -628,7 +497,6 @@ function FinderFileArt({
 }) {
   const isImage = fileKind(file.name) === "image";
   const showImage = isImage && Boolean(thumbUrl && !imgError);
-  const iconPair = isImage ? null : resolveSpacedriveIcon(file.name);
 
   return (
     <div className="relative flex h-[92px] w-[92px] items-center justify-center">
@@ -641,30 +509,32 @@ function FinderFileArt({
             showImage && imgLoaded && "opacity-0",
           )}
         >
-          <ImageIcon className="size-5 stroke-[1.5] text-muted-foreground/55" />
+          <FileTypeIcon name={file.name} size={22} className="opacity-80" />
           {!showImage || imgError ? (
             <span className="text-[9.5px] font-medium tracking-[0.08em] uppercase text-muted-foreground/65">
               {extensionBadge(file.name)}
             </span>
           ) : null}
         </div>
-      ) : iconPair ? (
+      ) : (
         <>
           <img
-            src={iconPair.light}
+            src={documentLight}
             alt=""
             draggable={false}
             className="h-[84px] w-[84px] object-contain dark:hidden"
           />
           <img
-            src={iconPair.dark}
+            src={documentDark}
             alt=""
             draggable={false}
             className="hidden h-[84px] w-[84px] object-contain dark:block"
           />
-          {iconPair.isGenericDoc ? <CodeBadgeOverlay name={file.name} /> : null}
+          <span className="pointer-events-none absolute top-[56%] left-1/2 flex -translate-x-1/2 -translate-y-1/2">
+            <FileTypeIcon name={file.name} size={30} />
+          </span>
         </>
-      ) : null}
+      )}
 
       {/* Natural-aspect-ratio image thumbnail */}
       {showImage ? (
@@ -998,16 +868,15 @@ function FileGridTile({
 
           {/* Centered filename pill + quiet size */}
           <div className="mt-2 flex w-full min-w-0 flex-col items-center px-0.5">
-            <span
+            <MiddleTruncate
+              text={file.name}
               className={cn(
-                "max-w-full truncate rounded-md px-2 py-[1px] text-[12.5px] font-medium leading-snug transition-colors",
+                "max-w-full rounded-md px-2 py-[1px] text-[12.5px] font-medium leading-snug transition-colors",
                 isSelected
                   ? "bg-foreground text-background"
                   : "text-foreground/95",
               )}
-            >
-              {file.name}
-            </span>
+            />
             <span className="mt-0.5 truncate text-[11px] tabular-nums text-muted-foreground/75">
               {formatBytes(file.size)}
             </span>
@@ -1075,22 +944,7 @@ function UploadProgressGlyph({
 }
 
 function UploadKindIcon({ name }: { name: string }) {
-  const kind = fileKind(name);
-  const icon =
-    kind === "image" ? (
-      <DocumentImageIcon size={14} />
-    ) : kind === "video" ? (
-      <VideoIcon size={14} />
-    ) : kind === "audio" ? (
-      <AudioIcon size={14} />
-    ) : kind === "pdf" ? (
-      <PdfIcon size={14} />
-    ) : kind === "archive" || kind === "zip" ? (
-      <ArchiveIcon size={14} />
-    ) : (
-      <FileIcon size={14} />
-    );
-  return <span className="shrink-0 text-muted-foreground/80">{icon}</span>;
+  return <FileTypeIcon name={name} size={14} />;
 }
 
 function UploadGridTile({

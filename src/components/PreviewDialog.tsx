@@ -4,6 +4,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clipboard,
+  Download,
   Globe,
   Save,
 } from "lucide-react";
@@ -570,11 +571,8 @@ export function PreviewDialog({
     if (kind === "docx" && buffer) return <DocxPreview buffer={buffer} />;
     if (kind === "zip" && buffer) return <ZipPreview buffer={buffer} />;
     return (
-      <div className="flex min-h-72 flex-col items-center justify-center gap-3 p-6 text-center">
+      <div className="flex min-h-72 flex-col items-center justify-center gap-2 p-6 text-center">
         <p className="text-sm text-muted-foreground">{t("不支持预览这个类型。")}</p>
-        <Button type="button" size="sm" onClick={() => onDownload(displayFile)}>
-          {t("下载")}
-        </Button>
       </div>
     );
   }
@@ -724,6 +722,7 @@ export function PreviewDialog({
               variant={editMode ? "outline" : "default"}
               onClick={() => onDownload(displayFile)}
             >
+              <Download className="size-3.5" />
               {t("下载")}
             </Button>
           </div>
@@ -941,16 +940,8 @@ export function PreviewDialog({
               ) : null}
 
               {!loading && !error && notice ? (
-                <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+                <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">
                   <p className="text-sm text-muted-foreground">{notice}</p>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => onDownload(displayFile)}
-                  >
-                    {t("下载")}
-                  </Button>
                 </div>
               ) : null}
 
