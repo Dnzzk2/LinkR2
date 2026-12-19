@@ -87,14 +87,14 @@ cp -R "${APP_PATH}" "${DMG_STAGING}/"
 ln -s /Applications "${DMG_STAGING}/Applications"
 if ! hdiutil create -volname "${APP_NAME}" -srcfolder "${DMG_STAGING}" -ov -format UDZO "${DMG_PATH}" >/dev/null; then
   # Some macOS/sandbox environments deny hdiutil's privileges to create a new
-  # filesystem on a loopback device. A hybrid HFS+/ISO image is equally
-  # drag-installable and needs no privileged mount during packaging.
-  echo "    hdiutil create unavailable; falling back to HFS+/ISO hybrid DMG..."
+  # filesystem on a loopback device. A UDF image needs no privileged mount and,
+  # unlike a HFS+ hybrid image, does not add FinderInfo xattrs to the app—those
+  # would invalidate its code signature and make macOS report it as damaged.
+  echo "    hdiutil create unavailable; falling back to UDF/UDZO DMG..."
   FALLBACK_ISO="${DMG_PATH}.iso"
   rm -f "${FALLBACK_ISO}" "${DMG_PATH}"
-  hdiutil makehybrid -hfs -iso \
-    -hfs-volume-name "${APP_NAME}" \
-    -iso-volume-name "${APP_NAME}" \
+  hdiutil makehybrid -udf -udf-version 1.50 \
+    -udf-volume-name "${APP_NAME}" \
     -default-volume-name "${APP_NAME}" \
     -o "${FALLBACK_ISO}" "${DMG_STAGING}" >/dev/null
   hdiutil convert "${FALLBACK_ISO}" -format UDZO -ov -o "${DMG_PATH}" >/dev/null
