@@ -204,6 +204,8 @@ export function FontPicker({ role }: { role: FontRole }) {
           onPointerEnter={prepare}
           onFocus={prepare}
           aria-label={label}
+          data-optical-pill="fixed"
+          data-optical-font={role === "mono" ? "mono" : undefined}
           className="flex h-9 w-full items-center justify-between gap-2 rounded-lg border border-input px-3 text-[13px] shadow-xs outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50 dark:bg-input/30"
         >
           <span className="truncate" style={{ fontFamily: fontFamily(role, value) }}>
@@ -217,6 +219,7 @@ export function FontPicker({ role }: { role: FontRole }) {
             align="start"
             sideOffset={6}
             collisionPadding={10}
+            data-optical-font="system"
             className="z-50 flex max-h-[min(350px,var(--radix-popover-content-available-height,350px))] w-[var(--radix-popover-trigger-width)] min-w-[min(264px,90vw)] flex-col overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-lg backdrop-blur-xl [font-family:var(--system-ui-font)]"
           >
             <div className="flex shrink-0 items-center gap-2 border-b px-3">

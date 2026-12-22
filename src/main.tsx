@@ -43,7 +43,7 @@ createRoot(container).render(
   <StrictMode>
     <I18nProvider>
       <FontProvider>
-        <TooltipProvider delayDuration={350}>
+        <TooltipProvider delayDuration={800} skipDelayDuration={0} disableHoverableContent>
           {isPopover ? <TrayPopoverApp /> : <App />}
         </TooltipProvider>
       </FontProvider>

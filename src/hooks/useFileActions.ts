@@ -243,15 +243,16 @@ export function useFileActions({
     setShareTargets(files);
   }
 
-  async function confirmDelete() {
-    if (!pendingDelete || !bucket) return;
+  async function confirmDelete(): Promise<string[]> {
+    if (!pendingDelete || !bucket || deleting) return [];
 
     const deletedKey = pendingDelete.key;
     const deletedSize = pendingDelete.size;
     const startedAt = performance.now();
     setDeleting(true);
     try {
-      await api.deleteObject(bucket, deletedKey);
+      const result = await api.deleteObject(bucket, deletedKey, activeConnectionId);
+      if (!result.deleted) throw new Error("未确认云端删除，已保留本地文件。");
       await holdDeleteIndicator(startedAt);
       if (activeConnectionId) {
         logActivity({
@@ -276,13 +277,18 @@ export function useFileActions({
         }));
         patchSearchResults((results) => results.filter((file) => file.key !== deletedKey));
       };
-      if (supportsViewTransition && !prefersReducedMotion) {
+      if (
+        supportsViewTransition &&
+        !prefersReducedMotion &&
+        !document.documentElement.classList.contains("auth-transition")
+      ) {
         (document as Document & { startViewTransition: (cb: () => void) => void }).startViewTransition(
           applyRemoval,
         );
       } else {
         applyRemoval();
       }
+      return [deletedKey];
     } catch (cause) {
       const message = messageOf(cause);
       if (activeConnectionId) {
@@ -298,6 +304,7 @@ export function useFileActions({
       }
       await settleSpinner(startedAt);
       notify(message, "error");
+      return [];
     } finally {
       setDeleting(false);
     }
@@ -556,21 +563,22 @@ export function useFileActions({
     }
   }
 
-  function openBatchDelete() {
-    if (selected.size === 0) return;
-    setBatchKeys([...selected]);
-    setBatchDeleteOpen(true);
-  }
-
-  function deleteSearchSelected() {
-    const keys = searchSelectedFiles().map((file) => file.key);
-    if (keys.length === 0) return;
+  function openDeleteKeys(keys: string[]) {
+    if (!keys.length) return;
     setBatchKeys(keys);
     setBatchDeleteOpen(true);
   }
 
-  async function confirmBatchDelete() {
-    if (!bucket || batchKeys.length === 0) return;
+  function openBatchDelete() {
+    openDeleteKeys([...selected]);
+  }
+
+  function deleteSearchSelected() {
+    openDeleteKeys(searchSelectedFiles().map((file) => file.key));
+  }
+
+  async function confirmBatchDelete(): Promise<string[]> {
+    if (!bucket || batchKeys.length === 0 || batchDeleting) return [];
 
     const keys = [...batchKeys];
     const selectedSizes = new Map(searchSelectedFiles().map((file) => [file.key, file.size]));
@@ -578,11 +586,11 @@ export function useFileActions({
     const startedAt = performance.now();
     setBatchDeleting(true);
     try {
-      const result = await api.deleteObjects(bucket, keys);
+      const result = await api.deleteObjects(bucket, keys, activeConnectionId);
       const failed = new Set(
         result.errors.flatMap((error) => (error.key ? [error.key] : [])),
       );
-      setSelected(failed);
+      setSelected((current) => new Set([...current].filter((key) => failed.has(key))));
       if (activeConnectionId) {
         for (const key of result.deleted) {
           logActivity({
@@ -618,16 +626,18 @@ export function useFileActions({
 
       setBatchDeleteOpen(false);
       const removed = new Set(result.deleted);
-      setSearchSelected(new Set());
+      setSearchSelected((current) => new Set([...current].filter((key) => failed.has(key))));
       patchListing((listing) => ({
         ...listing,
         files: listing.files.filter((file) => !removed.has(file.key)),
       }));
       patchSearchResults((results) => results.filter((file) => !removed.has(file.key)));
+      return result.deleted;
     } catch (cause) {
       const message = messageOf(cause);
       await settleSpinner(startedAt);
       notify(message, "error");
+      return [];
     } finally {
       setBatchDeleting(false);
     }
@@ -1022,6 +1032,7 @@ export function useFileActions({
     setBatchKeys,
     batchDeleting,
     openBatchDelete,
+    openDeleteKeys,
     deleteSearchSelected,
     confirmBatchDelete,
     pendingFolderDelete,

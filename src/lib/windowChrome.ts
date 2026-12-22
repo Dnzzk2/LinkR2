@@ -25,7 +25,7 @@ const CONTROL_SELECTOR =
   "button, a, input, select, textarea, [role='button'], [role='combobox'], [role='tab']";
 /** Matches the initial window in tauri.conf.json, in logical pixels. */
 const DEFAULT_SIZE = { width: 1280, height: 860 } as const;
-const MIN_SIZE = { width: 960, height: 640 } as const;
+const MIN_SIZE = { width: 1080, height: 680 } as const;
 /** Long enough to read as a resize, short enough to stay out of the way. */
 const ZOOM_DURATION_MS = 380;
 

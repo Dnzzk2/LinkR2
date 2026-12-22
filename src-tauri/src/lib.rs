@@ -7,6 +7,7 @@ pub mod desktop_native;
 pub mod env_file;
 pub mod invalidation;
 pub mod ledger;
+pub mod local_spaces;
 pub mod metrics;
 pub mod overview;
 pub mod quota;
@@ -99,6 +100,18 @@ fn emit_quick_upload_done(app: &AppHandle, result: &quick_upload::QuickUploadRes
         if let Some(window) = app.get_webview_window(label) {
             let _ = window.eval(&js);
         }
+    }
+}
+
+fn emit_local_capture_done(app: &AppHandle, asset: &local_spaces::SavedLocalAsset) {
+    let Ok(payload) = serde_json::to_string(asset) else {
+        return;
+    };
+    let js = format!(
+        "window.dispatchEvent(new CustomEvent('linkr2:local-capture-done', {{ detail: {payload} }}));"
+    );
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.eval(&js);
     }
 }
 
@@ -434,6 +447,10 @@ pub fn run() {
             let notify_app = app.handle().clone();
             api::set_upload_notify_handler(Arc::new(move |result| {
                 emit_quick_upload_done(&notify_app, result);
+            }));
+            let local_notify_app = app.handle().clone();
+            api::set_local_capture_notify_handler(Arc::new(move |asset| {
+                emit_local_capture_done(&local_notify_app, asset);
             }));
             let cfg = vault::quick_upload_config_typed();
             desktop_native::sync_hotkey(cfg.enabled && cfg.shortcut_enabled, &cfg.shortcut);

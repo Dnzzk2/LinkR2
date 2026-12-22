@@ -510,6 +510,7 @@ export function ActivityPage({
                       <span className="inline-flex cursor-default items-center gap-1.5">
                         <span
                           aria-hidden
+                          data-slot="status-dot"
                           className={cn("size-2 shrink-0 rounded-full", tone.dotClass)}
                         />
                         <span>{t(tone.legendLabel)}</span>
@@ -662,6 +663,7 @@ export function ActivityPage({
                             <Tooltip>
                               <TooltipTrigger asChild>
                                 <span
+                                  data-optical-align="icon"
                                   className="inline-flex items-center justify-center"
                                   aria-label={isFailed ? t("Failed") : t("Success")}
                                 >
@@ -680,6 +682,7 @@ export function ActivityPage({
                             {/* 2. Unified Action badge (Icon + Verb combined ONCE — zero duplication) */}
                             <div className="min-w-0">
                               <span
+                                data-optical-pill="compact"
                                 className={cn(
                                   "inline-flex max-w-full items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] font-medium",
                                   tone.badgeClass,

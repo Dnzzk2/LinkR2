@@ -1,6 +1,7 @@
 import {
   Activity,
   ArrowLeft,
+  ArrowUpRight,
   ChevronRight,
   CircleHelp,
   FolderOpen,
@@ -10,6 +11,7 @@ import {
   Lock,
   MoreHorizontal,
   PanelLeft,
+  PanelRight,
   RefreshCw,
   Search,
   Settings2,
@@ -82,6 +84,16 @@ type AppHeaderProps = {
   logout: () => Promise<void>;
   sidebarOpen: boolean;
   onToggleSidebar: () => void;
+  localSpaceName?: string;
+  localFullPath?: string;
+  localSegments?: string[];
+  onLocalCrumb?: (index: number) => void;
+  onRevealLocalFolder?: () => void;
+  inspectorAvailable?: boolean;
+  inspectorOpen?: boolean;
+  onToggleInspector?: () => void;
+  /** Stretch edge-to-edge on file & local views so header, toolbar, files & footer share one exact grid. */
+  fullBleed?: boolean;
 };
 
 /** Unified top bar: page title/breadcrumb pills, command trigger, status pill, and mobile controls. */
@@ -111,6 +123,15 @@ export function AppHeader({
   logout,
   sidebarOpen,
   onToggleSidebar,
+  localSpaceName,
+  localFullPath,
+  localSegments = [],
+  onLocalCrumb,
+  onRevealLocalFolder,
+  inspectorAvailable = false,
+  inspectorOpen = false,
+  onToggleInspector,
+  fullBleed = false,
 }: AppHeaderProps) {
   const { locale, t, toggleLocale } = useI18n();
   const lastInputWasPointer = useLastInputWasPointer();
@@ -124,21 +145,31 @@ export function AppHeader({
   const issueCount = issueConnections.length;
 
   const isBucketView = view === "objects" && Boolean(bucket);
+  const isLocalView = view === "local" && Boolean(localSpaceName);
   const pageTitleMeta =
     view === "usage"
-      ? { label: t("用量与监控"), Icon: Gauge }
+      ? { label: t("R2 用量"), Icon: Gauge }
       : view === "activity"
         ? { label: t("操作记录"), Icon: Activity }
         : view === "preferences"
           ? { label: t("偏好设置"), Icon: Settings2 }
-          : { label: t("Overview"), Icon: LayoutDashboard };
+          : view === "local"
+            ? { label: localSpaceName || t("本地空间"), Icon: FolderOpen }
+            : { label: t("Overview"), Icon: LayoutDashboard };
 
   return (
         <header
           data-window-drag
+          data-app-header="true"
+          data-full-bleed={fullBleed ? "true" : undefined}
           className="relative h-12 shrink-0 select-none border-b border-border/60 bg-transparent"
         >
-          <div className="app-header-inner mx-auto flex h-full w-full max-w-6xl items-center gap-2 px-5 md:px-8">
+          <div
+            className={cn(
+              "app-header-inner flex h-full w-full items-center gap-2 px-5 @container/header",
+              fullBleed ? "md:px-7" : "mx-auto max-w-6xl md:px-8",
+            )}
+          >
           <div
             className={cn(
               "hidden shrink-0 transition-[width,opacity,margin] duration-250 ease-[var(--ease-out)] motion-reduce:transition-none md:flex",
@@ -148,20 +179,15 @@ export function AppHeader({
             )}
             aria-hidden={sidebarOpen}
           >
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <button
-                  type="button"
-                  tabIndex={sidebarOpen ? -1 : undefined}
-                  aria-label={t("展开侧边栏")}
-                  onClick={onToggleSidebar}
-                  className={HEADER_ICON_PILL}
-                >
-                  <PanelLeft className="size-3.5" />
-                </button>
-              </TooltipTrigger>
-              <TooltipContent>{t("展开侧边栏")}</TooltipContent>
-            </Tooltip>
+            <button
+              type="button"
+              tabIndex={sidebarOpen ? -1 : undefined}
+              aria-label={t("展开侧边栏")}
+              onClick={onToggleSidebar}
+              className={HEADER_ICON_PILL}
+            >
+              <PanelLeft className="size-3.5" />
+            </button>
           </div>
 
           <div className="flex items-center gap-2 md:hidden">
@@ -169,22 +195,80 @@ export function AppHeader({
           </div>
 
           <div className="hidden h-full min-w-0 flex-1 items-center gap-2 md:flex">
-            {isBucketView ? (
+            {isLocalView ? (
               <div className="flex min-w-0 max-w-full items-center gap-1.5">
-                {bucketTab === "usage" && onBucketTabChange ? (
+                <nav
+                  aria-label={t("当前路径")}
+                  className={cn(HEADER_PILL_BASE, "gap-0.5 px-2 font-normal")}
+                >
+                  <span className="shrink-0 whitespace-nowrap pl-1 pr-0.5 text-muted-foreground">
+                    {t("本地空间")}
+                  </span>
+                  <ChevronRight className="size-3 shrink-0 text-muted-foreground/50" />
+                  <button
+                    type="button"
+                    className={cn(
+                      "inline-flex h-6 min-w-0 cursor-pointer items-center gap-1.5 rounded-sm px-1.5 font-medium transition-colors hover:bg-black/[0.05] dark:hover:bg-white/[0.08]",
+                      localSegments.length > 0
+                        ? "text-muted-foreground hover:text-foreground"
+                        : "text-foreground",
+                    )}
+                    onClick={() => onLocalCrumb?.(-1)}
+                  >
+                    <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" />
+                    <span className="truncate">{localSpaceName}</span>
+                  </button>
+                  {localSegments.map((segment, index) => (
+                    <span
+                      key={localSegments.slice(0, index + 1).join("/")}
+                      className="flex min-w-0 items-center gap-0.5"
+                    >
+                      <ChevronRight className="size-3 shrink-0 text-muted-foreground/50" />
+                      <button
+                        type="button"
+                        className={cn(
+                          "inline-flex h-6 min-w-0 max-w-48 cursor-pointer items-center rounded-sm px-1.5 font-medium transition-colors hover:bg-black/[0.05] dark:hover:bg-white/[0.08]",
+                          index === localSegments.length - 1
+                            ? "text-foreground"
+                            : "text-muted-foreground hover:text-foreground",
+                        )}
+                        onClick={() => onLocalCrumb?.(index)}
+                      >
+                        <span className="truncate">{segment}</span>
+                      </button>
+                    </span>
+                  ))}
+                </nav>
+                {onRevealLocalFolder ? (
                   <Tooltip>
                     <TooltipTrigger asChild>
                       <button
                         type="button"
-                        onClick={() => onBucketTabChange("files")}
-                        aria-label={t("返回文件")}
+                        aria-label="在 Finder 中打开当前文件夹"
+                        onClick={onRevealLocalFolder}
                         className={HEADER_ICON_PILL}
                       >
-                        <ArrowLeft className="size-3.5" />
+                        <ArrowUpRight className="size-3.5" />
                       </button>
                     </TooltipTrigger>
-                    <TooltipContent>{t("返回文件")}</TooltipContent>
+                    <TooltipContent>
+                      <span className="font-mono text-[11px]">{localFullPath || localSpaceName}</span>
+                      <span className="ml-1.5 opacity-75">在访达中打开</span>
+                    </TooltipContent>
                   </Tooltip>
+                ) : null}
+              </div>
+            ) : isBucketView ? (
+              <div className="flex min-w-0 max-w-full items-center gap-1.5">
+                {bucketTab === "usage" && onBucketTabChange ? (
+                  <button
+                    type="button"
+                    onClick={() => onBucketTabChange("files")}
+                    aria-label={t("返回文件")}
+                    className={HEADER_ICON_PILL}
+                  >
+                    <ArrowLeft className="size-3.5" />
+                  </button>
                 ) : null}
                 <nav
                   aria-label={t("当前路径")}
@@ -286,7 +370,7 @@ export function AppHeader({
           >
             <Search className="size-3.5 shrink-0" />
             <span className="min-w-0 truncate text-left">{t("搜索")}</span>
-            <span className="ml-1 flex shrink-0 items-center gap-1">
+            <span className="ml-1 hidden shrink-0 items-center gap-1 @[450px]/header:flex">
               {COMMAND_KEYS.map((key) => (
                 <kbd
                   key={key}
@@ -315,6 +399,8 @@ export function AppHeader({
               
             >
               <span
+                aria-hidden
+                data-slot="status-dot"
                 className={cn(
                   "size-2 rounded-full",
                   issueCount > 0
@@ -330,6 +416,29 @@ export function AppHeader({
                   : "All OK"}
               </span>
             </button>
+          ) : null}
+
+          {inspectorAvailable && onToggleInspector ? (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  aria-label={t("切换详情栏")}
+                  aria-pressed={inspectorOpen}
+                  onClick={onToggleInspector}
+                  className={cn(
+                    HEADER_ICON_PILL,
+                    "hidden md:inline-flex",
+                    inspectorOpen && "text-[var(--brand)] hover:text-[var(--brand)]",
+                  )}
+                >
+                  <PanelRight className="size-3.5" />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent>
+                {inspectorOpen ? "收起详情栏 (⌘I)" : "展开详情栏 (⌘I)"}
+              </TooltipContent>
+            </Tooltip>
           ) : null}
 
           {!isBucketView ? (
@@ -451,7 +560,7 @@ export function AppHeader({
                 <FolderOpen /> {t("浏览文件")}
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => setView("usage")}>
-                <Gauge /> {t("用量与监控")}
+                <Gauge /> {t("R2 用量")}
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => setView("activity")}>
                 <Activity /> {t("操作记录")}

@@ -44,6 +44,7 @@ Configure appearance (Light / Dark / System), Chinese / English UI, default buck
 - **Fast Direct Uploads & File Management**: Presigned PUT for small files and 8 MiB 3-way concurrent multipart uploads with retry, resume, and conflict resolution (`overwrite` / `skip` / `rename`). Supports folder uploads, inline `F2` rename, batch streamed ZIP downloads, and in-place HTTP Headers (`Cache-Control`, `Content-Type`, `Content-Disposition`, `Content-Encoding`) & `x-amz-meta-*` metadata editing.
 - **Rich Local Previews & Inline Editing**: Quick Look gallery (`Space` to toggle, `←` / `→` with background preloading) for images (with multi-step zoom, Ctrl/⌘+wheel zoom, and drag-to-pan), video, audio, PDF, Markdown, CSV/TSV, XLSX, JSON, syntax-highlighted code, DOCX, HTML, and ZIP — plus inline editing and saving for text/code files.
 - **Global Shortcut Quick Image Host**: Upload clipboard images or copied files (`Cmd+Shift+U`) with optional EXIF stripping, resizing, WebP/JPEG transcoding, custom path templates, and automatic Markdown/URL/HTML link copy.
+- **Chrome Image Capture**: Hover a web page image and click once to upload it to the saved Quick Upload destination, or use the image context menu. The compact popup shows the destination and recent captures. See [extension/README.md](extension/README.md).
 - **Encrypted Local Vault & Thumbnail Cache**: `scrypt` (`N=32768, r=8, p=1`) + `AES-256-GCM` vault with Touch ID unlock, password rotation, integrity-checked JSON backup/restore, and vault-scoped encrypted 256px thumbnail caching with automatic LRU eviction.
 - **Quota Guardrails & Analytics**: Free-tier tracking via Cloudflare Analytics with local bucket scan + operation ledger fallback, observe / balanced / strict quota presets, and manual upload targeting that never switches accounts automatically.
 - **Global Search**: Prefix search and cancellable recursive whole-bucket scan with explicit Class A cost awareness.
@@ -93,6 +94,16 @@ Run Rust and TypeScript unit tests:
 
 ```bash
 npm test
+```
+
+Run the Chrome extension tests:
+
+```bash
+npm run extension:test
+cargo build --offline --manifest-path src-tauri/Cargo.toml --bin r2lab-api
+npm run extension:bridge
+# Optional real-Chrome UI test:
+npm run extension:browser
 ```
 
 Package macOS `.app` and `.dmg` bundles (outputs to `src-tauri/target/release/bundle/`):

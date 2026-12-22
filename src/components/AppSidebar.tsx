@@ -1,12 +1,15 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import {
   Activity,
+  Folder,
+  FolderOpen,
   FolderPlus,
   Gauge,
   Languages,
   Layers,
   LayoutDashboard,
+  Link2,
   Lock,
   MoreHorizontal,
   Pencil,
@@ -14,6 +17,7 @@ import {
   Settings2,
   Shield,
   Trash2,
+  Unlink,
 } from "lucide-react";
 
 import { Brand } from "@/components/Brand";
@@ -36,6 +40,7 @@ import { useI18n } from "@/lib/i18n";
 import { bucketDisplayName } from "@/lib/paths";
 import { cn } from "@/lib/utils";
 import { useAnimatedHeight } from "@/hooks/useAnimatedHeight";
+import { LOCAL_DRAG_MIME } from "@/lib/localSort";
 import type { ThemeMode } from "@/hooks/useTheme";
 import type {
   AppView,
@@ -43,6 +48,7 @@ import type {
   ConnectionHealth,
   ConnectionInfo,
   ConnectionIssue,
+  LocalSpaceSummary,
   Usage,
 } from "@/types";
 
@@ -126,6 +132,19 @@ type AppSidebarProps = {
   onBucketAlias: (connection: ConnectionInfo, bucket: string) => void;
   usages?: Record<string, Usage>;
   warningPercent?: number;
+  localSpaces?: LocalSpaceSummary[];
+  activeLocalSpaceId?: string;
+  onOpenLocalSpace?: (space: LocalSpaceSummary) => void;
+  onCreateLocalSpace?: (mode: "create" | "link") => void;
+  onRenameLocalSpace?: (space: LocalSpaceSummary) => void;
+  onRemoveLocalSpace?: (space: LocalSpaceSummary) => void;
+  onRevealLocalSpace?: (space: LocalSpaceSummary) => void;
+  onDropLocalToBucket?: (
+    spaceId: string,
+    relativePaths: string[],
+    connection: ConnectionInfo,
+    bucketName: string,
+  ) => void;
 };
 
 /** Connection/bucket navigation, workspace pages and the utility footer. */
@@ -159,8 +178,17 @@ export function AppSidebar({
   onBucketAlias,
   usages,
   warningPercent = 80,
+  localSpaces = [],
+  activeLocalSpaceId = "",
+  onOpenLocalSpace,
+  onCreateLocalSpace,
+  onRenameLocalSpace,
+  onRemoveLocalSpace,
+  onRevealLocalSpace,
+  onDropLocalToBucket,
 }: AppSidebarProps) {
   const { locale, t, toggleLocale } = useI18n();
+  const [dropBucketKey, setDropBucketKey] = useState<string | null>(null);
 
   // Real free-tier storage summary across unique Cloudflare accounts.
   const guardrail = (() => {
@@ -196,21 +224,16 @@ export function AppSidebar({
         >
           {/* Pinned to the sidebar's right edge, level with traffic lights & AppHeader. */}
           <div className="relative flex h-7 w-full items-center">
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={t("收起侧边栏")}
-                  onClick={onToggleSidebar}
-                  className="absolute top-1/2 right-0.5 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                >
-                  <PanelLeftClose />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>{t("收起侧边栏")}</TooltipContent>
-            </Tooltip>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label={t("收起侧边栏")}
+              onClick={onToggleSidebar}
+              className="absolute top-1/2 right-0.5 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+            >
+              <PanelLeftClose />
+            </Button>
           </div>
         </div>
         <ScrollArea
@@ -232,7 +255,7 @@ export function AppSidebar({
             >
               <LayoutDashboard />
             </NavItem>
-            <NavItem active={view === "usage"} label={t("用量与监控")} onClick={() => setView("usage")}>
+            <NavItem active={view === "usage"} label={t("R2 用量")} onClick={() => setView("usage")}>
               <Gauge />
             </NavItem>
             <NavItem
@@ -244,11 +267,115 @@ export function AppSidebar({
             </NavItem>
           </div>
 
+          {onCreateLocalSpace ? (
+            <div className="space-y-0.5">
+              <div className="group/local relative flex h-7 items-center justify-between px-2.5">
+                <p className="text-[11px] font-medium tracking-wide text-muted-foreground">
+                  {t("本地空间")}
+                </p>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      className="size-5 rounded-md text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover/local:opacity-100 data-[state=open]:opacity-100"
+                      aria-label={t("添加本地灵感文件夹")}
+                    >
+                      <Plus className="size-3" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent side="right" align="start" className="min-w-44 whitespace-nowrap">
+                    <DropdownMenuItem onSelect={() => onCreateLocalSpace("create")}>
+                      <FolderPlus /> {t("新建灵感文件夹")}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => onCreateLocalSpace("link")}>
+                      <Link2 /> {t("关联已有文件夹")}
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
+
+              {localSpaces.length === 0 ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-8 w-full justify-start gap-2.5 rounded-[9px] px-2.5 text-xs text-muted-foreground hover:text-foreground"
+                  onClick={() => onCreateLocalSpace("create")}
+                >
+                  <FolderPlus className="size-3.5 shrink-0" />
+                  <span className="truncate">{t("新建或关联文件夹")}</span>
+                </Button>
+              ) : (
+                localSpaces.map((space) => {
+                  const isActiveSpace =
+                    view === "local" && activeLocalSpaceId === space.id;
+                  return (
+                    <div key={space.id} className="group relative">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        aria-current={isActiveSpace ? "page" : undefined}
+                        className={cn(
+                          "h-8 w-full justify-start gap-2.5 rounded-[9px] px-2.5 pr-7 text-[13px] font-medium",
+                          isActiveSpace
+                            ? "bg-card/90 text-foreground shadow-[0_1px_3px_rgba(15,23,42,0.06),inset_0_1px_0_rgba(255,255,255,0.9)] hover:bg-card! hover:text-foreground! dark:bg-white/10 dark:shadow-none"
+                            : "text-muted-foreground hover:bg-black/[0.04] hover:text-foreground dark:hover:bg-white/[0.05]",
+                        )}
+                        onClick={() => onOpenLocalSpace?.(space)}
+                      >
+                        <span className="relative flex size-4 shrink-0 items-center justify-center">
+                          <Folder className="size-[15px]" />
+                          {!space.exists ? (
+                            <span
+                              className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-amber-500"
+                              title="文件夹路径不存在"
+                            />
+                          ) : null}
+                        </span>
+                        <span className="truncate">{space.name}</span>
+                      </Button>
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-xs"
+                            className="absolute top-1/2 right-1 -translate-y-1/2 opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100"
+                            aria-label={t("本地空间操作 {name}", { name: space.name })}
+                          >
+                            <MoreHorizontal />
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent side="right" align="start" className="min-w-44 whitespace-nowrap">
+                          <DropdownMenuItem onSelect={() => onRevealLocalSpace?.(space)}>
+                            <FolderOpen /> {t("在 Finder 中打开")}
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onSelect={() => onRenameLocalSpace?.(space)}>
+                            <Pencil /> {t("修改显示名称")}
+                          </DropdownMenuItem>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem
+                            variant="destructive"
+                            onSelect={() => onRemoveLocalSpace?.(space)}
+                          >
+                            <Unlink /> {t("取消关联（不删文件）")}
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          ) : null}
+
           {connections.length === 0 ? (
             <div className="space-y-1">
               <div className="relative flex h-7 items-center px-2.5">
                 <p className="text-[11px] font-medium tracking-wide text-muted-foreground">
-                  {t("连接")}
+                  {t("R2 云端")}
                 </p>
               </div>
               <Button
@@ -281,7 +408,11 @@ export function AppSidebar({
                       }}
                       
                     >
-                      <span className="truncate">{connection.name}</span>
+                      <span className="truncate">
+                        {/^r2\b/i.test(connection.name.trim())
+                          ? connection.name
+                          : `R2 · ${connection.name}`}
+                      </span>
                       <ConnectionStatusDot
                         health={health}
                         issue={issue}
@@ -291,24 +422,19 @@ export function AppSidebar({
 
                     <div className="flex items-center gap-0.5">
                       {index === 0 ? (
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon-xs"
-                              className="size-5 rounded-md text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover/conn:opacity-100"
-                              onClick={() => {
-                                setEditingConnection(null);
-                                setConnectionOpen(true);
-                              }}
-                              aria-label={t("添加连接")}
-                            >
-                              <Plus className="size-3" />
-                            </Button>
-                          </TooltipTrigger>
-                          <TooltipContent>{t("添加连接")}</TooltipContent>
-                        </Tooltip>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-xs"
+                          className="size-5 rounded-md text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover/conn:opacity-100"
+                          onClick={() => {
+                            setEditingConnection(null);
+                            setConnectionOpen(true);
+                          }}
+                          aria-label={t("添加连接")}
+                        >
+                          <Plus className="size-3" />
+                        </Button>
                       ) : null}
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
@@ -366,8 +492,56 @@ export function AppSidebar({
                             connection.id === activeConnectionId &&
                             view === "objects" &&
                             item.name === bucket;
+                          const bucketDragKey = `${connection.id}::${item.name}`;
+                          const isDropTarget = dropBucketKey === bucketDragKey;
                           return (
-                            <div key={item.name} className="group relative">
+                            <div
+                              key={item.name}
+                              className="group relative"
+                              onDragOver={(e) => {
+                                if (!onDropLocalToBucket) return;
+                                if (e.dataTransfer.types.includes(LOCAL_DRAG_MIME)) {
+                                  e.preventDefault();
+                                  e.dataTransfer.dropEffect = "copy";
+                                  if (dropBucketKey !== bucketDragKey) {
+                                    setDropBucketKey(bucketDragKey);
+                                  }
+                                }
+                              }}
+                              onDragLeave={() => {
+                                if (dropBucketKey === bucketDragKey) {
+                                  setDropBucketKey(null);
+                                }
+                              }}
+                              onDrop={(e) => {
+                                if (!onDropLocalToBucket) return;
+                                const raw = e.dataTransfer.getData(LOCAL_DRAG_MIME);
+                                setDropBucketKey(null);
+                                if (!raw) return;
+                                e.preventDefault();
+                                e.stopPropagation();
+                                try {
+                                  const parsed = JSON.parse(raw) as {
+                                    spaceId?: string;
+                                    relativePaths?: string[];
+                                  };
+                                  if (
+                                    parsed.spaceId &&
+                                    Array.isArray(parsed.relativePaths) &&
+                                    parsed.relativePaths.length > 0
+                                  ) {
+                                    onDropLocalToBucket(
+                                      parsed.spaceId,
+                                      parsed.relativePaths,
+                                      connection,
+                                      item.name,
+                                    );
+                                  }
+                                } catch {
+                                  // Ignore malformed drag payload.
+                                }
+                              }}
+                            >
                               <Button
                                 type="button"
                                 variant="ghost"
@@ -375,9 +549,11 @@ export function AppSidebar({
                                 
                                 className={cn(
                                   "h-8 w-full justify-start gap-2.5 rounded-[9px] px-2.5 pr-7 text-[13px] font-medium",
-                                  isActiveBucket
-                                    ? "bg-card/90 text-foreground shadow-[0_1px_3px_rgba(15,23,42,0.06),inset_0_1px_0_rgba(255,255,255,0.9)] hover:bg-card! hover:text-foreground! dark:bg-white/10 dark:shadow-none"
-                                    : "text-muted-foreground hover:bg-black/[0.04] hover:text-foreground dark:hover:bg-white/[0.05]",
+                                  isDropTarget
+                                    ? "bg-[var(--brand-soft)] text-[var(--brand)] ring-2 ring-[var(--brand)]/60"
+                                    : isActiveBucket
+                                      ? "bg-card/90 text-foreground shadow-[0_1px_3px_rgba(15,23,42,0.06),inset_0_1px_0_rgba(255,255,255,0.9)] hover:bg-card! hover:text-foreground! dark:bg-white/10 dark:shadow-none"
+                                      : "text-muted-foreground hover:bg-black/[0.04] hover:text-foreground dark:hover:bg-white/[0.05]",
                                 )}
                                 onClick={() => void openBucketEntry(connection, item.name)}
                               >
@@ -474,7 +650,7 @@ export function AppSidebar({
           >
             <div className="flex items-baseline justify-between gap-2 text-[11px] tabular-nums">
               <span className="font-medium text-muted-foreground">
-                {locale === "zh" ? "存储" : "Storage"}
+                {locale === "zh" ? "R2 存储" : "R2 Storage"}
               </span>
               <span className="text-muted-foreground">
                 <strong className="font-medium text-foreground">

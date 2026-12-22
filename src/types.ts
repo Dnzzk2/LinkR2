@@ -11,7 +11,7 @@ export type VaultStatus = {
 };
 
 /** Top-level screens: the file browser doubles as the overview when no bucket is open. */
-export type AppView = "objects" | "usage" | "activity" | "preferences";
+export type AppView = "objects" | "local" | "usage" | "activity" | "preferences";
 
 export type ConnectionHealth = "unknown" | "testing" | "ok" | "error";
 
@@ -464,4 +464,89 @@ export type VaultBackupVerifyResult = {
   connectionCount: number;
   format: string;
   exportedAt?: string | null;
+};
+
+export type LocalSpaceSummary = {
+  id: string;
+  name: string;
+  rootPath: string;
+  createdAt: string;
+  exists: boolean;
+};
+
+export type UploadReceipt = {
+  connectionId: string;
+  bucket: string;
+  key: string;
+  url: string;
+  formattedLink: string;
+  isPresigned: boolean;
+  isPublicHost: boolean;
+  uploadedAt: string;
+  etag?: string;
+};
+
+export type LocalFolderEntry = {
+  relativePath: string;
+  name: string;
+};
+
+export type LocalFileEntry = {
+  relativePath: string;
+  name: string;
+  size: number;
+  lastModified: string;
+  contentType: string;
+  width?: number;
+  height?: number;
+  sourcePageUrl?: string;
+  sourceTitle?: string;
+  capturedAt?: string;
+  locallyModified?: boolean;
+  uploads: UploadReceipt[];
+};
+
+export type LocalListing = {
+  space: {
+    id: string;
+    name: string;
+    rootPath: string;
+    createdAt: string;
+  };
+  subpath: string;
+  exists: boolean;
+  folders: LocalFolderEntry[];
+  files: LocalFileEntry[];
+  manualOrder?: string[];
+};
+
+export type LocalReceiptMatch = {
+  keys: string[];
+  fingerprint: string;
+  spaceId: string;
+  spaceName: string;
+  relativePath: string;
+  name: string;
+  exists: boolean;
+};
+
+export type PromotedLocalItem = {
+  relativePath: string;
+  connectionId: string;
+  bucket: string;
+  key: string;
+  url: string;
+  formattedLink: string;
+  isPresigned: boolean;
+  isPublicHost: boolean;
+  trashedLocal: boolean;
+  reusedExisting: boolean;
+};
+
+export type LocalPromoteResult = {
+  items: PromotedLocalItem[];
+  errors: Array<{ path: string; message: string }>;
+  warnings: Array<{ path: string; message: string }>;
+  clipboardText: string;
+  copied: boolean;
 };

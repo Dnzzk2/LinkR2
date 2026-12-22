@@ -233,6 +233,7 @@ export function BucketUsageStrip({
               {quotaBytes > 0 ? (
                 <div
                   aria-hidden="true"
+                  data-optical-align="icon"
                   className="h-1 w-14 overflow-hidden rounded-full bg-foreground/[0.08]"
                 >
                   <div
@@ -307,8 +308,11 @@ export function BucketUsageStrip({
         <div className="overview-card grid divide-y divide-border/60 overflow-hidden sm:grid-cols-2 sm:divide-x sm:divide-y-0 lg:grid-cols-4">
           <div className="p-5">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-foreground/[0.05] text-foreground/75 dark:bg-white/[0.06]">
+              <div data-optical-row="tile" className="flex items-center gap-2 text-xs text-muted-foreground">
+                <span
+                  data-optical-tile="true"
+                  className="flex size-6 shrink-0 items-center justify-center rounded-md bg-foreground/[0.05] text-foreground/75 dark:bg-white/[0.06]"
+                >
                   <HardDrive className="size-3.5" />
                 </span>
                 <span className="font-medium text-foreground/85">{t("当前存储")}</span>
@@ -343,8 +347,11 @@ export function BucketUsageStrip({
           </div>
 
           <div className="p-5">
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-foreground/[0.05] text-foreground/75 dark:bg-white/[0.06]">
+            <div data-optical-row="tile" className="flex items-center gap-2 text-xs text-muted-foreground">
+              <span
+                data-optical-tile="true"
+                className="flex size-6 shrink-0 items-center justify-center rounded-md bg-foreground/[0.05] text-foreground/75 dark:bg-white/[0.06]"
+              >
                 <FolderOpen className="size-3.5" />
               </span>
               <span className="font-medium text-foreground/85">{t("对象数量")}</span>
@@ -369,8 +376,11 @@ export function BucketUsageStrip({
           </div>
 
           <div className="p-5">
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-foreground/[0.05] text-foreground/75 dark:bg-white/[0.06]">
+            <div data-optical-row="tile" className="flex items-center gap-2 text-xs text-muted-foreground">
+              <span
+                data-optical-tile="true"
+                className="flex size-6 shrink-0 items-center justify-center rounded-md bg-foreground/[0.05] text-foreground/75 dark:bg-white/[0.06]"
+              >
                 <ArrowUpRight className="size-3.5" />
               </span>
               <span className="font-medium text-foreground/85">{`${t("账号")} · ${t("本月 Class A")}`}</span>
@@ -398,8 +408,11 @@ export function BucketUsageStrip({
           </div>
 
           <div className="p-5">
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-foreground/[0.05] text-foreground/75 dark:bg-white/[0.06]">
+            <div data-optical-row="tile" className="flex items-center gap-2 text-xs text-muted-foreground">
+              <span
+                data-optical-tile="true"
+                className="flex size-6 shrink-0 items-center justify-center rounded-md bg-foreground/[0.05] text-foreground/75 dark:bg-white/[0.06]"
+              >
                 <ArrowDownLeft className="size-3.5" />
               </span>
               <span className="font-medium text-foreground/85">{`${t("账号")} · ${t("本月 Class B")}`}</span>

@@ -4,10 +4,34 @@ import { cn } from "@/lib/utils"
 import { CheckIcon, ChevronRightIcon, CircleIcon } from "lucide-react"
 import { ContextMenu as ContextMenuPrimitive } from "radix-ui"
 
+let lastContextMenuInteractionAt = 0
+
+function markContextMenuInteraction() {
+  lastContextMenuInteractionAt = performance.now()
+}
+
+/**
+ * True briefly after a context menu closes or executes an item, preventing stray
+ * click-through events on underlying images/canvas from clearing selection.
+ */
+export function wasContextMenuJustClosed(windowMs = 220): boolean {
+  return performance.now() - lastContextMenuInteractionAt < windowMs
+}
+
 function ContextMenu({
+  onOpenChange,
   ...props
 }: React.ComponentProps<typeof ContextMenuPrimitive.Root>) {
-  return <ContextMenuPrimitive.Root data-slot="context-menu" {...props} />
+  return (
+    <ContextMenuPrimitive.Root
+      data-slot="context-menu"
+      onOpenChange={(open) => {
+        if (!open) markContextMenuInteraction()
+        onOpenChange?.(open)
+      }}
+      {...props}
+    />
+  )
 }
 
 function ContextMenuTrigger({
@@ -77,11 +101,22 @@ function ContextMenuSubTrigger({
 
 function ContextMenuSubContent({
   className,
+  onClick,
+  onPointerDown,
   ...props
 }: React.ComponentProps<typeof ContextMenuPrimitive.SubContent>) {
   return (
     <ContextMenuPrimitive.SubContent
       data-slot="context-menu-sub-content"
+      onClick={(event) => {
+        event.stopPropagation()
+        markContextMenuInteraction()
+        onClick?.(event)
+      }}
+      onPointerDown={(event) => {
+        event.stopPropagation()
+        onPointerDown?.(event)
+      }}
       className={cn(
         "z-50 min-w-[8rem] origin-(--radix-context-menu-content-transform-origin) will-change-transform overflow-hidden rounded-md border bg-popover p-1 text-popover-foreground shadow-lg duration-[160ms] data-[state=closed]:duration-100 data-[side=bottom]:slide-in-from-top-1 data-[side=left]:slide-in-from-right-1 data-[side=right]:slide-in-from-left-1 data-[side=top]:slide-in-from-bottom-1 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-98 data-[state=closed]:ease-[var(--ease-in)] data-[state=open]:animate-in data-[state=open]:ease-[var(--ease-out)] data-[state=open]:fade-in-0 data-[state=open]:zoom-in-[0.97]",
         className
@@ -94,12 +129,23 @@ function ContextMenuSubContent({
 function ContextMenuContent({
   className,
   children,
+  onClick,
+  onPointerDown,
   ...props
 }: React.ComponentProps<typeof ContextMenuPrimitive.Content>) {
   return (
     <ContextMenuPrimitive.Portal>
       <ContextMenuPrimitive.Content
         data-slot="context-menu-content"
+        onClick={(event) => {
+          event.stopPropagation()
+          markContextMenuInteraction()
+          onClick?.(event)
+        }}
+        onPointerDown={(event) => {
+          event.stopPropagation()
+          onPointerDown?.(event)
+        }}
         className={cn(
           "z-50 flex max-h-(--radix-context-menu-content-available-height) min-w-[8rem] origin-(--radix-context-menu-content-transform-origin) flex-col will-change-transform overflow-hidden rounded-md border bg-popover p-0 text-popover-foreground shadow-md duration-[160ms] data-[state=closed]:duration-100 data-[side=bottom]:slide-in-from-top-1 data-[side=left]:slide-in-from-right-1 data-[side=right]:slide-in-from-left-1 data-[side=top]:slide-in-from-bottom-1 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-98 data-[state=closed]:ease-[var(--ease-in)] data-[state=open]:animate-in data-[state=open]:ease-[var(--ease-out)] data-[state=open]:fade-in-0 data-[state=open]:zoom-in-[0.97]",
           className
@@ -122,6 +168,9 @@ function ContextMenuItem({
   className,
   inset,
   variant = "default",
+  onClick,
+  onPointerDown,
+  onSelect,
   ...props
 }: React.ComponentProps<typeof ContextMenuPrimitive.Item> & {
   inset?: boolean
@@ -132,6 +181,20 @@ function ContextMenuItem({
       data-slot="context-menu-item"
       data-inset={inset}
       data-variant={variant}
+      onPointerDown={(event) => {
+        event.stopPropagation()
+        markContextMenuInteraction()
+        onPointerDown?.(event)
+      }}
+      onClick={(event) => {
+        event.stopPropagation()
+        markContextMenuInteraction()
+        onClick?.(event)
+      }}
+      onSelect={(event) => {
+        markContextMenuInteraction()
+        onSelect?.(event)
+      }}
       className={cn(
         "relative flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 data-[inset]:pl-8 data-[variant=destructive]:text-destructive data-[variant=destructive]:focus:bg-destructive/10 data-[variant=destructive]:focus:text-destructive dark:data-[variant=destructive]:focus:bg-destructive/20 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 [&_svg:not([class*='text-'])]:text-muted-foreground data-[variant=destructive]:*:[svg]:text-destructive!",
         className

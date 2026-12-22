@@ -161,6 +161,18 @@ mod ffi {
         pub fn linkr2_system_fonts(out_bytes: *mut *mut u8, out_len: *mut usize) -> i32;
         pub fn linkr2_set_hotkey_callback(callback: extern "C" fn());
         pub fn linkr2_register_hotkey(key_code: u32, modifiers: u32) -> i32;
+        pub fn linkr2_pick_directory(
+            title_utf8: *const c_char,
+            default_dir_utf8: *const c_char,
+            out_buf: *mut c_char,
+            out_cap: usize,
+        ) -> i32;
+        pub fn linkr2_reveal_in_finder(path_utf8: *const c_char) -> i32;
+        pub fn linkr2_trash_item(
+            path_utf8: *const c_char,
+            err_buf: *mut c_char,
+            err_cap: usize,
+        ) -> i32;
     }
 }
 
@@ -483,6 +495,102 @@ pub fn notify(title: &str, message: &str) {
     }
     #[cfg(not(target_os = "macos"))]
     let _ = (title, message);
+}
+
+pub fn pick_directory(title: &str, default_dir: Option<&str>) -> Result<Option<PathBuf>, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let title_c = c_str(title)?;
+        let default_c = c_str(default_dir.unwrap_or(""))?;
+        let mut buf = vec![0u8; 4096];
+        let status = unsafe {
+            ffi::linkr2_pick_directory(
+                title_c.as_ptr(),
+                default_c.as_ptr(),
+                buf.as_mut_ptr().cast(),
+                buf.len(),
+            )
+        };
+        match status {
+            1 => {
+                let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+                let path = String::from_utf8_lossy(&buf[..end]).to_string();
+                if path.is_empty() {
+                    Ok(None)
+                } else {
+                    Ok(Some(PathBuf::from(path)))
+                }
+            }
+            0 => Ok(None),
+            _ => Err("无法打开文件夹选择器。".to_string()),
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (title, default_dir);
+        Err("当前系统暂不支持原生文件夹选择器，请直接输入路径。".to_string())
+    }
+}
+
+pub fn reveal_in_finder(path: &std::path::Path) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let path_str = path
+            .to_str()
+            .ok_or_else(|| "路径包含无效字符。".to_string())?;
+        let path_c = c_str(path_str)?;
+        let ok = unsafe { ffi::linkr2_reveal_in_finder(path_c.as_ptr()) };
+        if ok == 1 {
+            Ok(())
+        } else {
+            Err("无法在 Finder 中打开该路径。".to_string())
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = path;
+        Err("当前系统暂不支持在文件管理器中定位。".to_string())
+    }
+}
+
+pub fn trash_item(path: &std::path::Path) -> Result<(), String> {
+    if !path.exists() {
+        return Ok(());
+    }
+    // In headless tests (or if explicitly requested), avoid polluting the user's real Trash.
+    if cfg!(test) || (cfg!(debug_assertions) && std::env::var("R2LAB_TEST_DIRECT_DELETE").as_deref() == Ok("1")) {
+        return if path.is_dir() {
+            std::fs::remove_dir_all(path).map_err(|e| format!("删除目录失败：{e}"))
+        } else {
+            std::fs::remove_file(path).map_err(|e| format!("删除文件失败：{e}"))
+        };
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let path_str = path
+            .to_str()
+            .ok_or_else(|| "路径包含无效字符。".to_string())?;
+        let path_c = c_str(path_str)?;
+        let mut err_buf = vec![0u8; 512];
+        let ok = unsafe {
+            ffi::linkr2_trash_item(path_c.as_ptr(), err_buf.as_mut_ptr().cast(), err_buf.len())
+        };
+        if ok == 1 {
+            Ok(())
+        } else {
+            let end = err_buf.iter().position(|&b| b == 0).unwrap_or(err_buf.len());
+            let msg = String::from_utf8_lossy(&err_buf[..end]).trim().to_string();
+            Err(if msg.is_empty() {
+                "移入废纸篓失败。".to_string()
+            } else {
+                format!("移入废纸篓失败：{msg}")
+            })
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Err("当前系统暂不支持移入废纸篓，已保留本地文件。".to_string())
+    }
 }
 
 #[cfg(test)]

@@ -1,12 +1,18 @@
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
 /** Snappy spring with a small settle: ζ ≈ 0.75, ~300ms to rest. */
 const STIFFNESS = 400;
 const DAMPING = 30;
 
-export type SegmentedOption<T extends string> = { value: T; label: string };
+export type SegmentedOption<T extends string> = {
+  value: T;
+  label: string;
+  icon?: ReactNode;
+  iconOnly?: boolean;
+};
 
 type SegmentedControlProps<T extends string> = {
   value: T;
@@ -140,20 +146,32 @@ export function SegmentedControl<T extends string>({
       />
       {options.map((option) => {
         const active = option.value === value;
-        return (
+        const button = (
           <button
             key={option.value}
             type="button"
             data-active={active}
+            data-segmented-option={option.iconOnly ? "icon" : "true"}
             aria-pressed={active}
+            aria-label={option.iconOnly ? option.label : undefined}
             className={cn(
-              "relative h-[26px] rounded-[9px] px-3 text-xs font-medium whitespace-nowrap transition-colors",
+              "relative inline-flex h-[26px] cursor-pointer items-center justify-center rounded-[9px] text-xs font-medium whitespace-nowrap transition-colors",
+              option.iconOnly ? "w-7 px-0" : "gap-1.5 px-3",
               active ? "text-foreground" : "text-muted-foreground hover:text-foreground",
             )}
             onClick={() => onChange(option.value)}
           >
-            {option.label}
+            {option.icon}
+            {option.iconOnly ? null : <span>{option.label}</span>}
           </button>
+        );
+        return option.iconOnly ? (
+          <Tooltip key={option.value}>
+            <TooltipTrigger asChild>{button}</TooltipTrigger>
+            <TooltipContent>{option.label}</TooltipContent>
+          </Tooltip>
+        ) : (
+          button
         );
       })}
     </div>

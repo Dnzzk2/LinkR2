@@ -19,8 +19,8 @@
         "dragDropEnabled": false,
         "width": 1280,
         "height": 860,
-        "minWidth": 960,
-        "minHeight": 640,
+        "minWidth": 1080,
+        "minHeight": 680,
         "trafficLightPosition": {
           "x": 32,
           "y": 37

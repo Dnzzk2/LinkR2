@@ -1,0 +1,42 @@
+<svg width="200" height="200" viewBox="0 0 200 200" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="sky_bg" x1="30" y1="0" x2="170" y2="200" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4DB5FF"/>
+      <stop offset="52%" stop-color="#257CF5"/>
+      <stop offset="100%" stop-color="#1752CC"/>
+    </linearGradient>
+    <linearGradient id="sky_white" x1="46" y1="42" x2="122" y2="126" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#E6F2FF"/>
+    </linearGradient>
+    <linearGradient id="sky_ice" x1="78" y1="74" x2="156" y2="156" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E6F7FF"/>
+      <stop offset="55%" stop-color="#BAE6FD"/>
+      <stop offset="100%" stop-color="#7DD3FC"/>
+    </linearGradient>
+    <linearGradient id="sky_shWhite" x1="103" y1="78" x2="141" y2="78" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0E3380" stop-opacity="0"/>
+      <stop offset="28%" stop-color="#0E3380" stop-opacity="0.34"/>
+      <stop offset="72%" stop-color="#0E3380" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#0E3380" stop-opacity="0"/>
+    </linearGradient>
+    <clipPath id="sky_tileClip">
+      <rect x="0" y="0" width="200" height="200" rx="46"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#sky_tileClip)">
+    <rect x="0" y="0" width="200" height="200" rx="46" fill="url(#sky_bg)"/>
+    <rect x="1" y="1" width="198" height="198" rx="45" stroke="#FFFFFF" stroke-opacity="0.28" stroke-width="1.5"/>
+
+    <!-- Layer 1: Pure White Ring -->
+    <rect x="46" y="46" width="76" height="76" rx="22" stroke="url(#sky_white)" stroke-width="18.5"/>
+
+    <!-- Layer 2: Unbroken Frosted Ice-Glass Ring -->
+    <rect x="78" y="78" width="76" height="76" rx="22" stroke="url(#sky_ice)" stroke-width="18.5" stroke-opacity="0.68"/>
+    <rect x="69.55" y="69.55" width="92.9" height="92.9" rx="30.45" stroke="#FFFFFF" stroke-opacity="0.65" stroke-width="1.35"/>
+
+    <!-- Layer 3 & 4: Seamless White Overpass at (122, 78) -->
+    <rect x="103" y="68.75" width="38" height="18.5" fill="url(#sky_shWhite)"/>
+    <path d="M 122 68 V 98" stroke="url(#sky_white)" stroke-width="18.5" stroke-linecap="butt"/>
+  </g>
+</svg>

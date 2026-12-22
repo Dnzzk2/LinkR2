@@ -71,6 +71,31 @@ export function QuickUploadCard({
   const [loaded, setLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [pairing, setPairing] = useState(false);
+  const [manualCode, setManualCode] = useState("");
+
+  async function changePairing(revoke: boolean) {
+    setPairing(true);
+    setManualCode("");
+    try {
+      if (revoke) {
+        await api.revokeCapture();
+        notify(t("已撤销插件配对"), "success");
+        return;
+      }
+      const { code } = await api.pairCapture();
+      try {
+        await navigator.clipboard.writeText(code);
+        notify(t("配对码已复制，请粘贴到 LinkR2 插件"), "success");
+      } catch {
+        setManualCode(code);
+      }
+    } catch (cause) {
+      notify(messageOf(cause), "error");
+    } finally {
+      setPairing(false);
+    }
+  }
 
   useEffect(() => {
     let active = true;
@@ -154,6 +179,7 @@ export function QuickUploadCard({
         bucket: selectedConnection?.bucket || form.bucket.trim(),
       };
       const res = await api.updateQuickUploadConfig(payload);
+      setManualCode("");
       setForm(res.config);
       notify(t("快捷图床设置已保存"), "success");
     } catch (cause) {
@@ -213,6 +239,46 @@ export function QuickUploadCard({
               />
             }
           />
+          <SettingRow
+            title={t("Chrome 图片采集插件")}
+            description={t("本机长期有效，重启与锁定后自动恢复，随时可撤销；插件内可直接切换存储桶与目录。")}
+            control={
+              <>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={pairing || saving || !loaded || !form.enabled}
+                  onClick={() => void changePairing(false)}
+                >
+                  {t("复制新配对码")}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={pairing || saving}
+                  onClick={() => void changePairing(true)}
+                >
+                  {t("撤销配对")}
+                </Button>
+              </>
+            }
+          >
+            {manualCode ? (
+              <Field>
+                <FieldLabel htmlFor="capture-code">
+                  {t("请手动复制配对码，不要分享给他人")}
+                </FieldLabel>
+                <Input
+                  id="capture-code"
+                  readOnly
+                  value={manualCode}
+                  onFocus={(event) => event.target.select()}
+                />
+              </Field>
+            ) : null}
+          </SettingRow>
           <SettingRow
             title={t("上传前抹除照片 EXIF / GPS 元数据")}
             description={t("自动剥离拍摄设备、时间与地理位置等敏感元数据。")}
@@ -363,9 +429,37 @@ export function QuickUploadCard({
 
             {legacyTemplate ? (
               <Field className="sm:col-span-2">
-                <FieldLabel htmlFor="qu-legacy-template">
-                  {t("旧版路径模板（保留）")}
-                </FieldLabel>
+                <div className="flex items-center justify-between gap-2">
+                  <FieldLabel htmlFor="qu-legacy-template">
+                    {t("旧版路径模板（按日期建文件夹）")}
+                  </FieldLabel>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    disabled={saving}
+                    onClick={() => {
+                      const nextPayload: QuickUploadConfig = {
+                        ...form,
+                        pathTemplate: "",
+                        connectionId: form.connectionId || selectedConnection?.id || "",
+                        bucket: selectedConnection?.bucket || form.bucket.trim(),
+                      };
+                      setForm(nextPayload);
+                      setSaving(true);
+                      void api
+                        .updateQuickUploadConfig(nextPayload)
+                        .then((res) => {
+                          setForm(res.config);
+                          notify(t("已关闭按日期建文件夹，后续将直接平铺上传"), "success");
+                        })
+                        .catch((cause) => notify(messageOf(cause), "error"))
+                        .finally(() => setSaving(false));
+                    }}
+                  >
+                    {t("关闭按日期建文件夹")}
+                  </Button>
+                </div>
                 <Input
                   id="qu-legacy-template"
                   value={form.pathTemplate}
@@ -375,7 +469,7 @@ export function QuickUploadCard({
                 />
                 <p className="text-[11px] leading-relaxed text-muted-foreground">
                   {t(
-                    "旧版模板把目录和文件名写在一起。为兼容旧上传会继续生效；清空此字段后保存，即改用独立的文件名规则。",
+                    "旧版模板会在每次上传时按日期新建子目录。点击右上角按钮清空后，将直接上传到目标目录且不再自动建日期文件夹。",
                   )}
                 </p>
               </Field>

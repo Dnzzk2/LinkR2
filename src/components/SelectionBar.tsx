@@ -60,7 +60,10 @@ export function SelectionBar({
           shown ? "opacity-100" : "pointer-events-none translate-y-3 opacity-0",
         )}
       >
-        <span className="min-w-[8ch] shrink-0 whitespace-nowrap pr-2 text-center text-sm font-medium tabular-nums">
+        <span
+          data-optical-align="text-center"
+          className="min-w-[8ch] shrink-0 whitespace-nowrap pr-2 text-center text-sm font-medium tabular-nums"
+        >
           {t("已选 {count}", { count: count || displayCount })}
         </span>
         <span className="mx-1 h-4 w-px shrink-0 bg-border" aria-hidden="true" />

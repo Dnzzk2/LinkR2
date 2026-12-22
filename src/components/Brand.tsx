@@ -7,7 +7,7 @@ type BrandProps = {
 
 export function Brand({ className, iconOnly = false }: BrandProps) {
   return (
-    <div className={cn("flex items-center gap-2", className)}>
+    <div data-optical-font="system" className={cn("flex items-center gap-2", className)}>
       <img
         src="/linkr2-icon.svg"
         alt=""

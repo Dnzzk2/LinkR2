@@ -34,6 +34,7 @@ const MAX_AGE_SECS: u64 = 14 * 24 * 3600;
 const MAX_CONCURRENT_FETCHES: usize = 6;
 const ACCESS_TOUCH_INTERVAL_SECS: u64 = 300;
 const NONCE_BYTES: usize = 12;
+const LOCAL_SPACE: &str = "local-space";
 
 #[derive(Debug, Clone, Copy)]
 pub struct CacheLimits {
@@ -558,7 +559,7 @@ impl Store {
         let index = self.ensure_loaded(&mut guard);
         let mut removed = Vec::new();
         index.entries.retain(|_, entry| {
-            if !valid_ids.contains(&entry.connection_id) {
+            if entry.connection_id != LOCAL_SPACE && !valid_ids.contains(&entry.connection_id) {
                 removed.push(entry.id.clone());
                 false
             } else {
@@ -893,6 +894,52 @@ pub fn reconcile_listing(
 
 pub fn prune_unknown_connections(valid_ids: &HashSet<String>) {
     store().prune_unknown_connections(valid_ids);
+    clear_legacy_thumbnails(&vault::data_dir().join("local-thumbs"));
+}
+
+fn local_key(relative: &str) -> String {
+    // Keep local filenames out of the cache's plain metadata, including parent names.
+    relative.split('/').map(|segment| sigv4::sha256_hex(segment.as_bytes()))
+        .collect::<Vec<_>>().join("/")
+}
+
+pub fn remove_local(space: &str, relative: &str) {
+    store().remove_prefix(LOCAL_SPACE, space, &format!("{}/", local_key(relative)));
+}
+
+pub fn remove_local_space(space: &str) {
+    store().remove_bucket(LOCAL_SPACE, space);
+}
+
+pub fn local_thumbnail(
+    space: &str, relative: &str, size: u32, version: &str,
+    render: impl FnOnce() -> Result<Vec<u8>, String>,
+) -> Result<Vec<u8>, String> {
+    let key = format!("{}/{size}", local_key(relative));
+    let key_bytes = vault::active_key().ok_or("请先解锁 LinkR2。")?;
+    if let Some((bytes, _)) = store().get(&key_bytes, LOCAL_SPACE, space, &key, version) {
+        return Ok(bytes);
+    }
+    let bytes = render()?;
+    store().put(&key_bytes, LOCAL_SPACE, space, &key, version, "image/webp", &bytes);
+    Ok(bytes)
+}
+
+fn clear_legacy_thumbnails(dir: &Path) -> ClearResult {
+    let mut result = ClearResult { removed_count: 0, freed_bytes: 0 };
+    if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) { return result; }
+    let Ok(files) = fs::read_dir(dir) else { return result };
+    for entry in files.flatten() {
+        let name = entry.file_name();
+        let Some(stem) = name.to_str().and_then(|s| s.strip_suffix(".webp")) else { continue };
+        if stem.len() != 24 || !stem.bytes().all(|b| b.is_ascii_hexdigit()) { continue; }
+        let Ok(meta) = entry.path().symlink_metadata() else { continue };
+        if meta.is_file() && fs::remove_file(entry.path()).is_ok() {
+            result.removed_count += 1;
+            result.freed_bytes += meta.len();
+        }
+    }
+    result
 }
 
 pub fn stats() -> CacheStats {
@@ -900,7 +947,11 @@ pub fn stats() -> CacheStats {
 }
 
 pub fn clear_all() -> ClearResult {
-    store().clear_all()
+    let mut result = store().clear_all();
+    let old = clear_legacy_thumbnails(&vault::data_dir().join("local-thumbs"));
+    result.removed_count += old.removed_count;
+    result.freed_bytes += old.freed_bytes;
+    result
 }
 
 #[cfg(test)]
@@ -927,6 +978,19 @@ mod tests {
                     .count()
             })
             .unwrap_or(0)
+    }
+
+    #[test]
+    fn removes_only_known_legacy_local_thumbnails() {
+        let tmp = tempfile::tempdir().unwrap();
+        let generated = tmp.path().join("1234567890abcdef12345678.webp");
+        let other = tmp.path().join("wallpaper.webp");
+        fs::write(&generated, b"cache").unwrap();
+        fs::write(&other, b"photo").unwrap();
+        let removed = clear_legacy_thumbnails(tmp.path());
+        assert_eq!((removed.removed_count, removed.freed_bytes), (1, 5));
+        assert!(!generated.exists());
+        assert_eq!(fs::read(&other).unwrap(), b"photo");
     }
 
     #[test]

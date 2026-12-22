@@ -233,6 +233,7 @@ export function VaultSecurityCard({
                 <Fingerprint className="size-4 text-muted-foreground" />
                 <span>{t("Touch ID 解锁")}</span>
                 <span
+                  data-optical-pill="compact"
                   className={cn(
                     "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium",
                     biometrics.enabled
@@ -242,6 +243,7 @@ export function VaultSecurityCard({
                 >
                   <span
                     aria-hidden
+                    data-slot="status-dot"
                     className={cn(
                       "size-1.5 rounded-full",
                       biometrics.enabled ? "bg-emerald-500" : "bg-muted-foreground/50",

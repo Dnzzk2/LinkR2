@@ -470,7 +470,7 @@ function AccountRow({
         />
 
         <div className={cn("flex items-center gap-1.5 text-xs font-medium", badge.textClass)}>
-          <span className={cn("size-1.5 shrink-0 rounded-full", badge.dotClass)} />
+          <span data-slot="status-dot" className={cn("size-1.5 shrink-0 rounded-full", badge.dotClass)} />
           <span className="truncate">{badge.label}</span>
         </div>
 

@@ -22,6 +22,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { FileListSkeleton } from "@/components/FileListSkeleton";
 import { BucketUsageStrip } from "@/components/BucketUsageStrip";
 import { UsageMetricsPanel } from "@/components/UsageMetricsPanel";
@@ -92,6 +94,7 @@ export function FileBrowserView({
 }: FileBrowserViewProps) {
   const { t } = useI18n();
   const [searchFocused, setSearchFocused] = useState(false);
+  const [isScrolled, setIsScrolled] = useState(false);
   const [usageRefreshTick, setUsageRefreshTick] = useState(0);
   const [usageMeta, setUsageMeta] = useState<{
     source?: Usage["source"];
@@ -121,6 +124,10 @@ export function FileBrowserView({
     showFileSkeleton,
     refresh,
   } = browser;
+
+  useEffect(() => {
+    setIsScrolled(false);
+  }, [connectionId, bucket, prefix]);
   const {
     state: globalSearch,
     exit: exitGlobalSearch,
@@ -235,162 +242,185 @@ export function FileBrowserView({
     return parts.filter(Boolean).join(" · ");
   })();
 
-  const itemCountLabel =
-    listing && listing.prefix === prefix
-      ? `${t(
-          listing.folders.length === 1 ? "{count} folder" : "{count} folders",
-          { count: listing.folders.length },
-        )} · ${t(
-          listing.files.length === 1 ? "{count} file" : "{count} files",
-          { count: listing.files.length },
-        )}`
-      : null;
-
   return (
     <>
-          {bucketTab === "usage" ? (
-            <PageHeader
-              metaIcon={<Activity className="size-3.5" />}
-              meta={usageSubtitle || undefined}
-            >
-              {onOpenUsageSettings ? (
-                <button
-                  type="button"
-                  onClick={onOpenUsageSettings}
-                  className="btn-toolbar-secondary inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors"
-                >
-                  <Settings2 className="size-3.5 text-muted-foreground" />
-                  <span>{t("设置")}</span>
-                </button>
-              ) : null}
+      {bucketTab === "usage" ? (
+        <>
+          <PageHeader
+            metaIcon={<Activity className="size-3.5" />}
+            meta={usageSubtitle || undefined}
+          >
+            {onOpenUsageSettings ? (
               <button
                 type="button"
-                onClick={() => setUsageRefreshTick((n) => n + 1)}
-                disabled={usageMeta.loading}
-                className="btn-toolbar-primary inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors disabled:opacity-50"
+                onClick={onOpenUsageSettings}
+                className="btn-toolbar-secondary inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors"
               >
-                <RefreshCw
-                  className={cn("size-3.5", usageMeta.loading && "animate-spin")}
-                />
-                <span>{t("刷新")}</span>
+                <Settings2 className="size-3.5 text-muted-foreground" />
+                <span>{t("设置")}</span>
               </button>
-            </PageHeader>
-          ) : (
-            <PageHeader
-              metaIcon={<FolderOpen className="size-3.5" />}
-              meta={
-                itemCountLabel ?? (
-                  <span
-                    className="inline-block h-3.5 w-24 animate-pulse rounded-full bg-muted align-middle"
-                    aria-label={t("读取中…")}
-                  />
-                )
-              }
+            ) : null}
+            <button
+              type="button"
+              onClick={() => setUsageRefreshTick((n) => n + 1)}
+              disabled={usageMeta.loading}
+              className="btn-toolbar-primary inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors disabled:opacity-50"
             >
-              <div className="relative">
-                <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  ref={searchInput}
-                  value={query}
-                  onFocus={() => setSearchFocused(true)}
-                  onBlur={() => window.setTimeout(() => setSearchFocused(false), 150)}
-                  onChange={(event) => {
-                    setQuery(event.target.value);
-                    if (globalSearch) exitGlobalSearch();
-                  }}
-                  placeholder={t("筛选或搜索…")}
-                  aria-label={t("搜索文件")}
-                  className="h-8 w-44 rounded-lg bg-card/80 pr-7 pl-8 text-xs shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:bg-white/[0.04] md:w-52"
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") {
-                      event.preventDefault();
-                      setSearchFocused(false);
-                      void startPrefixSearch();
-                    } else if (event.key === "Escape") {
-                      setSearchFocused(false);
-                      searchInput.current?.blur();
+              <RefreshCw
+                className={cn("size-3.5", usageMeta.loading && "animate-spin")}
+              />
+              <span>{t("刷新")}</span>
+            </button>
+          </PageHeader>
+          <div className="mt-5 space-y-5">
+            <BucketUsageStrip
+              connectionId={connectionId}
+              bucket={bucket}
+              quota={quota}
+              mode="expanded"
+              refreshRevision={usageRefreshTick + usageRevision}
+              onStateChange={handleUsageStateChange}
+            />
+            <UsageMetricsPanel
+              connectionId={connectionId}
+              buckets={[bucket]}
+              lockedBucket={bucket}
+              quotaStorage={quota.storageGB * 1024 * 1024 * 1024}
+              refreshRevision={usageRefreshTick + usageRevision}
+              onConfigure={onOpenUsageSettings}
+            />
+          </div>
+        </>
+      ) : (
+        <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+          <div
+            className={cn(
+              "app-stage-rail relative z-20 shrink-0 px-5 pt-4 pb-3 transition-[border-color] duration-150 md:px-7",
+              isScrolled ? "border-b border-border/55" : "border-b border-transparent",
+            )}
+          >
+            <PageHeader
+              left={
+                <div className="relative h-8 w-full min-w-[128px] max-w-[260px]">
+                  <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    ref={searchInput}
+                    value={query}
+                    onFocus={() => setSearchFocused(true)}
+                    onBlur={() =>
+                      window.setTimeout(() => {
+                        setSearchFocused(false);
+                      }, 150)
                     }
-                  }}
-                />
-                {query ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setQuery("");
+                    onChange={(event) => {
+                      setQuery(event.target.value);
                       if (globalSearch) exitGlobalSearch();
                     }}
-                    aria-label={t("清除筛选")}
-                    className="absolute top-1/2 right-2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                  >
-                    <X className="size-3.5" />
-                  </button>
-                ) : null}
-
-                {searchFocused && query.trim() ? (
-                  <div className="absolute top-full right-0 z-30 mt-1.5 w-64 overflow-hidden rounded-lg border border-border bg-popover p-1 text-xs shadow-md">
-                    <button
-                      type="button"
-                      onMouseDown={(event) => event.preventDefault()}
-                      onClick={() => {
+                    placeholder={t("筛选或搜索…")}
+                    aria-label={t("搜索文件")}
+                    className="h-8 w-full rounded-lg bg-card/80 py-0 pr-7 pl-8 text-xs leading-none shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:bg-white/[0.04]"
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
                         setSearchFocused(false);
                         void startPrefixSearch();
-                      }}
-                      className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-foreground hover:bg-muted"
-                    >
-                      <span className="flex min-w-0 items-center gap-2">
-                        <Search className="size-3.5 shrink-0 text-muted-foreground" />
-                        <span className="truncate">
-                          {t("按前缀搜索 “{q}”", { q: query.trim() })}
-                        </span>
-                      </span>
-                      <span className="shrink-0 text-[10px] text-muted-foreground">↵</span>
-                    </button>
+                      } else if (event.key === "Escape") {
+                        setQuery("");
+                        setSearchFocused(false);
+                        searchInput.current?.blur();
+                      }
+                    }}
+                  />
+                  {query ? (
                     <button
                       type="button"
                       onMouseDown={(event) => event.preventDefault()}
                       onClick={() => {
-                        setSearchFocused(false);
-                        setGlobalSearchConfirm(true);
+                        setQuery("");
+                        if (globalSearch) exitGlobalSearch();
+                        searchInput.current?.blur();
                       }}
-                      className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-foreground hover:bg-muted"
+                      aria-label={t("清除筛选")}
+                      className="absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer text-muted-foreground hover:text-foreground"
                     >
-                      <Globe2 className="size-3.5 shrink-0 text-muted-foreground" />
-                      <span className="truncate">
-                        {t("全桶递归搜索 “{q}”", { q: query.trim() })}
-                      </span>
+                      <X className="size-3.5" />
                     </button>
-                  </div>
-                ) : null}
-              </div>
+                  ) : null}
 
-              <button
-                type="button"
-                aria-label={t("新建文件夹")}
-                
-                onClick={openFolderDialog}
-                className="btn-toolbar-secondary inline-flex size-8 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:text-foreground"
-              >
-                <FolderPlus className="size-4" />
-              </button>
+                  {searchFocused && query.trim() ? (
+                    <div className="absolute top-full left-0 z-30 mt-1.5 w-64 overflow-hidden rounded-lg border border-border bg-popover p-1 text-xs shadow-md">
+                      <button
+                        type="button"
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => {
+                          setSearchFocused(false);
+                          void startPrefixSearch();
+                        }}
+                        className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-foreground hover:bg-muted"
+                      >
+                        <span className="flex min-w-0 items-center gap-2">
+                          <Search className="size-3.5 shrink-0 text-muted-foreground" />
+                          <span className="truncate">
+                            {t("按前缀搜索 “{q}”", { q: query.trim() })}
+                          </span>
+                        </span>
+                        <span className="shrink-0 text-[10px] text-muted-foreground">↵</span>
+                      </button>
+                      <button
+                        type="button"
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => {
+                          setSearchFocused(false);
+                          setGlobalSearchConfirm(true);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-foreground hover:bg-muted"
+                      >
+                        <Globe2 className="size-3.5 shrink-0 text-muted-foreground" />
+                        <span className="truncate">
+                          {t("全桶递归搜索 “{q}”", { q: query.trim() })}
+                        </span>
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              }
+            >
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    aria-label={t("新建文件夹")}
+                    onClick={openFolderDialog}
+                    className="btn-toolbar-secondary inline-flex size-8 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:text-foreground"
+                  >
+                    <FolderPlus className="size-4" />
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent>{t("新建文件夹")}</TooltipContent>
+              </Tooltip>
 
-              <button
-                type="button"
-                aria-label={t("刷新文件")}
-                
-                aria-busy={loading}
-                onClick={() => refresh(true)}
-                className="btn-toolbar-secondary inline-flex size-8 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:text-foreground"
-              >
-                <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
-              </button>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    aria-label={t("刷新文件")}
+                    aria-busy={loading}
+                    onClick={() => refresh(true)}
+                    className="btn-toolbar-secondary inline-flex size-8 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:text-foreground"
+                  >
+                    <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent>{t("刷新")}</TooltipContent>
+              </Tooltip>
 
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <button
                     type="button"
-                    className="btn-toolbar-primary inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors"
+                    className="btn-toolbar-primary inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-xs font-medium transition-colors"
                   >
-                    <Upload className="size-3.5" />
+                    <Upload className="size-3.5 shrink-0" />
                     <span>{t("上传")}</span>
                   </button>
                 </DropdownMenuTrigger>
@@ -434,30 +464,17 @@ export function FileBrowserView({
                 onChange={(event) => void handleZipInput(event)}
               />
             </PageHeader>
-          )}
+          </div>
 
-          {bucketTab === "usage" ? (
-            <div className="mt-5 space-y-5">
-              <BucketUsageStrip
-                connectionId={connectionId}
-                bucket={bucket}
-                quota={quota}
-                mode="expanded"
-                refreshRevision={usageRefreshTick + usageRevision}
-                onStateChange={handleUsageStateChange}
-              />
-              <UsageMetricsPanel
-                connectionId={connectionId}
-                buckets={[bucket]}
-                lockedBucket={bucket}
-                quotaStorage={quota.storageGB * 1024 * 1024 * 1024}
-                refreshRevision={usageRefreshTick + usageRevision}
-                onConfigure={onOpenUsageSettings}
-              />
-            </div>
-          ) : (
-            <>
-
+          <ScrollArea
+            provideMainContext
+            className="min-h-0 flex-1"
+            viewportClassName="app-scroll relative"
+            viewportProps={{
+              onScroll: (event) => setIsScrolled(event.currentTarget.scrollTop > 4),
+            }}
+          >
+            <div className="app-stage-rail flex min-h-full w-full flex-col px-5 pt-1 pb-20 md:px-7">
           {dragging
             ? createPortal(
                 <div
@@ -493,7 +510,7 @@ export function FileBrowserView({
           >
             <div className="overflow-hidden">
               {resumableCount > 0 ? (
-                <p className="mt-3 text-xs text-muted-foreground">
+                <p className="mb-3 text-xs text-muted-foreground">
                   {t("有 {count} 个未完成的上传。重新选择同一个文件继续。", { count: resumableCount })}
                 </p>
               ) : null}
@@ -528,7 +545,7 @@ export function FileBrowserView({
               compact
               title={t("无法读取目录内容")}
               detail={error}
-              className="overview-card mt-4 min-h-60"
+              className="overview-card min-h-60"
               actions={
                 <Button type="button" variant="outline" size="sm" onClick={() => refresh()}>
                   {t("重试")}
@@ -542,7 +559,7 @@ export function FileBrowserView({
               aria-busy={loading || listing.prefix !== prefix}
               onPointerEnter={preloadPreview}
               className={cn(
-                "file-list mt-4 flex flex-1 flex-col transition-opacity duration-150",
+                "file-list flex flex-1 flex-col transition-opacity duration-150",
                 listing.prefix !== prefix && "pointer-events-none opacity-80",
               )}
             >
@@ -616,7 +633,10 @@ export function FileBrowserView({
               </AsyncButton>
             </div>
           ) : null}
-            </>
-          )}    </>
+            </div>
+          </ScrollArea>
+        </div>
+      )}
+    </>
   );
 }

@@ -1,0 +1,60 @@
+{
+  "manifest_version": 3,
+  "name": "LinkR2 图片采集",
+  "version": "0.3.0",
+  "description": "拖拽、Option+右键快采高清图片、视频截帧与区域截图，一键存入 LinkR2 本地灵感库或 R2 图床。",
+  "minimum_chrome_version": "116",
+  "permissions": ["storage", "scripting", "contextMenus", "activeTab"],
+  "host_permissions": ["<all_urls>"],
+  "action": {
+    "default_title": "LinkR2 图片采集",
+    "default_popup": "popup/popup.html",
+    "default_icon": {
+      "16": "assets/16.png",
+      "32": "assets/32.png",
+      "48": "assets/48.png",
+      "128": "assets/128.png"
+    }
+  },
+  "icons": {
+    "16": "assets/16.png",
+    "32": "assets/32.png",
+    "48": "assets/48.png",
+    "128": "assets/128.png"
+  },
+  "background": {
+    "service_worker": "background/service-worker.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content/content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "assets/linkr2-icon.svg",
+        "assets/fonts/geist-latin-wght-normal.woff2",
+        "assets/fonts/inter-latin-wght-normal.woff2",
+        "assets/fonts/geist-mono-latin-wght-normal.woff2",
+        "assets/fonts/jetbrains-mono-latin-wght-normal.woff2"
+      ],
+      "matches": ["<all_urls>"]
+    }
+  ],
+  "commands": {
+    "capture-area": {
+      "suggested_key": {
+        "default": "Alt+Shift+S",
+        "mac": "Alt+Shift+S"
+      },
+      "description": "框选区域截图到 LinkR2"
+    }
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'"
+  }
+}

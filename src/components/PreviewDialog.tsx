@@ -4,8 +4,12 @@ import {
   ChevronLeft,
   ChevronRight,
   Clipboard,
+  CloudUpload,
   Download,
+  FolderOpen,
   Globe,
+  Info,
+  Link as LinkIcon,
   Save,
 } from "lucide-react";
 import { notify } from "@/lib/notify";
@@ -43,15 +47,27 @@ import { ZipPreview } from "./preview/ZipPreview";
 const TEXT_LIMIT = 2 * 1024 * 1024;
 const BINARY_LIMIT = 25 * 1024 * 1024;
 
+export type LocalPreviewActions = {
+  hasUploads: boolean;
+  dimensionsLabel?: string;
+  onReveal: (relativePath: string) => void;
+  onPromote: (relativePath: string) => void;
+  onCopyCloudLink: (relativePath: string) => void;
+};
+
 type PreviewDialogProps = {
   file: FileEntry | null;
   files?: FileEntry[];
   bucket: string;
   connectionId: string;
   publicBaseUrl?: string;
+  /** When provided, reads directly from a local inspiration space instead of R2. */
+  localSpaceId?: string;
+  localActions?: LocalPreviewActions;
+  onOpenInspector?: () => void;
   onClose: () => void;
   onNavigate?: (file: FileEntry) => void;
-  onDownload: (file: FileEntry) => void;
+  onDownload?: (file: FileEntry) => void;
   onSaved?: (file: FileEntry, updated: { size: number; lastModified: string }) => void;
 };
 
@@ -63,12 +79,16 @@ export function PreviewDialog({
   bucket,
   connectionId,
   publicBaseUrl,
+  localSpaceId,
+  localActions,
+  onOpenInspector,
   onClose,
   onNavigate,
   onDownload,
   onSaved,
 }: PreviewDialogProps) {
   const { t } = useI18n();
+  const isLocal = Boolean(localSpaceId);
   const [url, setUrl] = useState<string | null>(null);
   const [text, setText] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
@@ -109,10 +129,13 @@ export function PreviewDialog({
     const kind = fileKind(file.name);
     const needsText = ["markdown", "csv", "json", "code", "text", "html"].includes(kind);
     const needsBuffer = ["xlsx", "docx", "zip"].includes(kind);
-    const itemCacheKey = previewCacheKey(connectionId, bucket, file);
+    const itemCacheKey = isLocal
+      ? `local::${localSpaceId}::${file.key}::${file.lastModified}::${file.size}`
+      : previewCacheKey(connectionId, bucket, file);
     const textCacheKey =
       needsText && file.size > 0 && file.size <= TEXT_LIMIT ? itemCacheKey : null;
-    const cachedUrl = getCachedPreviewUrl(itemCacheKey);
+    const directLocalUrl = localSpaceId ? api.localFileUrl(localSpaceId, file.key) : null;
+    const cachedUrl = directLocalUrl ?? getCachedPreviewUrl(itemCacheKey);
 
     setUrl(cachedUrl);
     setText(null);
@@ -143,6 +166,16 @@ export function PreviewDialog({
     setLoading(true);
 
     async function fetchObjectResponse(signedUrl: string): Promise<Response> {
+      if (isLocal) {
+        const res = await fetch(signedUrl, {
+          credentials: "same-origin",
+          signal: controller.signal,
+        });
+        if (!res.ok) {
+          throw new Error(t("读取失败（HTTP {status}）", { status: res.status }));
+        }
+        return res;
+      }
       try {
         const direct = await fetch(signedUrl, { signal: controller.signal });
         if (direct.ok) return direct;
@@ -214,14 +247,14 @@ export function PreviewDialog({
       cancelled = true;
       controller.abort();
     };
-  }, [file, bucket, connectionId, attempt]);
+  }, [file, bucket, connectionId, localSpaceId, isLocal, attempt]);
 
   const kind = displayFile ? fileKind(displayFile.name) : "other";
   const isTextKind = ["markdown", "csv", "json", "code", "text", "html"].includes(
     kind,
   );
   const supportsRich = ["markdown", "csv", "json", "code"].includes(kind);
-  const canEdit = isTextKind && !loading && !error && !notice && text !== null;
+  const canEdit = !isLocal && isTextKind && !loading && !error && !notice && text !== null;
   const editMode = mode === "edit" && canEdit;
   const sourceMode = mode === "source" && isTextKind && text !== null;
   const isDirty = canEdit && draft !== text;
@@ -270,7 +303,9 @@ export function PreviewDialog({
           }
         };
 
-        if (existingUrl) {
+        if (isLocal && localSpaceId) {
+          warmNeighbor(api.localFileUrl(localSpaceId, next.key));
+        } else if (existingUrl) {
           warmNeighbor(existingUrl);
         } else {
           api
@@ -289,7 +324,7 @@ export function PreviewDialog({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [file, files, bucket, connectionId, loading, error]);
+  }, [file, files, bucket, connectionId, localSpaceId, isLocal, loading, error]);
 
   function requestClose() {
     if (saving) return;
@@ -697,34 +732,92 @@ export function PreviewDialog({
       className="sm:max-w-5xl"
       footer={
         displayFile ? (
-          <div className="flex w-full items-center gap-3">
+          <div className="flex w-full flex-wrap items-center gap-2.5">
+            {isLocal && localActions?.dimensionsLabel ? (
+              <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                {localActions.dimensionsLabel}
+              </span>
+            ) : null}
             <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
               {formatBytes(editMode ? draftStats.bytes : displayFile.size)}
             </span>
-            <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+            <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-muted-foreground">
               {displayFile.key}
             </span>
-            {editMode ? (
-              <AsyncButton
+            {onOpenInspector ? (
+              <Button
                 type="button"
                 size="sm"
-                icon={<Save className="size-3.5" />}
-                busy={saving}
-                disabled={!isDirty}
-                onClick={() => void saveDraft()}
+                variant="ghost"
+                className="gap-1.5 text-xs text-muted-foreground hover:text-foreground"
+                onClick={() => {
+                  onOpenInspector();
+                  requestClose();
+                }}
               >
-                {t("保存")}
-              </AsyncButton>
+                <Info className="size-3.5" />
+                {t("详情")}
+              </Button>
             ) : null}
-            <Button
-              type="button"
-              size="sm"
-              variant={editMode ? "outline" : "default"}
-              onClick={() => onDownload(displayFile)}
-            >
-              <Download className="size-3.5" />
-              {t("下载")}
-            </Button>
+            {isLocal && localActions ? (
+              <>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="gap-1.5 text-xs"
+                  onClick={() => localActions.onReveal(displayFile.key)}
+                >
+                  <FolderOpen className="size-3.5" />
+                  Finder
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="gap-1.5 text-xs"
+                  onClick={() => localActions.onPromote(displayFile.key)}
+                >
+                  <CloudUpload className="size-3.5" />
+                  丢到桶…
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  className="gap-1.5 text-xs"
+                  onClick={() => localActions.onCopyCloudLink(displayFile.key)}
+                >
+                  <LinkIcon className="size-3.5" />
+                  {localActions.hasUploads ? "复制云端链接" : "获取云端链接…"}
+                </Button>
+              </>
+            ) : (
+              <>
+                {editMode ? (
+                  <AsyncButton
+                    type="button"
+                    size="sm"
+                    icon={<Save className="size-3.5" />}
+                    busy={saving}
+                    disabled={!isDirty}
+                    onClick={() => void saveDraft()}
+                  >
+                    {t("保存")}
+                  </AsyncButton>
+                ) : null}
+                {onDownload ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={editMode ? "outline" : "default"}
+                    onClick={() => onDownload(displayFile)}
+                  >
+                    <Download className="size-3.5" />
+                    {t("下载")}
+                  </Button>
+                ) : null}
+              </>
+            )}
           </div>
         ) : null
       }
@@ -762,20 +855,22 @@ export function PreviewDialog({
                 >
                   {supportsRich ? t("原格式") : t("预览")}
                 </button>
-                <button
-                  type="button"
-                  aria-pressed={mode === "edit"}
-                  disabled={!canEdit}
-                  className={
-                    "rounded px-2.5 py-1 text-xs transition-colors disabled:opacity-40 " +
-                    (mode === "edit"
-                      ? "bg-background text-foreground shadow-sm"
-                      : "text-muted-foreground hover:text-foreground")
-                  }
-                  onClick={() => setMode("edit")}
-                >
-                  {t("编辑")}
-                </button>
+                {!isLocal ? (
+                  <button
+                    type="button"
+                    aria-pressed={mode === "edit"}
+                    disabled={!canEdit}
+                    className={
+                      "rounded px-2.5 py-1 text-xs transition-colors disabled:opacity-40 " +
+                      (mode === "edit"
+                        ? "bg-background text-foreground shadow-sm"
+                        : "text-muted-foreground hover:text-foreground")
+                    }
+                    onClick={() => setMode("edit")}
+                  >
+                    {t("编辑")}
+                  </button>
+                ) : null}
               </div>
             ) : null}
 

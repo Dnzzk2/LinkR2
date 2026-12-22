@@ -56,6 +56,8 @@ pub struct QuickUploadHistoryItem {
     pub original_size: usize,
     pub content_type: String,
     pub uploaded_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub etag: Option<String>,
     /// Base directory chosen for this upload, before any legacy path template
     /// adds its own folders. The tray uses it to rebuild the recent-target list.
     pub target_directory: String,
@@ -152,13 +154,8 @@ fn effective_upload_target(
 /// effective; new configs use a filename-only rule under the selected
 /// directory. Taking the final segment keeps a new rule from silently adding
 /// its own folders.
-fn active_upload_template(cfg: &QuickUploadConfig) -> (String, bool) {
-    let legacy = cfg.path_template.trim();
-    if !legacy.is_empty() {
-        return (legacy.to_string(), true);
-    }
-    let file_rule = cfg
-        .file_name_template
+fn filename_only_template(cfg: &QuickUploadConfig) -> String {
+    cfg.file_name_template
         .trim()
         .rsplit('/')
         .find(|segment| {
@@ -166,8 +163,16 @@ fn active_upload_template(cfg: &QuickUploadConfig) -> (String, bool) {
             !segment.is_empty() && segment != "." && segment != ".."
         })
         .map(str::trim)
-        .unwrap_or(DEFAULT_QUICK_UPLOAD_FILENAME_TEMPLATE);
-    (file_rule.to_string(), false)
+        .unwrap_or(DEFAULT_QUICK_UPLOAD_FILENAME_TEMPLATE)
+        .to_string()
+}
+
+fn active_upload_template(cfg: &QuickUploadConfig) -> (String, bool) {
+    let legacy = cfg.path_template.trim();
+    if !legacy.is_empty() {
+        return (legacy.to_string(), true);
+    }
+    (filename_only_template(cfg), false)
 }
 
 fn generated_screenshot_name(original_name: &str) -> String {
@@ -582,9 +587,18 @@ fn read_paths_as_inputs(paths: Vec<std::path::PathBuf>, source_label: &str) -> R
     Ok(items)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum UploadMode {
+    Quick,
+    Flat,
+    Archive,
+}
+
 async fn upload_named_inputs(
     inputs: Vec<(String, Vec<u8>)>,
     target_override: Option<QuickUploadTarget>,
+    copy_to_clipboard: bool,
+    mode: UploadMode,
 ) -> Result<QuickUploadResult, String> {
     let cfg = vault::quick_upload_config_typed();
     if !cfg.enabled {
@@ -596,12 +610,25 @@ async fn upload_named_inputs(
     let mut uploaded = Vec::with_capacity(inputs.len());
     let public_base = vault::connection_public_base_url(&target.connection_id, &bucket);
     let date_parts = current_date_parts();
-    let (template, _legacy_template) = active_upload_template(&cfg);
+    let template = if mode != UploadMode::Quick {
+        filename_only_template(&cfg)
+    } else {
+        active_upload_template(&cfg).0
+    };
     let mut used_keys = HashSet::new();
 
     for (original_name, raw_bytes) in inputs {
         let original_size = raw_bytes.len();
-        let processed = process_asset_bytes(raw_bytes, &original_name, &cfg);
+        let processed = if mode == UploadMode::Archive {
+            let path = Path::new(&original_name);
+            ProcessedAsset {
+                bytes: raw_bytes,
+                ext: path.extension().and_then(|e| e.to_str()).map(sanitize_ext).unwrap_or_default(),
+                content_type: crate::local_spaces::guess_content_type(path).to_string(),
+            }
+        } else {
+            process_asset_bytes(raw_bytes, &original_name, &cfg)
+        };
         let base_key = render_path_template(
             &destination.directory,
             &template,
@@ -634,12 +661,28 @@ async fn upload_named_inputs(
         )
         .await?;
         let content_type = processed.content_type.clone();
-        if let Err(cause) =
-            s3::put_object(&target, &bucket, &key, processed.bytes, &content_type).await
+        let uploaded_etag = match s3::put_object_conditional(
+            &target,
+            &bucket,
+            &key,
+            processed.bytes,
+            &content_type,
+            s3::PutCondition::IfNoneMatchStar,
+        )
+        .await
         {
-            usage::release_reservation(&grant);
-            return Err(cause);
-        }
+            Ok(s3::ConditionalPutResult::Success { etag }) => {
+                etag.map(|v| v.trim_matches('"').to_string()).filter(|v| !v.is_empty())
+            }
+            Ok(s3::ConditionalPutResult::PreconditionFailed) => {
+                usage::release_reservation(&grant);
+                return Err("目标路径冲突，请重试上传。".to_string());
+            }
+            Err(cause) => {
+                usage::release_reservation(&grant);
+                return Err(cause);
+            }
+        };
         usage::record_operation(Some(&target.connection_id), 'A', 1);
         usage::complete_single_upload(Some(&target.connection_id), &bucket, &key);
         activity::record(&json!({
@@ -703,6 +746,7 @@ async fn upload_named_inputs(
             original_size,
             content_type,
             uploaded_at: sigv4::now_iso(),
+            etag: uploaded_etag,
             target_directory: destination.directory.clone(),
         };
         push_history(item.clone());
@@ -714,7 +758,9 @@ async fn upload_named_inputs(
         .map(|item| item.formatted_link.as_str())
         .collect::<Vec<_>>()
         .join("\n");
-    let _ = desktop_native::write_clipboard_text(&clipboard_text);
+    if copy_to_clipboard {
+        let _ = desktop_native::write_clipboard_text(&clipboard_text);
+    }
 
     Ok(QuickUploadResult {
         items: uploaded,
@@ -739,12 +785,12 @@ pub async fn upload_from_clipboard_with_target(
         }
         ClipboardPayload::Files(paths) => read_paths_as_inputs(paths, "剪贴板")?,
     };
-    upload_named_inputs(inputs, target_override).await
+    upload_named_inputs(inputs, target_override, true, UploadMode::Quick).await
 }
 
 pub async fn upload_file_paths(paths: Vec<std::path::PathBuf>) -> Result<QuickUploadResult, String> {
     let inputs = read_paths_as_inputs(paths, "拖入")?;
-    upload_named_inputs(inputs, None).await
+    upload_named_inputs(inputs, None, true, UploadMode::Quick).await
 }
 
 pub async fn upload_raw_files(inputs: Vec<(String, Vec<u8>)>) -> Result<QuickUploadResult, String> {
@@ -755,7 +801,70 @@ pub async fn upload_raw_files_with_target(
     inputs: Vec<(String, Vec<u8>)>,
     target_override: Option<QuickUploadTarget>,
 ) -> Result<QuickUploadResult, String> {
-    upload_named_inputs(inputs, target_override).await
+    upload_named_inputs(inputs, target_override, true, UploadMode::Quick).await
+}
+
+pub fn capture_target() -> Result<QuickUploadTarget, String> {
+    let cfg = vault::quick_upload_config_typed();
+    if !cfg.enabled || cfg.connection_id.is_empty() {
+        return Err("请先启用快捷图床并保存上传目标。".into());
+    }
+    let mut target = QuickUploadTarget {
+        connection_id: cfg.connection_id.clone(),
+        bucket: cfg.bucket.clone(),
+        directory: normalize_upload_directory(&cfg.prefix),
+    };
+    let (_, bucket, _) = resolve_target_and_bucket(&cfg, Some(&target))?;
+    target.bucket = bucket;
+    Ok(target)
+}
+
+pub fn validate_capture_image(name: &str, bytes: &[u8]) -> Result<String, String> {
+    // Do not trust file extensions or Content-Type supplied by a website.
+    let format = image::guess_format(bytes).map_err(|_| "无法识别图片格式。")?;
+    if !matches!(
+        format,
+        ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP | ImageFormat::Gif
+    ) {
+        return Err("仅支持 PNG、JPEG、WebP 和 GIF。".into());
+    }
+    let (width, height) = ImageReader::with_format(Cursor::new(bytes), format)
+        .into_dimensions()
+        .map_err(|_| "图片已损坏。")?;
+    if width == 0
+        || height == 0
+        || u64::from(width) * u64::from(height) > 32_000_000
+    {
+        return Err("图片尺寸无效或超过 3200 万像素。".into());
+    }
+    Ok(format!(
+        "{}.{}",
+        sanitize_filename_stem(name),
+        format_ext(format, "bin")
+    ))
+}
+
+pub async fn upload_capture(
+    name: &str,
+    bytes: Vec<u8>,
+    target: QuickUploadTarget,
+) -> Result<QuickUploadResult, String> {
+    let filename = validate_capture_image(name, &bytes)?;
+    upload_named_inputs(vec![(filename, bytes)], Some(target), false, UploadMode::Flat).await
+}
+
+pub async fn upload_from_local_space(
+    filename: String,
+    bytes: Vec<u8>,
+    target: QuickUploadTarget,
+    archive: bool,
+) -> Result<QuickUploadHistoryItem, String> {
+    if target.connection_id.trim().is_empty() || target.bucket.trim().is_empty() {
+        return Err("请先选择目标连接与存储桶。".to_string());
+    }
+    let mode = if archive { UploadMode::Archive } else { UploadMode::Flat };
+    let result = upload_named_inputs(vec![(filename, bytes)], Some(target), false, mode).await?;
+    result.items.into_iter().next().ok_or_else(|| "未收到上传结果。".to_string())
 }
 
 #[cfg(test)]

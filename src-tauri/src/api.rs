@@ -13,9 +13,12 @@ use serde_json::{json, Value};
 use tower_http::services::{ServeDir, ServeFile};
 
 use crate::{
-    activity, archive, batch_transfer, cloudflare, desktop_native, metrics, overview, quick_upload,
-    s3, session, sigv4, thumbnails, usage, vault,
+    activity, archive, batch_transfer, cloudflare, desktop_native, local_spaces, metrics, overview,
+    quick_upload, s3, session, sigv4, thumbnails, usage, vault,
 };
+
+pub(crate) mod capture;
+pub(crate) mod local;
 
 /// Loopback port for the desktop API. The dev sidecar uses 8787, so these do
 /// not collide.
@@ -145,13 +148,59 @@ pub fn router() -> Router {
         )
         .route("/api/quick-upload/clipboard", post(quick_upload_clipboard))
         .route(
+            "/api/quick-upload/pair",
+            post(capture::pair).delete(capture::revoke),
+        )
+        .route("/api/capture/status", post(capture::status))
+        .route("/api/capture/targets", post(capture::targets))
+        .route("/api/capture/folders", post(capture::folders))
+        .route(
+            "/api/capture/image",
+            post(capture::image)
+                .layer(axum::extract::DefaultBodyLimit::max(20 * 1024 * 1024)),
+        )
+        .route(
             "/api/quick-upload/file",
             post(quick_upload_file)
                 .layer(axum::extract::DefaultBodyLimit::max(55 * 1024 * 1024)),
         )
         .route("/api/quick-upload/history", get(quick_upload_history))
         .route("/api/desktop/window", post(desktop_window_action))
-        .route("/api/desktop/fonts", get(desktop_fonts))
+        .route(
+            "/api/desktop/fonts",
+            get(desktop_fonts).put(update_desktop_fonts),
+        )
+        .route(
+            "/api/local/spaces",
+            get(local::list_spaces).post(local::create_space),
+        )
+        .route("/api/local/pick-directory", post(local::pick_directory))
+        .route(
+            "/api/local/spaces/{id}",
+            axum::routing::patch(local::rename_space).delete(local::delete_space),
+        )
+        .route("/api/local/list", get(local::list_entries))
+        .route("/api/local/folders", get(local::list_folders))
+        .route("/api/local/folder", post(local::create_folder))
+        .route("/api/local/rename", post(local::rename_entry))
+        .route("/api/local/move", post(local::move_entries))
+        .route("/api/local/duplicate", post(local::duplicate_entry))
+        .route("/api/local/order", post(local::save_order))
+        .route(
+            "/api/local/upload",
+            post(local::import_file)
+                .layer(axum::extract::DefaultBodyLimit::max(55 * 1024 * 1024)),
+        )
+        .route("/api/local/delete", post(local::delete_entries))
+        .route("/api/local/remote-delete", post(local::delete_remote_only))
+        .route("/api/local/reveal", post(local::reveal_entry))
+        .route("/api/local/file", get(local::read_file))
+        .route("/api/local/thumb", get(local::read_thumb))
+        .route("/api/local/promote", post(local::promote_files))
+        .route("/api/local/receipts/by-remote", post(local::receipts_by_remote))
+        .route("/api/local/receipt/verify", post(local::verify_receipt))
+        .route("/api/local/receipt/relocate", post(local::relocate_receipt))
+        .route("/api/local/receipt/remove", post(local::remove_receipt))
         .route("/api/desktop/sync-session", post(desktop_sync_session))
         .route("/api/vault/lock", post(vault_lock))
         .route("/api/overview", get(overview_page))
@@ -306,7 +355,20 @@ async fn guard_local_request(request: Request, next: Next) -> Response {
             return error(StatusCode::FORBIDDEN, "非法 Host 请求已被拒绝。");
         }
     }
-    if request.uri().path().starts_with("/api/") {
+    let is_capture = capture::is_capture_path(request.uri().path());
+    let capture_origin = if is_capture {
+        capture::cors_origin(&request)
+    } else {
+        None
+    };
+    if is_capture && request.method() == axum::http::Method::OPTIONS {
+        return capture::preflight(&request);
+    }
+    if is_capture {
+        if let Err(response) = capture::authorize(&request) {
+            return capture::with_cors(&request, response);
+        }
+    } else if request.uri().path().starts_with("/api/") {
         if let Some(origin) = request.headers().get(header::ORIGIN) {
             if !origin.to_str().is_ok_and(is_allowed_origin) {
                 return error(StatusCode::FORBIDDEN, "跨站请求已被拒绝。");
@@ -322,6 +384,9 @@ async fn guard_local_request(request: Request, next: Next) -> Response {
         }
     }
     let mut response = next.run(request).await;
+    if is_capture {
+        capture::with_cors_origin(capture_origin.as_deref(), &mut response);
+    }
     // Prevent WKWebView from serving stale cached index.html across app updates.
     if response
         .headers()
@@ -362,6 +427,16 @@ async fn desktop_fonts(headers: HeaderMap) -> Response {
     match tokio::task::spawn_blocking(desktop_native::system_fonts).await {
         Ok(Ok(fonts)) => ([(header::CACHE_CONTROL, "no-store")], Json(fonts)).into_response(),
         _ => error(StatusCode::INTERNAL_SERVER_ERROR, "无法读取系统字体。"),
+    }
+}
+
+async fn update_desktop_fonts(headers: HeaderMap, Json(body): Json<Value>) -> Response {
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
+    }
+    match vault::set_font_preferences(&body) {
+        Ok(fonts) => Json(json!({ "ok": true, "fonts": fonts })).into_response(),
+        Err(cause) => vault_error(cause),
     }
 }
 
@@ -535,6 +610,7 @@ async fn vault_change_password(headers: HeaderMap, Json(body): Json<Value>) -> R
 
     match vault::change_password(current_password, new_password) {
         Ok(new_key) => {
+            capture::reset();
             UNLOCK_ATTEMPTS.lock().expect("unlock window").reset();
             thumbnails::clear_all();
             let account = vault::vault_keychain_account();
@@ -654,6 +730,7 @@ async fn vault_restore_backup(headers: HeaderMap, Json(body): Json<Value>) -> Re
         Ok(connections) => {
             UNLOCK_ATTEMPTS.lock().expect("unlock window").reset();
             thumbnails::clear_all();
+            capture::reset();
             quick_upload::clear_history();
             crate::invalidation::session_reset();
             let account = vault::vault_keychain_account();
@@ -2199,6 +2276,15 @@ async fn batch_copy(
         }
         if item.status == batch_transfer::BatchTransferStatus::Moved {
             thumbnails::remove_key(&target.connection_id, &bucket, &item.from);
+            local_spaces::relocate_remote_receipt(
+                &target.connection_id,
+                &bucket,
+                &item.from,
+                &target.connection_id,
+                &target_bucket,
+                &item.to,
+                None,
+            );
             moved_deleted.push(item.from.clone());
         }
     }
@@ -2250,6 +2336,7 @@ async fn batch_delete(
                     thumbnails::remove_prefix(&target.connection_id, &bucket, &key);
                 } else {
                     thumbnails::remove_key(&target.connection_id, &bucket, &key);
+                    local_spaces::remove_remote_receipt(&target.connection_id, &bucket, &key);
                 }
                 deleted.push(json!(key));
                 deleted_keys.push(key);
@@ -2321,6 +2408,15 @@ async fn copy_object(
                 match s3::delete_object(&target, &bucket, source_key).await {
                     Ok(()) => {
                         thumbnails::remove_key(&target.connection_id, &bucket, source_key);
+                        local_spaces::relocate_remote_receipt(
+                            &target.connection_id,
+                            &bucket,
+                            source_key,
+                            &target.connection_id,
+                            &target_bucket,
+                            destination_key,
+                            None,
+                        );
                         preserve_parent_folders(&target, &bucket, &[source_key.to_string()]).await;
                         return Json(json!({
                             "key": destination_key,
@@ -3195,6 +3291,7 @@ async fn delete_object(
     match s3::delete_object(&target, &bucket, key).await {
         Ok(()) => {
             thumbnails::remove_key(&target.connection_id, &bucket, key);
+            local_spaces::remove_remote_receipt(&target.connection_id, &bucket, key);
             preserve_parent_folders(&target, &bucket, &[key.to_string()]).await;
             crate::invalidation::content_changed();
             Json(json!({ "deleted": true })).into_response()
@@ -3372,6 +3469,7 @@ static RUNTIME_HANDLE: OnceLock<tokio::runtime::Handle> = OnceLock::new();
 static WINDOW_ACTION: OnceLock<std::sync::Arc<dyn Fn(&str, &Value) + Send + Sync>> =
     OnceLock::new();
 static UPLOAD_NOTIFY: OnceLock<std::sync::Arc<dyn Fn(&quick_upload::QuickUploadResult) + Send + Sync>> = OnceLock::new();
+static LOCAL_CAPTURE_NOTIFY: OnceLock<std::sync::Arc<dyn Fn(&local_spaces::SavedLocalAsset) + Send + Sync>> = OnceLock::new();
 static VAULT_STATE_NOTIFY: OnceLock<std::sync::Arc<dyn Fn(bool) + Send + Sync>> = OnceLock::new();
 static DESKTOP_SYNC_SECRET: OnceLock<String> = OnceLock::new();
 
@@ -3395,6 +3493,12 @@ pub fn set_upload_notify_handler(
     handler: std::sync::Arc<dyn Fn(&quick_upload::QuickUploadResult) + Send + Sync>,
 ) {
     let _ = UPLOAD_NOTIFY.set(handler);
+}
+
+pub fn set_local_capture_notify_handler(
+    handler: std::sync::Arc<dyn Fn(&local_spaces::SavedLocalAsset) + Send + Sync>,
+) {
+    let _ = LOCAL_CAPTURE_NOTIFY.set(handler);
 }
 
 pub fn set_vault_state_handler(handler: std::sync::Arc<dyn Fn(bool) + Send + Sync>) {
@@ -3421,6 +3525,7 @@ pub fn spawn() -> u16 {
         let port = API_PORT + offset;
         match std::net::TcpListener::bind(("127.0.0.1", port)) {
             Ok(listener) => {
+                capture::set_port(port);
                 let _ = listener.set_nonblocking(true);
                 std::thread::spawn(move || {
                     let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");

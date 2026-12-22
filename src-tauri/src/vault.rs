@@ -207,6 +207,59 @@ impl Default for QuickUploadConfig {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct FontPreferences {
+    pub ui: String,
+    pub mono: String,
+}
+
+impl Default for FontPreferences {
+    fn default() -> Self {
+        Self {
+            ui: "system".to_string(),
+            mono: "system".to_string(),
+        }
+    }
+}
+
+fn sanitize_font_id(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 120
+        || trimmed.chars().any(|c| c.is_control())
+    {
+        return "system".to_string();
+    }
+    if let Some(rest) = trimmed.strip_prefix("local:") {
+        if rest.trim().is_empty() {
+            return "system".to_string();
+        }
+        return format!("local:{}", rest.trim());
+    }
+    match trimmed {
+        "system" | "geist" | "inter" | "serif" | "jetbrains" => trimmed.to_string(),
+        _ => "system".to_string(),
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CapturePairing {
+    pub token: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalSpace {
+    pub id: String,
+    pub name: String,
+    pub root_path: String,
+    pub created_at: String,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct VaultFile {
     pub version: u32,
@@ -217,6 +270,12 @@ pub struct VaultFile {
     pub quota_policy: Option<QuotaPolicy>,
     #[serde(default, rename = "quickUpload", skip_serializing_if = "Option::is_none")]
     pub quick_upload: Option<QuickUploadConfig>,
+    #[serde(default, rename = "capturePairing", skip_serializing_if = "Option::is_none")]
+    pub capture_pairing: Option<CapturePairing>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fonts: Option<FontPreferences>,
+    #[serde(default, rename = "localSpaces", skip_serializing_if = "Vec::is_empty")]
+    pub local_spaces: Vec<LocalSpace>,
     /// Legacy Collections manifest retained on disk for recovery; the feature
     /// is no longer exposed in the app.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -489,6 +548,8 @@ pub fn verify_current_password(password: &str) -> Result<VaultKey, VaultError> {
 
 pub fn lock() {
     // Dropping the stored VaultKey zeroizes the key bytes.
+    // Persistent browser capture pairings stay stored in vault.json and are
+    // gated by `is_unlocked()` until the user unlocks again or explicitly revokes.
     drop(UNLOCKED.lock().expect("vault lock").take());
 }
 
@@ -638,6 +699,174 @@ pub fn connection_quota(connection_id: &str) -> Option<Quota> {
         .iter()
         .find(|item| item.id == connection_id)
         .map(|item| item.quota.clone().unwrap_or_default())
+}
+
+pub fn connection_bucket_aliases(connection_id: &str) -> BTreeMap<String, String> {
+    read_vault()
+        .ok()
+        .and_then(|file| {
+            file.connections
+                .into_iter()
+                .find(|item| item.id == connection_id)
+                .map(|item| item.bucket_aliases)
+        })
+        .unwrap_or_default()
+}
+
+pub fn capture_pairing() -> Option<CapturePairing> {
+    read_vault().ok()?.capture_pairing
+}
+
+pub fn set_capture_pairing(token: String) -> Result<(), VaultError> {
+    require_key()?;
+    let mut file = read_vault()?;
+    file.capture_pairing = Some(CapturePairing {
+        token,
+        origin: None,
+    });
+    write_vault(&file)
+}
+
+pub fn bind_capture_origin(token: &str, origin: &str) -> Result<bool, VaultError> {
+    let mut file = read_vault()?;
+    let Some(pairing) = file.capture_pairing.as_mut() else {
+        return Ok(false);
+    };
+    if pairing.token != token {
+        return Ok(false);
+    }
+    match pairing.origin.as_deref() {
+        Some(existing) if existing == origin => Ok(true),
+        Some(_) => Ok(false),
+        None => {
+            pairing.origin = Some(origin.to_owned());
+            write_vault(&file)?;
+            Ok(true)
+        }
+    }
+}
+
+pub fn clear_capture_pairing() -> Result<(), VaultError> {
+    let mut file = read_vault()?;
+    if file.capture_pairing.is_none() {
+        return Ok(());
+    }
+    file.capture_pairing = None;
+    write_vault(&file)
+}
+
+pub fn data_dir() -> PathBuf {
+    vault_path()
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from(".data"))
+}
+
+pub fn list_local_spaces() -> Vec<LocalSpace> {
+    read_vault()
+        .map(|file| file.local_spaces)
+        .unwrap_or_default()
+}
+
+pub fn find_local_space(id: &str) -> Option<LocalSpace> {
+    read_vault()
+        .ok()?
+        .local_spaces
+        .into_iter()
+        .find(|space| space.id == id)
+}
+
+pub fn add_local_space(name: String, root_path: String) -> Result<LocalSpace, VaultError> {
+    require_key()?;
+    let trimmed_name: String = name.trim().chars().take(64).collect();
+    if trimmed_name.is_empty() {
+        return Err(VaultError::BadRequest("文件夹名称不能为空。".to_string()));
+    }
+    if root_path.trim().is_empty() {
+        return Err(VaultError::BadRequest("文件夹路径不能为空。".to_string()));
+    }
+    let mut file = read_vault()?;
+    if let Some(existing) = file
+        .local_spaces
+        .iter()
+        .find(|s| s.root_path == root_path)
+    {
+        return Ok(existing.clone());
+    }
+    let space = LocalSpace {
+        id: uuid::Uuid::new_v4().to_string(),
+        name: trimmed_name,
+        root_path,
+        created_at: crate::sigv4::now_iso(),
+    };
+    file.local_spaces.push(space.clone());
+    write_vault(&file)?;
+    Ok(space)
+}
+
+pub fn rename_local_space(id: &str, name: String) -> Result<LocalSpace, VaultError> {
+    require_key()?;
+    let trimmed: String = name.trim().chars().take(64).collect();
+    if trimmed.is_empty() {
+        return Err(VaultError::BadRequest("文件夹名称不能为空。".to_string()));
+    }
+    let mut file = read_vault()?;
+    let space = file
+        .local_spaces
+        .iter_mut()
+        .find(|s| s.id == id)
+        .ok_or(VaultError::NotFound)?;
+    space.name = trimmed;
+    let updated = space.clone();
+    write_vault(&file)?;
+    Ok(updated)
+}
+
+pub fn remove_local_space(id: &str) -> Result<(), VaultError> {
+    require_key()?;
+    let mut file = read_vault()?;
+    let before = file.local_spaces.len();
+    file.local_spaces.retain(|s| s.id != id);
+    if file.local_spaces.len() == before {
+        return Err(VaultError::NotFound);
+    }
+    write_vault(&file)?;
+    Ok(())
+}
+
+pub fn font_preferences() -> FontPreferences {
+    read_vault()
+        .ok()
+        .and_then(|file| file.fonts)
+        .map(|prefs| FontPreferences {
+            ui: sanitize_font_id(&prefs.ui),
+            mono: sanitize_font_id(&prefs.mono),
+        })
+        .unwrap_or_default()
+}
+
+pub fn set_font_preferences(input: &Value) -> Result<FontPreferences, VaultError> {
+    require_key()?;
+    let next = FontPreferences {
+        ui: sanitize_font_id(
+            input
+                .get("ui")
+                .and_then(Value::as_str)
+                .unwrap_or("system"),
+        ),
+        mono: sanitize_font_id(
+            input
+                .get("mono")
+                .and_then(Value::as_str)
+                .unwrap_or("system"),
+        ),
+    };
+    let mut file = read_vault()?;
+    if file.fonts.as_ref() != Some(&next) {
+        file.fonts = Some(next.clone());
+        write_vault(&file)?;
+    }
+    Ok(next)
 }
 
 pub fn list_connections() -> Vec<Value> {
@@ -1309,7 +1538,9 @@ pub struct VerifiedBackup {
 }
 
 fn export_backup_at(path: &Path) -> Result<String, VaultError> {
-    let file = read_vault_at(path)?;
+    let mut file = read_vault_at(path)?;
+    // Never export a device-local browser capture pairing token in vault backups.
+    file.capture_pairing = None;
     let canonical = serde_json::to_vec(&file).map_err(|_| VaultError::Corrupt)?;
     let digest = crate::sigv4::sha256_hex(&canonical);
     let envelope = BackupEnvelope {
@@ -1435,7 +1666,8 @@ fn restore_backup_at(
         return Err(VaultError::AlreadyExists);
     }
 
-    let verified = verify_backup(backup_raw, backup_password)?;
+    let mut verified = verify_backup(backup_raw, backup_password)?;
+    verified.vault_file.capture_pairing = None;
     write_vault_at(path, &verified.vault_file)?;
     let public = verified
         .vault_file

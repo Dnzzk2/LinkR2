@@ -37,6 +37,8 @@ function DropdownMenuContent({
   children,
   sideOffset = 4,
   onCloseAutoFocus,
+  onClick,
+  onPointerDown,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Content>) {
   const lastInputWasPointer = useLastInputWasPointer()
@@ -46,6 +48,14 @@ function DropdownMenuContent({
       <DropdownMenuPrimitive.Content
         data-slot="dropdown-menu-content"
         sideOffset={sideOffset}
+        onClick={(event) => {
+          event.stopPropagation()
+          onClick?.(event)
+        }}
+        onPointerDown={(event) => {
+          event.stopPropagation()
+          onPointerDown?.(event)
+        }}
         onCloseAutoFocus={(event) => {
           onCloseAutoFocus?.(event)
           if (!event.defaultPrevented && lastInputWasPointer.current) {

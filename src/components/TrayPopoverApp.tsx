@@ -611,7 +611,10 @@ export function TrayPopoverApp() {
                         className="group flex h-8 items-center justify-between gap-2 px-1 transition-colors hover:bg-foreground/[0.035]"
                       >
                         <div className="flex min-w-0 flex-1 items-center gap-2">
-                          <span className="flex size-5 shrink-0 items-center justify-center text-muted-foreground">
+                          <span
+                            data-optical-align="icon"
+                            className="flex size-5 shrink-0 items-center justify-center text-muted-foreground"
+                          >
                             <FileIcon className="size-3.5" strokeWidth={1.6} aria-hidden />
                           </span>
                           <MiddleTruncate
@@ -652,6 +655,7 @@ export function TrayPopoverApp() {
         <span className="inline-flex items-center gap-1.5 truncate">
           <span
             aria-hidden
+            data-slot="status-dot"
             className={cn(
               "size-1.5 shrink-0 rounded-full",
               pinned ? "bg-[#257CF5] dark:bg-[#60A5FA]" : "bg-foreground/30 dark:bg-white/30",

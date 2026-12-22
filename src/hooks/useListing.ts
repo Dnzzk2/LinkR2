@@ -140,15 +140,23 @@ export function useListing({ activeConnectionId, t, onMutate }: ListingInput) {
         finished?: Promise<unknown>;
       };
     };
-    if (supportsViewTransition && !prefersReducedMotion && doc.startViewTransition) {
-      const root = document.documentElement;
+    const root = document.documentElement;
+    const canTransitionFileList =
+      supportsViewTransition &&
+      !prefersReducedMotion &&
+      Boolean(doc.startViewTransition) &&
+      !root.classList.contains("auth-transition") &&
+      Boolean(document.querySelector(".file-list"));
+    if (canTransitionFileList && doc.startViewTransition) {
       root.classList.remove("folder-nav-in", "folder-nav-out", "view-mode-swap");
       if (navClass) root.classList.add(navClass);
       try {
         const transition = doc.startViewTransition(update);
-        transition?.finished?.finally(() => {
-          if (navClass) root.classList.remove(navClass);
-        });
+        transition?.finished
+          ?.catch(() => {})
+          .finally(() => {
+            if (navClass) root.classList.remove(navClass);
+          });
         return;
       } catch {
         if (navClass) root.classList.remove(navClass);

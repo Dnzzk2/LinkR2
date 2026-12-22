@@ -559,8 +559,9 @@ export function BucketAccessDialog({
                         key={item.domain}
                         className="flex items-center justify-between gap-2 py-2 first:pt-0 last:pb-0"
                       >
-                        <div className="flex min-w-0 items-center gap-2">
+                        <div data-optical-font="mono" className="flex min-w-0 items-center gap-2">
                           <span
+                            data-slot="status-dot"
                             className={cn(
                               "size-1.5 shrink-0 rounded-full",
                               item.enabled ? "bg-emerald-500" : "bg-amber-500",
@@ -587,7 +588,10 @@ export function BucketAccessDialog({
                             <Copy />
                           </Button>
                           {isActive ? (
-                            <span className="inline-flex h-6 min-w-[4.75rem] items-center justify-center gap-1 rounded-full bg-foreground/8 px-2 text-[11px] font-medium text-foreground">
+                            <span
+                              data-optical-pill="fixed"
+                              className="inline-flex h-6 min-w-[4.75rem] items-center justify-center gap-1 rounded-full bg-foreground/8 px-2 text-[11px] font-medium text-foreground"
+                            >
                               <Check className="size-3" />
                               {t("当前直链")}
                             </span>

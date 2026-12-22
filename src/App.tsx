@@ -7,13 +7,20 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
 } from "react";
 
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Toaster } from "@/components/ui/sonner";
 import { cn } from "@/lib/utils";
 import { CommandPalette, type PalettePage } from "./components/CommandPalette";
-import { DetailsDialog } from "./components/DetailsDialog";
+import {
+  InspectorDrawer,
+  readStoredInspectorOpen,
+  writeStoredInspectorOpen,
+  type InspectorTarget,
+  type LocalInspectorTarget,
+} from "./components/InspectorDrawer";
 import { BucketUsageStrip } from "./components/BucketUsageStrip";
 import { SelectionBar } from "./components/SelectionBar";
 import { ConnectionDialogs } from "./components/dialogs/ConnectionDialogs";
@@ -42,14 +49,30 @@ const PreferencesPanel = lazy(() =>
     default: module.PreferencesPanel,
   })),
 );
+const LocalSpaceView = lazy(() =>
+  import("./components/LocalSpaceView").then((module) => ({
+    default: module.LocalSpaceView,
+  })),
+);
+import { LocalSpaceDialog, type LocalSpaceDialogMode } from "./components/LocalSpaceDialog";
+import { KeyDialog } from "./components/KeyDialog";
 
 import type { PreferencesTab } from "./components/PreferencesPanel";
 import { DEFAULT_QUOTA_POLICY } from "./lib/quotaPolicy";
 import { countResumable } from "./lib/upload";
+import { Image as ImageIcon } from "lucide-react";
 import { api } from "./lib/api";
-import { messageOf } from "./lib/format";
+import { formatBytes, messageOf } from "./lib/format";
+import {
+  MASONRY_MAX_ROW_HEIGHT,
+  MASONRY_MIN_ROW_HEIGHT,
+  readStoredMasonrySize,
+  writeStoredMasonrySize,
+} from "./lib/localMasonry";
+import { compactLocalPath, type LocalDirectoryStats } from "./lib/localSort";
 import { useI18n } from "./lib/i18n";
 import { USAGE_CHANGED_EVENT } from "./lib/activity";
+import { reportPromotion } from "./lib/localPromotion";
 import { notify } from "./lib/notify";
 import { clearBucketUsageCache } from "./lib/bucketUsageCache";
 import { clearOverviewCache } from "./lib/overviewCache";
@@ -85,6 +108,7 @@ import type {
   AppView,
   ConnectionInfo,
   FileEntry,
+  LocalSpaceSummary,
   QuickUploadItem,
   QuickUploadResult,
   QuotaPolicy,
@@ -149,7 +173,51 @@ export default function App() {
   const [usageHelpOpen, setUsageHelpOpen] = useState(false);
   const [preview, setPreview] = useState<FileEntry | null>(null);
   const [previewList, setPreviewList] = useState<FileEntry[]>([]);
-  const [detailsFile, setDetailsFile] = useState<FileEntry | null>(null);
+  const [inspectorOpen, setInspectorOpen] = useState<boolean>(readStoredInspectorOpen);
+  const [localInspectorTarget, setLocalInspectorTarget] =
+    useState<LocalInspectorTarget | null>(null);
+
+  useEffect(() => {
+    writeStoredInspectorOpen(inspectorOpen);
+  }, [inspectorOpen]);
+
+  const toggleInspector = useCallback(() => {
+    setInspectorOpen((prev) => !prev);
+  }, []);
+
+  const openInspector = useCallback(() => {
+    setInspectorOpen(true);
+  }, []);
+
+  const closeInspector = useCallback(() => {
+    setInspectorOpen(false);
+  }, []);
+
+  const noopSetDetailsFile = useCallback(() => {}, []);
+
+  // Decoupled local inspiration spaces state
+  const [localSpaces, setLocalSpaces] = useState<LocalSpaceSummary[]>([]);
+  const [localDefaultRoot, setLocalDefaultRoot] = useState("");
+  const [activeLocalSpaceId, setActiveLocalSpaceId] = useState("");
+  const [localSubpath, setLocalSubpath] = useState("");
+  const [localStats, setLocalStats] = useState<LocalDirectoryStats | null>(null);
+  const [localMasonrySize, setLocalMasonrySize] = useState<number>(readStoredMasonrySize);
+  const [localRefreshSignal, setLocalRefreshSignal] = useState(0);
+  const [localDialogOpen, setLocalDialogOpen] = useState(false);
+  const [localDialogMode, setLocalDialogMode] = useState<LocalSpaceDialogMode>("create");
+  const [renamingLocalSpace, setRenamingLocalSpace] = useState<LocalSpaceSummary | null>(null);
+  const [renamingLocalBusy, setRenamingLocalBusy] = useState(false);
+  const [renamingLocalError, setRenamingLocalError] = useState<string | null>(null);
+
+  const loadLocalSpaces = useCallback(async () => {
+    try {
+      const res = await api.localSpaces();
+      setLocalSpaces(res.spaces);
+      setLocalDefaultRoot(res.defaultRoot);
+    } catch {
+      // Ignore while locked or during boot.
+    }
+  }, []);
 
   // `patchListing` must also invalidate cached search hits, but the search hook
   // is created after the listing hook. A latest-value ref breaks that cycle.
@@ -268,7 +336,6 @@ export default function App() {
     batchTransfer,
     setBatchTransfer,
     setPendingDelete,
-    setBatchDeleteOpen,
     openBatchDelete,
     setPendingFolderDelete,
     handleBatchTransferDone,
@@ -283,7 +350,7 @@ export default function App() {
     setView,
     setSelected,
     setPreview,
-    setDetailsFile,
+    setDetailsFile: noopSetDetailsFile,
     setPendingDelete,
     setPendingFolderDelete,
     setBucket,
@@ -450,7 +517,6 @@ export default function App() {
       setView("objects");
       setBucketTab("files");
       setPreview(null);
-      setDetailsFile(null);
       if (globalSearchState) exitGlobalSearch();
       if (connection.id !== activeConnectionId) {
         void activateConnection(connection, true, upload.bucket, upload.prefix ?? "");
@@ -468,7 +534,6 @@ export default function App() {
       connections,
       exitGlobalSearch,
       globalSearchState,
-      setDetailsFile,
       setPrefix,
       setPreview,
       setQuery,
@@ -547,20 +612,24 @@ export default function App() {
         return;
       }
 
-      if (event.key === "Escape" && selected.size > 0) {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "i") {
+        if (view === "local" || (view === "objects" && Boolean(bucket) && bucketTab === "files")) {
+          event.preventDefault();
+          toggleInspector();
+          return;
+        }
+      }
+
+      if (event.key === "Escape" && view === "objects" && selected.size > 0) {
         event.preventDefault();
         setSelected(new Set());
-        return;
-      }
-      if ((event.key === "Delete" || event.key === "Backspace") && selected.size > 0) {
-        event.preventDefault();
-        setBatchDeleteOpen(true);
         return;
       }
       if (
         (event.metaKey || event.ctrlKey) &&
         event.shiftKey &&
         event.key.toLowerCase() === "e" &&
+        view === "objects" &&
         selected.size > 0
       ) {
         event.preventDefault();
@@ -657,13 +726,73 @@ export default function App() {
   useEffect(() => {
     const onNav = (event: Event) => appEventsRef.current.onNavigateEvent(event);
     const onQuick = (event: Event) => appEventsRef.current.onQuickUploadDone(event);
+    const onLocalCapture = () => {
+      setLocalRefreshSignal((v) => v + 1);
+      void loadLocalSpaces();
+    };
     window.addEventListener("linkr2:navigate", onNav);
     window.addEventListener("linkr2:quick-upload-done", onQuick);
+    window.addEventListener("linkr2:local-capture-done", onLocalCapture);
     return () => {
       window.removeEventListener("linkr2:navigate", onNav);
       window.removeEventListener("linkr2:quick-upload-done", onQuick);
+      window.removeEventListener("linkr2:local-capture-done", onLocalCapture);
     };
-  }, []);
+  }, [loadLocalSpaces]);
+
+  useEffect(() => {
+    if (session.vault?.unlocked) {
+      void loadLocalSpaces();
+    } else {
+      setLocalSpaces([]);
+    }
+  }, [session.vault?.unlocked, loadLocalSpaces]);
+
+  const activeLocalSpace = useMemo(
+    () => localSpaces.find((s) => s.id === activeLocalSpaceId) ?? null,
+    [localSpaces, activeLocalSpaceId],
+  );
+  const localSegments = useMemo(
+    () => localSubpath.split("/").filter(Boolean),
+    [localSubpath],
+  );
+
+  const handleDropLocalToBucket = useCallback(
+    (
+      spaceId: string,
+      relativePaths: string[],
+      connection: ConnectionInfo,
+      bucketName: string,
+    ) => {
+      void (async () => {
+        try {
+          const res = await api.promoteLocalFiles({
+            spaceId,
+            relativePaths,
+            target: {
+              connectionId: connection.id,
+              bucket: bucketName,
+              directory: "",
+            },
+            trashLocalAfter: false,
+            reuseExistingLink: false,
+            copyClipboard: true,
+          });
+          await reportPromotion(res);
+          if (res.items.length === 0) return;
+          clearListingCache();
+          setUsageRevision((v) => v + 1);
+          setLocalRefreshSignal((v) => v + 1);
+          if (connection.id === activeConnectionId && bucketName === bucket) {
+            refresh();
+          }
+        } catch (cause) {
+          notify(messageOf(cause), "error");
+        }
+      })();
+    },
+    [activeConnectionId, bucket, clearListingCache, refresh],
+  );
 
   useEffect(() => {
     if (!activeConnectionId || suppressLocationSave.current) return;
@@ -690,6 +819,8 @@ export default function App() {
         bucket,
       ),
       prefix,
+      localSpaceName: activeLocalSpace?.name,
+      localSubpath,
       runningUploads: uploads.filter((item) => item.status === "uploading").length,
     },
     t,
@@ -769,6 +900,7 @@ export default function App() {
   const activeConnectionForIssue =
     connections.find((item) => item.id === activeConnectionId) ?? null;
   const showBucketStatusBar = uploadsVisible;
+  const showLocalStatusBar = view === "local" && Boolean(activeLocalSpace);
   const activeBucketQuota = activeConnectionForIssue?.quota ?? {
     storageGB: 10,
     classA: 1_000_000,
@@ -789,6 +921,66 @@ export default function App() {
   }
 
   const segments = prefix.split("/").filter(Boolean);
+  const cloudInspectorTarget = useMemo<InspectorTarget | null>(() => {
+    if (view !== "objects" || !bucket || bucketTab !== "files") return null;
+    const selectedEntries = search.state
+      ? searchSelectedFiles()
+      : (listing?.files ?? []).filter((f) => selected.has(f.key));
+    return {
+      kind: "r2",
+      connectionId: activeConnectionId,
+      bucket,
+      publicBaseUrl: resolvePublicBaseUrl(activeConnectionForIssue, bucket),
+      showThumbnail: Boolean(search.state),
+      files: selectedEntries,
+      onPreview: (file) => openPreview(file),
+      onDownload: (file) => void downloadFile(file),
+      onDownloadMany: (files) => downloadFiles(files, bucket),
+      onShare: (files) => openShare(files),
+      onMove: (files) => setBatchTransfer({ mode: "move", files }),
+      onCopy: (files) => setBatchTransfer({ mode: "copy", files }),
+      onDelete: (files) => {
+        if (files.length === 1) {
+          actions.setPendingDelete(files[0]!);
+        } else if (files.length > 1) {
+          actions.openDeleteKeys(files.map((file) => file.key));
+        }
+      },
+      onOpenLocalSource: (match) => {
+        const space = localSpaces.find((s) => s.id === match.spaceId);
+        if (!space) return;
+        const slash = match.relativePath.lastIndexOf("/");
+        setActiveLocalSpaceId(space.id);
+        setLocalSubpath(slash >= 0 ? match.relativePath.slice(0, slash) : "");
+        setView("local");
+      },
+    };
+  }, [
+    actions,
+    activeConnectionForIssue,
+    activeConnectionId,
+    bucket,
+    bucketTab,
+    downloadFile,
+    downloadFiles,
+    listing?.files,
+    localSpaces,
+    openPreview,
+    openShare,
+    search.state,
+    searchSelectedFiles,
+    selected,
+    setBatchTransfer,
+    setSelected,
+    view,
+  ]);
+
+  const activeInspectorTarget: InspectorTarget | null =
+    view === "local" ? localInspectorTarget : cloudInspectorTarget;
+  const showInspectorDrawer = inspectorOpen && activeInspectorTarget !== null;
+  const isFileStage =
+    view === "local" || (view === "objects" && Boolean(bucket) && bucketTab === "files");
+
   return (
     <AppGate
       session={session}
@@ -854,20 +1046,60 @@ export default function App() {
         onBucketAlias={(connection, bucket) => setBucketAliasTarget({ connection, bucket })}
         usages={usageByConnection}
         warningPercent={preferences.warningPercent}
+        localSpaces={localSpaces}
+        activeLocalSpaceId={activeLocalSpaceId}
+        onOpenLocalSpace={(space) => {
+          setActiveLocalSpaceId(space.id);
+          setLocalSubpath("");
+          setView("local");
+        }}
+        onCreateLocalSpace={(mode) => {
+          setLocalDialogMode(mode);
+          setLocalDialogOpen(true);
+        }}
+        onRenameLocalSpace={(space) => {
+          setRenamingLocalError(null);
+          setRenamingLocalSpace(space);
+        }}
+        onRemoveLocalSpace={(space) => {
+          void (async () => {
+            try {
+              await api.removeLocalSpace(space.id);
+              setLocalSpaces((prev) => prev.filter((s) => s.id !== space.id));
+              if (activeLocalSpaceId === space.id) {
+                setActiveLocalSpaceId("");
+                setLocalSubpath("");
+                if (view === "local") setView("objects");
+              }
+              notify(`已取消关联「${space.name}」（磁盘文件已保留）`, "success");
+            } catch (cause) {
+              notify(messageOf(cause), "error");
+            }
+          })();
+        }}
+        onRevealLocalSpace={(space) => {
+          void api.revealLocalEntry(space.id, "").catch((cause) => {
+            notify(messageOf(cause), "error");
+          });
+        }}
+        onDropLocalToBucket={handleDropLocalToBucket}
       />
       </div>
 
       <main
         data-collapsed={sidebarOpen ? undefined : "true"}
         className={cn(
-          "app-main glass-stage relative z-10 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden transition-[margin-left] duration-250 ease-[var(--ease-out)] motion-reduce:transition-none md:rounded-2xl",
+          "app-main glass-stage relative z-10 flex min-h-0 min-w-0 flex-1 flex-row overflow-hidden transition-[margin-left] duration-250 ease-[var(--ease-out)] motion-reduce:transition-none md:rounded-2xl",
           sidebarOpen ? "md:ml-[250px]" : "md:ml-0",
           session.workspaceEntering && "workspace-enter-right",
         )}
       >
         <NightSky />
         <FileTypeIconSprite />
+
+        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <AppHeader
+          fullBleed={isFileStage}
           themeMode={mode}
           setThemeMode={setMode}
           view={view}
@@ -893,8 +1125,125 @@ export default function App() {
           logout={logout}
           sidebarOpen={sidebarOpen}
           onToggleSidebar={toggleSidebar}
+          localSpaceName={activeLocalSpace?.name}
+          localFullPath={
+            activeLocalSpace
+              ? `${compactLocalPath(activeLocalSpace.rootPath)}${localSubpath ? `/${localSubpath}` : ""}`
+              : undefined
+          }
+          localSegments={localSegments}
+          onLocalCrumb={(index) => {
+            if (index < 0) {
+              setLocalSubpath("");
+            } else {
+              setLocalSubpath(localSegments.slice(0, index + 1).join("/"));
+            }
+          }}
+          onRevealLocalFolder={
+            activeLocalSpace
+              ? () => void api.revealLocalEntry(activeLocalSpace.id, localSubpath)
+              : undefined
+          }
+          inspectorAvailable={
+            view === "local" || (view === "objects" && Boolean(bucket) && bucketTab === "files")
+          }
+          inspectorOpen={inspectorOpen}
+          onToggleInspector={toggleInspector}
         />
 
+        <div
+          data-stage-column="true"
+          className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+        >
+        {isFileStage ? (
+          <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+            <div
+              key={view}
+              className={cn(
+                "flex min-h-0 flex-1 flex-col overflow-hidden",
+                viewAnimState.switched && "view-enter",
+              )}
+            >
+              <Suspense fallback={<ViewLoading />}>
+                {view === "local" && activeLocalSpace ? (
+                  <LocalSpaceView
+                    space={activeLocalSpace}
+                    subpath={localSubpath}
+                    onSubpathChange={setLocalSubpath}
+                    connections={connections}
+                    bucketsByConnection={bucketsByConnection}
+                    activeConnectionId={activeConnectionId}
+                    refreshSignal={localRefreshSignal}
+                    onOpenRemoteLocation={(connId, targetBucket, key) => {
+                      const conn = connections.find((c) => c.id === connId);
+                      if (!conn) return;
+                      const parentPrefix = key.includes("/")
+                        ? `${key.slice(0, key.lastIndexOf("/") + 1)}`
+                        : "";
+                      void (async () => {
+                        try {
+                          setView("objects");
+                          if (conn.id !== activeConnectionId) {
+                            await activateConnection(conn, true, targetBucket, parentPrefix);
+                          } else {
+                            changeBucket(targetBucket);
+                            setPrefix(parentPrefix);
+                            setQuery("");
+                            setSelected(new Set([key]));
+                          }
+                        } catch (cause) {
+                          notify(messageOf(cause), "error");
+                        }
+                      })();
+                    }}
+                    onRemoteMutated={() => {
+                      clearListingCache();
+                      setUsageRevision((v) => v + 1);
+                      if (bucket) refresh();
+                    }}
+                    masonrySize={localMasonrySize}
+                    inspectorOpen={inspectorOpen}
+                    onOpenInspector={openInspector}
+                    onInspectorTargetChange={setLocalInspectorTarget}
+                    onStatsChange={setLocalStats}
+                  />
+                ) : (
+                  <FileBrowserView
+                    connectionId={activeConnectionId}
+                    activeConnection={activeConnectionForIssue}
+                    bucketTab={bucketTab}
+                    browser={browser}
+                    search={search}
+                    uploads={uploadsApi}
+                    actions={actions}
+                    publicBaseUrl={resolvePublicBaseUrl(activeConnectionForIssue, bucket)}
+                    selection={{ selected, setSelected, toggleSelected, toggleAllSelected }}
+                    searchInput={searchInput}
+                    onOpenFolder={openFolder}
+                    onPreview={openPreview}
+                    onDetails={(file) => {
+                      if (globalSearchState) {
+                        setSearchSelected(new Set([file.key]));
+                      } else {
+                        setSelected(new Set([file.key]));
+                      }
+                      openInspector();
+                    }}
+                    onDownload={(file) => void downloadFile(file)}
+                    onDownloadMany={downloadFiles}
+                    onDownloadSelected={downloadSelected}
+                    usageRevision={usageRevision}
+                    onOpenUsageSettings={
+                      activeConnectionForIssue
+                        ? () => setUsageSettings(activeConnectionForIssue)
+                        : undefined
+                    }
+                  />
+                )}
+              </Suspense>
+            </div>
+          </div>
+        ) : (
         <ScrollArea
           provideMainContext
           className="min-h-0 flex-1"
@@ -903,7 +1252,7 @@ export default function App() {
           <div
             className={cn(
               "mx-auto flex min-h-full w-full max-w-6xl flex-col px-5 pt-5 md:px-8",
-              showBucketStatusBar ? "pb-20" : "pb-8",
+              showBucketStatusBar || showLocalStatusBar ? "pb-20" : "pb-8",
             )}
           >
           <div
@@ -991,7 +1340,14 @@ export default function App() {
               searchInput={searchInput}
               onOpenFolder={openFolder}
               onPreview={openPreview}
-              onDetails={setDetailsFile}
+              onDetails={(file) => {
+                if (globalSearchState) {
+                  setSearchSelected(new Set([file.key]));
+                } else {
+                  setSelected(new Set([file.key]));
+                }
+                openInspector();
+              }}
               onDownload={(file) => void downloadFile(file)}
               onDownloadMany={downloadFiles}
               onDownloadSelected={downloadSelected}
@@ -1042,26 +1398,12 @@ export default function App() {
           </div>
           </div>
         </ScrollArea>
+        )}
 
-        {showBucketStatusBar ? (
-          <footer className="h-12 shrink-0 border-t border-border/60 bg-transparent select-none">
-            <div className="mx-auto flex h-full w-full max-w-6xl items-center px-5 md:px-8">
-              <BucketUsageStrip
-                connectionId={activeConnectionId}
-                bucket={bucket}
-                quota={activeBucketQuota}
-                mode="footer"
-                refreshRevision={credentialsRevision + usageRevision}
-                onOpenUsage={() => changeBucketTab("usage")}
-              />
-            </div>
-          </footer>
-        ) : null}
-
-        {view === "objects" && bucketTab === "files" ? (
+        {view === "objects" && bucketTab === "files" && !showInspectorDrawer ? (
           <SelectionBar
             count={selected.size}
-            hasFooter={showBucketStatusBar}
+            hasFooter={false}
             onDownload={downloadSelected}
             onShare={() =>
               openShare((listing?.files ?? []).filter((file) => selected.has(file.key)))
@@ -1082,6 +1424,100 @@ export default function App() {
             onClear={() => setSelected(new Set())}
           />
         ) : null}
+        </div>
+
+        {showBucketStatusBar ? (
+          <footer className="h-12 shrink-0 border-t border-border/60 bg-transparent select-none">
+            <div className="app-stage-rail flex h-full w-full items-center px-5 md:px-7">
+              <BucketUsageStrip
+                connectionId={activeConnectionId}
+                bucket={bucket}
+                quota={activeBucketQuota}
+                mode="footer"
+                refreshRevision={credentialsRevision + usageRevision}
+                onOpenUsage={() => changeBucketTab("usage")}
+              />
+            </div>
+          </footer>
+        ) : showLocalStatusBar && activeLocalSpace ? (
+          <footer className="h-12 shrink-0 border-t border-border/60 bg-transparent select-none">
+            <div className="app-stage-rail flex h-full w-full items-center justify-between gap-3 px-5 text-xs text-muted-foreground md:px-7">
+              <div className="flex min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap tabular-nums">
+                {localStats ? (
+                  <>
+                    <span className="shrink-0 font-medium text-foreground">
+                      {localStats.filteredLabel
+                        ? localStats.filteredLabel
+                        : localStats.folderCount > 0 && localStats.fileCount > 0
+                          ? `${localStats.folderCount} 文件夹 · ${localStats.fileCount} 文件`
+                          : localStats.folderCount > 0
+                            ? `${localStats.folderCount} 个文件夹`
+                            : localStats.fileCount > 0
+                              ? `${localStats.fileCount} 个文件`
+                              : "空文件夹"}
+                    </span>
+                    {localStats.fileCount > 0 ? (
+                      <>
+                        <span aria-hidden="true" className="shrink-0">
+                          ·
+                        </span>
+                        <span className="shrink-0">{formatBytes(localStats.totalBytes)}</span>
+                        <span aria-hidden="true" className="shrink-0">
+                          ·
+                        </span>
+                        <span className="truncate">
+                          {localStats.uploadedCount > 0
+                            ? `${localStats.uploadedCount} 项已有云端回执`
+                            : "仅本地存放"}
+                        </span>
+                      </>
+                    ) : null}
+                  </>
+                ) : null}
+              </div>
+              {localStats?.viewMode === "gallery" ? (
+                <div
+                  className="flex shrink-0 items-center gap-2"
+                  title="调节瀑布流图片尺寸"
+                >
+                  <ImageIcon className="size-3 shrink-0 text-muted-foreground/65" />
+                  <input
+                    type="range"
+                    min={MASONRY_MIN_ROW_HEIGHT}
+                    max={MASONRY_MAX_ROW_HEIGHT}
+                    step={1}
+                    value={localMasonrySize}
+                    onChange={(e) => {
+                      const next = Number(e.target.value);
+                      setLocalMasonrySize(next);
+                      writeStoredMasonrySize(next);
+                    }}
+                    style={
+                      {
+                        "--zoom-pct": `${(
+                          ((localMasonrySize - MASONRY_MIN_ROW_HEIGHT) /
+                            (MASONRY_MAX_ROW_HEIGHT - MASONRY_MIN_ROW_HEIGHT)) *
+                          100
+                        ).toFixed(1)}%`,
+                      } as CSSProperties
+                    }
+                    aria-label="无极调节瀑布流图片尺寸"
+                    className="zoom-slider w-24"
+                  />
+                  <ImageIcon className="size-3.5 shrink-0 text-muted-foreground/85" />
+                </div>
+              ) : null}
+            </div>
+          </footer>
+        ) : null}
+        </div>
+
+        <InspectorDrawer
+          open={showInspectorDrawer}
+          target={activeInspectorTarget}
+          hasFooter={showBucketStatusBar || showLocalStatusBar}
+          onClose={closeInspector}
+        />
       </main>
 
       <Suspense fallback={null}>
@@ -1091,6 +1527,14 @@ export default function App() {
           bucket={bucket}
           connectionId={activeConnectionId}
           publicBaseUrl={resolvePublicBaseUrl(activeConnectionForIssue, bucket)}
+          onOpenInspector={() => {
+            if (preview) {
+              if (!search.state) setSelected(new Set([preview.key]));
+              setPreview(null);
+              setPreviewList([]);
+            }
+            openInspector();
+          }}
           onClose={() => {
             setPreview(null);
             setPreviewList([]);
@@ -1128,23 +1572,60 @@ export default function App() {
         />
       </Suspense>
 
-      <DetailsDialog
-        file={detailsFile}
-        bucket={bucket}
-        connectionId={activeConnectionId}
-        onClose={() => setDetailsFile(null)}
-        onPreview={(file) => {
-          setDetailsFile(null);
-          openPreview(file);
-        }}
-        onDownload={(file) => void downloadFile(file)}
-      />
-
       <FileActionDialogs
         actions={actions}
         buckets={buckets}
         bucket={bucket}
+        connectionId={activeConnectionId}
         publicBaseUrl={resolvePublicBaseUrl(activeConnectionForIssue, bucket)}
+        onLocalMutated={() => setLocalRefreshSignal((v) => v + 1)}
+      />
+      <LocalSpaceDialog
+        open={localDialogOpen}
+        initialMode={localDialogMode}
+        defaultRoot={localDefaultRoot}
+        onClose={() => setLocalDialogOpen(false)}
+        onSaved={(space) => {
+          setLocalSpaces((prev) =>
+            prev.some((s) => s.id === space.id)
+              ? prev.map((s) => (s.id === space.id ? space : s))
+              : [...prev, space],
+          );
+          setActiveLocalSpaceId(space.id);
+          setLocalSubpath("");
+          setView("local");
+          notify(`已就绪本地灵感文件夹「${space.name}」`, "success");
+        }}
+      />
+      <KeyDialog
+        open={renamingLocalSpace !== null}
+        title="修改显示名称"
+        label="显示名称（不修改磁盘目录名）"
+        initialValue={renamingLocalSpace?.name ?? ""}
+        submitLabel="保存"
+        busy={renamingLocalBusy}
+        error={renamingLocalError}
+        onSubmit={(value) => {
+          if (!renamingLocalSpace) return;
+          void (async () => {
+            setRenamingLocalBusy(true);
+            setRenamingLocalError(null);
+            try {
+              const res = await api.renameLocalSpace(renamingLocalSpace.id, value);
+              setLocalSpaces((prev) =>
+                prev.map((s) => (s.id === res.space.id ? res.space : s)),
+              );
+              setRenamingLocalSpace(null);
+            } catch (cause) {
+              setRenamingLocalError(messageOf(cause));
+            } finally {
+              setRenamingLocalBusy(false);
+            }
+          })();
+        }}
+        onClose={() => {
+          if (!renamingLocalBusy) setRenamingLocalSpace(null);
+        }}
       />
       <FolderMoveDialogs actions={actions} />
       <ConnectionDialogs

@@ -11,6 +11,8 @@ type DocumentTitleInput = {
   view: AppView;
   bucket: string;
   prefix: string;
+  localSpaceName?: string;
+  localSubpath?: string;
   runningUploads: number;
 };
 
@@ -27,6 +29,8 @@ export function useDocumentTitle(input: DocumentTitleInput, t: Translate) {
     view,
     bucket,
     prefix,
+    localSpaceName,
+    localSubpath,
     runningUploads,
   } = input;
 
@@ -39,17 +43,23 @@ export function useDocumentTitle(input: DocumentTitleInput, t: Translate) {
           : "添加连接"
         : previewOpen
           ? "预览"
-          : view === "usage"
-            ? "用量与监控"
-            : view === "activity"
-              ? "操作记录"
-              : view === "preferences"
-                ? "偏好设置"
-                : bucket
-                  ? prefix
-                    ? `${bucket} / ${prefix.replace(/\/+$/, "").split("/").pop()}`
-                    : bucket
-                  : "概览";
+          : view === "local"
+            ? localSpaceName
+              ? localSubpath
+                ? `${localSpaceName} / ${localSubpath.replace(/\/+$/, "").split("/").pop()}`
+                : localSpaceName
+              : "本地空间"
+            : view === "usage"
+              ? "R2 用量"
+              : view === "activity"
+                ? "操作记录"
+                : view === "preferences"
+                  ? "偏好设置"
+                  : bucket
+                    ? prefix
+                      ? `${bucket} / ${prefix.replace(/\/+$/, "").split("/").pop()}`
+                      : bucket
+                    : "概览";
     document.title = `${runningUploads > 0 ? `↑${runningUploads} · ` : ""}${t(title)} - LinkR2`;
   }, [
     usageDialogOpen,
@@ -59,6 +69,8 @@ export function useDocumentTitle(input: DocumentTitleInput, t: Translate) {
     view,
     bucket,
     prefix,
+    localSpaceName,
+    localSubpath,
     runningUploads,
     t,
   ]);

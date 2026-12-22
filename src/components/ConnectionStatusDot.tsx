@@ -16,6 +16,7 @@ export function ConnectionStatusDot({ health, issue, className }: ConnectionStat
   return (
     <span
       aria-hidden
+      data-slot="status-dot"
       className={cn(
         "shrink-0 rounded-full",
         CONNECTION_TONE_DOT[tone],

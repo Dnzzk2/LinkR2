@@ -11,6 +11,11 @@ import type {
   ConnectionInfo,
   ConnectionInput,
   FileEntry,
+  LocalFolderEntry,
+  LocalListing,
+  LocalReceiptMatch,
+  LocalSpaceSummary,
+  LocalPromoteResult,
   QuickUploadConfig,
   QuickUploadItem,
   QuickUploadResult,
@@ -19,6 +24,7 @@ import type {
   SingleCopyResult,
   ThumbnailCacheStats,
   UploadPreview,
+  UploadReceipt,
   UploadReservationClaim,
   Usage,
   VaultBackupVerifyResult,
@@ -171,6 +177,11 @@ export type ObjectMetadataInput = {
 
 export const api = {
   systemFonts: () => request<SystemFont[]>("/api/desktop/fonts"),
+  syncFontPreferences: (fonts: { ui: string; mono: string }) =>
+    request<{ ok: boolean; fonts: { ui: string; mono: string } }>(
+      "/api/desktop/fonts",
+      { method: "PUT", body: JSON.stringify(fonts) },
+    ),
   authStatus: () => request<AuthStatus>("/api/auth/status"),
 
   vaultStatus: () => request<VaultStatus>("/api/vault/status"),
@@ -252,6 +263,9 @@ export const api = {
 
   getQuickUploadConfig: () =>
     request<{ config: QuickUploadConfig }>("/api/quick-upload/config"),
+
+  pairCapture: () => request<{ code: string }>("/api/quick-upload/pair", { method: "POST" }),
+  revokeCapture: () => request<{ ok: boolean }>("/api/quick-upload/pair", { method: "DELETE" }),
 
   updateQuickUploadConfig: (input: Partial<QuickUploadConfig>) =>
     request<{ ok: boolean; config: QuickUploadConfig }>("/api/quick-upload/config", {
@@ -714,10 +728,11 @@ export const api = {
       })}`,
     ),
 
-  deleteObject: (bucket: string, key: string) =>
+  deleteObject: (bucket: string, key: string, connectionId?: string) =>
     request<{ deleted: boolean }>(
       `/api/buckets/${encodeURIComponent(bucket)}/object${query({ key })}`,
       { method: "DELETE" },
+      connectionId,
     ),
 
   copyObject: (
@@ -776,10 +791,11 @@ export const api = {
       connectionId,
     ),
 
-  deleteObjects: (bucket: string, keys: string[]) =>
+  deleteObjects: (bucket: string, keys: string[], connectionId?: string) =>
     request<DeleteObjectsResult>(
       `/api/buckets/${encodeURIComponent(bucket)}/objects/delete`,
       { method: "POST", body: JSON.stringify({ keys }) },
+      connectionId,
     ),
 
   headObject: (bucket: string, key: string, connectionId?: string) =>
@@ -840,6 +856,189 @@ export const api = {
       "/api/cache/thumbnails",
       { method: "DELETE" },
     ),
+
+  localSpaces: () =>
+    request<{ spaces: LocalSpaceSummary[]; defaultRoot: string }>("/api/local/spaces"),
+
+  createLocalSpace: (input: {
+    mode: "create" | "link";
+    name?: string;
+    path?: string;
+    parentPath?: string;
+  }) =>
+    request<{ space: LocalSpaceSummary }>("/api/local/spaces", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+
+  pickLocalDirectory: (input?: { title?: string; defaultDir?: string }) =>
+    request<{ path: string | null }>("/api/local/pick-directory", {
+      method: "POST",
+      body: JSON.stringify(input ?? {}),
+    }),
+
+  renameLocalSpace: (id: string, name: string) =>
+    request<{ space: LocalSpaceSummary }>(`/api/local/spaces/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ name }),
+    }),
+
+  removeLocalSpace: (id: string) =>
+    request<{ ok: boolean }>(`/api/local/spaces/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+
+  listLocal: (spaceId: string, subpath = "") =>
+    request<LocalListing>(`/api/local/list${query({ spaceId, subpath })}`),
+
+  createLocalFolder: (spaceId: string, subpath: string, name: string) =>
+    request<{ folder: LocalFolderEntry }>("/api/local/folder", {
+      method: "POST",
+      body: JSON.stringify({ spaceId, subpath, name }),
+    }),
+
+  renameLocalEntry: (spaceId: string, relativePath: string, newName: string) =>
+    request<{ relativePath: string }>("/api/local/rename", {
+      method: "POST",
+      body: JSON.stringify({ spaceId, relativePath, newName }),
+    }),
+
+  moveLocalEntries: (spaceId: string, relativePaths: string[], targetSubpath: string) =>
+    request<{
+      moved: Array<{ from: string; to: string }>;
+      errors: Array<{ path: string; message: string }>;
+    }>("/api/local/move", {
+      method: "POST",
+      body: JSON.stringify({ spaceId, relativePaths, targetSubpath }),
+    }),
+
+  duplicateLocalEntry: (spaceId: string, relativePath: string) =>
+    request<{ relativePath: string; name: string }>("/api/local/duplicate", {
+      method: "POST",
+      body: JSON.stringify({ spaceId, relativePath }),
+    }),
+
+  listLocalFolders: (spaceId: string) =>
+    request<{ folders: string[] }>(`/api/local/folders${query({ spaceId })}`),
+
+  saveLocalOrder: (spaceId: string, subpath: string, orderedNames: string[]) =>
+    request<{ orderedNames: string[] }>("/api/local/order", {
+      method: "POST",
+      body: JSON.stringify({ spaceId, subpath, orderedNames }),
+    }),
+
+  importLocalFile: async (spaceId: string, subpath: string, file: File) => {
+    const url = `/api/local/upload${query({ spaceId, subpath, name: file.name })}`;
+    const response = await fetch(url, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": file.type || "application/octet-stream" },
+      body: file,
+    });
+    const raw = await response.text();
+    const payload = raw.trim() ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    if (!response.ok) {
+      throw failure(
+        typeof payload.error === "string"
+          ? payload.error
+          : `导入失败（HTTP ${response.status}）`,
+        response.status,
+      );
+    }
+    return payload as { item: { relativePath: string; name: string } };
+  },
+
+  deleteLocalEntries: (
+    spaceId: string,
+    relativePaths: string[],
+    alsoDeleteRemote?: Array<{ connectionId: string; bucket: string; key: string }>,
+    expectedFingerprints?: Record<string, string>,
+  ) =>
+    request<{
+      trashed: string[];
+      localErrors: Array<{ path: string; message: string }>;
+      remoteDeleted: number;
+      remoteErrors: Array<{ bucket: string; key: string; message: string }>;
+    }>("/api/local/delete", {
+      method: "POST",
+      body: JSON.stringify({
+        spaceId,
+        relativePaths,
+        ...(alsoDeleteRemote && alsoDeleteRemote.length > 0 ? { alsoDeleteRemote } : {}),
+        expectedFingerprints,
+      }),
+    }),
+
+  deleteLocalRemoteOnly: (connectionId: string, bucket: string, key: string) =>
+    request<{ ok: boolean }>("/api/local/remote-delete", {
+      method: "POST",
+      body: JSON.stringify({ connectionId, bucket, key }),
+    }),
+
+  revealLocalEntry: (spaceId: string, relativePath = "") =>
+    request<{ ok: boolean }>("/api/local/reveal", {
+      method: "POST",
+      body: JSON.stringify({ spaceId, relativePath }),
+    }),
+
+  promoteLocalFiles: (input: {
+    spaceId: string;
+    relativePaths: string[];
+    target?: QuickUploadTarget;
+    trashLocalAfter?: boolean;
+    reuseExistingLink?: boolean;
+    reusePaths?: string[];
+    receiptKey?: string;
+    copyClipboard?: boolean;
+  }) =>
+    request<LocalPromoteResult>("/api/local/promote", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+
+  localReceiptsByRemote: (connectionId: string, bucket: string, keys: string[]) =>
+    request<{ matches: LocalReceiptMatch[] }>("/api/local/receipts/by-remote", {
+      method: "POST",
+      body: JSON.stringify({ connectionId, bucket, keys }),
+    }),
+
+  verifyLocalReceipt: (connectionId: string, bucket: string, key: string) =>
+    request<{ status: "ok" | "missing" | "error"; etag?: string; size?: number; message?: string }>(
+      "/api/local/receipt/verify",
+      {
+        method: "POST",
+        body: JSON.stringify({ connectionId, bucket, key }),
+      },
+    ),
+
+  relocateLocalReceipt: (input: {
+    connectionId: string;
+    bucket: string;
+    key: string;
+    etag?: string;
+    fileSize?: number;
+  }) =>
+    request<{
+      found: boolean;
+      bucket?: string;
+      key?: string;
+      receipt?: UploadReceipt | null;
+    }>("/api/local/receipt/relocate", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+
+  removeLocalReceipt: (connectionId: string, bucket: string, key: string) =>
+    request<{ ok: boolean }>("/api/local/receipt/remove", {
+      method: "POST",
+      body: JSON.stringify({ connectionId, bucket, key }),
+    }),
+
+  localFileUrl: (spaceId: string, relativePath: string) =>
+    `/api/local/file${query({ spaceId, relativePath })}`,
+
+  localThumbUrl: (spaceId: string, relativePath: string, size = 360) =>
+    `/api/local/thumb${query({ spaceId, relativePath, size: String(size) })}`,
 };
 
 /**

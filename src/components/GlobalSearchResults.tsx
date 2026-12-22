@@ -206,11 +206,11 @@ export function GlobalSearchResults({
                   </button>
                   <button
                     type="button"
-                    className="block max-w-full truncate text-left text-xs text-muted-foreground hover:text-foreground"
+                    className="inline-flex max-w-full items-center gap-1 text-left text-xs text-muted-foreground hover:text-foreground"
                     onClick={() => onOpenFolder(parent)}
                   >
-                    <FolderOpen className="mr-1 inline size-3" />
-                    {parent || "/"}
+                    <FolderOpen className="size-3 shrink-0" />
+                    <span className="truncate">{parent || "/"}</span>
                   </button>
                 </div>
                 <span className="hidden shrink-0 text-right text-xs text-muted-foreground tabular-nums sm:block">

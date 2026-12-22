@@ -1,23 +1,41 @@
+import { useEffect, useState } from "react";
+
 import { AsyncButton } from "@/components/AsyncButton";
 import { Dialog } from "@/components/Dialog";
 import { KeyDialog } from "@/components/KeyDialog";
 import { ShareDialog } from "@/components/ShareDialog";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
+import { confirmedLocalDeletes, DEFAULT_TRASH_LOCAL } from "@/lib/localDelete";
+import { notify } from "@/lib/notify";
 import type { UseFileActionsApi } from "@/hooks/useFileActions";
-import type { BucketInfo } from "@/types";
+import type { BucketInfo, LocalReceiptMatch } from "@/types";
 
 type FileActionDialogsProps = {
   actions: UseFileActionsApi;
   buckets: BucketInfo[];
   bucket: string;
+  connectionId?: string;
   publicBaseUrl?: string;
+  onLocalMutated?: () => void;
 };
 
 /** Rename/copy/create-folder prompts and the delete confirmations they feed. */
-export function FileActionDialogs({ actions, buckets, bucket, publicBaseUrl }: FileActionDialogsProps) {
+export function FileActionDialogs({
+  actions,
+  buckets,
+  bucket,
+  connectionId = "",
+  publicBaseUrl,
+  onLocalMutated,
+}: FileActionDialogsProps) {
   const { t } = useI18n();
+  const [singleLocalMatches, setSingleLocalMatches] = useState<LocalReceiptMatch[]>([]);
+  const [alsoTrashSingleLocal, setAlsoTrashSingleLocal] = useState<boolean>(DEFAULT_TRASH_LOCAL);
+  const [batchLocalMatches, setBatchLocalMatches] = useState<LocalReceiptMatch[]>([]);
+  const [alsoTrashBatchLocal, setAlsoTrashBatchLocal] = useState<boolean>(DEFAULT_TRASH_LOCAL);
   const {
     folderOpen,
     setFolderOpen,
@@ -54,6 +72,67 @@ export function FileActionDialogs({ actions, buckets, bucket, publicBaseUrl }: F
     shareTargets,
     setShareTargets,
   } = actions;
+
+  useEffect(() => {
+    setAlsoTrashSingleLocal(DEFAULT_TRASH_LOCAL);
+    setSingleLocalMatches([]);
+    if (!pendingDelete || !connectionId || !bucket) {
+      return;
+    }
+    let active = true;
+    void api
+      .localReceiptsByRemote(connectionId, bucket, [pendingDelete.key])
+      .then((res) => {
+        if (active) setSingleLocalMatches(res.matches ?? []);
+      })
+      .catch(() => {
+        if (active) setSingleLocalMatches([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [pendingDelete, connectionId, bucket]);
+
+  useEffect(() => {
+    setAlsoTrashBatchLocal(DEFAULT_TRASH_LOCAL);
+    setBatchLocalMatches([]);
+    if (!batchDeleteOpen || !connectionId || !bucket || batchKeys.length === 0) {
+      return;
+    }
+    let active = true;
+    void api
+      .localReceiptsByRemote(connectionId, bucket, batchKeys)
+      .then((res) => {
+        if (active) setBatchLocalMatches(res.matches ?? []);
+      })
+      .catch(() => {
+        if (active) setBatchLocalMatches([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [batchDeleteOpen, connectionId, bucket, batchKeys]);
+
+  async function trashMatchedLocals(matches: LocalReceiptMatch[], deletedKeys: string[]) {
+    const grouped = confirmedLocalDeletes(matches, deletedKeys);
+    let count = 0;
+    let skipped = 0;
+    for (const [spaceId, versions] of grouped) {
+      const paths = [...versions.keys()];
+      try {
+        const res = await api.deleteLocalEntries(spaceId, paths, undefined, Object.fromEntries(versions));
+        count += res.trashed.length;
+        skipped += res.localErrors.length;
+      } catch {
+        skipped += paths.length;
+      }
+    }
+    if (skipped > 0) notify(`有 ${skipped} 项本地文件已变更或清理失败，请刷新后检查`, "warning");
+    if (count > 0) {
+      onLocalMutated?.();
+      notify(`已同步将 ${count} 项本地原图移入废纸篓`, "success");
+    }
+  }
 
   return (
     <>
@@ -164,10 +243,13 @@ export function FileActionDialogs({ actions, buckets, bucket, publicBaseUrl }: F
         <AsyncButton
           type="button"
           variant="destructive"
-          onClick={() => void confirmBatchDelete()}
+          onClick={() => {
+            const toTrash = alsoTrashBatchLocal ? [...batchLocalMatches] : [];
+            void confirmBatchDelete().then((deleted) => trashMatchedLocals(toTrash, deleted));
+          }}
           busy={batchDeleting}
         >
-          {t("删除")}
+          {alsoTrashBatchLocal && batchLocalMatches.length ? t("删除云端并移除本地原图") : t("仅删除云端")}
         </AsyncButton>
       </div>
     }
@@ -185,6 +267,28 @@ export function FileActionDialogs({ actions, buckets, bucket, publicBaseUrl }: F
           : ""}
       </pre>
     </ScrollArea>
+    {batchLocalMatches.length > 0 ? (
+      <label className="mt-3 flex cursor-pointer items-start gap-2.5 rounded-xl border border-border/80 bg-card p-2.5 text-xs">
+        <input
+          type="checkbox"
+          checked={alsoTrashBatchLocal}
+          onChange={(e) => setAlsoTrashBatchLocal(e.target.checked)}
+          className="mt-0.5 size-3.5 accent-destructive"
+        />
+        <span className="min-w-0 flex-1 space-y-0.5">
+          <span className="block font-medium text-foreground">
+            同时将对应的 {batchLocalMatches.length} 项本地原图移入废纸篓
+          </span>
+          <span className="block truncate text-[11px] text-muted-foreground">
+            {batchLocalMatches
+              .slice(0, 2)
+              .map((m) => `${m.spaceName} / ${m.name}`)
+              .join("；")}
+            {batchLocalMatches.length > 2 ? ` 等 ${batchLocalMatches.length} 项` : ""}
+          </span>
+        </span>
+      </label>
+    ) : null}
   </Dialog>
   <Dialog
     open={pendingDelete !== null}
@@ -206,10 +310,13 @@ export function FileActionDialogs({ actions, buckets, bucket, publicBaseUrl }: F
         <AsyncButton
           type="button"
           variant="destructive"
-          onClick={() => void confirmDelete()}
+          onClick={() => {
+            const toTrash = alsoTrashSingleLocal ? [...singleLocalMatches] : [];
+            void confirmDelete().then((deleted) => trashMatchedLocals(toTrash, deleted));
+          }}
           busy={deleting}
         >
-          {t("删除")}
+          {alsoTrashSingleLocal && singleLocalMatches.length ? t("删除云端并移除本地原图") : t("仅删除云端")}
         </AsyncButton>
       </div>
     }
@@ -218,6 +325,27 @@ export function FileActionDialogs({ actions, buckets, bucket, publicBaseUrl }: F
     <p className="mt-3 break-all rounded-md bg-muted p-2 text-xs">
       {lastPendingDelete?.key}
     </p>
+    {singleLocalMatches.length > 0 ? (
+      <label className="mt-3 flex cursor-pointer items-start gap-2.5 rounded-xl border border-border/80 bg-card p-2.5 text-xs">
+        <input
+          type="checkbox"
+          checked={alsoTrashSingleLocal}
+          onChange={(e) => setAlsoTrashSingleLocal(e.target.checked)}
+          className="mt-0.5 size-3.5 accent-destructive"
+        />
+        <span className="min-w-0 flex-1 space-y-0.5">
+          <span className="block font-medium text-foreground">
+            同时将对应的本地原图移入废纸篓
+          </span>
+          <span className="block truncate text-[11px] text-muted-foreground">
+            {singleLocalMatches
+              .slice(0, 2)
+              .map((m) => `${m.spaceName} / ${m.relativePath}`)
+              .join("；")}
+          </span>
+        </span>
+      </label>
+    ) : null}
   </Dialog>
   <ShareDialog
     open={shareTargets !== null}

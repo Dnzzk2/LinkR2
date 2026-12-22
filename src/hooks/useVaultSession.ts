@@ -70,31 +70,56 @@ export function useVaultSession({
   const [workspaceEntering, setWorkspaceEntering] = useState(false);
   const vaultUnlockedRef = useRef(false);
   const syncingVaultRef = useRef(false);
+  const enteringRef = useRef(false);
+  const enteringTimerRef = useRef<number | null>(null);
   vaultUnlockedRef.current = Boolean(vault?.unlocked);
 
   const runWorkspaceEntrance = useCallback((apply: () => void) => {
+    const playFallbackMotion = () => {
+      if (prefersReducedMotion) return;
+      if (enteringTimerRef.current !== null) {
+        window.clearTimeout(enteringTimerRef.current);
+      }
+      setWorkspaceEntering(true);
+      enteringTimerRef.current = window.setTimeout(() => {
+        enteringTimerRef.current = null;
+        setWorkspaceEntering(false);
+      }, 620);
+    };
+
     const triggerFallback = () => {
       apply();
-      if (prefersReducedMotion) return;
-      setWorkspaceEntering(true);
-      window.setTimeout(() => setWorkspaceEntering(false), 600);
+      playFallbackMotion();
     };
 
     const doc = document as Document & {
       startViewTransition?: (callback: () => void) => {
+        ready?: Promise<unknown>;
         finished: Promise<unknown>;
       };
     };
 
     if (supportsViewTransition && !prefersReducedMotion && doc.startViewTransition) {
-      document.documentElement.classList.add("auth-transition");
+      const root = document.documentElement;
+      root.classList.remove("folder-nav-in", "folder-nav-out", "view-mode-swap");
+      root.classList.add("auth-transition");
       try {
         const transition = doc.startViewTransition(apply);
-        transition.finished.finally(() => {
-          document.documentElement.classList.remove("auth-transition");
+        let fellBack = false;
+        transition.ready?.catch(() => {
+          fellBack = true;
+          root.classList.remove("auth-transition");
+          playFallbackMotion();
         });
+        transition.finished
+          .catch(() => {})
+          .finally(() => {
+            if (!fellBack) {
+              root.classList.remove("auth-transition");
+            }
+          });
       } catch {
-        document.documentElement.classList.remove("auth-transition");
+        root.classList.remove("auth-transition");
         triggerFallback();
       }
     } else {
@@ -240,62 +265,68 @@ export function useVaultSession({
     vault: VaultStatus;
     connections: ConnectionInfo[];
   }) {
-    setConnections(result.connections);
-    setConnectionHealth({});
-    setBootError(null);
-    const willOnboard =
-      result.connections.length === 0 && !localStorage.getItem(ONBOARDING_KEY);
-    if (willOnboard) {
-      setOnboardingActive(true);
-    }
-
+    if (enteringRef.current) return;
+    enteringRef.current = true;
     try {
-      const prefs = await api.preferences();
-      setPreferences(prefs.preferences);
-    } catch {
-      // Preferences are optional; defaults are safe.
-    }
-
-    const saved = readSavedLocation();
-    if (saved?.view) setView(saved.view);
-    const initial =
-      result.connections.find((item) => item.id === saved?.connectionId) ??
-      result.connections[0];
-    if (initial) {
-      try {
-        await Promise.all([
-          activateConnection(
-            initial,
-            true,
-            saved?.bucket,
-            saved?.prefix ?? "",
-          ),
-          // Pre-warm Overview in parallel (capped at 450ms) so entering Overview
-          // after login never flashes a skeleton or empty frame.
-          Promise.race([
-            prewarmOverview(),
-            new Promise<void>((resolve) => window.setTimeout(resolve, 450)),
-          ]),
-        ]);
-      } catch (cause) {
-        notify(messageOf(cause), "error");
+      setConnections(result.connections);
+      setConnectionHealth({});
+      setBootError(null);
+      const willOnboard =
+        result.connections.length === 0 && !localStorage.getItem(ONBOARDING_KEY);
+      if (willOnboard) {
+        setOnboardingActive(true);
       }
-    }
 
-    const applyUnlock = () => {
-      flushSync(() => {
-        setVault(result.vault);
-        setBooting(false);
-        setBootError(null);
-      });
-    };
+      try {
+        const prefs = await api.preferences();
+        setPreferences(prefs.preferences);
+      } catch {
+        // Preferences are optional; defaults are safe.
+      }
 
-    // Vault setup -> Onboarding shares the persistent GateSplitLayout canvas,
-    // so skip full-document ViewTransition to avoid cross-fading the video.
-    if (!willOnboard) {
-      runWorkspaceEntrance(applyUnlock);
-    } else {
-      applyUnlock();
+      const saved = readSavedLocation();
+      if (saved?.view) setView(saved.view);
+      const initial =
+        result.connections.find((item) => item.id === saved?.connectionId) ??
+        result.connections[0];
+      if (initial) {
+        try {
+          await Promise.all([
+            activateConnection(
+              initial,
+              true,
+              saved?.bucket,
+              saved?.prefix ?? "",
+            ),
+            // Pre-warm Overview in parallel (capped at 450ms) so entering Overview
+            // after login never flashes a skeleton or empty frame.
+            Promise.race([
+              prewarmOverview(),
+              new Promise<void>((resolve) => window.setTimeout(resolve, 450)),
+            ]),
+          ]);
+        } catch (cause) {
+          notify(messageOf(cause), "error");
+        }
+      }
+
+      const applyUnlock = () => {
+        flushSync(() => {
+          setVault(result.vault);
+          setBooting(false);
+          setBootError(null);
+        });
+      };
+
+      // Vault setup -> Onboarding shares the persistent GateSplitLayout canvas,
+      // so skip full-document ViewTransition to avoid cross-fading the video.
+      if (!willOnboard) {
+        runWorkspaceEntrance(applyUnlock);
+      } else {
+        applyUnlock();
+      }
+    } finally {
+      enteringRef.current = false;
     }
   }
 
@@ -316,7 +347,7 @@ export function useVaultSession({
         return;
       }
 
-      if (vaultUnlockedRef.current || syncingVaultRef.current) return;
+      if (vaultUnlockedRef.current || syncingVaultRef.current || enteringRef.current) return;
       const token =
         typeof detail.token === "string" && detail.token.length > 0
           ? detail.token

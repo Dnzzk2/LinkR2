@@ -1,5 +1,4 @@
 import type { RefObject } from "react";
-import type { FileEntry } from "@/types";
 
 export type MarqueeBox = {
   left: number;
@@ -10,7 +9,7 @@ export type MarqueeBox = {
 
 type MarqueeSelectionSnapshot = {
   selected: Set<string>;
-  sortedFiles: FileEntry[];
+  sortedFiles: Array<{ key: string }>;
   onSelectSet: (next: Set<string>) => void;
 };
 

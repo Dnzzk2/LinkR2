@@ -459,3 +459,102 @@ void linkr2_style_popover_window(void *ns_window_ptr, double corner_radius, int 
         dispatch_async(dispatch_get_main_queue(), apply);
     }
 }
+
+// Native macOS directory picker (NSOpenPanel).
+// Returns: 1 = picked (path written to out_buf), 0 = canceled, -1 = error.
+int linkr2_pick_directory(
+    const char *title_utf8,
+    const char *default_dir_utf8,
+    char *out_buf,
+    size_t out_cap
+) {
+    if (!out_buf || out_cap == 0) return -1;
+    out_buf[0] = '\0';
+
+    NSString *title = title_utf8 ? [NSString stringWithUTF8String:title_utf8] : @"选择文件夹";
+    NSString *defaultDir = (default_dir_utf8 && default_dir_utf8[0] != '\0')
+        ? [NSString stringWithUTF8String:default_dir_utf8]
+        : nil;
+
+    __block int result = 0;
+    __block NSString *selectedPath = nil;
+
+    void (^runPanel)(void) = ^{
+        @autoreleasepool {
+            [NSApp activateIgnoringOtherApps:YES];
+            NSOpenPanel *panel = [NSOpenPanel openPanel];
+            panel.canChooseFiles = NO;
+            panel.canChooseDirectories = YES;
+            panel.canCreateDirectories = YES;
+            panel.allowsMultipleSelection = NO;
+            panel.showsHiddenFiles = NO;
+            panel.title = title;
+            panel.prompt = @"选择";
+            if (defaultDir.length > 0) {
+                panel.directoryURL = [NSURL fileURLWithPath:defaultDir isDirectory:YES];
+            }
+            NSModalResponse resp = [panel runModal];
+            if (resp == NSModalResponseOK && panel.URL != nil) {
+                selectedPath = [panel.URL.path copy];
+                result = 1;
+            } else {
+                result = 0;
+            }
+        }
+    };
+
+    if ([NSThread isMainThread]) {
+        runPanel();
+    } else {
+        dispatch_sync(dispatch_get_main_queue(), runPanel);
+    }
+
+    if (result == 1 && selectedPath != nil) {
+        const char *utf8 = [selectedPath UTF8String];
+        if (!utf8 || strlen(utf8) + 1 > out_cap) {
+            return -1;
+        }
+        strlcpy(out_buf, utf8, out_cap);
+    }
+    return result;
+}
+
+// Reveal a file or folder in macOS Finder.
+int linkr2_reveal_in_finder(const char *path_utf8) {
+    if (!path_utf8 || path_utf8[0] == '\0') return 0;
+    @autoreleasepool {
+        NSString *path = [NSString stringWithUTF8String:path_utf8];
+        if (!path) return 0;
+        NSURL *url = [NSURL fileURLWithPath:path];
+        BOOL isDir = NO;
+        BOOL exists = [[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&isDir];
+        if (!exists) return 0;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (isDir) {
+                [[NSWorkspace sharedWorkspace] openURL:url];
+            } else {
+                [[NSWorkspace sharedWorkspace] activateFileViewerSelectingURLs:@[url]];
+            }
+        });
+        return 1;
+    }
+}
+
+// Safely move a file or folder to the macOS Trash.
+// Returns: 1 = moved to trash, 0 = failed (err_buf populated).
+int linkr2_trash_item(const char *path_utf8, char *err_buf, size_t err_cap) {
+    if (err_buf && err_cap > 0) err_buf[0] = '\0';
+    if (!path_utf8 || path_utf8[0] == '\0') return 0;
+    @autoreleasepool {
+        NSString *path = [NSString stringWithUTF8String:path_utf8];
+        if (!path) return 0;
+        NSURL *url = [NSURL fileURLWithPath:path];
+        NSError *error = nil;
+        BOOL ok = [[NSFileManager defaultManager] trashItemAtURL:url resultingItemURL:nil error:&error];
+        if (!ok && error && err_buf && err_cap > 0) {
+            const char *msg = [[error localizedDescription] UTF8String];
+            if (msg) strlcpy(err_buf, msg, err_cap);
+        }
+        return ok ? 1 : 0;
+    }
+}

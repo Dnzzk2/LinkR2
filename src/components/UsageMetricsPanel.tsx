@@ -283,7 +283,7 @@ function MetricChart({
             return (
               <div key={item.label} className="flex items-center justify-between gap-4">
                 <span className="flex items-center gap-1.5">
-                  <span className="size-2 rounded-full" style={{ backgroundColor: item.color }} />
+                  <span data-slot="status-dot" className="size-2 rounded-full" style={{ backgroundColor: item.color }} />
                   {item.label}
                 </span>
                 <span className="font-medium tabular-nums">
@@ -458,6 +458,7 @@ export function UsageMetricsPanel({
                   key={value}
                   type="button"
                   aria-pressed={tab === value}
+                  data-optical-pill="fixed"
                   // `font-medium` is shared by both states: bolding only the
                   // active tab changes its text metrics, so the tab the user
                   // just clicked (and the ones after it) jumps sideways.
@@ -583,7 +584,7 @@ export function UsageMetricsPanel({
             {!loading && !error && points.length > 0 && series.length > 1
               ? series.map((item) => (
                   <span key={item.label} className="inline-flex items-center gap-1.5">
-                    <span className="size-2 rounded-full" style={{ backgroundColor: item.color }} />
+                    <span data-slot="status-dot" className="size-2 rounded-full" style={{ backgroundColor: item.color }} />
                     <span>{item.label}</span>
                     {rateActive ? <span className="opacity-70">/s</span> : null}
                   </span>

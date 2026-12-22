@@ -81,7 +81,7 @@ export function CommandPalette({
       {
         id: "page-usage",
         group: t("页面"),
-        label: t("用量与监控"),
+        label: t("R2 用量"),
         icon: <Gauge className="size-3.5" />,
         run: () => {
           onNavigate("usage");
@@ -273,6 +273,7 @@ export function CommandPalette({
                   <button
                     type="button"
                     data-active={isSelected}
+                    data-optical-row="tile"
                     onPointerEnter={() => setActive(index)}
                     onClick={() => commit(index)}
                     className={cn(
@@ -283,6 +284,7 @@ export function CommandPalette({
                     )}
                   >
                     <span
+                      data-optical-tile="true"
                       className={cn(
                         "flex size-6 shrink-0 items-center justify-center rounded-md transition-colors duration-100",
                         isSelected

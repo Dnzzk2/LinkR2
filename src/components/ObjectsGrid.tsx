@@ -33,6 +33,7 @@ import {
   ContextMenuSeparator,
   ContextMenuShortcut,
   ContextMenuTrigger,
+  wasContextMenuJustClosed,
 } from "@/components/ui/context-menu";
 import {
   Empty,
@@ -56,6 +57,7 @@ import documentLight from "@/assets/spacedrive-icons/Document_Light.webp";
 import { thumbnailUrl } from "@/lib/thumbnailCache";
 import { cn } from "@/lib/utils";
 import { MiddleTruncate } from "@/components/MiddleTruncate";
+import { useGridColumnFlip } from "@/hooks/useGridColumnFlip";
 import type { FileEntry, FolderEntry, UploadItem } from "@/types";
 
 const DRAG_MIME = "application/x-linkr2-keys";
@@ -1194,6 +1196,7 @@ export function ObjectsGrid({
   const suppressClickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const itemRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const gridAreaRef = useRef<HTMLDivElement | null>(null);
+  const gridContainerRef = useRef<HTMLDivElement | null>(null);
   const suppressNextClickRef = useRef(false);
   const latestSelectionRef = useRef({ selected, sortedFiles, onSelectSet });
   useEffect(() => {
@@ -1203,6 +1206,9 @@ export function ObjectsGrid({
   const hasGridCanvas =
     folders.length + files.length + visibleUploads.length > 0 &&
     visibleFolders.length + visibleFiles.length + visibleUploads.length > 0;
+
+  const gridResetKey = `${connectionId}\0${bucket}\0${visibleFolders.length}\0${visibleFiles.length}\0${visibleUploads.length}\0${query}`;
+  useGridColumnFlip(gridContainerRef, itemRefs, hasGridCanvas, gridResetKey);
 
   function cancelPendingClick() {
     if (clickTimerRef.current !== null) {
@@ -1258,7 +1264,7 @@ export function ObjectsGrid({
   }
 
   function handleSelectFolder(folder: FolderEntry, detail = 1) {
-    if (detail > 1) return;
+    if (detail > 1 || wasContextMenuJustClosed()) return;
     cancelPendingClick();
     clickTimerRef.current = window.setTimeout(() => {
       clickTimerRef.current = null;
@@ -1288,7 +1294,7 @@ export function ObjectsGrid({
   }
 
   function handleSelectFile(file: FileEntry, event: MouseEvent<HTMLDivElement>) {
-    if (event.detail > 1) return;
+    if (event.detail > 1 || wasContextMenuJustClosed()) return;
     const rowId = `file:${file.key}`;
     const isMod = event.metaKey || event.ctrlKey;
     const isShift = event.shiftKey;
@@ -1654,9 +1660,18 @@ export function ObjectsGrid({
     <div
       ref={gridAreaRef}
       className="relative flex-1 pb-2 select-none"
-      onClick={() => {
+      onClick={(event) => {
         if (suppressNextClickRef.current) {
           suppressNextClickRef.current = false;
+          return;
+        }
+        if (wasContextMenuJustClosed()) return;
+        const target = event.target as HTMLElement | null;
+        if (
+          target?.closest(
+            '[data-grid-item="true"], button, a, input, [role="menu"], [role="menuitem"], [data-slot="context-menu-content"], [data-slot="dropdown-menu-content"]',
+          )
+        ) {
           return;
         }
         cancelPendingClick();
@@ -1682,8 +1697,11 @@ export function ObjectsGrid({
         </defs>
       </svg>
 
-      {/* Spacedrive-style jewel grid: -mx-2 aligns column 1 icon left edge strictly with PageHeader */}
-      <div className="-mx-2 grid grid-cols-[repeat(auto-fill,108px)] justify-between gap-x-4 gap-y-5">
+      {/* Stable left-aligned Finder tracks: tiles keep exact X coordinates and never lurch horizontally */}
+      <div
+        ref={gridContainerRef}
+        className="relative -mx-2 grid grid-cols-[repeat(auto-fill,108px)] justify-start gap-x-5 gap-y-5"
+      >
         {visibleFolders.map((folder, index) => {
           const rowId = `folder:${folder.prefix}`;
           return (

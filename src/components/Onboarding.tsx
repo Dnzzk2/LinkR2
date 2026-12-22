@@ -341,7 +341,7 @@ export function Onboarding({
               ) : (
                 <div className="onboarding-stagger mt-8 flex items-center justify-between gap-4 border-y border-border/60 py-4">
                   <div className="flex min-w-0 items-center gap-3">
-                    <span className="size-2 shrink-0 rounded-full bg-emerald-500" />
+                    <span data-slot="status-dot" className="size-2 shrink-0 rounded-full bg-emerald-500" />
                     <div className="min-w-0">
                       <p className="truncate text-sm font-medium text-foreground">
                         {connections[0].name}

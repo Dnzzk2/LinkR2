@@ -656,15 +656,15 @@ export function PreferencesPanel({
             >
               <ul className="space-y-2 px-5 py-4 text-xs leading-relaxed text-muted-foreground">
                 <li className="flex items-start gap-2">
-                  <span aria-hidden className="mt-1.5 size-1.5 shrink-0 rounded-full bg-muted-foreground/50" />
+                  <span aria-hidden data-slot="status-dot" className="mt-1.5 size-1.5 shrink-0 rounded-full bg-muted-foreground/50" />
                   <span>{t("R2 免费额度按 Cloudflare 账号统计：10 GB 存储、100 万 Class A、1000 万 Class B / 月。")}</span>
                 </li>
                 <li className="flex items-start gap-2">
-                  <span aria-hidden className="mt-1.5 size-1.5 shrink-0 rounded-full bg-muted-foreground/50" />
+                  <span aria-hidden data-slot="status-dot" className="mt-1.5 size-1.5 shrink-0 rounded-full bg-muted-foreground/50" />
                   <span>{t("下载会产生 Class B；删除和恢复数据优先，不参与阻止规则。")}</span>
                 </li>
                 <li className="flex items-start gap-2">
-                  <span aria-hidden className="mt-1.5 size-1.5 shrink-0 rounded-full bg-muted-foreground/50" />
+                  <span aria-hidden data-slot="status-dot" className="mt-1.5 size-1.5 shrink-0 rounded-full bg-muted-foreground/50" />
                   <span>{t("其他 S3 客户端、Cloudflare 控制台和已签发的 presigned URL 不受这些偏好约束。")}</span>
                 </li>
               </ul>

@@ -16,13 +16,16 @@ export function useToastTopOffset(enabled: boolean): number {
 
     let frame = 0;
     let resizeObserver: ResizeObserver | null = null;
-    const header = document.querySelector<HTMLElement>(".app-main > header");
+    const header = document.querySelector<HTMLElement>(
+      '.app-main header[data-app-header="true"]',
+    );
 
     const update = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
-        const current =
-          document.querySelector<HTMLElement>(".app-main > header");
+        const current = document.querySelector<HTMLElement>(
+          '.app-main header[data-app-header="true"]',
+        );
         if (!current) return;
         setTop(
           Math.ceil(

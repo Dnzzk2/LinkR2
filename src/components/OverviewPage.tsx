@@ -443,8 +443,11 @@ export function OverviewPage({
               },
             ].map(({ label, value, Icon, tint }) => (
               <div key={String(label)} className="min-w-0 px-6 py-5">
-                <div className="flex min-w-0 items-center gap-2">
-                  <span className={cn("flex size-6 shrink-0 items-center justify-center rounded-[7px]", tint)}>
+                <div data-optical-row="tile" className="flex min-w-0 items-center gap-2">
+                  <span
+                    data-optical-tile="true"
+                    className={cn("flex size-6 shrink-0 items-center justify-center rounded-[7px]", tint)}
+                  >
                     <Icon className="size-3.5" />
                   </span>
                   <p className="truncate text-xs font-medium text-muted-foreground">{label}</p>
@@ -521,6 +524,7 @@ export function OverviewPage({
                   <button
                     type="button"
                     aria-pressed={connectionFilter === "all"}
+                    data-optical-pill="fixed"
                     onClick={() => setConnectionFilter("all")}
                     className={filterChipClass(connectionFilter === "all")}
                   >
@@ -536,6 +540,7 @@ export function OverviewPage({
                         key={connection.id}
                         type="button"
                         aria-pressed={active}
+                        data-optical-pill="fixed"
                         
                         onClick={() =>
                           setConnectionFilter((current) =>
@@ -617,7 +622,10 @@ export function OverviewPage({
                         <span className="hidden truncate text-right text-xs text-muted-foreground tabular-nums sm:block">
                           {bucket.creationDate ? formatDate(bucket.creationDate) : "—"}
                         </span>
-                        <FolderOpen className="size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
+                        <FolderOpen
+                          data-optical-align="icon"
+                          className="size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100"
+                        />
                       </button>
                     );
                   })}
@@ -655,11 +663,11 @@ export function OverviewPage({
                 <div className="mt-3 flex items-center justify-between gap-2 text-xs text-muted-foreground">
                   <div className="flex items-center gap-4">
                     <span className="flex items-center gap-1.5">
-                      <span className="size-2 rounded-[2px] bg-[var(--brand)]" />
+                      <span data-slot="status-dot" className="size-2 rounded-[2px] bg-[var(--brand)]" />
                       Class A
                     </span>
                     <span className="flex items-center gap-1.5">
-                      <span className="size-2 rounded-[2px] bg-[var(--brand-muted)]" />
+                      <span data-slot="status-dot" className="size-2 rounded-[2px] bg-[var(--brand-muted)]" />
                       Class B
                     </span>
                   </div>
@@ -903,6 +911,7 @@ export function OverviewPage({
                                 >
                                   <span className="flex min-w-0 items-center">
                                     <span
+                                      data-optical-pill="compact"
                                       className={cn(
                                         "inline-flex max-w-full items-center truncate rounded-md border px-2 py-0.5 text-[11px] font-medium leading-tight",
                                         tone.badgeClass,
@@ -917,7 +926,10 @@ export function OverviewPage({
                                   />
                                   <span className="flex shrink-0 items-center justify-end gap-2.5">
                                     {isFailed ? (
-                                      <span className="inline-flex items-center rounded-[5px] border border-destructive/20 bg-destructive/10 px-1.5 py-0.5 text-[10.5px] font-medium leading-none text-destructive">
+                                      <span
+                                        data-optical-pill="compact"
+                                        className="inline-flex items-center rounded-[5px] border border-destructive/20 bg-destructive/10 px-1.5 py-0.5 text-[10.5px] font-medium leading-none text-destructive"
+                                      >
                                         {t("失败")}
                                       </span>
                                     ) : (
