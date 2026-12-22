@@ -264,7 +264,12 @@ export function useListing({ activeConnectionId, t, onMutate }: ListingInput) {
         notify(messageOf(cause), "error");
       }
     } finally {
-      setLoadingMore(false);
+      // A request can finish after navigation has already started a new
+      // listing. Only the request that owns the current location may clear
+      // that location's loading indicator.
+      if (locationGenRef.current.isCurrent(gen)) {
+        setLoadingMore(false);
+      }
     }
   }
 

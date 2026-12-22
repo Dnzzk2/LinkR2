@@ -65,3 +65,13 @@ test("GenerationTracker invalidates previous location tokens on bump", () => {
   assert.equal(tracker.isCurrent(initial), false);
   assert.equal(tracker.isCurrent(next), true);
 });
+
+test("stale listing requests cannot own the current loading state", () => {
+  const tracker = new GenerationTracker();
+  const requestGeneration = tracker.current();
+
+  tracker.bump();
+
+  assert.equal(tracker.isCurrent(requestGeneration), false);
+  assert.equal(tracker.isCurrent(tracker.current()), true);
+});

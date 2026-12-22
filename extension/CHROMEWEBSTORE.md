@@ -1,6 +1,6 @@
 # Chrome Web Store Listing — LinkR2 图片采集
 
-> Last Updated: 2026-12-21
+> Last Updated: 2026-12-22
 
 ## Store Listing
 
@@ -10,15 +10,15 @@ LinkR2 图片采集
 
 **Short Description**
 
-悬停网页图片，一键上传到 LinkR2 图床目标并复制外链。
+悬停网页图片，截图或截取视频帧，一键保存到 LinkR2 云端或本地空间。
 
 **Detailed Description**
 
 看到想保存的图片，把鼠标移上去，点一下「采集」就完成收藏。
 
-图片会直接上传到你在 LinkR2 桌面应用中设置好的连接、存储桶和目录。上传成功后，页面会提示「已上传到 LinkR2」，可以直接复制链接。也可以右键图片，从菜单里选择采集。插件弹窗只显示连接状态、上传目标和最近采集记录，不在弹窗或结果页里堆叠整页图片。
+图片会直接上传到你在 LinkR2 桌面应用中授权的 R2 连接、存储桶和目录，也可以保存到本地灵感文件夹。上传成功后，页面会提示「已上传到 LinkR2」，可以直接复制链接。也可以右键图片，从菜单里选择采集。插件弹窗支持切换已授权目标，并显示最近采集记录，不在弹窗或结果页里堆叠整页图片。扩展还支持当前标签页截图、选区截图和视频帧采集。
 
-使用前，在 LinkR2 中打开「偏好设置 → 快捷图床」，保存上传目标并点击「复制新配对码」，再粘贴到插件里连接。扩展只能把图片上传到这个已保存的目标，不会读取存储桶列表，也不会接触你的 R2 密钥。配对会在一段时间后或桌面应用锁定时自动失效，也可以随时在桌面端或插件中断开。
+使用前，在 LinkR2 中打开「偏好设置 → 快捷图床」，点击「复制新配对码」，再粘贴到插件里连接。扩展只能使用桌面端授权的目标，不会接触你的 R2 密钥。配对信息保存在浏览器本地，会在桌面应用锁定、密码变更、重新配对或保存快捷图床设置时失效，也可以随时在桌面端或插件中断开。
 
 扩展不读取页面正文，只处理用户主动点击采集的图片。图片会直接传到用户配置的存储服务；LinkR2 本身不提供云账号或中转服务器。
 
@@ -114,4 +114,4 @@ Chinese (Simplified)
 - Uploads go to a loopback LinkR2 desktop API on `127.0.0.1`; the desktop app must be running, unlocked, and paired.
 - Images that require page login state or block hotlink requests may fail to download; the page shows the failure message.
 - `data:` and `blob:` images, SVG/ICO images, and CSS background images are skipped.
-- Pairing tokens expire after 8 hours and are invalidated by lock, password change, re-pairing, or saving quick-upload settings.
+- Pairing tokens are stored locally in the browser and are invalidated by lock, password change, re-pairing, or saving quick-upload settings. Users can revoke them from the desktop app or extension popup.

@@ -1487,7 +1487,11 @@ fn read_upload(space: &LocalSpace, rel: &str) -> Result<(String, String, Vec<u8>
     let meta = file.metadata().map_err(|e| format!("读取文件信息失败：{e}"))?;
     if !meta.is_file() { return Err("只能上传普通文件。".to_string()); }
     if meta.len() > MAX_LOCAL_UPLOAD_BYTES as u64 { return Err("文件超过 50 MiB 上限。".to_string()); }
-    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    // Avoid reserving the full 50 MiB limit up front. The upload API still
+    // needs one file's bytes, but growing from a small bounded buffer keeps
+    // ordinary files from causing a large transient allocation.
+    let capacity = meta.len().min(1024 * 1024) as usize;
+    let mut bytes = Vec::with_capacity(capacity);
     file.take(MAX_LOCAL_UPLOAD_BYTES as u64 + 1).read_to_end(&mut bytes)
         .map_err(|e| format!("读取文件失败：{e}"))?;
     if bytes.len() as u64 != meta.len() {
