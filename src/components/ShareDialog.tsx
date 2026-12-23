@@ -17,7 +17,7 @@ import { api } from "@/lib/api";
 import { fileKind, messageOf } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 import { buildPublicUrl } from "@/lib/paths";
-import type { FileEntry } from "@/types";
+import type { ConnectionInfo, FileEntry } from "@/types";
 import { Dialog } from "./Dialog";
 
 const HISTORY_KEY = "linkr2:share-links";
@@ -26,9 +26,11 @@ const EXPIRY_OPTIONS = ["900", "3600", "86400"] as const;
 
 export type ShareLink = {
   id: string;
+  connectionId?: string;
   bucket: string;
   key: string;
   name: string;
+  downloadFilename?: string;
   url: string;
   createdAt: number;
   expiresAt: number;
@@ -59,12 +61,16 @@ export function ShareDialog({
   open,
   files,
   bucket,
+  connectionId,
+  connections,
   publicBaseUrl,
   onClose,
 }: {
   open: boolean;
   files: FileEntry[];
   bucket: string;
+  connectionId?: string;
+  connections: ConnectionInfo[];
   publicBaseUrl?: string;
   onClose: () => void;
 }) {
@@ -120,23 +126,81 @@ export function ShareDialog({
     }
   }
 
+  function requestedLifetime(item: ShareLink): number {
+    const seconds = Math.round((item.expiresAt - item.createdAt) / 1000);
+    return Number.isFinite(seconds) && seconds > 0
+      ? Math.max(60, Math.min(86_400, seconds))
+      : Number(expiry);
+  }
+
+  async function refreshShareLink(item: ShareLink): Promise<ShareLink> {
+    const expiresIn = requestedLifetime(item);
+    let resolvedConnectionId = item.connectionId;
+    if (!resolvedConnectionId) {
+      try {
+        const linkHost = new URL(item.url).host.toLowerCase();
+        resolvedConnectionId = connections.find((connection) => {
+          try {
+            return new URL(connection.endpoint).host.toLowerCase() === linkHost;
+          } catch {
+            return false;
+          }
+        })?.id;
+      } catch {
+        resolvedConnectionId = undefined;
+      }
+    }
+    if (!resolvedConnectionId && item.bucket === bucket) {
+      resolvedConnectionId = connectionId;
+    }
+    if (!resolvedConnectionId) {
+      throw new Error(t("无法确定历史链接所属的 R2 连接，请在原连接中重新生成。"));
+    }
+    const { url } = await api.presignDownload(item.bucket, item.key, true, {
+      expiresIn,
+      filename: item.downloadFilename,
+      connectionId: resolvedConnectionId,
+    });
+    const createdAt = Date.now();
+    return { ...item, url, createdAt, expiresAt: createdAt + expiresIn * 1000 };
+  }
+
+  async function copyShareLink(item: ShareLink, id: string): Promise<void> {
+    try {
+      const refreshed = await refreshShareLink(item);
+      setGenerated((current) => current.map((value) => value.id === id ? refreshed : value));
+      setHistory((current) => {
+        const next = current.map((value) => value.id === id ? refreshed : value);
+        writeHistory(next);
+        return next;
+      });
+      await copy(refreshed.url, id);
+    } catch (cause) {
+      setError(messageOf(cause));
+    }
+  }
+
   async function generate() {
     if (!bucket || files.length === 0) return;
     setBusy(true);
     setError(null);
     try {
       const expiresIn = Number(expiry);
+      const requestedFilename = files.length === 1 ? filename.trim() || undefined : undefined;
       const created: ShareLink[] = [];
       for (const file of files.slice(0, 50)) {
         const { url } = await api.presignDownload(bucket, file.key, true, {
           expiresIn,
-          filename: files.length === 1 ? filename.trim() || undefined : undefined,
+          filename: requestedFilename,
+          connectionId,
         });
         created.push({
           id: crypto.randomUUID(),
+          connectionId: connectionId || undefined,
           bucket,
           key: file.key,
           name: file.name,
+          downloadFilename: requestedFilename,
           url,
           createdAt: Date.now(),
           expiresAt: Date.now() + expiresIn * 1000,
@@ -327,7 +391,20 @@ export function ShareDialog({
               <button
                 type="button"
                 className="min-w-[4.5rem] text-right text-[11px] text-muted-foreground underline underline-offset-2 hover:text-foreground"
-                onClick={() => void copy(generated.map((item) => item.url).join("\n"), "all")}
+                onClick={() => {
+                  void Promise.all(generated.map((item) => refreshShareLink(item)))
+                    .then(async (fresh) => {
+                      setGenerated(fresh);
+                      setHistory((current) => {
+                        const refreshed = new Map(fresh.map((item) => [item.id, item]));
+                        const next = current.map((item) => refreshed.get(item.id) ?? item);
+                        writeHistory(next);
+                        return next;
+                      });
+                      await copy(fresh.map((item) => item.url).join("\n"), "all");
+                    })
+                    .catch((cause) => setError(messageOf(cause)));
+                }}
               >
                 {copied === "all" ? t("已复制") : t("全部复制")}
               </button>
@@ -346,7 +423,7 @@ export function ShareDialog({
                   variant="ghost"
                   size="icon-xs"
                   aria-label={t("复制链接")}
-                  onClick={() => void copy(item.url, item.id)}
+                  onClick={() => void copyShareLink(item, item.id)}
                 >
                   {copied === item.id ? <Check /> : <Copy />}
                 </Button>
@@ -364,7 +441,7 @@ export function ShareDialog({
                 return (
                   <div
                     key={item.id}
-                    className={`flex items-center gap-2 rounded-md px-2 py-1.5 text-[11px] ${expired ? "opacity-50" : ""}`}
+                    className="flex items-center gap-2 rounded-md px-2 py-1.5 text-[11px]"
                   >
                     <span className="min-w-0 flex-1 truncate">{item.name}</span>
                     <span className="min-w-[6.5ch] shrink-0 text-right text-muted-foreground tabular-nums">
@@ -375,8 +452,8 @@ export function ShareDialog({
                       variant="ghost"
                       size="icon-xs"
                       aria-label={t("复制链接")}
-                      disabled={expired}
-                      onClick={() => void copy(item.url, item.id)}
+                      title={expired ? t("复制时重新签发链接") : t("复制链接")}
+                      onClick={() => void copyShareLink(item, item.id)}
                     >
                       {copied === item.id ? <Check /> : <Copy />}
                     </Button>

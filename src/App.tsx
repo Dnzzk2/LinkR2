@@ -60,7 +60,7 @@ import { KeyDialog } from "./components/KeyDialog";
 import type { PreferencesTab } from "./components/PreferencesPanel";
 import { DEFAULT_QUOTA_POLICY } from "./lib/quotaPolicy";
 import { countResumable } from "./lib/upload";
-import { Image as ImageIcon } from "lucide-react";
+import { FolderPlus, Image as ImageIcon, Link2 } from "lucide-react";
 import { api } from "./lib/api";
 import { formatBytes, messageOf } from "./lib/format";
 import {
@@ -70,6 +70,7 @@ import {
   writeStoredMasonrySize,
 } from "./lib/localMasonry";
 import { compactLocalPath, type LocalDirectoryStats } from "./lib/localSort";
+import { formatLocalStatusSummary } from "./lib/localStatus";
 import { useI18n } from "./lib/i18n";
 import { USAGE_CHANGED_EVENT } from "./lib/activity";
 import { reportPromotion } from "./lib/localPromotion";
@@ -94,6 +95,7 @@ import { NightSky } from "./components/NightSky";
 import { FileTypeIconSprite } from "./components/FileTypeIcon";
 import { OverviewSkeleton } from "./components/OverviewSkeleton";
 import { ViewLoading } from "./components/ViewLoading";
+import { Button } from "./components/ui/button";
 import { useArchive } from "./hooks/useArchive";
 import { useConnections } from "./hooks/useConnections";
 import { useDocumentTitle } from "./hooks/useDocumentTitle";
@@ -592,6 +594,32 @@ export default function App() {
   const { locking, logout } = session;
 
   useEffect(() => {
+    if (
+      !session.vault?.unlocked ||
+      session.onboardingActive ||
+      connections.length > 0 ||
+      localSpaces.length === 0 ||
+      view !== "objects" ||
+      bucket
+    ) {
+      return;
+    }
+    const firstSpace = localSpaces.find((space) => space.exists) ?? localSpaces[0];
+    if (!firstSpace) return;
+    setActiveLocalSpaceId(firstSpace.id);
+    setLocalSubpath("");
+    setView("local");
+  }, [
+    bucket,
+    connections.length,
+    localSpaces,
+    session.onboardingActive,
+    session.vault?.unlocked,
+    setView,
+    view,
+  ]);
+
+  useEffect(() => {
     clearSearchCacheRef.current = clearSearchCache;
   }, [clearSearchCache]);
 
@@ -913,7 +941,7 @@ export default function App() {
     switched: boolean;
   }>({ ready: false, lastView: view, switched: false });
   const workspaceReady =
-    Boolean(session.vault?.unlocked) && !session.onboardingActive && connections.length > 0;
+    Boolean(session.vault?.unlocked) && !session.onboardingActive;
   if (workspaceReady !== viewAnimState.ready) {
     setViewAnimState({ ready: workspaceReady, lastView: view, switched: false });
   } else if (workspaceReady && view !== viewAnimState.lastView) {
@@ -1358,6 +1386,45 @@ export default function App() {
                   : undefined
               }
             />
+          ) : connections.length === 0 ? (
+            <div className="flex min-h-[55vh] flex-1 items-center justify-center py-10">
+              <div className="w-full max-w-lg rounded-2xl border border-border/70 bg-card/70 p-7 shadow-sm backdrop-blur-sm md:p-9">
+                <p className="text-xs font-medium uppercase tracking-[0.16em] text-muted-foreground">
+                  {t("本地优先工作区")}
+                </p>
+                <h1 className="mt-3 font-display text-3xl tracking-tight md:text-4xl">
+                  {t("从本地文件夹开始")}
+                </h1>
+                <p className="mt-3 max-w-md text-sm leading-6 text-muted-foreground">
+                  {t("无需配置 R2，即可采集、整理、预览和搜索本地素材。之后也可以随时添加云端连接。")}
+                </p>
+                <div className="mt-6 flex flex-wrap gap-2.5">
+                  <Button
+                    type="button"
+                    className="gap-2"
+                    onClick={() => {
+                      setLocalDialogMode("create");
+                      setLocalDialogOpen(true);
+                    }}
+                  >
+                    <FolderPlus className="size-4" />
+                    {t("新建灵感文件夹")}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="gap-2"
+                    onClick={() => {
+                      setLocalDialogMode("link");
+                      setLocalDialogOpen(true);
+                    }}
+                  >
+                    <Link2 className="size-4" />
+                    {t("关联已有文件夹")}
+                  </Button>
+                </div>
+              </div>
+            </div>
           ) : (
             <OverviewPage
               issues={connectionIssues}
@@ -1465,10 +1532,11 @@ export default function App() {
                         <span aria-hidden="true" className="shrink-0">
                           ·
                         </span>
-                        <span className="truncate">
-                          {localStats.uploadedCount > 0
-                            ? `${localStats.uploadedCount} 项已有云端回执`
-                            : "仅本地存放"}
+                        <span
+                          className="truncate"
+                          title={formatLocalStatusSummary(localStats.statusCounts)}
+                        >
+                          {formatLocalStatusSummary(localStats.statusCounts)}
                         </span>
                       </>
                     ) : null}
@@ -1577,6 +1645,7 @@ export default function App() {
         buckets={buckets}
         bucket={bucket}
         connectionId={activeConnectionId}
+        connections={connections}
         publicBaseUrl={resolvePublicBaseUrl(activeConnectionForIssue, bucket)}
         onLocalMutated={() => setLocalRefreshSignal((v) => v + 1)}
       />

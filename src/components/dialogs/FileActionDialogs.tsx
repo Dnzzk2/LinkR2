@@ -11,13 +11,14 @@ import { useI18n } from "@/lib/i18n";
 import { confirmedLocalDeletes, DEFAULT_TRASH_LOCAL } from "@/lib/localDelete";
 import { notify } from "@/lib/notify";
 import type { UseFileActionsApi } from "@/hooks/useFileActions";
-import type { BucketInfo, LocalReceiptMatch } from "@/types";
+import type { BucketInfo, ConnectionInfo, LocalReceiptMatch } from "@/types";
 
 type FileActionDialogsProps = {
   actions: UseFileActionsApi;
   buckets: BucketInfo[];
   bucket: string;
   connectionId?: string;
+  connections: ConnectionInfo[];
   publicBaseUrl?: string;
   onLocalMutated?: () => void;
 };
@@ -28,6 +29,7 @@ export function FileActionDialogs({
   buckets,
   bucket,
   connectionId = "",
+  connections,
   publicBaseUrl,
   onLocalMutated,
 }: FileActionDialogsProps) {
@@ -351,6 +353,8 @@ export function FileActionDialogs({
     open={shareTargets !== null}
     files={shareTargets ?? []}
     bucket={bucket}
+    connectionId={connectionId}
+    connections={connections}
     publicBaseUrl={publicBaseUrl}
     onClose={() => setShareTargets(null)}
   />

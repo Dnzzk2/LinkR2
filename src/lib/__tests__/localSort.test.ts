@@ -146,7 +146,66 @@ test("filterAndSortLocalFolders and summarizeLocalDirectory return accurate tota
     folderCount: 2,
     fileCount: 2,
     totalBytes: 3500,
-    uploadedCount: 1,
+    statusCounts: {
+      local_only: 1,
+      uploaded: 1,
+      locally_modified: 0,
+      cloud_missing: 0,
+      association_error: 0,
+    },
+  });
+});
+
+test("all five material states can be filtered and summarized", () => {
+  const receipt = {
+    connectionId: "c1",
+    bucket: "assets",
+    key: "k.png",
+    url: "https://cdn.example/k.png",
+    formattedLink: "https://cdn.example/k.png",
+    isPresigned: false,
+    isPublicHost: true,
+    uploadedAt: "2026-12-21T00:00:00Z",
+  };
+  const files = [
+    mkFile({ relativePath: "local.png", name: "local.png" }),
+    mkFile({ relativePath: "uploaded.png", name: "uploaded.png", uploads: [receipt] }),
+    mkFile({ relativePath: "modified.png", name: "modified.png", locallyModified: true }),
+    mkFile({ relativePath: "missing.png", name: "missing.png", uploads: [{ ...receipt, key: "missing.png" }] }),
+    mkFile({ relativePath: "broken.png", name: "broken.png", uploads: [{ ...receipt, key: "broken.png" }] }),
+  ];
+  const statusByPath = new Map([
+    ["local.png", "local_only"],
+    ["uploaded.png", "uploaded"],
+    ["modified.png", "locally_modified"],
+    ["missing.png", "cloud_missing"],
+    ["broken.png", "association_error"],
+  ] as const);
+  const expected = [
+    ["local_only", "local.png"],
+    ["uploaded", "uploaded.png"],
+    ["locally_modified", "modified.png"],
+    ["cloud_missing", "missing.png"],
+    ["association_error", "broken.png"],
+  ] as const;
+
+  for (const [cloudFilter, name] of expected) {
+    const filtered = filterAndSortLocalFiles(files, {
+      query: "",
+      sort: { field: "name", dir: "asc" },
+      cloudFilter,
+      statusByPath,
+    });
+    assert.deepEqual(filtered.map((file) => file.name), [name]);
+  }
+
+  const stats = summarizeLocalDirectory([], files, statusByPath);
+  assert.deepEqual(stats.statusCounts, {
+    local_only: 1,
+    uploaded: 1,
+    locally_modified: 1,
+    cloud_missing: 1,
+    association_error: 1,
   });
 });
 

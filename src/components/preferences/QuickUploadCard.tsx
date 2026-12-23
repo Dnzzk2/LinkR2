@@ -209,12 +209,15 @@ export function QuickUploadCard({
     }
   }
 
-  async function copyLink(text: string) {
+  async function copyLink(item: QuickUploadItem) {
     try {
+      const text = item.isPresigned
+        ? (await api.quickUploadHistoryLink(item.id)).link
+        : item.formattedLink;
       await navigator.clipboard.writeText(text);
       notify(t("已复制链接"), "success");
-    } catch {
-      notify(t("复制链接失败"), "error");
+    } catch (cause) {
+      notify(messageOf(cause), "error");
     }
   }
 
@@ -631,7 +634,7 @@ export function QuickUploadCard({
                       variant="ghost"
                       size="xs"
                       className="h-6 shrink-0 gap-1 rounded-md px-2"
-                      onClick={() => void copyLink(item.formattedLink)}
+                      onClick={() => void copyLink(item)}
                     >
                       <Copy className="size-3" />
                       {t("复制")}

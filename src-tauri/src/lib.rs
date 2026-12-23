@@ -337,8 +337,17 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
             "copy_last_upload" => {
                 let items = quick_upload::history();
                 if let Some(last) = items.first() {
-                    if desktop_native::write_clipboard_text(&last.formatted_link).is_ok() {
-                        desktop_native::notify("LinkR2", &format!("已复制链接：{}", last.key));
+                    match quick_upload::refreshed_history_link(&last.id) {
+                        Ok(Some(link)) if desktop_native::write_clipboard_text(&link).is_ok() => {
+                            desktop_native::notify("LinkR2", &format!("已复制链接：{}", last.key));
+                        }
+                        Ok(Some(_)) => {
+                            desktop_native::notify("LinkR2", "无法写入剪贴板，请重试。");
+                        }
+                        Ok(None) => {
+                            desktop_native::notify("LinkR2", "快捷上传记录已不存在。");
+                        }
+                        Err(cause) => desktop_native::notify("LinkR2", &cause),
                     }
                 } else {
                     desktop_native::notify("LinkR2", "暂无最近快捷上传记录。");

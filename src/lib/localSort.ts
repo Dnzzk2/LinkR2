@@ -1,4 +1,5 @@
 import { extensionOf, fileKind } from "@/lib/format";
+import { localMaterialStatus, type LocalMaterialStatus } from "@/lib/localStatus";
 import type { LocalFileEntry, LocalFolderEntry } from "@/types";
 
 export const LOCAL_DRAG_MIME = "application/x-linkr2-local-paths";
@@ -10,7 +11,7 @@ export function compactLocalPath(full: string): string {
 export type LocalViewMode = "grid" | "gallery" | "list";
 export type LocalSortField = "manual" | "modified" | "name" | "size" | "type";
 export type LocalSortDir = "asc" | "desc";
-export type LocalCloudFilter = "all" | "local_only" | "uploaded";
+export type LocalCloudFilter = "all" | LocalMaterialStatus;
 
 export type LocalSortState = {
   field: LocalSortField;
@@ -21,7 +22,7 @@ export type LocalDirectoryStats = {
   folderCount: number;
   fileCount: number;
   totalBytes: number;
-  uploadedCount: number;
+  statusCounts: Record<LocalMaterialStatus, number>;
   viewMode?: LocalViewMode;
   /** Optional match count label shown in the footer while search/filter is active. */
   filteredLabel?: string;
@@ -154,12 +155,13 @@ export function filterAndSortLocalFiles(
     sort: LocalSortState;
     cloudFilter: LocalCloudFilter;
     manualOrder?: readonly string[];
+    statusByPath?: ReadonlyMap<string, LocalMaterialStatus>;
   },
 ): LocalFileEntry[] {
   const q = options.query.trim().toLowerCase();
   const matched = files.filter((f) => {
-    if (options.cloudFilter === "uploaded" && f.uploads.length === 0) return false;
-    if (options.cloudFilter === "local_only" && f.uploads.length > 0) return false;
+    const status = options.statusByPath?.get(f.relativePath) ?? localMaterialStatus(f);
+    if (options.cloudFilter !== "all" && status !== options.cloudFilter) return false;
     if (!q) return true;
     return (
       f.name.toLowerCase().includes(q) ||
@@ -249,17 +251,25 @@ export function computeReorderedNames(
 export function summarizeLocalDirectory(
   folders: LocalFolderEntry[],
   files: LocalFileEntry[],
+  statusByPath?: ReadonlyMap<string, LocalMaterialStatus>,
 ): LocalDirectoryStats {
   let totalBytes = 0;
-  let uploadedCount = 0;
+  const statusCounts: Record<LocalMaterialStatus, number> = {
+    local_only: 0,
+    uploaded: 0,
+    locally_modified: 0,
+    cloud_missing: 0,
+    association_error: 0,
+  };
   for (const file of files) {
     totalBytes += file.size;
-    if (file.uploads.length > 0) uploadedCount += 1;
+    const status = statusByPath?.get(file.relativePath) ?? localMaterialStatus(file);
+    statusCounts[status] += 1;
   }
   return {
     folderCount: folders.length,
     fileCount: files.length,
     totalBytes,
-    uploadedCount,
+    statusCounts,
   };
 }

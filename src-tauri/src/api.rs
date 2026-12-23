@@ -165,6 +165,10 @@ pub fn router() -> Router {
                 .layer(axum::extract::DefaultBodyLimit::max(55 * 1024 * 1024)),
         )
         .route("/api/quick-upload/history", get(quick_upload_history))
+        .route(
+            "/api/quick-upload/history/{id}/link",
+            post(quick_upload_history_link),
+        )
         .route("/api/desktop/window", post(desktop_window_action))
         .route(
             "/api/desktop/fonts",
@@ -1072,6 +1076,17 @@ async fn quick_upload_history(headers: HeaderMap) -> Response {
         return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
     }
     Json(json!({ "items": quick_upload::history() })).into_response()
+}
+
+async fn quick_upload_history_link(Path(id): Path<String>, headers: HeaderMap) -> Response {
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
+    }
+    match quick_upload::refreshed_history_link(&id) {
+        Ok(Some(link)) => Json(json!({ "link": link })).into_response(),
+        Ok(None) => error(StatusCode::NOT_FOUND, "快捷上传记录已不存在。"),
+        Err(cause) => error(StatusCode::BAD_REQUEST, &cause),
+    }
 }
 
 /// Protected routes need the signed session cookie, exactly like the Node gate.

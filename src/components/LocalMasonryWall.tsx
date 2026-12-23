@@ -5,15 +5,15 @@ import {
   useRef,
   useState,
   type DragEvent,
-  type MouseEvent as ReactMouseEvent,
   type MutableRefObject,
+  type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
-import { Check, CloudCheck, Film, Folder } from "lucide-react";
+import { Check, Film, Folder } from "lucide-react";
 
 import { FileTypeIcon } from "@/components/FileTypeIcon";
+import { LocalStatusBadge } from "@/components/LocalStatusBadge";
 import { ContextMenu, ContextMenuTrigger } from "@/components/ui/context-menu";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { api } from "@/lib/api";
 import { formatBytes } from "@/lib/format";
 import {
@@ -23,6 +23,7 @@ import {
   resolveMasonryAspect,
 } from "@/lib/localMasonry";
 import { localFileTypeLabel } from "@/lib/localSort";
+import { localMaterialStatus, type LocalMaterialStatus } from "@/lib/localStatus";
 import { copyReceiptLink } from "@/lib/localPromotion";
 import { cn } from "@/lib/utils";
 import type { LocalFileEntry, LocalFolderEntry } from "@/types";
@@ -33,6 +34,7 @@ type LocalMasonryWallProps = {
   spaceId: string;
   folders: LocalFolderEntry[];
   files: LocalFileEntry[];
+  statusByPath: ReadonlyMap<string, LocalMaterialStatus>;
   /** Stepless target row height (px) driven directly by the bottom zoom slider. */
   targetRowHeight: number;
   selected: Set<string>;
@@ -74,6 +76,7 @@ export function LocalMasonryWall({
   spaceId,
   folders,
   files,
+  statusByPath,
   targetRowHeight,
   selected,
   focusedKey,
@@ -202,6 +205,7 @@ export function LocalMasonryWall({
                 const isImg = isMasonryImage(file.contentType, file.name);
                 const isVid = !isImg && isMasonryVideo(file.contentType, file.name);
                 const latestUpload = file.uploads[0] ?? null;
+                const materialStatus = statusByPath.get(file.relativePath) ?? localMaterialStatus(file);
                 const aspect = resolveMasonryAspect(file, measuredRatios[file.relativePath]);
                 const hasBackendDims = Boolean(file.width && file.height);
                 const isDragging = draggingPaths.has(file.relativePath);
@@ -355,27 +359,21 @@ export function LocalMasonryWall({
                             {isSelected ? <Check className="size-3" /> : null}
                           </button>
 
-                          {/* Consistent CloudCheck icon badge matching File Mode (click copies link) */}
-                          {latestUpload ? (
-                            <Tooltip>
-                              <TooltipTrigger asChild>
-                                <button
-                                  type="button"
-                                  aria-label={`已上传到 ${latestUpload.bucket}，点击复制链接`}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
+                          <LocalStatusBadge
+                            status={materialStatus}
+                            onClick={
+                              materialStatus === "uploaded" && latestUpload
+                                ? (event: ReactMouseEvent<HTMLButtonElement>) => {
+                                    event.stopPropagation();
                                     void copyReceiptLink(spaceId, file.relativePath, latestUpload);
-                                  }}
-                                  className="absolute top-1.5 right-1.5 z-10 inline-flex size-5 cursor-pointer items-center justify-center rounded-full bg-card/90 text-emerald-600 shadow-xs ring-1 ring-black/[0.08] backdrop-blur-sm transition-colors hover:bg-card dark:bg-zinc-900/90 dark:text-emerald-400 dark:ring-white/12 dark:hover:bg-zinc-900"
-                                >
-                                  <CloudCheck className="size-3" />
-                                </button>
-                              </TooltipTrigger>
-                              <TooltipContent>
-                                已上云 · {latestUpload.bucket}（点击复制链接）
-                              </TooltipContent>
-                            </Tooltip>
-                          ) : null}
+                                  }
+                                : undefined
+                            }
+                            actionLabel={
+                              materialStatus === "uploaded" ? "点击复制云端链接。" : undefined
+                            }
+                            className="absolute top-1.5 right-1.5 z-10 bg-card/90 shadow-xs backdrop-blur-sm dark:bg-zinc-900/90"
+                          />
                         </div>
                       </ContextMenuTrigger>
                       {renderFileContextMenu(file, idx)}

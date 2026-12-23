@@ -31,6 +31,13 @@ const EN: Record<string, string> = {
   "连接": "Connections",
   "R2 云端": "Cloud · R2",
   "本地空间": "Local Spaces",
+  "本地优先工作区": "Local-first workspace",
+  "从本地文件夹开始": "Start with a local folder",
+  "无需配置 R2，即可采集、整理、预览和搜索本地素材。之后也可以随时添加云端连接。":
+    "Collect, organize, preview, and search local assets without configuring R2. You can add a cloud connection any time.",
+  "复制时重新签发链接": "Issue a fresh link when copying",
+  "无法确定历史链接所属的 R2 连接，请在原连接中重新生成。":
+    "Could not identify the R2 connection for this historical link. Generate a new link from the original connection.",
   "添加本地灵感文件夹": "Add local inspiration folder",
   "新建灵感文件夹": "New inspiration folder",
   "关联已有文件夹": "Link existing folder",

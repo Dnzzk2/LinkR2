@@ -1,6 +1,4 @@
 import {
-  lazy,
-  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -14,14 +12,11 @@ import { createPortal } from "react-dom";
 import {
   ArrowDown,
   ArrowUp,
-  Check,
   ChevronLeft,
-  CloudCheck,
   CloudUpload,
   CopyPlus,
   ExternalLink,
   Eye,
-  Folder,
   FolderInput,
   FolderOpen,
   FolderPlus,
@@ -33,19 +28,18 @@ import {
   MoreHorizontal,
   Pencil,
   RefreshCw,
-  Search,
   Trash2,
   Upload,
   X,
 } from "lucide-react";
 
-import { AsyncButton } from "@/components/AsyncButton";
-import { Dialog } from "@/components/Dialog";
 import { FileTypeIcon } from "@/components/FileTypeIcon";
 import { FolderIcon } from "@/components/Icons";
 import type { LocalInspectorTarget } from "@/components/InspectorDrawer";
-import { KeyDialog } from "@/components/KeyDialog";
 import { LocalMasonryWall } from "@/components/LocalMasonryWall";
+import { LocalStatusBadge } from "@/components/LocalStatusBadge";
+import { LocalSpaceDialogs } from "@/components/LocalSpaceDialogs";
+import { LocalSpaceToolbar } from "@/components/LocalSpaceToolbar";
 import { useGridColumnFlip } from "@/hooks/useGridColumnFlip";
 import {
   invalidateLocalFolderPreview,
@@ -54,12 +48,8 @@ import {
   LocalFolderClipDefs,
 } from "@/components/LocalSpaceFolderArt";
 import { MiddleTruncate } from "@/components/MiddleTruncate";
-import { PageHeader } from "@/components/PageHeader";
-import { SegmentedControl, type SegmentedOption } from "@/components/SegmentedControl";
+import { type SegmentedOption } from "@/components/SegmentedControl";
 
-const PreviewDialog = lazy(() =>
-  import("@/components/PreviewDialog").then((m) => ({ default: m.PreviewDialog })),
-);
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -76,11 +66,9 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Table,
@@ -90,7 +78,6 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { api } from "@/lib/api";
 import { formatBytes, formatDate, messageOf } from "@/lib/format";
 import { attachGridMarquee, type MarqueeBox } from "@/lib/gridMarquee";
@@ -113,9 +100,16 @@ import {
   type LocalSortState,
   type LocalViewMode,
 } from "@/lib/localSort";
+import {
+  isAssociationErrorMessage,
+  localMaterialStatus,
+  receiptIdentity,
+  type LocalCloudCheck,
+  type LocalMaterialStatus,
+} from "@/lib/localStatus";
 import { copyReceiptLink, reportPromotion } from "@/lib/localPromotion";
 import { notify } from "@/lib/notify";
-import { bucketDisplayName, resolvePublicBaseUrl } from "@/lib/paths";
+import { resolvePublicBaseUrl } from "@/lib/paths";
 import { openExternalUrl } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import type {
@@ -221,6 +215,10 @@ export function LocalSpaceView({
   onStatsChange,
 }: LocalSpaceViewProps) {
   const [listing, setListing] = useState<LocalListing | null>(null);
+  const [cloudChecksByPath, setCloudChecksByPath] = useState<
+    ReadonlyMap<string, ReadonlyMap<string, LocalCloudCheck>>
+  >(() => new Map());
+  const cloudCheckEpochRef = useRef(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -357,10 +355,96 @@ export function LocalSpaceView({
     void load();
   }, [load, refreshSignal]);
 
+  // Verify cloud receipts in the background. The epoch prevents a slower
+  // request from a previous directory listing from changing current badges.
+  useEffect(() => {
+    const files = listing?.files ?? [];
+    const epoch = ++cloudCheckEpochRef.current;
+    const initial = new Map<string, ReadonlyMap<string, LocalCloudCheck>>();
+    const queue = files.flatMap((file) => {
+      if (file.uploads.length === 0) return [];
+      initial.set(
+        file.relativePath,
+        new Map(
+          file.uploads.map((receipt) => [
+            receiptIdentity(receipt),
+            { status: "checking" as const },
+          ]),
+        ),
+      );
+      return file.uploads.map((receipt) => ({
+        path: file.relativePath,
+        receiptId: receiptIdentity(receipt),
+        receipt,
+      }));
+    });
+    setCloudChecksByPath(initial);
+    if (queue.length === 0) return;
+
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < queue.length) {
+        const item = queue[cursor++];
+        if (!item) return;
+        let check: LocalCloudCheck;
+        try {
+          const result = await api.verifyLocalReceipt(
+            item.receipt.connectionId,
+            item.receipt.bucket,
+            item.receipt.key,
+          );
+          check = {
+            status: result.status,
+            message: result.message,
+            associationIssue:
+              result.status === "error" && isAssociationErrorMessage(result.message),
+          };
+        } catch (cause) {
+          const message = messageOf(cause);
+          check = {
+            status: "error",
+            message,
+            associationIssue: isAssociationErrorMessage(message),
+          };
+        }
+        if (cloudCheckEpochRef.current !== epoch) return;
+        setCloudChecksByPath((previous) => {
+          const next = new Map(previous);
+          next.set(
+            item.path,
+            new Map([...(next.get(item.path) ?? new Map()), [item.receiptId, check]]),
+          );
+          return next;
+        });
+      }
+    };
+    void Promise.all(
+      Array.from({ length: Math.min(4, queue.length) }, () => worker()),
+    );
+    return () => {
+      if (cloudCheckEpochRef.current === epoch) cloudCheckEpochRef.current += 1;
+    };
+  }, [listing?.files]);
+
+  const statusByPath = useMemo<ReadonlyMap<string, LocalMaterialStatus>>(() => {
+    const result = new Map<string, LocalMaterialStatus>();
+    for (const file of listing?.files ?? []) {
+      const checks = file.uploads.map(
+        (receipt) =>
+          cloudChecksByPath.get(file.relativePath)?.get(receiptIdentity(receipt)) ?? {
+            status: "unknown" as const,
+          },
+      );
+      result.set(file.relativePath, localMaterialStatus(file, checks));
+    }
+    return result;
+  }, [listing?.files, cloudChecksByPath]);
+
   const filteredFolders = useMemo(
     () => filterAndSortLocalFolders(listing?.folders ?? [], query, sort),
     [listing?.folders, query, sort],
   );
+  const activeStatusFilter = cloudFilter === "all" ? null : statusByPath;
 
   const filteredFiles = useMemo(
     () =>
@@ -369,8 +453,9 @@ export function LocalSpaceView({
         sort,
         cloudFilter,
         manualOrder,
+        statusByPath,
       }),
-    [listing?.files, query, sort, cloudFilter, manualOrder],
+    [listing?.files, query, sort, cloudFilter, manualOrder, activeStatusFilter],
   );
 
   // Smooth FLIP glide after dragging to reorder or switching sort mode.
@@ -403,13 +488,13 @@ export function LocalSpaceView({
     if (!listing || !listing.exists) return null;
     const filtering = query.trim().length > 0 || cloudFilter !== "all";
     return {
-      ...summarizeLocalDirectory(listing.folders, listing.files),
+      ...summarizeLocalDirectory(listing.folders, listing.files, statusByPath),
       viewMode,
       filteredLabel: filtering
         ? `匹配 ${filteredFolders.length + filteredFiles.length} / ${listing.folders.length + listing.files.length} 项`
         : undefined,
     };
-  }, [listing, viewMode, query, cloudFilter, filteredFolders.length, filteredFiles.length]);
+  }, [listing, statusByPath, viewMode, query, cloudFilter, filteredFolders.length, filteredFiles.length]);
 
   useEffect(() => {
     onStatsChange?.(directoryStats);
@@ -1255,6 +1340,7 @@ export function LocalSpaceView({
       onRevealFolder: () => void api.revealLocalEntry(space.id, subpath),
       showThumbnail: viewMode === "list",
       files: selectedFiles,
+      statusByPath,
       busyAction,
       onPreview: (f) => inspectorCallbacksRef.current.onPreview(f),
       onCopyCloudLink: (p) => inspectorCallbacksRef.current.onCopyCloudLink(p),
@@ -1269,7 +1355,7 @@ export function LocalSpaceView({
       onDeleteRemoteOnly: (r) => inspectorCallbacksRef.current.onDeleteRemoteOnly(r),
       onReceiptMutated: () => inspectorCallbacksRef.current.onReceiptMutated(),
     });
-  }, [busyAction, onInspectorTargetChange, selectedFiles, space.id, space.name, space.rootPath, subpath, viewMode]);
+  }, [busyAction, onInspectorTargetChange, selectedFiles, statusByPath, space.id, space.name, space.rootPath, subpath, viewMode]);
 
   useEffect(() => () => onInspectorTargetChange?.(null), [onInspectorTargetChange]);
 
@@ -1602,191 +1688,25 @@ export function LocalSpaceView({
         }}
       />
 
-      {/* Pinned toolbar above ScrollArea: left search input, right controls, stats unified in bottom footer */}
-      <div
-        className={cn(
-          "app-stage-rail relative z-20 shrink-0 px-5 pt-4 pb-3 transition-[border-color] duration-150 md:px-7",
-          isScrolled ? "border-b border-border/55" : "border-b border-transparent",
-        )}
-      >
-      <PageHeader
-        left={
-          <div className="relative h-8 w-full min-w-[116px] max-w-[240px]">
-            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              ref={localSearchInputRef}
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Escape") {
-                  e.preventDefault();
-                  setQuery("");
-                  localSearchInputRef.current?.blur();
-                }
-              }}
-              placeholder="筛选文件或来源…"
-              aria-label="筛选本地文件"
-              className="h-8 w-full rounded-lg bg-card/80 py-0 pr-7 pl-8 text-xs leading-none shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:bg-white/[0.04]"
-            />
-            {query ? (
-              <button
-                type="button"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => {
-                  setQuery("");
-                  localSearchInputRef.current?.blur();
-                }}
-                aria-label="清除筛选"
-                className="absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer text-muted-foreground hover:text-foreground"
-              >
-                <X className="size-3.5" />
-              </button>
-            ) : null}
-          </div>
-        }
-      >
-        {/* Sort & read-only receipt filter dropdown (compacts smoothly to icon-only on very narrow 3-pane widths) */}
-        <DropdownMenu>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <DropdownMenuTrigger asChild>
-                <button
-                  type="button"
-                  aria-label={`排序：${SORT_LABELS[sort.field]}`}
-                  className="btn-toolbar-secondary relative inline-flex h-8 min-w-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-xs font-medium transition-colors @[500px]/toolbar:px-2.5"
-                >
-                  {sort.field === "manual" ? (
-                    <GripVertical className="size-3.5 text-muted-foreground" />
-                  ) : sort.dir === "asc" ? (
-                    <ArrowUp className="size-3.5 text-muted-foreground" />
-                  ) : (
-                    <ArrowDown className="size-3.5 text-muted-foreground" />
-                  )}
-                  <span className="hidden @[500px]/toolbar:inline">{SORT_LABELS[sort.field]}</span>
-                  {cloudFilter !== "all" ? (
-                    <span
-                      aria-hidden
-                      className="size-1.5 rounded-full bg-[var(--brand)]"
-                    />
-                  ) : null}
-                </button>
-              </DropdownMenuTrigger>
-            </TooltipTrigger>
-            <TooltipContent>
-              排序：{SORT_LABELS[sort.field]}
-              {cloudFilter !== "all" ? " · 已筛选显示范围" : ""}
-            </TooltipContent>
-          </Tooltip>
-          <DropdownMenuContent align="end" className="w-52">
-            <DropdownMenuLabel className="text-[11px] font-medium text-muted-foreground">
-              排序方式（拖拽卡片可手动排位）
-            </DropdownMenuLabel>
-            {(["manual", "modified", "name", "size", "type"] as LocalSortField[]).map((field) => {
-              const active = sort.field === field;
-              return (
-                <DropdownMenuItem
-                  key={field}
-                  onSelect={() => updateSortField(field)}
-                  className="justify-between"
-                >
-                  <span className="inline-flex items-center gap-2">
-                    <Check className={cn("size-3.5", active ? "opacity-100" : "opacity-0")} />
-                    <span>{SORT_LABELS[field]}</span>
-                  </span>
-                  {field === "manual" ? (
-                    <span className="text-[11px] text-muted-foreground">拖拽排序</span>
-                  ) : active ? (
-                    <span className="text-[11px] text-muted-foreground">
-                      {sort.dir === "asc" ? "升序 ↑" : "降序 ↓"}
-                    </span>
-                  ) : null}
-                </DropdownMenuItem>
-              );
-            })}
-            <DropdownMenuSeparator />
-            <DropdownMenuLabel className="text-[11px] font-medium text-muted-foreground">
-              显示范围
-            </DropdownMenuLabel>
-            {(
-              [
-                { id: "all", label: "全部本地项目" },
-                { id: "local_only", label: "仅存本地（未上云）" },
-                { id: "uploaded", label: "已有上云回执" },
-              ] as const
-            ).map((opt) => (
-              <DropdownMenuItem
-                key={opt.id}
-                onSelect={() => setCloudFilter(opt.id)}
-              >
-                <Check
-                  className={cn(
-                    "size-3.5",
-                    cloudFilter === opt.id ? "opacity-100" : "opacity-0",
-                  )}
-                />
-                <span>{opt.label}</span>
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
-
-        {/* 3-mode view switcher: reuses shared spring-sliding SegmentedControl */}
-        <SegmentedControl
-          value={viewMode}
-          options={LOCAL_VIEW_OPTIONS}
-          onChange={setViewMode}
-          ariaLabel="切换视图"
-        />
-
-        {/* New folder icon button */}
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <button
-              type="button"
-              aria-label="新建文件夹"
-              onClick={() => {
-                setActionError(null);
-                setNewFolderOpen(true);
-              }}
-              className="btn-toolbar-secondary inline-flex size-8 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:text-foreground"
-            >
-              <FolderPlus className="size-4" />
-            </button>
-          </TooltipTrigger>
-          <TooltipContent>新建文件夹</TooltipContent>
-        </Tooltip>
-
-        {/* Refresh icon button */}
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <button
-              type="button"
-              aria-label="刷新目录"
-              aria-busy={loading}
-              onClick={() => {
-                invalidateLocalFolderPreview(space.id);
-                void load();
-              }}
-              className="btn-toolbar-secondary inline-flex size-8 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:text-foreground"
-            >
-              <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
-            </button>
-          </TooltipTrigger>
-          <TooltipContent>刷新</TooltipContent>
-        </Tooltip>
-
-        {/* Primary import button */}
-        <button
-          type="button"
-          disabled={importing}
-          onClick={() => fileInputRef.current?.click()}
-          className="btn-toolbar-primary inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-xs font-medium transition-colors disabled:opacity-50"
-        >
-          <Upload className="size-3.5 shrink-0" />
-          <span>{importing ? "导入中" : "导入"}</span>
-        </button>
-      </PageHeader>
-      </div>
+      <LocalSpaceToolbar
+        query={query}
+        onQueryChange={setQuery}
+        searchInputRef={localSearchInputRef}
+        isScrolled={isScrolled}
+        sort={sort}
+        onSort={updateSortField}
+        cloudFilter={cloudFilter}
+        onCloudFilter={setCloudFilter}
+        viewMode={viewMode}
+        viewOptions={LOCAL_VIEW_OPTIONS}
+        onViewMode={setViewMode}
+        onNewFolder={() => { setActionError(null); setNewFolderOpen(true); }}
+        loading={loading}
+        onRefresh={() => { invalidateLocalFolderPreview(space.id); void load(); }}
+        importing={importing}
+        onImport={() => fileInputRef.current?.click()}
+        sortLabels={SORT_LABELS}
+      />
 
       {/* External Finder drag-and-drop frosted overlay (exact match to FileBrowserView) */}
       {dropActive
@@ -2013,6 +1933,8 @@ export function LocalSpaceView({
                     const isSelected = selected.has(file.relativePath);
                     const isFocused = focusedKey === rowId;
                     const latestUpload = file.uploads[0] ?? null;
+                    const materialStatus =
+                      statusByPath.get(file.relativePath) ?? localMaterialStatus(file);
                     const isDragging = draggingPaths.has(file.relativePath);
                     const dropPos =
                       reorderDropTarget?.path === file.relativePath
@@ -2061,28 +1983,6 @@ export function LocalSpaceView({
                                 )}
                               />
                             ) : null}
-                            {/* Subtle read-only cloud receipt dot (hover reveals bucket name, click copies link) */}
-                            {latestUpload ? (
-                              <Tooltip>
-                                <TooltipTrigger asChild>
-                                  <button
-                                    type="button"
-                                    aria-label={`已上传到 ${latestUpload.bucket}，点击复制链接`}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      void copyReceiptLink(space.id, file.relativePath, latestUpload);
-                                    }}
-                                    className="absolute top-1.5 right-1.5 z-10 inline-flex size-5 cursor-pointer items-center justify-center rounded-full bg-card/90 text-emerald-600 shadow-xs ring-1 ring-black/[0.06] transition-colors hover:bg-card dark:bg-zinc-900/90 dark:text-emerald-400 dark:ring-white/10 dark:hover:bg-zinc-900"
-                                  >
-                                    <CloudCheck className="size-3" />
-                                  </button>
-                                </TooltipTrigger>
-                                <TooltipContent>
-                                  已上云 · {latestUpload.bucket}（点击复制链接）
-                                </TooltipContent>
-                              </Tooltip>
-                            ) : null}
-
                             <div
                               className={cn(
                                 "rounded-xl p-1 transition-colors",
@@ -2109,6 +2009,28 @@ export function LocalSpaceView({
                               <p className="mt-0.5 truncate text-[10.5px] tabular-nums text-muted-foreground/80">
                                 {formatBytes(file.size)}
                               </p>
+                              <div className="mt-1 flex justify-center">
+                                <LocalStatusBadge
+                                  status={materialStatus}
+                                  onClick={
+                                    materialStatus === "uploaded" && latestUpload
+                                      ? (event) => {
+                                          event.stopPropagation();
+                                          void copyReceiptLink(
+                                            space.id,
+                                            file.relativePath,
+                                            latestUpload,
+                                          );
+                                        }
+                                      : undefined
+                                  }
+                                  actionLabel={
+                                    materialStatus === "uploaded"
+                                      ? "点击复制云端链接。"
+                                      : undefined
+                                  }
+                                />
+                              </div>
                             </div>
                           </div>
                         </ContextMenuTrigger>
@@ -2147,6 +2069,7 @@ export function LocalSpaceView({
                 onPreview={setPreviewIndex}
                 renderFolderContextMenu={renderFolderContextMenu}
                 renderFileContextMenu={renderFileContextMenu}
+                statusByPath={statusByPath}
               />
             ) : (
               /* ==================== MODE C: Finder Sortable List Table ==================== */
@@ -2194,7 +2117,7 @@ export function LocalSpaceView({
                         </button>
                       </TableHead>
                       <TableHead className="hidden w-32 text-xs font-medium text-muted-foreground md:table-cell">
-                        云端回执
+                        素材状态
                       </TableHead>
                       <TableHead className="w-24 text-right text-xs font-medium text-muted-foreground">
                         <button
@@ -2459,36 +2382,30 @@ export function LocalSpaceView({
                                     />
                                   </div>
                                 ) : (
-                                  <div className="flex w-full min-w-0 items-center gap-2.5">
-                                    <FileTypeIcon name={file.name} size={16} />
-                                    <MiddleTruncate text={file.name} className="text-sm" />
+                                  <div className="flex min-w-0 flex-col items-start gap-1">
+                                    <div className="flex w-full min-w-0 items-center gap-2.5">
+                                      <FileTypeIcon name={file.name} size={16} />
+                                      <MiddleTruncate text={file.name} className="text-sm" />
+                                    </div>
+                                    <LocalStatusBadge
+                                      className="md:hidden"
+                                      status={
+                                        statusByPath.get(file.relativePath) ??
+                                        localMaterialStatus(file)
+                                      }
+                                    />
                                   </div>
                                 )}
                               </TableCell>
                               <TableCell className="hidden text-xs text-muted-foreground lg:table-cell">
                                 {localFileTypeLabel(file)}
                               </TableCell>
-                              <TableCell
-                                className="hidden md:table-cell"
-                                onClick={(e) => e.stopPropagation()}
-                              >
-                                {latestUpload ? (
-                                  <button
-                                    type="button"
-                                    data-optical-pill="compact"
-                                    onClick={() =>
-                                      void copyReceiptLink(space.id, file.relativePath, latestUpload)
-                                    }
-                                    className="inline-flex max-w-full cursor-pointer items-center gap-1 rounded-md border border-emerald-500/20 bg-emerald-500/10 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700 transition-colors hover:bg-emerald-500/15 dark:text-emerald-400"
-                                  >
-                                    <CloudCheck className="size-3 shrink-0" />
-                                    <span className="truncate">{latestUpload.bucket}</span>
-                                  </button>
-                                ) : (
-                                  <span className="text-xs text-muted-foreground/65">
-                                    {file.locallyModified ? "本地版本待确认" : "仅本地"}
-                                  </span>
-                                )}
+                              <TableCell className="hidden md:table-cell">
+                                <LocalStatusBadge
+                                  status={
+                                    statusByPath.get(file.relativePath) ?? localMaterialStatus(file)
+                                  }
+                                />
                               </TableCell>
                               <TableCell className="text-right text-xs text-muted-foreground tabular-nums">
                                 {formatBytes(file.size)}
@@ -2766,447 +2683,60 @@ export function LocalSpaceView({
           )
         : null}
 
-      {/* New subfolder dialog */}
-      <KeyDialog
-        open={newFolderOpen}
-        title="新建子文件夹"
-        label="文件夹名称"
-        initialValue=""
-        submitLabel="创建"
-        busy={busyAction}
-        error={actionError}
-        onSubmit={(value) => {
-          void (async () => {
-            setBusyAction(true);
-            setActionError(null);
-            try {
-              await api.createLocalFolder(space.id, subpath, value);
-              invalidateLocalFolderPreview(space.id, subpath || undefined);
-              setNewFolderOpen(false);
-              void load(true);
-            } catch (cause) {
-              setActionError(messageOf(cause));
-            } finally {
-              setBusyAction(false);
-            }
-          })();
-        }}
-        onClose={() => {
-          if (!busyAction) setNewFolderOpen(false);
-        }}
+      <LocalSpaceDialogs
+        space={space}
+        subpath={subpath}
+        connections={connections}
+        bucketsByConnection={bucketsByConnection}
+        newFolderOpen={newFolderOpen}
+        setNewFolderOpen={setNewFolderOpen}
+        renameTarget={renameTarget}
+        setRenameTarget={setRenameTarget}
+        moveTargetPaths={moveTargetPaths}
+        setMoveTargetPaths={setMoveTargetPaths}
+        moveDestination={moveDestination}
+        setMoveDestination={setMoveDestination}
+        availableMoveFolders={availableMoveFolders}
+        loadingFolders={loadingFolders}
+        busyAction={busyAction}
+        setBusyAction={setBusyAction}
+        actionError={actionError}
+        setActionError={setActionError}
+        load={load}
+        moveEntriesTo={moveEntriesTo}
+        deleteTarget={deleteTarget}
+        setDeleteTarget={setDeleteTarget}
+        alsoDeleteRemote={alsoDeleteRemote}
+        setAlsoDeleteRemote={setAlsoDeleteRemote}
+        hasPublicHostReceipt={hasPublicHostReceipt}
+        confirmDelete={confirmDelete}
+        previewEntry={previewEntry}
+        previewEntries={previewEntries}
+        previewFile={previewFile}
+        previewIndex={previewIndex}
+        setPreviewIndex={setPreviewIndex}
+        filteredFiles={filteredFiles}
+        setSelected={setSelected}
+        onOpenInspector={onOpenInspector}
+        openPromoteDialog={openPromoteDialog}
+        handleCopyCloudLink={handleCopyCloudLink}
+        promotePaths={promotePaths}
+        setPromotePaths={setPromotePaths}
+        promoteMode={promoteMode}
+        promoteConnId={promoteConnId}
+        setPromoteConnId={setPromoteConnId}
+        promoteBucket={promoteBucket}
+        setPromoteBucket={setPromoteBucket}
+        promoteDir={promoteDir}
+        setPromoteDir={setPromoteDir}
+        promoteTrashLocal={promoteTrashLocal}
+        setPromoteTrashLocal={setPromoteTrashLocal}
+        promoteBuckets={promoteBuckets}
+        promoteConn={promoteConn}
+        promoteSelectedPublicUrl={promoteSelectedPublicUrl}
+        promoteLinkStats={promoteLinkStats}
+        confirmPromote={confirmPromote}
       />
-
-      {/* Rename entry dialog */}
-      <KeyDialog
-        open={renameTarget !== null}
-        title="重命名"
-        label="新名称"
-        initialValue={renameTarget?.name ?? ""}
-        submitLabel="保存"
-        busy={busyAction}
-        error={actionError}
-        onSubmit={(value) => {
-          if (!renameTarget) return;
-          void (async () => {
-            setBusyAction(true);
-            setActionError(null);
-            try {
-              await api.renameLocalEntry(space.id, renameTarget.relativePath, value);
-              invalidateLocalFolderPreview(space.id);
-              setRenameTarget(null);
-              void load(true);
-            } catch (cause) {
-              setActionError(messageOf(cause));
-            } finally {
-              setBusyAction(false);
-            }
-          })();
-        }}
-        onClose={() => {
-          if (!busyAction) setRenameTarget(null);
-        }}
-      />
-
-      {/* Strictly-local Move to Folder dialog */}
-      <Dialog
-        open={moveTargetPaths !== null}
-        title={
-          moveTargetPaths && moveTargetPaths.length > 1
-            ? `移动 ${moveTargetPaths.length} 个本地项目`
-            : "移动到本地文件夹"
-        }
-        onClose={() => {
-          if (!busyAction) setMoveTargetPaths(null);
-        }}
-        footer={
-          <div className="flex justify-end gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setMoveTargetPaths(null)}
-              disabled={busyAction}
-            >
-              取消
-            </Button>
-            <AsyncButton
-              type="button"
-              busy={busyAction}
-              onClick={() => {
-                if (!moveTargetPaths) return;
-                void moveEntriesTo(moveTargetPaths, moveDestination).then(() => {
-                  setMoveTargetPaths(null);
-                });
-              }}
-            >
-              移动到此处
-            </AsyncButton>
-          </div>
-        }
-      >
-        <p className="text-xs text-muted-foreground">
-          仅在「{space.name}」本地磁盘目录内移动，不会改动任何 R2 云端对象。
-        </p>
-        <ScrollArea className="mt-3 max-h-60 rounded-xl border border-border/70 bg-muted/20 p-1.5">
-          {loadingFolders ? (
-            <p className="px-3 py-6 text-center text-xs text-muted-foreground">
-              读取文件夹列表…
-            </p>
-          ) : (
-            <div className="space-y-0.5">
-              <button
-                type="button"
-                onClick={() => setMoveDestination("")}
-                className={cn(
-                  "flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium transition-colors",
-                  moveDestination === ""
-                    ? "bg-[var(--brand-soft)] text-[var(--brand)]"
-                    : "text-foreground hover:bg-muted/60",
-                )}
-              >
-                <FolderOpen className="size-3.5 shrink-0" />
-                <span className="truncate">{space.name}（根目录）</span>
-                {moveDestination === "" ? <Check className="ml-auto size-3.5" /> : null}
-              </button>
-              {availableMoveFolders.map((folderPath) => {
-                const depth = folderPath.split("/").length - 1;
-                const active = moveDestination === folderPath;
-                return (
-                  <button
-                    key={folderPath}
-                    type="button"
-                    onClick={() => setMoveDestination(folderPath)}
-                    style={{ paddingLeft: `${10 + depth * 14}px` }}
-                    className={cn(
-                      "flex w-full cursor-pointer items-center gap-2 rounded-lg py-2 pr-2.5 text-left text-xs font-medium transition-colors",
-                      active
-                        ? "bg-[var(--brand-soft)] text-[var(--brand)]"
-                        : "text-foreground hover:bg-muted/60",
-                    )}
-                  >
-                    <Folder className="size-3.5 shrink-0 opacity-80" />
-                    <span className="truncate">{folderPath}</span>
-                    {active ? <Check className="ml-auto size-3.5" /> : null}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </ScrollArea>
-      </Dialog>
-
-      {/* Delete confirmation dialog (strictly local Trash by default; cloud copy opt-in only) */}
-      <Dialog
-        open={deleteTarget !== null}
-        title={
-          deleteTarget?.isFolder
-            ? "移走文件夹到废纸篓"
-            : deleteTarget && deleteTarget.paths.length > 1
-              ? `将 ${deleteTarget.paths.length} 项素材移入废纸篓`
-              : "移入废纸篓"
-        }
-        initialFocus={false}
-        onClose={() => {
-          if (!busyAction) setDeleteTarget(null);
-        }}
-        footer={
-          <div className="flex justify-end gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setDeleteTarget(null)}
-              disabled={busyAction}
-            >
-              取消
-            </Button>
-            <AsyncButton
-              type="button"
-              variant="destructive"
-              busy={busyAction}
-              onClick={() => void confirmDelete()}
-            >
-              {alsoDeleteRemote ? "同时清理本地与云端" : "移入废纸篓"}
-            </AsyncButton>
-          </div>
-        }
-      >
-        <p className="text-sm text-muted-foreground">
-          本地文件将移入 macOS 废纸篓，可随时在废纸篓中恢复。
-        </p>
-
-        {deleteTarget && deleteTarget.names.length > 0 ? (
-          <div className="mt-3 rounded-lg bg-muted/70 px-3 py-2 text-xs text-foreground">
-            {deleteTarget.names.slice(0, 6).join("、")}
-            {deleteTarget.names.length > 6 ? ` 等 ${deleteTarget.names.length} 项` : ""}
-          </div>
-        ) : null}
-
-        {deleteTarget && deleteTarget.receipts.length > 0 ? (
-          <label className="mt-3.5 flex cursor-pointer items-start gap-2.5 rounded-xl border border-border/80 bg-card p-3 text-xs">
-            <input
-              type="checkbox"
-              checked={alsoDeleteRemote}
-              onChange={(e) => setAlsoDeleteRemote(e.target.checked)}
-              className="mt-0.5 size-3.5 accent-destructive"
-            />
-            <span className="min-w-0 flex-1 space-y-1">
-              <span className="block font-medium text-foreground">
-                同时删除 {deleteTarget.receipts.length} 个已上传的 R2 云端副本（可选）
-              </span>
-              <span className="block truncate font-mono text-[11px] text-muted-foreground">
-                {deleteTarget.receipts
-                  .slice(0, 2)
-                  .map((r) => `${r.bucket} / ${r.key}`)
-                  .join("；")}
-                {deleteTarget.receipts.length > 2
-                  ? ` 等 ${deleteTarget.receipts.length} 个`
-                  : ""}
-              </span>
-              {hasPublicHostReceipt ? (
-                <span className="block text-[11px] text-amber-600 dark:text-amber-400">
-                  注意：包含已配置公开域名的图床链接，勾选删除后外部文章或笔记中的图片外链将失效。
-                </span>
-              ) : null}
-            </span>
-          </label>
-        ) : null}
-      </Dialog>
-
-      {/* Unified full-format PreviewDialog (same engine as R2 cloud objects!) */}
-      <Suspense fallback={null}>
-        <PreviewDialog
-          file={previewEntry}
-          files={previewEntries}
-          bucket={space.name}
-          connectionId=""
-          localSpaceId={space.id}
-          localActions={
-            previewFile
-              ? {
-                  hasUploads: previewFile.uploads.length > 0,
-                  dimensionsLabel:
-                    previewFile.width && previewFile.height
-                      ? `${previewFile.width} × ${previewFile.height}`
-                      : undefined,
-                  onReveal: (rel) => void api.revealLocalEntry(space.id, rel),
-                  onPromote: (rel) => openPromoteDialog([rel], "upload"),
-                  onCopyCloudLink: (rel) => void handleCopyCloudLink([rel]),
-                }
-              : undefined
-          }
-          onOpenInspector={
-            onOpenInspector
-              ? () => {
-                  if (previewFile) setSelected(new Set([previewFile.relativePath]));
-                  setPreviewIndex(null);
-                  onOpenInspector();
-                }
-              : undefined
-          }
-          onClose={() => setPreviewIndex(null)}
-          onNavigate={(next) => {
-            const idx = filteredFiles.findIndex((f) => f.relativePath === next.key);
-            if (idx >= 0) {
-              setPreviewIndex(idx);
-              setSelected(new Set([next.key]));
-            }
-          }}
-        />
-      </Suspense>
-
-      {/* Promote / Upload-before-Link confirmation dialog (placed after PreviewDialog so it stacks cleanly above preview) */}
-      <Dialog
-        open={promotePaths !== null}
-        title={
-          promoteMode === "link"
-            ? promotePaths && promotePaths.length > 1
-              ? `上传并获取 ${promotePaths.length} 项云端链接`
-              : "上传并获取云端链接"
-            : promotePaths && promotePaths.length > 1
-              ? `上传 ${promotePaths.length} 个素材到 R2 桶`
-              : "上传素材到 R2 桶"
-        }
-        onClose={() => {
-          if (!busyAction) setPromotePaths(null);
-        }}
-        footer={
-          <div className="flex justify-end gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setPromotePaths(null)}
-              disabled={busyAction}
-            >
-              取消
-            </Button>
-            <AsyncButton
-              type="button"
-              busy={busyAction}
-              disabled={!promoteConnId || !promoteBucket}
-              onClick={() => void confirmPromote()}
-            >
-              {promoteMode === "link"
-                ? "上传并复制链接"
-                : promoteTrashLocal
-                  ? "归档并清理本地"
-                  : "上传到桶"}
-            </AsyncButton>
-          </div>
-        }
-      >
-        {connections.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            尚未配置 R2 连接，请先在侧边栏添加连接。
-          </p>
-        ) : (
-          <div className="space-y-3.5">
-            {promoteMode === "link" ? (
-              <div className="flex items-start gap-2.5 rounded-xl border border-amber-500/25 bg-amber-500/[0.07] px-3 py-2.5 text-xs leading-relaxed text-foreground">
-                <CloudUpload className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
-                <div className="space-y-0.5">
-                  <p className="font-medium">
-                    {promoteLinkStats.reused > 0
-                      ? `其中 ${promoteLinkStats.toUpload} 项仅存于本地，需要先上传到 R2 桶才能生成云端链接`
-                      : "该素材目前仅保存在本地，获取云端链接需要先上传到所选 R2 存储桶"}
-                  </p>
-                  <p className="text-[11px] text-muted-foreground">
-                    {promoteLinkStats.reused > 0
-                      ? `其余 ${promoteLinkStats.reused} 项已有云端记录，将直接复用现有链接并一并复制；本地文件均保持不变。`
-                      : "请确认目标存储桶后再继续，上传完成后会自动复制链接，本机文件不受影响。"}
-                  </p>
-                </div>
-              </div>
-            ) : null}
-
-            {connections.length > 1 ? (
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium text-foreground">R2 连接</label>
-                <div className="flex flex-wrap gap-1.5">
-                  {connections.map((c) => (
-                    <button
-                      key={c.id}
-                      type="button"
-                      onClick={() => {
-                        setPromoteConnId(c.id);
-                        const list = bucketsByConnection[c.id] ?? [];
-                        const pub =
-                          promoteMode === "link"
-                            ? list.find((b) => Boolean(resolvePublicBaseUrl(c, b.name)))?.name
-                            : undefined;
-                        setPromoteBucket(pub || c.bucket || list[0]?.name || "");
-                      }}
-                      className={cn(
-                        "cursor-pointer rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors",
-                        promoteConnId === c.id
-                          ? "border-[var(--brand)] bg-[var(--brand-soft)] text-[var(--brand)]"
-                          : "border-border text-muted-foreground hover:text-foreground",
-                      )}
-                    >
-                      {c.name}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            ) : null}
-
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-foreground">目标存储桶</label>
-              <div className="flex flex-wrap gap-1.5">
-                {promoteBuckets.map((b) => {
-                  const label = bucketDisplayName(promoteConn, b.name);
-                  const hasPublic = Boolean(resolvePublicBaseUrl(promoteConn, b.name));
-                  return (
-                    <button
-                      key={b.name}
-                      type="button"
-                      onClick={() => setPromoteBucket(b.name)}
-                      className={cn(
-                        "inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors",
-                        promoteBucket === b.name
-                          ? "border-[var(--brand)] bg-[var(--brand-soft)] text-[var(--brand)]"
-                          : "border-border text-muted-foreground hover:text-foreground",
-                      )}
-                    >
-                      {hasPublic ? (
-                        <span
-                          aria-hidden="true"
-                          className="size-1.5 shrink-0 rounded-full bg-emerald-500"
-                        />
-                      ) : null}
-                      <span>{label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-              {promoteBucket ? (
-                <p className="text-[11px] text-muted-foreground">
-                  {promoteSelectedPublicUrl ? (
-                    <>
-                      已配置公网域名{" "}
-                      <span className="font-mono text-foreground/80">
-                        {promoteSelectedPublicUrl}
-                      </span>
-                      ，将生成永久公开外链
-                    </>
-                  ) : (
-                    "该桶尚未配置公网域名，上传后将生成 1 小时临时签名链接"
-                  )}
-                </p>
-              ) : null}
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-foreground">
-                目标目录（留空为根目录）
-              </label>
-              <Input
-                value={promoteDir}
-                onChange={(e) => setPromoteDir(e.target.value)}
-                placeholder="例如：refs/ui"
-                className="font-mono text-xs"
-              />
-            </div>
-
-            {promoteMode === "upload" ? (
-              <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-border/70 bg-muted/40 p-3 text-xs">
-                <input
-                  type="checkbox"
-                  checked={promoteTrashLocal}
-                  onChange={(e) => setPromoteTrashLocal(e.target.checked)}
-                  className="mt-0.5 size-3.5 accent-[var(--brand)]"
-                />
-                <span className="space-y-0.5">
-                  <span className="block font-medium text-foreground">
-                    上传成功后将本地原图移入废纸篓
-                  </span>
-                  <span className="block text-[11px] text-muted-foreground">
-                    归档会保留原始格式、尺寸和元数据。上传成功且本地内容未变时，原图才会移入废纸篓。
-                  </span>
-                </span>
-              </label>
-            ) : null}
-          </div>
-        )}
-      </Dialog>
     </div>
   );
 }

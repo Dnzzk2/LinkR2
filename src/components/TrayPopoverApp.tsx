@@ -406,15 +406,18 @@ export function TrayPopoverApp() {
     }
   }
 
-  async function copyItemLink(id: string, text: string) {
+  async function copyItemLink(item: QuickUploadItem) {
     try {
+      const text = item.isPresigned
+        ? (await api.quickUploadHistoryLink(item.id)).link
+        : item.formattedLink;
       await navigator.clipboard.writeText(text);
-      setCopiedId(id);
+      setCopiedId(item.id);
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
       copyTimerRef.current = window.setTimeout(() => setCopiedId(null), 1500);
       notify(t("已复制链接"), "success");
-    } catch {
-      notify(t("复制链接失败"), "error");
+    } catch (cause) {
+      notify(messageOf(cause), "error");
     }
   }
 
@@ -630,7 +633,7 @@ export function TrayPopoverApp() {
                             type="button"
                             aria-label={isCopied ? t("已复制") : t("复制")}
                             
-                            onClick={() => void copyItemLink(item.id, item.formattedLink)}
+                            onClick={() => void copyItemLink(item)}
                             className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-foreground/60 transition-colors hover:bg-black/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 dark:text-white/60 dark:hover:bg-white/[0.10] dark:hover:text-white"
                           >
                             {isCopied ? (

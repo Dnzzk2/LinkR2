@@ -441,6 +441,7 @@ export type QuickUploadItem = {
   url: string;
   formattedLink: string;
   isPresigned: boolean;
+  linkFormat: "url" | "markdown" | "html";
   size: number;
   originalSize: number;
   contentType: string;

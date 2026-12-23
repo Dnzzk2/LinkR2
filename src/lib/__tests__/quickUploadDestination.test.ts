@@ -87,6 +87,7 @@ test("recent destinations use the base directory and stay unique", () => {
     url: `https://cdn.example.com/${id}`,
     formattedLink: `https://cdn.example.com/${id}`,
     isPresigned: false,
+    linkFormat: "url",
     size: 10,
     originalSize: 10,
     contentType: "image/png",

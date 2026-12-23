@@ -352,6 +352,12 @@ export const api = {
   quickUploadHistory: () =>
     request<{ items: QuickUploadItem[] }>("/api/quick-upload/history"),
 
+  quickUploadHistoryLink: (id: string) =>
+    request<{ link: string }>(
+      `/api/quick-upload/history/${encodeURIComponent(id)}/link`,
+      { method: "POST" },
+    ),
+
   lockVault: () =>
     request<{ ok: boolean }>("/api/vault/lock", {
       method: "POST",
@@ -717,7 +723,7 @@ export const api = {
     bucket: string,
     key: string,
     download: boolean,
-    options?: { expiresIn?: number; filename?: string },
+    options?: { expiresIn?: number; filename?: string; connectionId?: string },
   ) =>
     request<{ url: string; expiresIn: number }>(
       `/api/buckets/${encodeURIComponent(bucket)}/presign-download${query({
@@ -726,6 +732,8 @@ export const api = {
         expires: options?.expiresIn ? String(options.expiresIn) : undefined,
         filename: options?.filename,
       })}`,
+      undefined,
+      options?.connectionId,
     ),
 
   deleteObject: (bucket: string, key: string, connectionId?: string) =>

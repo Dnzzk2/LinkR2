@@ -242,30 +242,32 @@ export function AppSidebar({
         >
           <Brand className="px-2.5 pt-1" />
 
-          <div className="space-y-1">
-            <div className="relative flex h-7 items-center px-2.5">
-              <p className="text-[11px] font-medium tracking-wide text-muted-foreground">
-                {t("工作区")}
-              </p>
+          {connections.length > 0 ? (
+            <div className="space-y-1">
+              <div className="relative flex h-7 items-center px-2.5">
+                <p className="text-[11px] font-medium tracking-wide text-muted-foreground">
+                  {t("工作区")}
+                </p>
+              </div>
+              <NavItem
+                active={view === "objects" && !bucket}
+                label={t("Overview")}
+                onClick={openOverview}
+              >
+                <LayoutDashboard />
+              </NavItem>
+              <NavItem active={view === "usage"} label={t("R2 用量")} onClick={() => setView("usage")}>
+                <Gauge />
+              </NavItem>
+              <NavItem
+                active={view === "activity"}
+                label={t("操作记录")}
+                onClick={() => setView("activity")}
+              >
+                <Activity />
+              </NavItem>
             </div>
-            <NavItem
-              active={view === "objects" && !bucket}
-              label={t("Overview")}
-              onClick={openOverview}
-            >
-              <LayoutDashboard />
-            </NavItem>
-            <NavItem active={view === "usage"} label={t("R2 用量")} onClick={() => setView("usage")}>
-              <Gauge />
-            </NavItem>
-            <NavItem
-              active={view === "activity"}
-              label={t("操作记录")}
-              onClick={() => setView("activity")}
-            >
-              <Activity />
-            </NavItem>
-          </div>
+          ) : null}
 
           {onCreateLocalSpace ? (
             <div className="space-y-0.5">

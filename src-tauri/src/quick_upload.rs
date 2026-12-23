@@ -4,7 +4,7 @@
 use std::collections::{HashSet, VecDeque};
 use std::future::Future;
 use std::fs;
-use std::io::Cursor;
+use std::io::{Cursor, Read};
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -20,6 +20,7 @@ use crate::vault::{self, QuickUploadConfig, DEFAULT_QUICK_UPLOAD_FILENAME_TEMPLA
 use crate::{activity, s3, sigv4, usage};
 
 const MAX_QUICK_UPLOAD_BYTES: usize = 50 * 1024 * 1024;
+const MAX_IMAGE_PIXELS: u64 = 32_000_000;
 const MAX_HISTORY_ITEMS: usize = 20;
 
 static HISTORY: Mutex<VecDeque<QuickUploadHistoryItem>> = Mutex::new(VecDeque::new());
@@ -52,6 +53,7 @@ pub struct QuickUploadHistoryItem {
     pub url: String,
     pub formatted_link: String,
     pub is_presigned: bool,
+    pub link_format: String,
     pub size: usize,
     pub original_size: usize,
     pub content_type: String,
@@ -77,11 +79,119 @@ pub struct ProcessedAsset {
     pub content_type: String,
 }
 
+enum UploadInput {
+    Bytes { name: String, bytes: Vec<u8> },
+    Path {
+        name: String,
+        path: std::path::PathBuf,
+        expected_size: u64,
+    },
+}
+
+impl UploadInput {
+    fn name(&self) -> &str {
+        match self {
+            Self::Bytes { name, .. } | Self::Path { name, .. } => name,
+        }
+    }
+
+    fn size(&self) -> u64 {
+        match self {
+            Self::Bytes { bytes, .. } => bytes.len() as u64,
+            Self::Path { expected_size, .. } => *expected_size,
+        }
+    }
+
+    fn read(self) -> Result<(String, Vec<u8>), String> {
+        match self {
+            Self::Bytes { name, bytes } => Ok((name, bytes)),
+            Self::Path {
+                name,
+                path,
+                expected_size,
+            } => {
+                let file = fs::File::open(&path)
+                    .map_err(|cause| format!("读取文件失败：{}：{cause}", path.display()))?;
+                let actual_size = file
+                    .metadata()
+                    .map_err(|cause| format!("读取文件信息失败：{}：{cause}", path.display()))?
+                    .len();
+                if actual_size != expected_size || actual_size > MAX_QUICK_UPLOAD_BYTES as u64 {
+                    return Err(format!("文件 {} 在上传前发生变化，请重试。", name));
+                }
+                let capacity = actual_size.min(1024 * 1024) as usize;
+                let mut bytes = Vec::with_capacity(capacity);
+                file.take(MAX_QUICK_UPLOAD_BYTES as u64 + 1)
+                    .read_to_end(&mut bytes)
+                    .map_err(|cause| format!("读取文件失败：{}：{cause}", path.display()))?;
+                if bytes.len() as u64 != expected_size {
+                    return Err(format!("文件 {} 在读取期间发生变化，请重试。", name));
+                }
+                Ok((name, bytes))
+            }
+        }
+    }
+}
+
 pub fn history() -> Vec<QuickUploadHistoryItem> {
     HISTORY
         .lock()
         .map(|guard| guard.iter().cloned().collect())
         .unwrap_or_default()
+}
+
+/// Return the latest usable formatted link for a history entry. Private bucket
+/// links are re-signed at copy time so the history never hands out an expired
+/// URL. Public URLs remain stable and can be copied as originally formatted.
+pub fn refreshed_history_link(id: &str) -> Result<Option<String>, String> {
+    let item = HISTORY
+        .lock()
+        .map_err(|_| "快捷上传记录暂不可用。".to_string())?
+        .iter()
+        .find(|item| item.id == id)
+        .cloned();
+    let Some(item) = item else {
+        return Ok(None);
+    };
+    if !item.is_presigned {
+        return Ok(Some(item.formatted_link));
+    }
+
+    let target = vault::target(Some(&item.connection_id))
+        .ok_or_else(|| "对应的 R2 连接不可用，请检查连接或重新解锁。".to_string())?;
+    let host = target
+        .endpoint
+        .trim()
+        .split("://")
+        .last()
+        .unwrap_or("")
+        .split('/')
+        .next()
+        .filter(|host| !host.is_empty())
+        .ok_or_else(|| "R2 Endpoint 无效。".to_string())?;
+    let s3_path = format!("/{}/{}", item.bucket, item.key.trim_start_matches('/'));
+    let url = sigv4::presign(sigv4::PresignRequest {
+        method: "GET",
+        scheme: sigv4::scheme_of(&target.endpoint),
+        host,
+        path: &s3_path,
+        region: &target.region,
+        access_key_id: &target.access_key_id,
+        secret_access_key: &target.secret_access_key,
+        expires_in: 3600,
+        content_length: None,
+        query: Vec::new(),
+    });
+    let filename = Path::new(&item.key)
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or(&item.key);
+    Ok(Some(format_share_link(
+        &url,
+        filename,
+        &item.content_type,
+        &item.link_format,
+    )))
 }
 
 pub fn clear_history() {
@@ -328,25 +438,37 @@ fn content_type_for_ext(ext: &str) -> String {
     .to_string()
 }
 
-fn decode_image_with_format(bytes: &[u8]) -> Option<(image::DynamicImage, ImageFormat)> {
+fn image_dimensions_supported(width: u32, height: u32) -> bool {
+    width > 0 && height > 0 && u64::from(width) * u64::from(height) <= MAX_IMAGE_PIXELS
+}
+
+fn decode_image_with_format(bytes: &[u8]) -> Result<Option<(image::DynamicImage, ImageFormat)>, String> {
     let reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
-        .ok()?;
-    let fmt = reader.format()?;
-    let decoder = reader.into_decoder().ok()?;
+        .ok();
+    let Some(reader) = reader else { return Ok(None) };
+    let Some(fmt) = reader.format() else { return Ok(None) };
+    let Ok(decoder) = reader.into_decoder() else { return Ok(None) };
     let (w, h) = decoder.dimensions();
     if w == 0 || h == 0 {
-        return None;
+        return Ok(None);
     }
-    let img = image::DynamicImage::from_decoder(decoder).ok()?;
-    Some((img, fmt))
+    if !image_dimensions_supported(w, h) {
+        return Err(format!(
+            "图片超过 3200 万像素处理上限。为避免高内存占用，请先缩小图片或关闭图片转码与 EXIF 处理。"
+        ));
+    }
+    let Ok(img) = image::DynamicImage::from_decoder(decoder) else {
+        return Ok(None);
+    };
+    Ok(Some((img, fmt)))
 }
 
 pub fn process_asset_bytes(
     bytes: Vec<u8>,
     original_name: &str,
     cfg: &QuickUploadConfig,
-) -> ProcessedAsset {
+) -> Result<ProcessedAsset, String> {
     let orig_ext = Path::new(original_name)
         .extension()
         .and_then(|s| s.to_str())
@@ -359,11 +481,11 @@ pub fn process_asset_bytes(
         .and_then(|r| r.format());
 
     let Some(fmt) = guessed_fmt else {
-        return ProcessedAsset {
+        return Ok(ProcessedAsset {
             bytes,
             content_type: content_type_for_ext(&orig_ext),
             ext: orig_ext,
-        };
+        });
     };
 
     let want_webp = cfg.output_format == "webp";
@@ -372,28 +494,28 @@ pub fn process_asset_bytes(
     let is_gif = fmt == ImageFormat::Gif;
 
     if is_gif && !want_webp && !want_jpeg && !needs_resize {
-        return ProcessedAsset {
+        return Ok(ProcessedAsset {
             bytes,
             ext: "gif".to_string(),
             content_type: "image/gif".to_string(),
-        };
+        });
     }
 
     if !want_webp && !want_jpeg && !needs_resize && !cfg.strip_exif {
         let ext = format_ext(fmt, &orig_ext);
-        return ProcessedAsset {
+        return Ok(ProcessedAsset {
             bytes,
             content_type: content_type_for_ext(&ext),
             ext,
-        };
+        });
     }
 
-    let Some((mut img, _)) = decode_image_with_format(&bytes) else {
-        return ProcessedAsset {
+    let Some((mut img, _)) = decode_image_with_format(&bytes)? else {
+        return Ok(ProcessedAsset {
             bytes,
             content_type: content_type_for_ext(&orig_ext),
             ext: orig_ext,
-        };
+        });
     };
 
     let resized = cfg.max_width > 0 && img.width() > cfg.max_width;
@@ -406,11 +528,11 @@ pub fn process_asset_bytes(
     if want_webp {
         let mut out = Vec::new();
         if img.write_to(&mut Cursor::new(&mut out), ImageFormat::WebP).is_ok() {
-            return ProcessedAsset {
+            return Ok(ProcessedAsset {
                 bytes: out,
                 ext: "webp".to_string(),
                 content_type: "image/webp".to_string(),
-            };
+            });
         }
     }
 
@@ -419,11 +541,11 @@ pub fn process_asset_bytes(
         let rgb = img.to_rgb8();
         let encoder = JpegEncoder::new_with_quality(&mut out, cfg.quality.clamp(50, 95));
         if rgb.write_with_encoder(encoder).is_ok() {
-            return ProcessedAsset {
+            return Ok(ProcessedAsset {
                 bytes: out,
                 ext: "jpg".to_string(),
                 content_type: "image/jpeg".to_string(),
-            };
+            });
         }
     }
 
@@ -444,17 +566,17 @@ pub fn process_asset_bytes(
     };
 
     if encoded_ok && !out.is_empty() {
-        ProcessedAsset {
+        Ok(ProcessedAsset {
             bytes: out,
             content_type: content_type_for_ext(&ext),
             ext,
-        }
+        })
     } else {
-        ProcessedAsset {
+        Ok(ProcessedAsset {
             bytes,
             content_type: content_type_for_ext(&orig_ext),
             ext: orig_ext,
-        }
+        })
     }
 }
 
@@ -558,7 +680,7 @@ pub fn validate_raw_upload_inputs(inputs: &[(String, Vec<u8>)]) -> Result<(), St
     Ok(())
 }
 
-fn read_paths_as_inputs(paths: Vec<std::path::PathBuf>, source_label: &str) -> Result<Vec<(String, Vec<u8>)>, String> {
+fn read_paths_as_inputs(paths: Vec<std::path::PathBuf>, source_label: &str) -> Result<Vec<UploadInput>, String> {
     let mut items = Vec::new();
     for path in paths.into_iter().take(10) {
         let meta = fs::metadata(&path)
@@ -572,14 +694,16 @@ fn read_paths_as_inputs(paths: Vec<std::path::PathBuf>, source_label: &str) -> R
                 path.file_name().and_then(|s| s.to_str()).unwrap_or("file")
             ));
         }
-        let bytes = fs::read(&path)
-            .map_err(|_| format!("读取文件失败：{}", path.display()))?;
         let filename = path
             .file_name()
             .and_then(|s| s.to_str())
             .unwrap_or("file.bin")
             .to_string();
-        items.push((filename, bytes));
+        items.push(UploadInput::Path {
+            name: filename,
+            path,
+            expected_size: meta.len(),
+        });
     }
     if items.is_empty() {
         return Err(format!("{source_label}中没有可上传的文件（暂不支持直接拖入文件夹）。"));
@@ -595,7 +719,7 @@ enum UploadMode {
 }
 
 async fn upload_named_inputs(
-    inputs: Vec<(String, Vec<u8>)>,
+    inputs: Vec<UploadInput>,
     target_override: Option<QuickUploadTarget>,
     copy_to_clipboard: bool,
     mode: UploadMode,
@@ -604,7 +728,17 @@ async fn upload_named_inputs(
     if !cfg.enabled {
         return Err("快捷图床功能已在偏好设置中关闭。".to_string());
     }
-    validate_raw_upload_inputs(&inputs)?;
+    if inputs.is_empty() {
+        return Err("没有可上传的文件。".to_string());
+    }
+    if inputs.len() > 10 {
+        return Err("单次快捷上传最多支持 10 个文件。".to_string());
+    }
+    for input in &inputs {
+        if input.size() > MAX_QUICK_UPLOAD_BYTES as u64 {
+            return Err(format!("{} 超过 50 MiB 快捷上传上限。", input.name()));
+        }
+    }
     let (target, bucket, destination) = resolve_target_and_bucket(&cfg, target_override.as_ref())?;
 
     let mut uploaded = Vec::with_capacity(inputs.len());
@@ -617,7 +751,10 @@ async fn upload_named_inputs(
     };
     let mut used_keys = HashSet::new();
 
-    for (original_name, raw_bytes) in inputs {
+    for input in inputs {
+        // Path-backed inputs are read only when their upload begins. This keeps
+        // a multi-file tray/drop upload from retaining every full file at once.
+        let (original_name, raw_bytes) = input.read()?;
         let original_size = raw_bytes.len();
         let processed = if mode == UploadMode::Archive {
             let path = Path::new(&original_name);
@@ -627,7 +764,7 @@ async fn upload_named_inputs(
                 content_type: crate::local_spaces::guess_content_type(path).to_string(),
             }
         } else {
-            process_asset_bytes(raw_bytes, &original_name, &cfg)
+            process_asset_bytes(raw_bytes, &original_name, &cfg)?
         };
         let base_key = render_path_template(
             &destination.directory,
@@ -742,6 +879,7 @@ async fn upload_named_inputs(
             url,
             formatted_link,
             is_presigned,
+            link_format: cfg.link_format.clone(),
             size,
             original_size,
             content_type,
@@ -776,12 +914,15 @@ pub async fn upload_from_clipboard_with_target(
     target_override: Option<QuickUploadTarget>,
 ) -> Result<QuickUploadResult, String> {
     let payload = desktop_native::read_clipboard()?;
-    let inputs: Vec<(String, Vec<u8>)> = match payload {
+    let inputs: Vec<UploadInput> = match payload {
         ClipboardPayload::Empty => {
             return Err("剪贴板里没有可上传的图片或文件。".to_string());
         }
         ClipboardPayload::Image { bytes, filename } => {
-            vec![(generated_screenshot_name(&filename), bytes)]
+            vec![UploadInput::Bytes {
+                name: generated_screenshot_name(&filename),
+                bytes,
+            }]
         }
         ClipboardPayload::Files(paths) => read_paths_as_inputs(paths, "剪贴板")?,
     };
@@ -801,6 +942,10 @@ pub async fn upload_raw_files_with_target(
     inputs: Vec<(String, Vec<u8>)>,
     target_override: Option<QuickUploadTarget>,
 ) -> Result<QuickUploadResult, String> {
+    let inputs = inputs
+        .into_iter()
+        .map(|(name, bytes)| UploadInput::Bytes { name, bytes })
+        .collect();
     upload_named_inputs(inputs, target_override, true, UploadMode::Quick).await
 }
 
@@ -833,7 +978,7 @@ pub fn validate_capture_image(name: &str, bytes: &[u8]) -> Result<String, String
         .map_err(|_| "图片已损坏。")?;
     if width == 0
         || height == 0
-        || u64::from(width) * u64::from(height) > 32_000_000
+        || !image_dimensions_supported(width, height)
     {
         return Err("图片尺寸无效或超过 3200 万像素。".into());
     }
@@ -850,7 +995,16 @@ pub async fn upload_capture(
     target: QuickUploadTarget,
 ) -> Result<QuickUploadResult, String> {
     let filename = validate_capture_image(name, &bytes)?;
-    upload_named_inputs(vec![(filename, bytes)], Some(target), false, UploadMode::Flat).await
+    upload_named_inputs(
+        vec![UploadInput::Bytes {
+            name: filename,
+            bytes,
+        }],
+        Some(target),
+        false,
+        UploadMode::Flat,
+    )
+    .await
 }
 
 pub async fn upload_from_local_space(
@@ -863,7 +1017,16 @@ pub async fn upload_from_local_space(
         return Err("请先选择目标连接与存储桶。".to_string());
     }
     let mode = if archive { UploadMode::Archive } else { UploadMode::Flat };
-    let result = upload_named_inputs(vec![(filename, bytes)], Some(target), false, mode).await?;
+    let result = upload_named_inputs(
+        vec![UploadInput::Bytes {
+            name: filename,
+            bytes,
+        }],
+        Some(target),
+        false,
+        mode,
+    )
+    .await?;
     result.items.into_iter().next().ok_or_else(|| "未收到上传结果。".to_string())
 }
 
@@ -912,7 +1075,7 @@ mod tests {
             strip_exif: true,
             ..QuickUploadConfig::default()
         };
-        let webp_out = process_asset_bytes(png_bytes.clone(), "screen.png", &webp_cfg);
+        let webp_out = process_asset_bytes(png_bytes.clone(), "screen.png", &webp_cfg).unwrap();
         assert_eq!(webp_out.ext, "webp");
         assert_eq!(webp_out.content_type, "image/webp");
         let decoded = ImageReader::new(Cursor::new(&webp_out.bytes))
@@ -929,12 +1092,16 @@ mod tests {
             max_width: 0,
             ..QuickUploadConfig::default()
         };
-        let jpg_out = process_asset_bytes(png_bytes, "screen.png", &jpg_cfg);
+        let jpg_out = process_asset_bytes(png_bytes, "screen.png", &jpg_cfg).unwrap();
         assert_eq!(jpg_out.ext, "jpg");
         assert_eq!(jpg_out.content_type, "image/jpeg");
 
-        let plain_out =
-            process_asset_bytes(b"plain text".to_vec(), "note.txt", &QuickUploadConfig::default());
+        let plain_out = process_asset_bytes(
+            b"plain text".to_vec(),
+            "note.txt",
+            &QuickUploadConfig::default(),
+        )
+        .unwrap();
         assert_eq!(plain_out.ext, "txt");
         assert_eq!(plain_out.bytes, b"plain text");
     }
@@ -955,6 +1122,13 @@ mod tests {
             format_share_link("https://cdn.example.com/doc.pdf", "doc.pdf", "application/pdf", "markdown"),
             "[doc.pdf](https://cdn.example.com/doc.pdf)"
         );
+    }
+
+    #[test]
+    fn image_dimension_guard_stops_large_decodes_before_allocation() {
+        assert!(image_dimensions_supported(6000, 5000));
+        assert!(!image_dimensions_supported(6000, 6000));
+        assert!(!image_dimensions_supported(0, 100));
     }
 
     #[test]
@@ -1037,7 +1211,11 @@ mod tests {
         fs::write(&path, b"hello").unwrap();
         let inputs = read_paths_as_inputs(vec![path.clone()], "剪贴板").unwrap();
         assert_eq!(inputs.len(), 1);
-        assert_eq!(inputs[0].0, "readable name.txt");
+        assert_eq!(inputs[0].name(), "readable name.txt");
+        assert!(matches!(&inputs[0], UploadInput::Path { .. }));
+        let (name, bytes) = inputs.into_iter().next().unwrap().read().unwrap();
+        assert_eq!(name, "readable name.txt");
+        assert_eq!(bytes, b"hello");
         let _ = fs::remove_dir_all(&directory);
     }
 
