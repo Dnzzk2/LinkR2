@@ -129,7 +129,7 @@ npm run extension:browser # 可选的真实 Chrome 冒烟测试
 npm run desktop:package   # 在 src-tauri/target/release/bundle/ 下输出 .app 和 .dmg，无法制作磁盘映像时输出 ZIP
 ```
 
-仓库还包含一个手动触发的 `Build macOS DMG` GitHub Actions 工作流，用于校验 DMG 并上传构建产物。
+推送和合并请求会运行 `LinkR2 checks` GitHub Actions 工作流，执行类型检查、Web 与扩展单测、Rust 测试和构建。
 
 ### 存储桶 CORS 策略
 

@@ -129,7 +129,7 @@ npm run extension:browser # optional real-Chrome smoke test
 npm run desktop:package   # outputs .app and .dmg (ZIP fallback) under src-tauri/target/release/bundle/
 ```
 
-A manual `Build macOS DMG` GitHub Actions workflow verifies the DMG and uploads it as an artifact.
+Pushes and pull requests run the `LinkR2 checks` GitHub Actions workflow (typecheck, web and extension tests, Rust tests and build).
 
 ### Bucket CORS policy
 
