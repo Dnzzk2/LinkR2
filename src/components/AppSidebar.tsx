@@ -35,12 +35,14 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { formatBytes } from "@/lib/format";
+import { SidebarStorage } from "./SidebarStorage";
+import { summarizeStorage } from "@/lib/usage";
 import { useI18n } from "@/lib/i18n";
 import { bucketDisplayName } from "@/lib/paths";
 import { cn } from "@/lib/utils";
 import { useAnimatedHeight } from "@/hooks/useAnimatedHeight";
-import { LOCAL_DRAG_MIME } from "@/lib/localSort";
+import type { DraggedFile } from "@/lib/localPromotionPlan";
+import { LOCAL_DRAG_MIME } from "@/lib/localDrag";
 import type { ThemeMode } from "@/hooks/useTheme";
 import type {
   AppView,
@@ -72,8 +74,6 @@ function SidebarBucketGroup({ children }: { children: ReactNode }) {
  * Workspace page entry: a brand-tinted background marks the current page. The
  * hover override keeps that tint from flipping grey (the base ghost button
  * would otherwise paint `bg-accent` on top while the pointer is over it).
- * `font-medium` is shared by both states so selecting another page never shifts
- * label metrics or truncation.
  */
 function NavItem({ active, label, onClick, children }: NavItemProps) {
   return (
@@ -83,7 +83,7 @@ function NavItem({ active, label, onClick, children }: NavItemProps) {
       size="sm"
       aria-current={active ? "page" : undefined}
       className={cn(
-        "w-full justify-start gap-2.5 rounded-[9px] px-2.5 text-[13px] font-medium",
+        "h-[34px] w-full justify-start gap-2.5 rounded-[9px] px-2.5 text-[13px] font-normal aria-[current=page]:font-medium",
         active
           ? "bg-card/85 text-foreground shadow-[0_1px_3px_rgba(15,23,42,0.06),inset_0_1px_0_rgba(255,255,255,0.9)] hover:bg-card/90! hover:text-foreground! dark:bg-white/[0.07] dark:shadow-none"
           : "text-muted-foreground hover:text-foreground",
@@ -142,6 +142,7 @@ type AppSidebarProps = {
   onDropLocalToBucket?: (
     spaceId: string,
     relativePaths: string[],
+    files: DraggedFile[],
     connection: ConnectionInfo,
     bucketName: string,
   ) => void;
@@ -190,28 +191,9 @@ export function AppSidebar({
   const { locale, t, toggleLocale } = useI18n();
   const [dropBucketKey, setDropBucketKey] = useState<string | null>(null);
 
-  // Real free-tier storage summary across unique Cloudflare accounts.
-  const guardrail = (() => {
-    if (connections.length === 0) return null;
-    const seen = new Set<string>();
-    let usedBytes = 0;
-    let quotaGB = 0;
-    let hasUsage = false;
-    for (const conn of connections) {
-      const key = conn.accountId || conn.accountKey || conn.id;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      quotaGB += Math.max(0, conn.quota?.storageGB ?? 10);
-      const u = usages?.[conn.id];
-      if (u && Number.isFinite(u.storageBytes)) {
-        usedBytes += Math.max(0, u.storageBytes);
-        hasUsage = true;
-      }
-    }
-    const quotaBytes = quotaGB * 1024 * 1024 * 1024;
-    const pct = quotaBytes > 0 ? Math.min(100, (usedBytes / quotaBytes) * 100) : 0;
-    return { usedBytes, quotaGB, pct, hasUsage };
-  })();
+  const guardrail = connections.length
+    ? summarizeStorage(connections, usages ?? {}, activeConnectionId, bucket)
+    : null;
 
   return (
       <aside className="app-sidebar glass-sidebar hidden h-full w-60 shrink-0 select-none flex-col overflow-hidden rounded-2xl px-3 pt-0 md:flex">
@@ -245,7 +227,7 @@ export function AppSidebar({
           {connections.length > 0 ? (
             <div className="space-y-1">
               <div className="relative flex h-7 items-center px-2.5">
-                <p className="text-[11px] font-medium tracking-wide text-muted-foreground">
+                <p className="text-xs font-normal tracking-wide text-muted-foreground">
                   {t("工作区")}
                 </p>
               </div>
@@ -272,7 +254,7 @@ export function AppSidebar({
           {onCreateLocalSpace ? (
             <div className="space-y-0.5">
               <div className="group/local relative flex h-7 items-center justify-between px-2.5">
-                <p className="text-[11px] font-medium tracking-wide text-muted-foreground">
+                <p className="text-xs font-normal tracking-wide text-muted-foreground">
                   {t("本地空间")}
                 </p>
                 <DropdownMenu>
@@ -303,7 +285,7 @@ export function AppSidebar({
                   type="button"
                   variant="ghost"
                   size="sm"
-                  className="h-8 w-full justify-start gap-2.5 rounded-[9px] px-2.5 text-xs text-muted-foreground hover:text-foreground"
+                  className="h-[34px] w-full justify-start gap-2.5 rounded-[9px] px-2.5 text-xs font-normal text-muted-foreground hover:text-foreground"
                   onClick={() => onCreateLocalSpace("create")}
                 >
                   <FolderPlus className="size-3.5 shrink-0" />
@@ -320,7 +302,7 @@ export function AppSidebar({
                         variant="ghost"
                         aria-current={isActiveSpace ? "page" : undefined}
                         className={cn(
-                          "h-8 w-full justify-start gap-2.5 rounded-[9px] px-2.5 pr-7 text-[13px] font-medium",
+                          "h-[34px] w-full justify-start gap-2.5 rounded-[9px] px-2.5 pr-7 text-[13px] font-normal aria-[current=page]:font-medium",
                           isActiveSpace
                             ? "bg-card/90 text-foreground shadow-[0_1px_3px_rgba(15,23,42,0.06),inset_0_1px_0_rgba(255,255,255,0.9)] hover:bg-card! hover:text-foreground! dark:bg-white/10 dark:shadow-none"
                             : "text-muted-foreground hover:bg-black/[0.04] hover:text-foreground dark:hover:bg-white/[0.05]",
@@ -332,7 +314,8 @@ export function AppSidebar({
                           {!space.exists ? (
                             <span
                               className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-amber-500"
-                              title="文件夹路径不存在"
+                              role="img"
+                              aria-label={t("本地文件夹路径不存在")}
                             />
                           ) : null}
                         </span>
@@ -376,7 +359,7 @@ export function AppSidebar({
           {connections.length === 0 ? (
             <div className="space-y-1">
               <div className="relative flex h-7 items-center px-2.5">
-                <p className="text-[11px] font-medium tracking-wide text-muted-foreground">
+                <p className="text-xs font-normal tracking-wide text-muted-foreground">
                   {t("R2 云端")}
                 </p>
               </div>
@@ -404,7 +387,7 @@ export function AppSidebar({
                   <div className="group/conn relative flex h-7 items-center justify-between px-2.5">
                     <button
                       type="button"
-                      className="flex min-w-0 items-center gap-1.5 text-left text-[11px] font-medium tracking-wide text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none"
+                      className="flex min-w-0 items-center gap-1.5 text-left text-xs font-normal tracking-wide text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none"
                       onClick={() => {
                         if (issue) onFix(connection);
                       }}
@@ -526,15 +509,18 @@ export function AppSidebar({
                                   const parsed = JSON.parse(raw) as {
                                     spaceId?: string;
                                     relativePaths?: string[];
+                                    files?: DraggedFile[];
                                   };
                                   if (
                                     parsed.spaceId &&
+                                    Array.isArray(parsed.files) &&
                                     Array.isArray(parsed.relativePaths) &&
                                     parsed.relativePaths.length > 0
                                   ) {
                                     onDropLocalToBucket(
                                       parsed.spaceId,
                                       parsed.relativePaths,
+                                      parsed.files,
                                       connection,
                                       item.name,
                                     );
@@ -550,7 +536,7 @@ export function AppSidebar({
                                 aria-current={isActiveBucket ? "page" : undefined}
                                 
                                 className={cn(
-                                  "h-8 w-full justify-start gap-2.5 rounded-[9px] px-2.5 pr-7 text-[13px] font-medium",
+                                  "h-[34px] w-full justify-start gap-2.5 rounded-[9px] px-2.5 pr-7 text-[13px] font-normal aria-[current=page]:font-medium",
                                   isDropTarget
                                     ? "bg-[var(--brand-soft)] text-[var(--brand)] ring-2 ring-[var(--brand)]/60"
                                     : isActiveBucket
@@ -617,7 +603,7 @@ export function AppSidebar({
                           type="button"
                           variant="ghost"
                           size="sm"
-                          className="h-8 w-full justify-start gap-2.5 rounded-[9px] px-2.5 text-xs text-muted-foreground hover:text-foreground"
+                          className="h-[34px] w-full justify-start gap-2.5 rounded-[9px] px-2.5 text-xs font-normal text-muted-foreground hover:text-foreground"
                           onClick={() => setBucketCreateFor(connection)}
                         >
                           <Plus className="size-3.5" />
@@ -627,7 +613,7 @@ export function AppSidebar({
                     ) : loadingBuckets.has(connection.id) || !issue ? (
                       <div className="space-y-0.5" aria-hidden>
                         {[0, 1].map((row) => (
-                          <div key={row} className="flex h-8 items-center gap-2.5 px-2.5">
+                          <div key={row} className="flex h-[34px] items-center gap-2.5 px-2.5">
                             <span className="size-4 shrink-0 animate-pulse rounded bg-muted" />
                             <span
                               className="h-2.5 animate-pulse rounded-full bg-muted"
@@ -645,35 +631,7 @@ export function AppSidebar({
         </ScrollArea>
 
         {guardrail ? (
-          <button
-            type="button"
-            onClick={() => setView("usage")}
-            className="mb-2 w-full rounded-[10px] px-2.5 py-2 text-left transition-colors duration-150 hover:bg-black/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 dark:hover:bg-white/[0.05]"
-          >
-            <div className="flex items-baseline justify-between gap-2 text-[11px] tabular-nums">
-              <span className="font-medium text-muted-foreground">
-                {locale === "zh" ? "R2 存储" : "R2 Storage"}
-              </span>
-              <span className="text-muted-foreground">
-                <strong className="font-medium text-foreground">
-                  {guardrail.hasUsage ? formatBytes(guardrail.usedBytes) : "—"}
-                </strong>
-                {" / "}
-                {guardrail.quotaGB} GB
-              </span>
-            </div>
-            <div className="mt-1.5 h-[3px] w-full overflow-hidden rounded-full bg-black/[0.07] dark:bg-white/[0.08]">
-              <div
-                className={cn(
-                  "h-full rounded-full transition-[width] duration-300",
-                  guardrail.pct >= warningPercent
-                    ? "bg-amber-500"
-                    : "bg-[var(--accent-storage)]",
-                )}
-                style={{ width: `${guardrail.hasUsage ? Math.max(3, guardrail.pct) : 0}%` }}
-              />
-            </div>
-          </button>
+          <SidebarStorage summary={guardrail} warningPercent={warningPercent} onOpen={() => setView("usage")} />
         ) : null}
 
         <div className="-mx-3 flex h-12 shrink-0 items-center border-t border-border/60 px-3">

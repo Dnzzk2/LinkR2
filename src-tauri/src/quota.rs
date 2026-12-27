@@ -39,6 +39,14 @@ pub struct ReservationKey {
 }
 
 impl ReservationKey {
+    /// Each copy is a distinct write, not a re-sign of an existing upload.
+    pub fn copy(account: &str, connection: &str, bucket: &str, object_key: &str) -> Self {
+        Self {
+            upload_id: format!("copy:{}", uuid::Uuid::new_v4()),
+            ..Self::single(account, connection, bucket, object_key)
+        }
+    }
+
     pub fn part(
         account_key: &str,
         connection_id: &str,
@@ -130,6 +138,7 @@ impl ReservationGrant {
 }
 
 pub struct ReservationRequest<'a> {
+    pub action: QuotaAction,
     pub key: ReservationKey,
     pub bytes: u64,
     pub ttl: Duration,
@@ -224,9 +233,6 @@ impl ReservationBook {
     /// reservation. The caller signs the URL after this returns; a signing
     /// failure must call [`rollback`](Self::rollback).
     pub fn reserve(&self, request: ReservationRequest<'_>) -> Result<ReservationGrant, String> {
-        if request.bytes == 0 {
-            return Ok(ReservationGrant::skipped(request.key));
-        }
         let mut state = self
             .inner
             .lock()
@@ -248,11 +254,15 @@ impl ReservationBook {
                 projected,
                 request.class_a,
                 request.class_b,
-                QuotaAction::Upload,
+                request.action,
                 added,
             )?;
         }
 
+        // Zero-growth overwrites still need operation and storage checks.
+        if request.bytes == 0 {
+            return Ok(ReservationGrant::skipped(request.key));
+        }
         let generation = previous
             .as_ref()
             .map(|entry| entry.generation)
@@ -372,7 +382,11 @@ impl ReservationBook {
         let pending_key = PendingKey {
             account_key: key.account_key.clone(),
             connection_id: key.connection_id.clone(),
-            upload_id: format!("single:{}:{}", key.bucket, key.object_key),
+            upload_id: if key.upload_id.is_empty() {
+                format!("single:{}:{}", key.bucket, key.object_key)
+            } else {
+                key.upload_id.clone()
+            },
         };
         state.pending.entry(pending_key).or_insert(PendingCompletion {
             bytes: entry.bytes,
@@ -539,6 +553,7 @@ mod tests {
         now: Instant,
     ) -> ReservationRequest<'a> {
         ReservationRequest {
+            action: QuotaAction::Upload,
             key,
             bytes,
             ttl: PART_RESERVATION_TTL,
@@ -553,6 +568,36 @@ mod tests {
     }
 
     const PART: u64 = 8 * 1024 * 1024;
+
+    #[test]
+    fn copy_uses_its_own_policy_and_only_adds_new_bytes_across_writers() {
+        let book = ReservationBook::new();
+        let policy = vault::QuotaPolicy {
+            block_uploads: false, block_copies: true, hard_percent: 100, ..policy()
+        };
+        let quota = quota(1.0);
+        let now = Instant::now();
+        let reserve = |bytes| {
+            let key = ReservationKey::copy("acct", "c1", "bucket", "target");
+            let mut input = request(key, bytes, &policy, &quota, now);
+            input.action = QuotaAction::Copy;
+            input.observed_storage = 900_000_000.;
+            book.reserve(input)
+        };
+        assert!(reserve(500_000_000).unwrap_err().contains("复制"));
+        assert!(reserve(0).unwrap().skipped);
+        let first = reserve(60_000_000).unwrap();
+        assert!(reserve(50_000_000).is_err());
+        let second = reserve(20_000_000).unwrap();
+        assert_ne!(first.key, second.key);
+        book.rollback(&second, now);
+        book.complete_single(&first.key, "scope", now);
+        assert_eq!(book.overhead("acct", now), (0, 60_000_000));
+        assert!(reserve(50_000_000).is_err());
+        let third = reserve(30_000_000).unwrap();
+        book.complete_single(&third.key, "scope", now);
+        assert_eq!(book.overhead("acct", now), (0, 90_000_000));
+    }
 
     #[test]
     fn re_signing_the_same_part_reserves_bytes_once() {

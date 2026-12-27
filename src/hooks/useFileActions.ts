@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 
 import { api } from "@/lib/api";
-import { messageOf } from "@/lib/format";
+import { errorCodeOf, messageOf } from "@/lib/format";
+import { deleteResult, unknownResult, type ReportResult, type RetryPlan } from "@/lib/operationResults";
 import type { Translate } from "@/lib/i18n";
-import { notify } from "@/lib/notify";
+import { notify, notifyStructured } from "@/lib/notify";
 import { logActivity } from "@/lib/activity";
 import { prefersReducedMotion, supportsViewTransition } from "@/lib/motion";
 import { baseOf, buildPublicUrl, parentOf } from "@/lib/paths";
@@ -36,6 +37,7 @@ import type {
 } from "@/types";
 
 type FileActionsInput = {
+  report: ReportResult;
   activeConnectionId: string;
   bucket: string;
   prefix: string;
@@ -46,6 +48,7 @@ type FileActionsInput = {
   patchListing: (mutate: (listing: Listing) => Listing) => void;
   patchResults: (mutate: (results: FileEntry[]) => FileEntry[]) => void;
   fileEntryFor: (key: string, size: number) => FileEntry;
+  fileFor: (key: string) => FileEntry | undefined;
   fileSizeFor: (key: string) => number | undefined;
   clearListingCache: () => void;
   refresh: () => void;
@@ -109,6 +112,7 @@ async function copySingleFile(
  * the current listing in place instead of re-listing the prefix.
  */
 export function useFileActions({
+  report,
   activeConnectionId,
   bucket,
   prefix,
@@ -122,6 +126,7 @@ export function useFileActions({
   refresh,
   searchSelectedFiles,
   fileSizeFor,
+  fileFor,
 }: FileActionsInput) {
   const locationRef = useRef({ connectionId: activeConnectionId, bucket, prefix });
   locationRef.current = { connectionId: activeConnectionId, bucket, prefix };
@@ -136,12 +141,21 @@ export function useFileActions({
   const [pendingDelete, setPendingDelete] = useState<FileEntry | null>(null);
   const lastPendingDelete = useLastValue(pendingDelete);
   const [deleting, setDeleting] = useState(false);
+  const scope = { connectionId: activeConnectionId, bucket, prefix };
   const [folderOpen, setFolderOpen] = useState(false);
   const [moveTarget, setMoveTarget] = useState<FileEntry | null>(null);
   const [copyTarget, setCopyTarget] = useState<FileEntry | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
+  const confirmRetry = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (!batchDeleteOpen) confirmRetry.current = null;
+  }, [batchDeleteOpen]);
+  const deletingRef = useRef(false);
+  const [batchVersions, setBatchVersions] = useState<Record<string, string>>({});
+  const sameLocation = () => locationRef.current.connectionId === activeConnectionId
+    && locationRef.current.bucket === bucket && locationRef.current.prefix === prefix;
   const [batchKeys, setBatchKeys] = useState<string[]>([]);
   const [batchDeleting, setBatchDeleting] = useState(false);
   const [pendingFolderDelete, setPendingFolderDelete] = useState<FolderEntry | null>(null);
@@ -159,6 +173,12 @@ export function useFileActions({
     useState<FolderMoveConflictState | null>(null);
   const lastPendingFolderMove = useLastValue(pendingFolderMove);
   const [transferNotice, setTransferNotice] = useState<TransferNoticeState | null>(null);
+
+  useEffect(() => {
+    setPendingDelete(null);
+    setBatchDeleteOpen(false);
+    setPendingFolderDelete(null);
+  }, [activeConnectionId, bucket, prefix]);
 
   function lockKeys(keys: string[]): string[] {
     const acquired: string[] = [];
@@ -244,14 +264,15 @@ export function useFileActions({
   }
 
   async function confirmDelete(): Promise<string[]> {
-    if (!pendingDelete || !bucket || deleting) return [];
+    if (!pendingDelete || !bucket || deletingRef.current || !sameLocation()) return [];
+    deletingRef.current = true;
 
     const deletedKey = pendingDelete.key;
     const deletedSize = pendingDelete.size;
     const startedAt = performance.now();
     setDeleting(true);
     try {
-      const result = await api.deleteObject(bucket, deletedKey, activeConnectionId);
+      const result = await api.deleteObject(bucket, deletedKey, activeConnectionId, pendingDelete.etag);
       if (!result.deleted) throw new Error("未确认云端删除，已保留本地文件。");
       await holdDeleteIndicator(startedAt);
       if (activeConnectionId) {
@@ -263,7 +284,9 @@ export function useFileActions({
           size: deletedSize,
         });
       }
-      notify(t("已删除 {name}", { name: pendingDelete.name }), "success");
+      const action = report(deleteResult(scope, [pendingDelete], { deleted: [deletedKey], errors: [] }));
+      if (!sameLocation()) { clearListingCache(); return [deletedKey]; }
+      if (action) notifyStructured({ title: t("已删除 {name}", { name: pendingDelete.name }), tone: "success", action });
       setPendingDelete(null);
       setSelected((current) => {
         const next = new Set(current);
@@ -271,6 +294,7 @@ export function useFileActions({
         return next;
       });
       const applyRemoval = () => {
+        if (!sameLocation()) return;
         patchListing((listing) => ({
           ...listing,
           files: listing.files.filter((file) => file.key !== deletedKey),
@@ -278,8 +302,9 @@ export function useFileActions({
         patchSearchResults((results) => results.filter((file) => file.key !== deletedKey));
       };
       if (
+        document.querySelectorAll(".file-list [data-grid-item]").length <= 30 &&
         supportsViewTransition &&
-        !prefersReducedMotion &&
+        !prefersReducedMotion() &&
         !document.documentElement.classList.contains("auth-transition")
       ) {
         (document as Document & { startViewTransition: (cb: () => void) => void }).startViewTransition(
@@ -303,9 +328,17 @@ export function useFileActions({
         });
       }
       await settleSpinner(startedAt);
-      notify(message, "error");
+      if (sameLocation()) {
+        setPendingDelete(null);
+        refresh();
+      } else clearListingCache();
+      const action = report(deleteResult(scope, [pendingDelete], {
+        deleted: [], errors: [{ key: deletedKey, code: errorCodeOf(cause), message }],
+      }));
+      if (action) notifyStructured({ title: message, tone: "error", action });
       return [];
     } finally {
+      deletingRef.current = false;
       setDeleting(false);
     }
   }
@@ -365,7 +398,13 @@ export function useFileActions({
     }
   }
 
+  function cloudMoveSupported() {
+    notify(t("无法保证源文件版本一致，请使用复制，核对后单独删除源文件。"), "warning");
+    return false;
+  }
+
   function openMove(file: FileEntry) {
+    if (!cloudMoveSupported()) return;
     setActionError(null);
     setMoveBucket(bucket);
     setMoveTarget(file);
@@ -565,6 +604,9 @@ export function useFileActions({
 
   function openDeleteKeys(keys: string[]) {
     if (!keys.length) return;
+    confirmRetry.current = null;
+    const hits = new Map(searchSelectedFiles().map(f => [f.key, f]));
+    setBatchVersions(Object.fromEntries(keys.map(key => [key, (hits.get(key) ?? fileFor(key))?.etag ?? ""])));
     setBatchKeys(keys);
     setBatchDeleteOpen(true);
   }
@@ -573,20 +615,37 @@ export function useFileActions({
     openDeleteKeys([...selected]);
   }
 
+  function retryDelete(plan: Extract<RetryPlan, { kind: "delete" }>, onConfirmed: () => void): boolean {
+    const keys = Object.keys(plan.versions);
+    if (plan.connectionId !== activeConnectionId || plan.bucket !== bucket || plan.prefix !== prefix ||
+        deletingRef.current || !sameLocation() || !keys.length) return false;
+    confirmRetry.current = onConfirmed;
+    setBatchVersions(plan.versions);
+    setBatchKeys(keys);
+    setBatchDeleteOpen(true);
+    return true;
+  }
+
   function deleteSearchSelected() {
     openDeleteKeys(searchSelectedFiles().map((file) => file.key));
   }
 
   async function confirmBatchDelete(): Promise<string[]> {
-    if (!bucket || batchKeys.length === 0 || batchDeleting) return [];
+    if (!bucket || batchKeys.length === 0 || deletingRef.current || !sameLocation()) return [];
+    deletingRef.current = true;
+    confirmRetry.current?.();
+    confirmRetry.current = null;
 
     const keys = [...batchKeys];
     const selectedSizes = new Map(searchSelectedFiles().map((file) => [file.key, file.size]));
     const sizeFor = (key: string) => selectedSizes.get(key) ?? fileSizeFor(key);
+    const requested = keys.map(key => ({ key, size: sizeFor(key), etag: batchVersions[key] }));
     const startedAt = performance.now();
     setBatchDeleting(true);
     try {
-      const result = await api.deleteObjects(bucket, keys, activeConnectionId);
+      const result = await api.deleteObjects(bucket, keys, activeConnectionId, batchVersions);
+      const action = report(deleteResult(scope, requested, result));
+      if (!sameLocation()) { clearListingCache(); return result.deleted; }
       const failed = new Set(
         result.errors.flatMap((error) => (error.key ? [error.key] : [])),
       );
@@ -615,13 +674,17 @@ export function useFileActions({
       }
       await holdDeleteIndicator(startedAt);
 
-      if (result.errors.length > 0) {
-        notify(t("已删除 {count} 个，{failed} 个失败。", {
-          count: result.deleted.length,
-          failed: result.errors.length,
-        }), "warning");
-      } else {
-        notify(t("已删除 {count} 个文件。", { count: result.deleted.length }), "success");
+      if (!sameLocation()) { clearListingCache(); return result.deleted; }
+      if (action && result.errors.length > 0) {
+        notifyStructured({
+          action,
+          tone: "warning",
+          title: t("已删除 {count} 个，{failed} 个待核对。", {
+            count: result.deleted.length, failed: result.errors.length,
+          }),
+        });
+      } else if (action) {
+        notifyStructured({ title: t("已删除 {count} 个文件。", { count: result.deleted.length }), tone: "success", action });
       }
 
       setBatchDeleteOpen(false);
@@ -632,32 +695,50 @@ export function useFileActions({
         files: listing.files.filter((file) => !removed.has(file.key)),
       }));
       patchSearchResults((results) => results.filter((file) => !removed.has(file.key)));
+      if (result.errors.length) clearListingCache();
       return result.deleted;
     } catch (cause) {
       const message = messageOf(cause);
       await settleSpinner(startedAt);
-      notify(message, "error");
+      if (sameLocation()) {
+        setBatchDeleteOpen(false);
+        refresh();
+      } else clearListingCache();
+      const action = report(unknownResult("delete", bucket, keys, message));
+      if (action) notifyStructured({ title: message, tone: "error", action });
       return [];
     } finally {
+      deletingRef.current = false;
       setBatchDeleting(false);
     }
   }
 
   async function confirmFolderDelete() {
-    if (!bucket || !pendingFolderDelete) return;
+    if (!bucket || !pendingFolderDelete || deletingRef.current || !sameLocation()) return;
+    deletingRef.current = true;
 
     const startedAt = performance.now();
     setFolderDeleting(true);
     try {
-      const inside = await api.objects(bucket, pendingFolderDelete.prefix);
+      const inside = await api.objects(bucket, pendingFolderDelete.prefix, undefined, activeConnectionId, true);
+      if (!sameLocation()) return;
       if (inside.folders.length > 0 || inside.files.length > 0) {
         await holdDeleteIndicator(startedAt);
         setFolderDeleteError(t("文件夹不是空的，先删除里面的文件。"));
         return;
       }
 
-      const result = await api.deleteObjects(bucket, [pendingFolderDelete.prefix]);
+      const key = pendingFolderDelete.prefix;
+      const marker = await api.headObject(bucket, key, activeConnectionId);
+      if (!sameLocation()) return;
+      if (!marker.etag || marker.size !== 0) {
+        setFolderDeleteError(t("无法确认当前版本，请刷新后重试。"));
+        return;
+      }
+      const result = await api.deleteObjects(bucket, [key], activeConnectionId, { [key]: marker.etag });
+      const action = report(deleteResult(scope, [{ key, size: 0, etag: marker.etag }], result));
       await holdDeleteIndicator(startedAt);
+      if (!sameLocation()) { clearListingCache(); return; }
       if (result.errors.length > 0) {
         if (activeConnectionId) {
           logActivity({
@@ -672,7 +753,7 @@ export function useFileActions({
               t("删除文件夹失败，详情见服务端日志。"),
           });
         }
-        setFolderDeleteError(t("删除文件夹失败，详情见服务端日志。"));
+        setFolderDeleteError(t(result.errors[0]?.message ?? "删除文件夹失败，详情见服务端日志。"));
         return;
       }
       if (activeConnectionId) {
@@ -683,7 +764,7 @@ export function useFileActions({
           key: pendingFolderDelete.prefix,
         });
       }
-      notify(t("已删除文件夹 {name}/", { name: pendingFolderDelete.name }), "success");
+      if (action) notifyStructured({ title: t("已删除文件夹 {name}/", { name: pendingFolderDelete.name }), tone: "success", action });
       const removedPrefix = pendingFolderDelete.prefix;
       setPendingFolderDelete(null);
       patchListing((listing) => ({
@@ -703,8 +784,9 @@ export function useFileActions({
         });
       }
       await settleSpinner(startedAt);
-      setFolderDeleteError(message);
+      if (sameLocation()) setFolderDeleteError(message);
     } finally {
+      deletingRef.current = false;
       setFolderDeleting(false);
     }
   }
@@ -794,6 +876,7 @@ export function useFileActions({
     if (!bucket) return false;
     const nextName = nextNameRaw.trim();
     if (!nextName || nextName === file.name) return true;
+    if (!cloudMoveSupported()) return false;
     if (nextName.includes("/") || nextName === "." || nextName === "..") {
       notify(t("文件名不能包含 /。"), "error");
       return false;
@@ -901,6 +984,7 @@ export function useFileActions({
   }
 
   async function moveFilesToFolder(files: FileEntry[], targetFolderPrefix: string): Promise<void> {
+    if (!cloudMoveSupported()) return;
     if (!bucket || files.length === 0) return;
     if (folderMoveRunningRef.current) {
       notify(t("有文件正在移入该文件夹，请稍后再试。"), "warning");
@@ -1030,8 +1114,10 @@ export function useFileActions({
     setBatchDeleteOpen,
     batchKeys,
     setBatchKeys,
+    fileSizeFor,
     batchDeleting,
     openBatchDelete,
+    retryDelete,
     openDeleteKeys,
     deleteSearchSelected,
     confirmBatchDelete,

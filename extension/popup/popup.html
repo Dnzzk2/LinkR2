@@ -32,7 +32,6 @@
             id="change-pair-btn"
             class="icon-btn"
             type="button"
-            title="更换配对码"
             aria-label="更换配对码"
             hidden
           >
@@ -52,12 +51,18 @@
             <button id="retry-btn" class="inline-note-btn" type="button">重试</button>
           </div>
 
+          <label id="site-setting" class="site-setting" hidden>
+            <span>允许采集</span>
+            <bdi id="site-host"></bdi>
+            <input type="checkbox" id="site-enabled" role="switch" disabled />
+          </label>
+
           <section id="shot-actions" class="action-row" aria-label="截图">
             <button
               id="area-shot-btn"
               class="action-btn"
               type="button"
-              title="快捷键 Option+Shift+S"
+              aria-keyshortcuts="Alt+Shift+S"
             >
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M6 2v4a2 2 0 0 0 2 2h4" />
@@ -104,7 +109,6 @@
                   id="refresh-targets-btn"
                   class="icon-btn small"
                   type="button"
-                  title="刷新采集目标与目录"
                   aria-label="刷新采集目标与目录"
                 >
                   <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -167,7 +171,7 @@
             <input
               id="pair-code"
               class="code-input"
-              type="text"
+              type="password"
               autocomplete="off"
               spellcheck="false"
               placeholder="粘贴配对码"

@@ -84,6 +84,11 @@ pub async fn derive_s3_from_token(
     ))
 }
 
+struct RestFailure {
+    status: Option<reqwest::StatusCode>,
+    message: String,
+}
+
 async fn request(
     account_key: &str,
     method: reqwest::Method,
@@ -91,6 +96,18 @@ async fn request(
     path: &str,
     body: Option<&Value>,
 ) -> Result<Value, String> {
+    request_with_status(account_key, method, token, path, body)
+        .await
+        .map_err(|error| error.message)
+}
+
+async fn request_with_status(
+    account_key: &str,
+    method: reqwest::Method,
+    token: &str,
+    path: &str,
+    body: Option<&Value>,
+) -> Result<Value, RestFailure> {
     let is_read = method == reqwest::Method::GET;
     let attempts = if is_read {
         rate_limit::MAX_ATTEMPTS
@@ -102,7 +119,7 @@ async fn request(
 
     for attempt in 0..attempts {
         let permit = rate_limit::acquire_lane(&lane, rate_limit::CLOUDFLARE_CONCURRENCY).await;
-        let client = reqwest::Client::new();
+        let client = crate::http_clients::metadata();
         let mut req = client
             .request(method.clone(), format!("{API}{path}"))
             .bearer_auth(token)
@@ -146,7 +163,10 @@ async fn request(
                 if let Some(value) = retry_after {
                     message.push_str(&format!("（Retry-After: {value}）"));
                 }
-                return Err(message);
+                return Err(RestFailure {
+                    status: Some(status),
+                    message,
+                });
             }
             Err(cause) => {
                 last_error = cause.to_string();
@@ -160,15 +180,37 @@ async fn request(
                     tokio::time::sleep(wait).await;
                     continue;
                 }
-                return Err(last_error);
+                break;
             }
         }
     }
-    Err(last_error)
+    Err(RestFailure {
+        status: None,
+        message: last_error,
+    })
 }
 
 async fn get(account_key: &str, token: &str, path: &str) -> Result<Value, String> {
     request(account_key, reqwest::Method::GET, token, path, None).await
+}
+
+/// The optional lookup shares the account's REST lane and retry policy. Only
+/// pass a safe category to the UI, never the upstream billing error message.
+pub(crate) async fn billing_get(
+    account: &str,
+    token: &str,
+    resource: &str,
+) -> Result<Value, crate::billing::LookupIssue> {
+    use crate::billing::LookupIssue;
+    if account.len() != 32 || !account.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(LookupIssue::Unavailable);
+    }
+    let path = format!("/accounts/{account}/{resource}");
+    let lookup = request_with_status(account, reqwest::Method::GET, token, &path, None);
+    tokio::time::timeout(Duration::from_secs(4), lookup)
+        .await
+        .map_err(|_| LookupIssue::Timeout)?
+        .map_err(|error| LookupIssue::from_status(error.status))
 }
 
 /// r2.dev state plus the custom domains attached to the bucket.

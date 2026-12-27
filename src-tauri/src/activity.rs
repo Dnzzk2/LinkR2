@@ -1,8 +1,6 @@
-//! Append-only JSONL activity log, compatible with the Node sidecar's
-//! activity.jsonl (same fields, same ordering: newest first, capped at 200).
+//! Private JSONL activity log. Read the newest matching events first, up to 200.
 
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::fs;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -20,7 +18,7 @@ const TYPES: [&str; 8] = [
 /// unreadable in the history.
 static ACTIVITY_LOCK: Mutex<()> = Mutex::new(());
 
-fn path() -> PathBuf {
+pub(crate) fn path() -> PathBuf {
     if let Ok(value) = std::env::var("ACTIVITY_PATH") {
         if !value.trim().is_empty() {
             return PathBuf::from(value);
@@ -101,12 +99,7 @@ pub fn record(input: &Value) -> Option<Value> {
     line.push(b'\n');
     let _guard = ACTIVITY_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
     let file = path();
-    if let Some(parent) = file.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    if let Ok(mut handle) = OpenOptions::new().create(true).append(true).open(&file) {
-        let _ = handle.write_all(&line);
-    }
+    crate::private_fs::append(&file, &line).ok()?;
     Some(event)
 }
 
@@ -228,6 +221,11 @@ mod tests {
         }
 
         let raw = fs::read_to_string(&path).expect("activity file must exist");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        }
         let lines: Vec<&str> = raw.lines().filter(|line| !line.trim().is_empty()).collect();
         assert_eq!(lines.len(), 120, "every record must stay on its own line");
         for line in &lines {

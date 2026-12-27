@@ -233,7 +233,7 @@ export function QuickUploadCard({
         <div className="divide-y divide-border/60 dark:divide-white/[0.06]">
           <SettingRow
             title={t("启用快捷图床")}
-            description={t("允许通过菜单栏弹窗或剪贴板一键上传图片与文件。")}
+            description={t("控制菜单栏、快捷键和插件的快捷上传。关闭后仍可在本地空间手动上传、发布和归档。")}
             control={
               <Switch
                 aria-label={t("启用快捷图床")}
@@ -244,7 +244,7 @@ export function QuickUploadCard({
           />
           <SettingRow
             title={t("Chrome 图片采集插件")}
-            description={t("本机长期有效，重启与锁定后自动恢复，随时可撤销；插件内可直接切换存储桶与目录。")}
+            description={t("锁定时暂停采集，解锁后自动恢复。保存设置保留配对。重新配对、撤销、更改主密码或恢复备份后，旧配对码失效。")}
             control={
               <>
                 <Button
@@ -512,8 +512,8 @@ export function QuickUploadCard({
         title={t("图片处理与外链")}
         description={t("控制转码格式、压缩质量、尺寸缩放及自动复制到剪贴板的链接格式。")}
       >
-        <div className="p-5">
-          <FieldGroup className="grid gap-4 sm:grid-cols-2">
+        <div className="@container/formats p-5">
+          <FieldGroup className="grid gap-4 @[480px]/formats:grid-cols-2">
             <Field>
               <FieldLabel>{t("图片输出格式")}</FieldLabel>
               <Select
@@ -525,8 +525,8 @@ export function QuickUploadCard({
                 <SelectTrigger className="w-full rounded-lg">
                   <SelectValue />
                 </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="original">{t("保持原格式（仍可去 EXIF）")}</SelectItem>
+                <SelectContent className="whitespace-nowrap">
+                  <SelectItem value="original">{t("保持原格式")}</SelectItem>
                   <SelectItem value="webp">{t("无损 WebP")}</SelectItem>
                   <SelectItem value="jpeg">{t("JPEG 压缩")}</SelectItem>
                 </SelectContent>
@@ -544,7 +544,7 @@ export function QuickUploadCard({
                 <SelectTrigger className="w-full rounded-lg">
                   <SelectValue />
                 </SelectTrigger>
-                <SelectContent>
+                <SelectContent className="whitespace-nowrap">
                   <SelectItem value="markdown">Markdown ![alt](url)</SelectItem>
                   <SelectItem value="url">{t("纯直链 URL")}</SelectItem>
                   <SelectItem value="html">HTML &lt;img&gt;</SelectItem>

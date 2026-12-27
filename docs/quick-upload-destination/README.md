@@ -1,6 +1,6 @@
 # 托盘快捷上传「上传到」实现与模拟验收
 
-截图来自 `pnpm run dev:web` + 本地 mock API（`Studio R2` / `Personal R2`，桶
+截图来自 `npm run dev:web` + 本地 mock API（`Studio R2` / `Personal R2`，桶
 `design-review` / `product-shots` / `personal-blog`）。没有连接真实 R2，也没有对真实
 对象执行写入或删除。
 
@@ -39,7 +39,7 @@
 
 ## 验证命令
 
-- `pnpm run typecheck`
-- `pnpm run test:web` — 60 passed
-- `pnpm run build`
+- `npm run typecheck`
+- `npm run test:web` — 60 passed
+- `npm run build`
 - `cargo test --locked`（`src-tauri`）— 68 passed

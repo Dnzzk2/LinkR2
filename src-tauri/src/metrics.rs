@@ -1,6 +1,5 @@
 //! Cloudflare GraphQL usage metrics: hourly points, per-action totals and
-//! per-bucket storage for one account. The aggregation mirrors the Node
-//! sidecar so the charts see identical numbers.
+//! per-bucket storage for one account.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Mutex;
@@ -109,24 +108,15 @@ struct BandwidthDimensions {
     datetime_hour: Option<String>,
 }
 
-/// First second of the current UTC month, matching how Cloudflare resets the
-/// free tier. Charts and the quota ledger must share this boundary.
-fn month_start_secs(now: u64) -> u64 {
-    let days = (now / 86_400) as i64;
-    let (year, month, _) = usage::civil_from_days(days);
-    usage::days_from_civil(year, month, 1).max(0) as u64 * 86_400
-}
-
-/// Inclusive start of the queried window. `mtd` is month-to-date, which is what
-/// the quota panel reports; rolling windows cap at 30d because Cloudflare R2
-/// GraphQL adaptive analytics datasets reject ranges beyond ~31 days.
-fn window_start(range: &str, now: u64) -> u64 {
+/// The legacy wire value `mtd` now selects the account billing period.
+/// Rolling windows stay independent of both the anchor and subscription.
+fn window_start(range: &str, now: u64, billing_start: u64) -> u64 {
     match range {
         "24h" => now.saturating_sub(86_400),
         "7d" => now.saturating_sub(7 * 86_400),
         "14d" => now.saturating_sub(14 * 86_400),
         "30d" => now.saturating_sub(30 * 86_400),
-        _ => month_start_secs(now),
+        _ => billing_start,
     }
 }
 
@@ -417,11 +407,11 @@ fn query(bucket_scoped: bool) -> String {
 query R2Metrics($accountTag: string!, $start: Time!, $end: Time!{variable}) {{
   viewer {{
     accounts(filter: {{ accountTag: $accountTag }}) {{
-      r2OperationsAdaptiveGroups(limit: 10000, filter: {{ datetime_geq: $start, datetime_leq: $end{filter} }}) {{
+      r2OperationsAdaptiveGroups(limit: 10000, filter: {{ datetime_geq: $start, datetime_lt: $end{filter} }}) {{
         sum {{ requests }}
         dimensions {{ actionType datetime }}
       }}
-      r2StorageAdaptiveGroups(limit: 10000, filter: {{ datetime_geq: $start, datetime_leq: $end{filter} }}, orderBy: [datetime_ASC]) {{
+      r2StorageAdaptiveGroups(limit: 10000, filter: {{ datetime_geq: $start, datetime_lt: $end{filter} }}, orderBy: [datetime_ASC]) {{
         max {{ payloadSize metadataSize objectCount }}
         dimensions {{ datetime bucketName }}
       }}
@@ -451,7 +441,25 @@ pub async fn for_connection(
     bucket: &str,
     refresh: bool,
 ) -> Result<Value, String> {
-    let cache_key = format!("{connection_id}:{range}:{bucket}");
+    let analytics = vault::analytics_target(connection_id)
+        .ok_or_else(|| "这个连接没有配置 Analytics Token。".to_string())?;
+    let (account_id, token) = &analytics;
+    if account_id.len() != 32 || !account_id.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("连接缺少有效的 Cloudflare Account ID。".to_string());
+    }
+
+    let now = usage::now_secs();
+    let billing_start = if range == "mtd" {
+        let meta = vault::connection_meta(Some(connection_id)).ok_or_else(|| "连接不存在。".to_string())?;
+        let period = crate::billing::resolve(&meta, Some(&analytics), now, refresh).await;
+        if !period.known() {
+            return Err("账期待确认，请同步 Cloudflare 账期或填写账单日。".into());
+        }
+        period.start
+    } else {
+        0
+    };
+    let cache_key = format!("{connection_id}:{range}:{billing_start}:{bucket}");
     if !refresh {
         if let Some(mut cached) = read_cache(&cache_key) {
             crate::usage_overlay::apply_metrics_payload(connection_id, &mut cached, bucket);
@@ -459,17 +467,34 @@ pub async fn for_connection(
         }
     }
 
-    let (account_id, token) = vault::analytics_target(connection_id)
-        .ok_or_else(|| "这个连接没有配置 Analytics Token。".to_string())?;
-    if account_id.len() != 32 || !account_id.chars().all(|c| c.is_ascii_hexdigit()) {
-        return Err("连接缺少有效的 Cloudflare Account ID。".to_string());
-    }
-
-    let now = usage::now_secs();
-    let start = window_start(range, now);
+    let start = window_start(range, now, billing_start);
     let period_start = usage::format_iso(start);
     let period_end = usage::format_iso(now);
 
+    let mut account = Account::default();
+    for (from, to) in usage::analytics_ranges(start, now) {
+        let part = fetch_metrics_range(account_id, token, bucket, from, to).await?;
+        account.storage.extend(part.storage);
+        account.operations.extend(part.operations);
+        account.bandwidth.extend(part.bandwidth);
+    }
+
+    let metrics = aggregate(&account, range, &period_start, &period_end);
+    let mut payload = json!({ "metrics": metrics });
+    write_cache(&cache_key, payload.clone());
+    crate::usage_overlay::apply_metrics_payload(connection_id, &mut payload, bucket);
+    Ok(payload)
+}
+
+async fn fetch_metrics_range(
+    account_id: &str,
+    token: &str,
+    bucket: &str,
+    start: u64,
+    end: u64,
+) -> Result<Account, String> {
+    let period_start = usage::format_iso(start);
+    let period_end = usage::format_iso(end);
     let mut variables = json!({
         "accountTag": account_id,
         "start": period_start,
@@ -479,10 +504,10 @@ pub async fn for_connection(
         variables["bucket"] = json!(bucket);
     }
 
-    let client = reqwest::Client::new();
+    let client = crate::http_clients::metadata();
     let response = client
         .post(ENDPOINT)
-        .bearer_auth(&token)
+        .bearer_auth(token)
         .json(&json!({ "query": query(!bucket.is_empty()), "variables": variables }))
         .timeout(Duration::from_secs(20))
         .send()
@@ -501,18 +526,12 @@ pub async fn for_connection(
     if !status.is_success() {
         return Err(format!("Cloudflare Analytics HTTP {}", status.as_u16()));
     }
-    let account = payload
+    payload
         .data
         .and_then(|data| data.viewer)
         .and_then(|viewer| viewer.accounts)
         .and_then(|accounts| accounts.into_iter().next())
-        .ok_or_else(|| "Cloudflare Analytics 没有返回这个账户的数据。".to_string())?;
-
-    let metrics = aggregate(&account, range, &period_start, &period_end);
-    let mut payload = json!({ "metrics": metrics });
-    write_cache(&cache_key, payload.clone());
-    crate::usage_overlay::apply_metrics_payload(connection_id, &mut payload, bucket);
-    Ok(payload)
+        .ok_or_else(|| "Cloudflare Analytics 没有返回这个账户的数据。".to_string())
 }
 
 fn read_cache(key: &str) -> Option<Value> {
@@ -546,19 +565,21 @@ mod tests {
     }
 
     #[test]
-    fn month_to_date_starts_at_the_first_of_the_month() {
+    fn billing_range_uses_account_start_but_rolling_ranges_ignore_it() {
+        assert_eq!(query(true).matches("datetime_geq: $start, datetime_lt: $end").count(), 3);
         // 2026-03-17T09:00:00Z
         let now = 1_773_738_000;
-        let start = super::window_start("mtd", now);
+        let billing = crate::billing::fallback(now, Some(5));
+        let start = super::window_start("mtd", now, billing.start);
         assert_eq!(start % 86_400, 0);
         let days = (start / 86_400) as i64;
         let (year, month, day) = usage::civil_from_days(days);
-        assert_eq!((year, month, day), (2026, 3, 1));
+        assert_eq!((year, month, day), (2026, 3, 5));
         assert!(start <= now);
 
         // Rolling windows are unaffected; 14d is supported and legacy 90d clamps to 30d.
-        assert_eq!(super::window_start("7d", now), now - 7 * 86_400);
-        assert_eq!(super::window_start("14d", now), now - 14 * 86_400);
+        assert_eq!(super::window_start("7d", now, billing.start), now - 7 * 86_400);
+        assert_eq!(super::window_start("14d", now, billing.start), now - 14 * 86_400);
         assert_eq!(super::parse_range(Some("14d")), "14d");
         assert_eq!(super::parse_range(Some("90d")), "30d");
     }

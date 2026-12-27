@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
   CloudUpload,
-  Copy,
   CopyPlus,
   Download,
   FolderInput,
@@ -14,15 +13,17 @@ import {
 } from "lucide-react";
 
 import { LocalStatusBadge } from "@/components/LocalStatusBadge";
-import { Button } from "@/components/ui/button";
+import { HEADER_BAR, HEADER_ICON_PILL, HEADER_TITLE_PILL } from "@/components/ui/header";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { formatBytes } from "@/lib/format";
+import { useI18n } from "@/lib/i18n";
 import { LOCAL_MATERIAL_STATUSES, localMaterialStatus, type LocalMaterialStatus } from "@/lib/localStatus";
-import { notify } from "@/lib/notify";
+import { COMMAND_KEYS } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import { CloudSingleInspector } from "./inspector/CloudSingleInspector";
 import {
-  GLASS_INSET,
+  InfoRow,
   PRIMARY_ACTION_BTN,
   SECONDARY_FULL_BTN,
 } from "./inspector/inspectorShared";
@@ -66,6 +67,7 @@ export function InspectorDrawer({
   hasFooter?: boolean;
   onClose: () => void;
 }) {
+  const { t } = useI18n();
   const isActive = open && target !== null;
   const [mounted, setMounted] = useState(isActive);
   const [shown, setShown] = useState(isActive);
@@ -124,6 +126,8 @@ export function InspectorDrawer({
             local_only: 0,
             uploaded: 0,
             locally_modified: 0,
+            cloud_changed: 0,
+            unverified: 0,
             cloud_missing: 0,
             association_error: 0,
           },
@@ -132,93 +136,72 @@ export function InspectorDrawer({
 
   return (
     <aside
-      aria-label="文件详情检查器"
+      aria-label={t("文件详情检查器")}
       aria-hidden={!shown}
+      inert={!shown || !isActive}
       className={cn(
-        "h-full shrink-0 overflow-hidden transition-[width] duration-[240ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
-        shown ? "w-[272px] xl:w-[288px]" : "pointer-events-none w-0",
+        "inspector-drawer h-full shrink-0 overflow-hidden transition-[width] duration-[240ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
+        shown ? "w-[var(--inspector-width)]" : "pointer-events-none w-0",
       )}
     >
       <div
         className={cn(
-          "flex h-full w-[272px] flex-col border-l border-border/60 bg-transparent transition-[transform,opacity] duration-[210ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none xl:w-[288px]",
+          "flex h-full w-[var(--inspector-width)] flex-col border-l border-border/60 bg-transparent transition-[transform,opacity] duration-[210ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
           shown ? "translate-x-0 opacity-100" : "translate-x-3 opacity-0",
         )}
       >
-      {/* Top h-12 header: aligns 1:1 with AppHeader's h-12 border-b across the full window */}
-      <div
+      <header
         data-window-drag
-        className="flex h-12 shrink-0 select-none items-center justify-between border-b border-border/60 px-4"
+        className={cn(HEADER_BAR, "flex items-center justify-between gap-2 px-4")}
       >
-        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground/90">
-          <Info className="size-3.5 text-muted-foreground" />
-          <span>{count > 1 ? `已选 ${count} 项` : "详情"}</span>
-        </span>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          onClick={onClose}
-          aria-label="收起详情栏"
-          className="text-muted-foreground hover:text-foreground"
-        >
-          <X className="size-3.5" />
-        </Button>
-      </div>
+        <h2 className={HEADER_TITLE_PILL}>
+          <Info className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <span className="truncate">{count > 1 ? t("已选 {count} 项", { count }) : t("详情")}</span>
+        </h2>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label={t("收起详情栏")}
+              className={HEADER_ICON_PILL}
+            >
+              <X className="size-3.5" aria-hidden="true" />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent className="z-[60]">
+            {t("收起详情栏")}{" "}
+            <kbd className="rounded-[5px] bg-black/[0.06] px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground dark:bg-white/10">
+              {COMMAND_KEYS[0] === "⌘" ? "⌘I" : "Ctrl+I"}
+            </kbd>
+          </TooltipContent>
+        </Tooltip>
+      </header>
 
       <ScrollArea className="min-h-0 flex-1">
         <div className="p-4">
           {count === 0 ? (
             <div className="space-y-4">
-              {activeTarget.kind === "local" && activeTarget.folderPath ? (
-                <div className={cn(GLASS_INSET, "space-y-2 p-3")}>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-medium text-muted-foreground">
-                      当前文件夹路径
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void navigator.clipboard
-                          ?.writeText(activeTarget.folderPath ?? "")
-                          .then(() => notify("已复制目录路径", "success"));
-                      }}
-                      className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap text-[11px] text-muted-foreground transition-colors hover:text-foreground"
-                    >
-                      <Copy className="size-3" />
-                      复制
-                    </button>
-                  </div>
-                  <p className="break-all font-mono text-[11px] leading-relaxed text-foreground">
-                    {activeTarget.folderPath}
-                  </p>
-                </div>
-              ) : null}
               <div className="flex flex-col items-center justify-center gap-2 py-14 text-center">
                 <span className="flex size-9 items-center justify-center rounded-xl border border-black/[0.06] bg-white/55 text-muted-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.85)] dark:border-white/[0.07] dark:bg-white/[0.04] dark:shadow-none">
                   <Info className="size-4" />
                 </span>
-                <p className="text-xs font-medium text-foreground">未选中文件</p>
-                <p className="max-w-[200px] text-[11px] leading-relaxed text-muted-foreground">
-                  单击任意文件查看属性与操作，双击或按 Space 大图预览。
+                <p className="text-xs font-medium text-foreground">{t("未选中文件")}</p>
+                <p className="max-w-[200px] text-xs leading-relaxed text-muted-foreground">
+                  {t("选择文件查看详情，双击或按空格键预览。")}
                 </p>
               </div>
             </div>
           ) : count > 1 ? (
             <div className="space-y-4">
-              <div className={cn(GLASS_INSET, "p-3 text-center")}>
-                <p className="text-sm font-semibold tabular-nums text-foreground">
-                  已选中 {count} 个项目
-                </p>
-                <p className="mt-0.5 text-xs tabular-nums text-muted-foreground">
-                  总大小 {formatBytes(totalBytes)}
-                </p>
+              <div className="border-b border-border/60 pb-3">
+                <InfoRow label={t("总大小")} mono value={formatBytes(totalBytes)} />
                 {selectedLocalStatusCounts ? (
                   <div className="mt-2 flex flex-wrap justify-center gap-1.5">
                     {LOCAL_MATERIAL_STATUSES
                       .filter((status) => selectedLocalStatusCounts[status] > 0)
                       .map((status) => (
-                        <span key={status} className="inline-flex items-center gap-1 text-[10px]">
+                        <span key={status} className="inline-flex items-center gap-1 text-xs">
                           <LocalStatusBadge status={status} />
                           <span className="font-medium tabular-nums">
                             {selectedLocalStatusCounts[status]}
@@ -243,9 +226,9 @@ export function InspectorDrawer({
                   >
                     <LinkIcon className="size-3.5 shrink-0" />
                     <span>
-                      {activeTarget.files.every((f) => f.uploads.length > 0)
-                        ? "复制云端链接"
-                        : "上传并复制链接"}
+                      {t(activeTarget.files.every((f) => f.uploads.length > 0)
+                        ? "批量复制链接"
+                        : "上传并批量复制链接")}
                     </span>
                   </button>
                   <button
@@ -257,7 +240,7 @@ export function InspectorDrawer({
                     className={SECONDARY_FULL_BTN}
                   >
                     <CloudUpload className="size-3.5 shrink-0 text-muted-foreground" />
-                    <span>上传到桶</span>
+                    <span>{t("上传到桶")}</span>
                   </button>
                   <button
                     type="button"
@@ -268,7 +251,7 @@ export function InspectorDrawer({
                     className={SECONDARY_FULL_BTN}
                   >
                     <FolderInput className="size-3.5 shrink-0 text-muted-foreground" />
-                    <span>移动</span>
+                    <span>{t("移动")}</span>
                   </button>
                 </div>
               ) : (
@@ -280,7 +263,7 @@ export function InspectorDrawer({
                       className={PRIMARY_ACTION_BTN}
                     >
                       <Download className="size-3.5 shrink-0" />
-                      <span>打包下载</span>
+                      <span>{t("下载到文件夹…")}</span>
                     </button>
                   ) : null}
                   <button
@@ -289,7 +272,7 @@ export function InspectorDrawer({
                     className={SECONDARY_FULL_BTN}
                   >
                     <Share2 className="size-3.5 shrink-0 text-muted-foreground" />
-                    <span>批量分享</span>
+                    <span>{t("批量分享")}</span>
                   </button>
                   <button
                     type="button"
@@ -297,7 +280,7 @@ export function InspectorDrawer({
                     className={SECONDARY_FULL_BTN}
                   >
                     <FolderInput className="size-3.5 shrink-0 text-muted-foreground" />
-                    <span>移动</span>
+                    <span>{t("移动")}</span>
                   </button>
                   <button
                     type="button"
@@ -305,7 +288,7 @@ export function InspectorDrawer({
                     className={SECONDARY_FULL_BTN}
                   >
                     <CopyPlus className="size-3.5 shrink-0 text-muted-foreground" />
-                    <span>复制</span>
+                    <span>{t("复制")}</span>
                   </button>
                 </div>
               )}
@@ -320,7 +303,7 @@ export function InspectorDrawer({
 
       {/* Bottom h-12 footer: aligns 1:1 with stage footer's h-12 border-t across the full window */}
       {hasFooter ? (
-        <div className="flex h-12 shrink-0 items-center justify-center border-t border-border/60 px-4 select-none">
+        <div className="flex h-12 shrink-0 items-center justify-center border-t border-border/60 bg-transparent px-4 select-none">
           {count > 0 ? (
             <button
               type="button"
@@ -332,7 +315,7 @@ export function InspectorDrawer({
               className="inline-flex h-8 w-full cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-[8px] text-xs font-medium text-destructive/85 transition-colors hover:bg-destructive/10 hover:text-destructive"
             >
               <Trash2 className="size-3.5 shrink-0" />
-              <span>{activeTarget.kind === "local" ? "移到废纸篓" : "删除云端对象"}</span>
+              <span>{t(activeTarget.kind === "local" ? "移到废纸篓" : "删除云端对象")}</span>
             </button>
           ) : activeTarget.kind === "local" && activeTarget.onRevealFolder ? (
             <button
@@ -341,10 +324,13 @@ export function InspectorDrawer({
               className="inline-flex h-8 w-full cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-[8px] text-xs text-muted-foreground transition-colors hover:bg-black/[0.04] hover:text-foreground dark:hover:bg-white/[0.06]"
             >
               <FolderOpen className="size-3.5 shrink-0" />
-              <span>在访达中打开目录</span>
+              <span>{t("在 Finder 中打开当前文件夹")}</span>
             </button>
           ) : (
-            <span className="text-[11px] text-muted-foreground/65">⌘I 开关详情</span>
+            <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <kbd className="rounded-[5px] bg-black/[0.06] px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground dark:bg-white/10">⌘I</kbd>
+              {t("切换详情栏")}
+            </span>
           )}
         </div>
       ) : null}

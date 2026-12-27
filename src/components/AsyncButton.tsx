@@ -85,7 +85,7 @@ export function AsyncButton({
     if (
       from === null ||
       Math.abs(from - natural) < 1 ||
-      prefersReducedMotion
+      prefersReducedMotion()
     ) {
       return;
     }

@@ -1,3 +1,4 @@
+import { desktopFetch } from "./desktopAccess";
 import {
   useId,
   useLayoutEffect,
@@ -495,6 +496,11 @@ export function dismissNotification(id: string | number): void {
   toast.dismiss(id);
 }
 
+export function clearNotifications(): void {
+  notificationStates.clear();
+  toast.dismiss();
+}
+
 /** Global helper: the tone defaults to one inferred from the message text. */
 export const notify: Notify = (text, tone = inferToastTone(text)) => {
   notifyStructured({
@@ -508,7 +514,7 @@ export const notify: Notify = (text, tone = inferToastTone(text)) => {
 export function notifyDesktop(title: string, body: string) {
   if (typeof document === "undefined") return;
   if (!document.hidden && document.hasFocus()) return;
-  void fetch("/api/desktop/notify", {
+  void desktopFetch("/api/desktop/notify", {
     method: "POST",
     credentials: "include",
     headers: { "content-type": "application/json" },

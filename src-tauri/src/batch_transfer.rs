@@ -136,7 +136,7 @@ impl BatchTransferClient for S3BatchTransferClient<'_> {
     ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>> {
         let target = self.target;
         Box::pin(async move {
-            s3::copy_object_with_options(
+            s3::guarded_copy(
                 target,
                 source_bucket,
                 source_key,
@@ -145,6 +145,7 @@ impl BatchTransferClient for S3BatchTransferClient<'_> {
                 if_none_match,
             )
             .await
+            .map_err(s3::CopyError::message)
         })
     }
 
@@ -153,8 +154,8 @@ impl BatchTransferClient for S3BatchTransferClient<'_> {
         bucket: &'a str,
         key: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>> {
-        let target = self.target;
-        Box::pin(async move { s3::delete_object(target, bucket, key).await })
+        let _ = (bucket, key);
+        Box::pin(async { Err("无法确认源文件版本，已保留源文件。".into()) })
     }
 }
 

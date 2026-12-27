@@ -2,14 +2,18 @@ pub mod activity;
 pub mod api;
 pub mod archive;
 pub mod batch_transfer;
+mod billing;
 pub mod cloudflare;
 pub mod desktop_native;
+pub mod download_to_folder;
 pub mod env_file;
+mod http_clients;
 pub mod invalidation;
 pub mod ledger;
 pub mod local_spaces;
 pub mod metrics;
 pub mod overview;
+mod private_fs;
 pub mod quota;
 pub mod quick_upload;
 pub mod rate_limit;
@@ -55,12 +59,8 @@ fn reveal_main_window(app: &AppHandle) {
 }
 
 fn emit_vault_state_to_window(window: &tauri::WebviewWindow, unlocked: bool) {
-    let token = api::desktop_sync_token();
-    let Ok(token_js) = serde_json::to_string(&token) else {
-        return;
-    };
     let js = format!(
-        "window.__LINKR2_SYNC_TOKEN__ = {token_js}; window.dispatchEvent(new CustomEvent('linkr2:vault-state', {{ detail: {{ unlocked: {unlocked}, token: {token_js} }} }}));"
+        "window.dispatchEvent(new CustomEvent('linkr2:vault-state', {{ detail: {{ unlocked: {unlocked} }} }}));"
     );
     let _ = window.eval(&js);
 }
@@ -165,26 +165,39 @@ fn trigger_desktop_paths_upload(app: AppHandle, paths: Vec<std::path::PathBuf>) 
     });
 }
 
-fn popover_url() -> String {
-    if let Ok(base) = std::env::var("R2LAB_URL") {
-        let trimmed = base.trim();
-        if !trimmed.is_empty() {
-            return if trimmed.contains('?') {
-                format!("{trimmed}&popover=1")
-            } else {
-                format!("{trimmed}?popover=1")
-            };
-        }
-    }
-    let port = API_PORT_ACTIVE.load(Ordering::Relaxed);
-    format!("http://127.0.0.1:{port}/?popover=1")
+fn app_origin() -> String {
+    api::dev_origin().unwrap_or_else(|| {
+        format!("http://127.0.0.1:{}", API_PORT_ACTIVE.load(Ordering::Relaxed))
+    })
+}
+
+fn allowed_navigation(url: &tauri::Url) -> bool {
+    url.origin().ascii_serialization() == app_origin()
+        && (url.path() == "/" || url.path().starts_with("/preview-media/"))
+}
+
+/// Tauri runs this before the entry module. Only the trusted top-level
+/// application at the active listener can consume the one-shot value.
+fn init_script() -> String {
+    let origin = serde_json::to_string(&app_origin()).expect("app origin");
+    let token = serde_json::to_string(api::desktop_token()).expect("desktop token");
+    let theme = serde_json::to_string(theme_mode_name(THEME_MODE.load(Ordering::Relaxed)))
+        .expect("theme");
+    format!(r#"
+        if (window === window.top && location.origin === {origin} && location.pathname === "/") {{
+            Object.defineProperty(window, "__LINKR2_DESKTOP_TOKEN__", {{
+                value: {token}, configurable: true
+            }});
+            window.__LINKR2_THEME_MODE__ = {theme};
+        }}
+    "#)
 }
 
 fn style_popover(pop: &tauri::WebviewWindow) {
     #[cfg(target_os = "macos")]
-    if let Ok(ns_win) = pop.ns_window() {
+    {
         let theme_mode = POPOVER_THEME_MODE.load(Ordering::Relaxed) as i32;
-        desktop_native::style_popover_window(ns_win, POPOVER_RADIUS, theme_mode);
+        desktop_native::style_popover_window(pop, POPOVER_RADIUS, theme_mode);
     }
     #[cfg(not(target_os = "macos"))]
     let _ = pop;
@@ -218,7 +231,7 @@ fn theme_sync_script(mode: &str, theme: &str) -> String {
 
 fn emit_theme_sync(app: &AppHandle, mode: &str, theme: &str) {
     if let Some(pop) = app.get_webview_window("tray-popover") {
-        let _ = pop.eval(&theme_sync_script(mode, theme));
+        let _ = pop.eval(theme_sync_script(mode, theme));
     }
 }
 
@@ -273,17 +286,10 @@ fn toggle_popover(app: &AppHandle, rect: tauri::Rect) {
         return;
     }
 
-    let Ok(url) = popover_url().parse() else {
+    let Ok(url) = format!("{}/?popover=1", app_origin()).parse() else {
         reveal_main_window(app);
         return;
     };
-
-    let init_token = serde_json::to_string(&api::desktop_sync_token()).unwrap_or_else(|_| "\"\"".to_string());
-    let init_theme = serde_json::to_string(theme_mode_name(THEME_MODE.load(Ordering::Relaxed)))
-        .unwrap_or_else(|_| "\"system\"".to_string());
-    let init_script = format!(
-        "window.__LINKR2_SYNC_TOKEN__ = {init_token}; window.__LINKR2_THEME_MODE__ = {init_theme};"
-    );
 
     if let Ok(pop) = WebviewWindowBuilder::new(app, "tray-popover", WebviewUrl::External(url))
         .title("LinkR2 Quick Upload")
@@ -293,7 +299,8 @@ fn toggle_popover(app: &AppHandle, rect: tauri::Rect) {
         .always_on_top(true)
         .skip_taskbar(true)
         .disable_drag_drop_handler()
-        .initialization_script(&init_script)
+        .on_navigation(allowed_navigation)
+        .initialization_script(init_script())
         .visible(false)
         .build()
     {
@@ -406,7 +413,6 @@ pub fn run() {
             desktop_native::init_hotkey_handler(Arc::new(move || {
                 trigger_desktop_quick_upload(app_handle.clone());
             }));
-            let _ = api::desktop_sync_token();
             let action_app = app.handle().clone();
             api::set_window_action_handler(Arc::new(move |action, payload: &Value| match action {
                 "show_main" => {
@@ -464,23 +470,17 @@ pub fn run() {
             let cfg = vault::quick_upload_config_typed();
             desktop_native::sync_hotkey(cfg.enabled && cfg.shortcut_enabled, &cfg.shortcut);
 
-            if let Some(window) = app.get_webview_window("main") {
-                // Restore the last session's size/position before the UI shows.
-                window_state::restore(&window);
-
-                // R2LAB_URL points the window at the Vite dev server; otherwise
-                // it follows the API port, which may not be the default if
-                // another instance already holds it.
-                let target = std::env::var("R2LAB_URL")
-                    .ok()
-                    .filter(|value| !value.trim().is_empty())
-                    .unwrap_or_else(|| format!("http://127.0.0.1:{port}/"));
-                if let Ok(url) = target.parse() {
-                    if window.url().ok().as_ref() != Some(&url) {
-                        let _ = window.navigate(url);
-                    }
-                }
-            }
+            // Never navigate through a hard-coded port. A different instance may
+            // already own it. Keep the configured chrome and window geometry.
+            let mut main = app.config().app.windows[0].clone();
+            main.url = WebviewUrl::External(format!("{}/", app_origin()).parse()?);
+            let window = WebviewWindowBuilder::from_config(app, &main)?
+                .on_navigation(allowed_navigation)
+                .initialization_script(init_script())
+                .visible(false)
+                .build()?;
+            window_state::restore(&window);
+            window.show()?;
             Ok(())
         })
         .on_window_event(|window, event| match event {

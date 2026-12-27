@@ -30,7 +30,7 @@ function Node({
   const { t } = useI18n();
   if (value === null || typeof value !== "object") {
     return (
-      <div className="json-row" style={{ paddingLeft: depth * 16 }}>
+      <div className="json-row" style={{ paddingLeft: `min(${(depth + 1) * 18}px, 38%)` }}>
         {label ? <span className="json-key">{label}: </span> : null}
         {primitive(value)}
       </div>
@@ -45,7 +45,7 @@ function Node({
 
   return (
     <details className="json-node" open={depth < 2}>
-      <summary className="json-row" style={{ paddingLeft: depth * 16 }}>
+      <summary className="json-row" style={{ paddingLeft: `min(${depth * 18}px, 38%)` }}>
         {label ? <span className="json-key">{label}: </span> : null}
         <span className="json-bracket">{isArray ? "[" : "{"}</span>
         <span className="json-count">{entries.length}</span>
@@ -56,7 +56,7 @@ function Node({
           <Node key={key} label={isArray ? `[${key}]` : key} value={item} depth={depth + 1} />
         ))}
         {entries.length > shown.length ? (
-          <div className="json-row json-more" style={{ paddingLeft: (depth + 1) * 16 }}>
+          <div className="json-row json-more" style={{ paddingLeft: `min(${(depth + 1) * 18}px, 38%)` }}>
             {t("… 还有 {count} 项", { count: entries.length - shown.length })}
           </div>
         ) : null}
@@ -80,7 +80,7 @@ export function JsonPreview({ text }: { text: string }) {
       <div className="flex h-full flex-col space-y-3 p-5">
         <InlineError>{parsed.error}</InlineError>
         <ScrollArea
-          axis="both"
+          axis="y"
           className="min-h-0 flex-1"
           viewportClassName="preview-code-fallback p-4 pr-6 text-xs"
         >
@@ -92,9 +92,9 @@ export function JsonPreview({ text }: { text: string }) {
 
   return (
     <ScrollArea
-      axis="both"
+      axis="y"
       className="h-full"
-      viewportClassName="json-preview px-4 py-3 pr-6 text-xs"
+      viewportClassName="json-preview px-5 py-6 text-[13px] md:px-8"
     >
       <Node label="" value={parsed.value} depth={0} />
     </ScrollArea>

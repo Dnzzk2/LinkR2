@@ -1,4 +1,4 @@
-import type { FontRole, SystemFont } from "./fonts";
+import { DEFAULT_FONTS, MONO_FONTS, UI_FONTS, type FontRole, type SystemFont } from "./fonts";
 
 export type FontPickerOption = {
   id: string;
@@ -7,6 +7,34 @@ export type FontPickerOption = {
   /** Lowercase text used by the synchronous filter. */
   searchText: string;
 };
+
+const macOS = /Macintosh|Mac OS X/.test(globalThis.navigator?.userAgent ?? "");
+
+// Keep the persisted identifiers compatible with the desktop vault and extension.
+// Only the macOS UI picker presents these equivalent choices as one option.
+export function pickerFontId(role: FontRole, id: string, mac = macOS): string {
+  return mac && role === "ui" && (id === "system" || id === "local:SF Pro")
+    ? DEFAULT_FONTS.ui : id;
+}
+
+export function builtinFontOptions(
+  role: FontRole,
+  t: (key: string) => string,
+  mac = macOS,
+): FontPickerOption[] {
+  const presets = role === "ui" ? UI_FONTS : MONO_FONTS;
+  return Object.entries(presets)
+    .filter(([id]) => pickerFontId(role, id, mac) === id)
+    .map(([id, preset]) => {
+      const merged = mac && role === "ui" && id === DEFAULT_FONTS.ui;
+      const name = merged ? t("系统默认") : t(preset.name);
+      const alias = merged ? preset.name : "";
+      const searchText = merged
+        ? `${name} 系统默认 system default ${alias} sfpro`.toLowerCase()
+        : name.toLowerCase();
+      return { id, name, alias, searchText };
+    });
+}
 
 export type PreparedSystemFonts = {
   options: FontPickerOption[];
@@ -44,20 +72,21 @@ export function prepareSystemFontOptions(
   source: SystemFont[],
   role: FontRole,
   locale: string,
+  mac = macOS,
 ): PreparedSystemFonts {
   let byLocale = systemCache.get(source);
   if (!byLocale) {
     byLocale = new Map();
     systemCache.set(source, byLocale);
   }
-  const key = `${role}\u0000${locale}`;
+  const key = `${role}\u0000${locale}\u0000${mac}`;
   const existing = byLocale.get(key);
   if (existing) return existing;
 
   const collator = fontCollator(locale);
   const options = source
     .filter((font) => role === "ui" || font.mono)
-    .slice()
+    .filter(({ family }) => pickerFontId(role, `local:${family}`, mac) === `local:${family}`)
     .sort((left, right) => collator.compare(left.label, right.label))
     .map(optionFromSystemFont);
   const indexById = new Map(options.map((option, index) => [option.id, index]));

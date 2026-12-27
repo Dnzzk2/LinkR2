@@ -34,13 +34,14 @@
   --font-sans: var(--app-ui-font);
   --font-heading: var(--app-ui-font);
   --font-mono: var(--app-mono-font);
-  --font-brand: "Space Grotesk", "Space Grotesk Fallback", -apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif;
+  --font-brand: "LinkR2 Instrument Sans", var(--sf-pro-ui-font);
 }
 
 :root {
   --system-ui-font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Helvetica Neue", Arial, sans-serif;
   --system-mono-font: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, "PingFang SC", monospace;
-  --app-ui-font: var(--system-ui-font);
+  --sf-pro-ui-font: -apple-system, BlinkMacSystemFont, "SF Pro", "SF Pro Text", "SF Pro Display", system-ui, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --app-ui-font: var(--sf-pro-ui-font);
   --app-mono-font: var(--system-mono-font);
   --app-ui-optical-y: 0em;
   --app-icon-optical-y: 0em;
@@ -62,6 +63,7 @@
   --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
   --ease-overshoot: cubic-bezier(0.34, 1.56, 0.64, 1);
   --ease-spring: var(--ease-out-strong);
+  --duration-2xs: 110ms;
   --duration-xs: 150ms;
   --duration-sm: 200ms;
   --duration-md: 280ms;
@@ -174,40 +176,195 @@
 }
 
 @font-face {
-  font-family: "LinkR2 Geist";
-  src: url("/fonts/geist-latin-wght-normal.woff2") format("woff2");
-  font-weight: 100 900;
+  font-family: "LinkR2 IBM Plex Sans";
+  src: url("/fonts/ibm-plex-sans-latin-ext-wght-normal.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 700;
   font-display: swap;
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF,
+    U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020,
+    U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 
 @font-face {
-  font-family: "LinkR2 Inter";
-  src: url("/fonts/inter-latin-wght-normal.woff2") format("woff2");
-  font-weight: 100 900;
+  font-family: "LinkR2 IBM Plex Sans";
+  src: url("/fonts/ibm-plex-sans-latin-wght-normal.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 700;
   font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191,
+    U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
 @font-face {
-  font-family: "LinkR2 Geist Mono";
-  src: url("/fonts/geist-mono-latin-wght-normal.woff2") format("woff2");
-  font-weight: 100 900;
+  font-family: "LinkR2 IBM Plex Sans";
+  src: url("/fonts/ibm-plex-sans-latin-ext-wght-italic.woff2") format("woff2");
+  font-style: italic;
+  font-weight: 100 700;
   font-display: swap;
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF,
+    U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020,
+    U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 
 @font-face {
-  font-family: "LinkR2 JetBrains Mono";
-  src: url("/fonts/jetbrains-mono-latin-wght-normal.woff2") format("woff2");
-  font-weight: 100 800;
+  font-family: "LinkR2 IBM Plex Sans";
+  src: url("/fonts/ibm-plex-sans-latin-wght-italic.woff2") format("woff2");
+  font-style: italic;
+  font-weight: 100 700;
   font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191,
+    U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
 @font-face {
-  font-family: "Space Grotesk Fallback";
-  src: local("SF Pro Display"), local("Helvetica Neue"), local("Arial");
-  size-adjust: 102%;
-  ascent-override: 94%;
-  descent-override: 24%;
+  font-family: "LinkR2 IBM Plex Sans SC";
+  src: url("/fonts/ibm-plex-sans-sc-400.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  /* IBM Plex Sans SC ships a 1em hhea line gap; keep its CJK line box in
+     step with the Latin companion instead of letting line-height: normal double. */
   line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "LinkR2 IBM Plex Sans SC";
+  src: url("/fonts/ibm-plex-sans-sc-500.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "LinkR2 IBM Plex Sans SC";
+  src: url("/fonts/ibm-plex-sans-sc-600.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "LinkR2 IBM Plex Mono";
+  src: url("/fonts/ibm-plex-mono-latin-ext-400-normal.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF,
+    U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020,
+    U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "LinkR2 IBM Plex Mono";
+  src: url("/fonts/ibm-plex-mono-latin-400-normal.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191,
+    U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "LinkR2 IBM Plex Mono";
+  src: url("/fonts/ibm-plex-mono-latin-ext-400-italic.woff2") format("woff2");
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF,
+    U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020,
+    U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "LinkR2 IBM Plex Mono";
+  src: url("/fonts/ibm-plex-mono-latin-400-italic.woff2") format("woff2");
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191,
+    U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "LinkR2 IBM Plex Mono";
+  src: url("/fonts/ibm-plex-mono-latin-ext-500-normal.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF,
+    U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020,
+    U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "LinkR2 IBM Plex Mono";
+  src: url("/fonts/ibm-plex-mono-latin-500-normal.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191,
+    U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "LinkR2 IBM Plex Mono";
+  src: url("/fonts/ibm-plex-mono-latin-ext-600-normal.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF,
+    U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020,
+    U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "LinkR2 IBM Plex Mono";
+  src: url("/fonts/ibm-plex-mono-latin-600-normal.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191,
+    U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "LinkR2 IBM Plex Mono";
+  src: url("/fonts/ibm-plex-mono-latin-ext-700-normal.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF,
+    U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020,
+    U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "LinkR2 IBM Plex Mono";
+  src: url("/fonts/ibm-plex-mono-latin-700-normal.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191,
+    U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* Wordmark-only Instrument Sans subset used by the LinkR2 wordmark. */
+@font-face {
+  font-family: "LinkR2 Instrument Sans";
+  src: url("/fonts/instrument-sans-wordmark.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
 }
 
 @font-face {
@@ -263,11 +420,16 @@
   }
 
   body {
-    @apply bg-background text-foreground antialiased;
+    @apply bg-background text-foreground;
+    -webkit-font-smoothing: auto;
     margin: 0;
     height: 100%;
     overflow: hidden;
     overscroll-behavior: none;
+  }
+
+  .dark body {
+    @apply antialiased;
   }
 
   /* Desktop-app text rules: chrome never selects, only inputs, code/preview blocks,
@@ -346,7 +508,7 @@
 /* Usage meter: fill with transform, keep thresholds legible. */
 .usage-bar-fill {
   transform-origin: left;
-  transition: transform 700ms cubic-bezier(0.65, 0, 0.2, 1);
+  transition: transform 300ms var(--ease-out);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -357,9 +519,16 @@
 
 /* Rich previews */
 .markdown-preview {
+  box-sizing: border-box;
+  max-width: 810px;
+  margin-inline: auto;
+  padding: clamp(1.25rem, 4vw, 2.75rem) clamp(1.25rem, 4vw, 2rem) 4rem;
   color: var(--foreground);
-  font-size: 0.875rem;
-  line-height: 1.75;
+  font-size: 15px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .markdown-preview > :first-child {
@@ -380,11 +549,12 @@
 }
 
 .markdown-preview h1 {
-  font-size: 1.45rem;
+  font-size: 1.75rem;
+  letter-spacing: -0.015em;
 }
 
 .markdown-preview h2 {
-  font-size: 1.2rem;
+  font-size: 1.35rem;
 }
 
 .markdown-preview h3 {
@@ -426,6 +596,9 @@
 }
 
 .markdown-preview img {
+  cursor: zoom-in;
+  display: block;
+  margin: 1em auto;
   max-width: 100%;
   height: auto;
   border-radius: 0.5rem;
@@ -450,10 +623,62 @@
   padding: 0;
 }
 
-.markdown-preview table {
+.markdown-preview table,
+.text-data-table {
   border-collapse: collapse;
-  width: max-content;
-  min-width: 100%;
+  width: 100%;
+  table-layout: fixed;
+}
+
+.markdown-preview :is(th, td) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding-inline: clamp(2px, 0.85vw, 12px);
+}
+
+.markdown-preview pre,
+.markdown-preview .preview-code {
+  margin-block: 1em;
+  padding: 1em;
+  border-radius: 10px;
+  background: var(--muted);
+}
+
+.markdown-preview .preview-code pre {
+  margin: 0;
+  padding: 0;
+}
+
+.markdown-preview [type=checkbox] {
+  accent-color: var(--brand);
+}
+
+.markdown-preview li:has(input[type=checkbox]) {
+  list-style: none;
+}
+
+.text-viewer :is(.markdown-preview, .preview-code, .preview-code-fallback, .json-preview) {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.text-viewer :is(pre, code) {
+  tab-size: 2;
+}
+
+.text-viewer :is(.preview-code, .preview-code-fallback, .markdown-preview) :is(pre, code, .line),
+.text-viewer pre.preview-code-fallback {
+  max-width: 100%;
+  white-space: pre-wrap !important;
+  overflow-wrap: anywhere;
+}
+
+.text-viewer .preview-code .shiki .line {
+  display: inline;
+}
+
+.text-viewer .preview-code .shiki code {
+  font-size: inherit;
 }
 
 .markdown-preview th,
@@ -486,6 +711,61 @@
   white-space: nowrap;
 }
 
+.preview-table.text-data-table :is(th, td) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding-inline: clamp(2px, 0.85vw, 12px);
+}
+
+.text-viewer .sb-viewport {
+  container-type: inline-size;
+}
+
+/* Reflow wide tables as rows of labelled values before the cells get too narrow. */
+@container (width < 640px) {
+  .text-viewer table:has(tr > :nth-child(5)) {
+    --wide-row: grid;
+    --wide-head: none;
+    --wide-cell: block;
+  }
+}
+.text-viewer table:has(tr > :nth-child(9)) {
+  --wide-row: grid;
+  --wide-head: none;
+  --wide-cell: block;
+}
+
+.text-viewer :is(.markdown-preview table, .text-data-table) {
+  display: var(--wide-cell, table);
+}
+.text-viewer :is(.markdown-preview table, .text-data-table) tbody {
+  display: var(--wide-cell, table-row-group);
+}
+.text-viewer :is(.markdown-preview table, .text-data-table) tr {
+  display: var(--wide-row, table-row);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  border-bottom: 1px solid var(--border);
+}
+.text-viewer :is(.markdown-preview table, .text-data-table) td {
+  display: var(--wide-cell, table-cell);
+  max-width: none;
+  min-width: 0;
+}
+.text-viewer :is(.markdown-preview table, .text-data-table) td[data-label]::before {
+  display: var(--wide-cell, none);
+  content: attr(data-label);
+  color: var(--muted-foreground);
+  font-size: 12px;
+  margin-bottom: 0.25em;
+}
+.text-viewer table:has(td[data-label]) thead {
+  display: var(--wide-head, table-header-group);
+}
+.text-viewer .markdown-preview th {
+  display: var(--wide-cell, table-cell);
+  min-width: 0;
+}
+
 .preview-table th {
   background: var(--muted);
   font-weight: 600;
@@ -500,17 +780,16 @@
 
 .preview-code,
 .preview-code-fallback {
-  background: var(--muted);
   color: var(--foreground);
   font-family: var(--app-mono-font);
-  font-size: 12px;
-  line-height: 1.65;
+  font-size: 13px;
+  line-height: 1.75;
 }
 
 .preview-code .shiki {
   background: transparent !important;
   margin: 0;
-  padding: 1rem;
+  padding: 0;
 }
 
 .preview-code-fallback {
@@ -525,10 +804,9 @@
 }
 
 .json-row {
-  align-items: baseline;
-  display: flex;
-  gap: 0.15rem;
-  min-height: 1.4em;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  min-height: 1.75em;
   padding-bottom: 0.1rem;
   padding-right: 0.5rem;
 }
@@ -536,6 +814,27 @@
 .json-node > summary {
   cursor: pointer;
   list-style: none;
+  border-radius: 5px;
+}
+
+.json-node > summary:hover {
+  background: var(--brand-soft);
+}
+
+.json-node > summary::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: translateY(-2px) rotate(-45deg);
+  margin-inline: 3px 9px;
+  color: var(--muted-foreground);
+}
+
+.json-node[open] > summary::before {
+  transform: translateY(-3px) rotate(45deg);
 }
 
 .json-node > summary::-webkit-details-marker {
@@ -568,6 +867,7 @@
 }
 
 .json-count {
+  margin-inline: 4px;
   background: var(--muted);
   border-radius: 999px;
   color: var(--muted-foreground);
@@ -944,17 +1244,17 @@ html.view-mode-swap::view-transition-new(file-list) {
 }
 
 .file-tile-enter {
-  animation: file-tile-enter 380ms cubic-bezier(0.16, 1, 0.3, 1) var(--tile-delay, 0ms) backwards;
+  animation: file-tile-enter 320ms var(--ease-out-strong) var(--tile-delay, 0ms) backwards;
 }
 
 [data-nav="in"] .file-tile-enter {
   animation-name: file-tile-drill-in;
-  animation-duration: 360ms;
+  animation-duration: 320ms;
 }
 
 [data-nav="out"] .file-tile-enter {
   animation-name: file-tile-drill-out;
-  animation-duration: 340ms;
+  animation-duration: 320ms;
 }
 
 @keyframes view-swap-out {
@@ -1804,6 +2104,32 @@ html.view-mode-swap::view-transition-new(file-list) {
     inset 0 1px 0 rgba(255, 255, 255, 0.04);
 }
 
+/* Give tiles the final canvas width once. The scroll viewport still clips
+   them to the moving drawer edge, while toolbars and lists resize normally. */
+:root {
+  --inspector-width: 272px;
+}
+
+@media (min-width: 80rem) {
+  :root {
+    --inspector-width: 288px;
+  }
+}
+
+@supports (width: 100cqi) and selector(:has(> .inspector-drawer)) {
+  .workspace-layer {
+    container-type: inline-size;
+  }
+
+  .workspace-layer .file-tile-rail {
+    width: 100cqi;
+  }
+
+  .workspace-layer:has(> .inspector-drawer[aria-hidden="false"]) .file-tile-rail {
+    width: max(0px, calc(100cqi - var(--inspector-width)));
+  }
+}
+
 /* Frosted-glass outer desktop shell & dual floating sheets */
 .app-shell {
   background: var(--glass-shell-bg);
@@ -2065,17 +2391,8 @@ html[data-tauri] .app-sidebar-header {
 }
 
 /* Gate screens (setup/unlock/boot) sit inside one unified floating glass sheet. */
-html[data-tauri] .app-gate {
-  --gate-inset: 0px;
-}
-
-/* Overlay title bar: the native traffic lights float over the sheet's top-left, so
-   the gate's cloud video starts below them instead of underneath them. The margin
-   makes the video begin exactly where the stage's existing 48px drag strip ends
-   (48px strip - 10px stage padding), which is the app-wide title-bar axis the
-   traffic lights are centered on. */
-html[data-tauri] .gate-media {
-  margin-top: 2.375rem;
+html[data-tauri] .gate-header {
+  padding-left: calc(var(--traffic-lights-width, 60px) + 42px);
 }
 
 /* macOS menu bar tray popover: transparent native NSWindow + NSVisualEffectView
@@ -2203,6 +2520,156 @@ html[data-tauri] .app-drag-region {
   app-region: drag;
 }
 
+/* Full-screen viewer: keep the title and actions clear of the native traffic
+   lights while the top bar remains the desktop window drag region. */
+html[data-tauri] .image-viewer-topbar {
+  padding-left: calc(var(--traffic-lights-width, 60px) + 42px);
+}
+
+.image-viewer-sheet {
+  background: #f5f6f9;
+}
+
+.dark .image-viewer-sheet {
+  background: var(--glass-stage-bg);
+}
+
+/* Match imageViewMetrics without waiting a frame for ResizeObserver.
+   Keep the numeric inline dimensions as the fallback for older WebKit. */
+@supports (width: 100cqw) {
+  .image-viewer-stage {
+    container-type: size;
+  }
+
+  .image-viewer-fit {
+    --fit-w: max(1px, 100cqw - var(--photo-inset));
+    --fit-h: max(1px, 100cqh - var(--photo-inset));
+    width: min(var(--photo-width), var(--fit-w), var(--fit-h) * var(--photo-ratio)) !important;
+    height: min(var(--photo-height), var(--fit-h), var(--fit-w) / var(--photo-ratio)) !important;
+  }
+}
+
+/* Switch between decoded photos without a transparent or scaled frame. */
+@keyframes image-viewer-slide {
+  from { transform: translateX(var(--slide-offset)); }
+  to { transform: translateX(0); }
+}
+
+.image-viewer-enter-next { --slide-offset: 12px; }
+.image-viewer-enter-prev { --slide-offset: -12px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .image-viewer-enter-next,
+  .image-viewer-enter-prev {
+    animation: image-viewer-slide 180ms var(--ease-out-strong);
+  }
+}
+
+img[data-preview-hidden="true"] {
+  opacity: 0 !important;
+  transition: none !important;
+}
+
+@keyframes image-viewer-sheet-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.image-viewer-sheet-in {
+  animation: image-viewer-sheet-in 210ms var(--ease-out-strong) both;
+}
+
+@keyframes image-viewer-sheet-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+.image-viewer-sheet-closing {
+  animation: image-viewer-sheet-out 170ms var(--ease-out) 55ms both;
+}
+
+@keyframes image-viewer-sheet-out-fallback {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+}
+
+.image-viewer-sheet-closing-fallback {
+  animation: image-viewer-sheet-out-fallback 180ms var(--ease-out) both;
+}
+
+@keyframes image-viewer-chrome-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.image-viewer-chrome-in {
+  animation: image-viewer-chrome-in 220ms var(--ease-out-strong) 55ms both;
+}
+
+@keyframes image-viewer-chrome-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+.image-viewer-chrome-out {
+  animation: image-viewer-chrome-out 110ms var(--ease-out) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .image-viewer-sheet-in,
+  .image-viewer-chrome-in {
+    animation: motion-fade-in 120ms ease-out both;
+  }
+  .image-viewer-sheet-closing,
+  .image-viewer-sheet-closing-fallback,
+  .image-viewer-chrome-out {
+    animation: image-viewer-sheet-out 110ms ease-out both;
+  }
+}
+
+.image-viewer-checker {
+  background-color: #ffffff;
+  background-image: conic-gradient(
+    #e8eaef 90deg,
+    transparent 90deg 180deg,
+    #e8eaef 180deg 270deg,
+    transparent 270deg
+  );
+  background-size: 16px 16px;
+}
+
+.dark .image-viewer-checker {
+  background-color: #14161b;
+  background-image: conic-gradient(
+    #1d2027 90deg,
+    transparent 90deg 180deg,
+    #1d2027 180deg 270deg,
+    transparent 270deg
+  );
+}
+
 /* Onboarding choreography: directional transitions, editorial hero reveal, and subtle stagger */
 @keyframes onboarding-step-forward {
   from {
@@ -2285,10 +2752,11 @@ html[data-tauri] .app-drag-region {
   animation: onboarding-cta-swap 220ms var(--ease-out-strong) both;
 }
 
-/* Content reveal after loading completes: a quiet fade and 4px rise. */
+/* Animate the result group once. Release the transform afterwards so
+   selection, drag geometry and sticky descendants keep their usual layout. */
 @keyframes data-refresh-in {
   from {
-    opacity: 0;
+    opacity: 0.12;
     transform: translateY(4px);
   }
   to {
@@ -2298,7 +2766,18 @@ html[data-tauri] .app-drag-region {
 }
 
 .data-refresh-in {
-  animation: data-refresh-in 260ms var(--ease-out-strong) both;
+  animation: data-refresh-in 260ms var(--ease-out) backwards;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .data-empty-in {
+    animation: motion-fade-in 170ms var(--ease-out) backwards;
+  }
+
+  /* Fast responses never flash a skeleton. Results never wait for this timer. */
+  .data-placeholder {
+    animation: motion-fade-in 150ms var(--ease-out) 100ms backwards;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -2727,4 +3206,51 @@ html[data-optical-font="adjusted"] :is(
   border-color: var(--brand);
   box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--brand) 22%, transparent),
     0 1px 3px rgba(15, 23, 42, 0.22);
+}
+
+/* This fixed-size pocket blurs only the paper inside the icon. Keep it
+   independent of the shell blur utilities suspended during layout changes. */
+.folder-glass-front {
+  -webkit-backdrop-filter: blur(8px) saturate(190%);
+  backdrop-filter: blur(8px) saturate(190%);
+}
+
+/* Avoid backdrop resampling while the window or stage width is changing. */
+html:is([data-resizing], [data-sidebar-transition]) :is(
+  .glass-stage, .glass-sidebar, .glass-pill, .btn-toolbar-primary,
+  [class*="backdrop-blur"], [data-slot="dialog-overlay"]
+) {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+[data-grid-item="true"]:focus-visible,
+[data-local-row]:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+  border-radius: 12px;
+}
+
+.selection-marquee {
+  border: 1px solid color-mix(in srgb, var(--brand) 75%, transparent);
+  background-color: color-mix(in srgb, var(--brand) 14%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-pulse, .status-pulse, .file-tile-enter,
+  [data-nav] .file-tile-enter, .data-refresh-in,
+  .onboarding-stagger, .onboarding-hero-reveal {
+    animation: none !important;
+  }
+
+  [data-slot="progress-indicator"], .usage-bar-fill,
+  [data-grid-item="true"], [data-grid-item="true"] *,
+  [data-sonner-toast], [data-sonner-toast] * {
+    transition: none !important;
+  }
+
+  [data-grid-item="true"]:is(:hover, :active) > div {
+    translate: none !important;
+    scale: none !important;
+  }
 }

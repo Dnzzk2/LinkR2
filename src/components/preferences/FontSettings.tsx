@@ -2,6 +2,7 @@ import { RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FontPicker } from "./FontPicker";
 import { useFonts } from "@/hooks/useFonts";
+import { pickerFontId } from "@/lib/fontPickerModel";
 import { DEFAULT_FONTS } from "@/lib/fonts";
 import { useI18n } from "@/lib/i18n";
 import { SettingsCardFooter, SettingsSection } from "./SettingsSection";
@@ -15,7 +16,7 @@ export function FontSettings() {
       description={t("菜单和文件名使用界面字体，链接、对象键和代码使用等宽字体。")}
       cardClassName="@container"
     >
-      <div className="grid gap-4 px-5 py-4 @[420px]:grid-cols-2">
+      <div className="grid gap-3 px-5 py-4 @[504px]:grid-cols-2">
         <FontPicker role="ui" />
         <FontPicker role="mono" />
       </div>
@@ -36,7 +37,7 @@ export function FontSettings() {
           variant="ghost"
           size="sm"
           className="-mr-2 gap-1.5 text-xs text-muted-foreground"
-          disabled={fonts.ui === DEFAULT_FONTS.ui && fonts.mono === DEFAULT_FONTS.mono}
+          disabled={pickerFontId("ui", fonts.ui) === DEFAULT_FONTS.ui && fonts.mono === DEFAULT_FONTS.mono}
           onClick={() => setFonts(DEFAULT_FONTS)}
         >
           <RotateCcw className="size-3.5" />

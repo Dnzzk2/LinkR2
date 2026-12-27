@@ -1,17 +1,17 @@
-import { useCallback, useEffect, useState, type RefObject } from "react";
+import { DEFAULT_ACCOUNT_QUOTA } from "@/lib/quotaPolicy";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import {
-  Activity,
   FolderOpen,
   FolderPlus,
   Globe2,
-  RefreshCw,
   Search,
   Settings2,
   Upload,
   X,
 } from "lucide-react";
 
+import { RefreshIcon } from "@/components/RefreshIcon";
 import { AsyncButton } from "@/components/AsyncButton";
 import { Button } from "@/components/ui/button";
 import { ErrorState } from "@/components/ui/error-state";
@@ -25,11 +25,14 @@ import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { FileListSkeleton } from "@/components/FileListSkeleton";
-import { BucketUsageStrip } from "@/components/BucketUsageStrip";
+import { BillingPeriod, UsageMeta } from "@/components/BillingPeriod";
+import { BucketUsageStrip, type BucketUsageState } from "@/components/BucketUsageStrip";
 import { UsageMetricsPanel } from "@/components/UsageMetricsPanel";
 import { preloadPreview } from "@/lib/preload";
 import { GlobalSearchResults } from "@/components/GlobalSearchResults";
 import { ObjectsGrid } from "@/components/ObjectsGrid";
+import { ObjectDisplayControls } from "@/components/objects-grid/ObjectDisplayControls";
+import { readObjectDisplay, saveObjectDisplay, type ObjectDisplay } from "@/lib/objectSort";
 import { PageHeader } from "@/components/PageHeader";
 import { useI18n } from "@/lib/i18n";
 import { bucketDisplayName } from "@/lib/paths";
@@ -38,7 +41,7 @@ import type { UseFileActionsApi } from "@/hooks/useFileActions";
 import type { UseGlobalSearchApi } from "@/hooks/useGlobalSearch";
 import type { UseListingApi } from "@/hooks/useListing";
 import type { UseUploadsApi } from "@/hooks/useUploads";
-import type { ConnectionInfo, FileEntry, Usage } from "@/types";
+import type { ConnectionInfo, FileEntry } from "@/types";
 
 type SelectionApi = {
   selected: Set<string>;
@@ -62,7 +65,7 @@ type FileBrowserViewProps = {
   onPreview: (file: FileEntry, list?: FileEntry[]) => void;
   onDetails: (file: FileEntry) => void;
   onDownload: (file: FileEntry) => void;
-  onDownloadMany: (files: FileEntry[], zipPrefix: string) => void;
+  onDownloadMany: (files: FileEntry[]) => void;
   onDownloadSelected: () => void;
   onOpenUsageSettings?: () => void;
   usageRevision?: number;
@@ -94,20 +97,17 @@ export function FileBrowserView({
 }: FileBrowserViewProps) {
   const { t } = useI18n();
   const [searchFocused, setSearchFocused] = useState(false);
+  const [display, setDisplay] = useState(readObjectDisplay);
+  const searchBlurTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(searchBlurTimer.current), []);
+  function changeDisplay(next: ObjectDisplay) {
+    setDisplay(next);
+    saveObjectDisplay(next);
+    searchInput.current?.closest("[data-stage-column]")?.querySelector(".app-scroll")?.scrollTo({ top: 0 });
+  }
   const [isScrolled, setIsScrolled] = useState(false);
   const [usageRefreshTick, setUsageRefreshTick] = useState(0);
-  const [usageMeta, setUsageMeta] = useState<{
-    source?: Usage["source"];
-    loading: boolean;
-  }>({ loading: false });
-  const handleUsageStateChange = useCallback(
-    (next: { source?: Usage["source"]; loading: boolean }) => {
-      setUsageMeta((prev) =>
-        prev.source === next.source && prev.loading === next.loading ? prev : next,
-      );
-    },
-    [],
-  );
+  const [usageState, setUsageState] = useState<BucketUsageState | null>(null);
 
   const {
     bucket,
@@ -162,7 +162,7 @@ export function FileBrowserView({
     function handlePaste(event: ClipboardEvent) {
       const target = event.target as HTMLElement | null;
       if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
-      if (document.querySelector('[data-slot="dialog-content"]')) return;
+      if (document.querySelector('[data-stage-preview="true"], [data-slot="dialog-content"]')) return;
       const items = event.clipboardData?.items;
       if (!items || items.length === 0) return;
 
@@ -220,23 +220,20 @@ export function FileBrowserView({
 
   // The markup uses the app-level names for these callbacks.
   const setPreview = onPreview;
-  const setDetailsFile = onDetails;
   const downloadFile = onDownload;
   const downloadFiles = onDownloadMany;
   const openFolder = onOpenFolder;
 
-  const quota = activeConnection?.quota ?? {
-    storageGB: 10,
-    classA: 1_000_000,
-    classB: 10_000_000,
-  };
+  const quota = activeConnection?.quota ?? DEFAULT_ACCOUNT_QUOTA;
   const displayBucket = bucketDisplayName(activeConnection, bucket);
+  const usageMeta = usageState?.connectionId === connectionId && usageState.bucket === bucket
+    ? usageState : null;
   const usageSubtitle = (() => {
     const label = activeConnection?.accountLabel?.trim() || activeConnection?.name || "";
     const parts = [label && label !== displayBucket ? label : null];
-    if (usageMeta.source === "cloudflare") {
+    if (usageMeta?.usage?.source === "cloudflare") {
       parts.push(t("Cloudflare Analytics"));
-    } else if (usageMeta.source === "local") {
+    } else if (usageMeta?.usage?.source === "local") {
       parts.push(t("本地扫描 + 账本"));
     }
     return parts.filter(Boolean).join(" · ");
@@ -247,29 +244,35 @@ export function FileBrowserView({
       {bucketTab === "usage" ? (
         <>
           <PageHeader
-            metaIcon={<Activity className="size-3.5" />}
-            meta={usageSubtitle || undefined}
+            left={
+              <UsageMeta status={usageSubtitle}>
+                {usageMeta?.usage && (
+                  <BillingPeriod usage={usageMeta.usage} onSettings={onOpenUsageSettings} />
+                )}
+              </UsageMeta>
+            }
           >
             {onOpenUsageSettings ? (
               <button
                 type="button"
                 onClick={onOpenUsageSettings}
+                aria-label={t("设置")}
                 className="btn-toolbar-secondary inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors"
               >
                 <Settings2 className="size-3.5 text-muted-foreground" />
-                <span>{t("设置")}</span>
+                <span className="hidden @[410px]/toolbar:inline">{t("设置")}</span>
               </button>
             ) : null}
             <button
               type="button"
               onClick={() => setUsageRefreshTick((n) => n + 1)}
-              disabled={usageMeta.loading}
-              className="btn-toolbar-primary inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors disabled:opacity-50"
+              disabled={usageMeta?.loading}
+              aria-busy={usageMeta?.loading}
+              aria-label={t("刷新")}
+              className="btn-toolbar-primary inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors"
             >
-              <RefreshCw
-                className={cn("size-3.5", usageMeta.loading && "animate-spin")}
-              />
-              <span>{t("刷新")}</span>
+              <RefreshIcon busy={usageMeta?.loading} />
+              <span className="hidden @[410px]/toolbar:inline">{t("刷新")}</span>
             </button>
           </PageHeader>
           <div className="mt-5 space-y-5">
@@ -279,13 +282,14 @@ export function FileBrowserView({
               quota={quota}
               mode="expanded"
               refreshRevision={usageRefreshTick + usageRevision}
-              onStateChange={handleUsageStateChange}
+              onStateChange={setUsageState}
             />
             <UsageMetricsPanel
               connectionId={connectionId}
+              billingStart={usageMeta?.usage?.periodStart}
               buckets={[bucket]}
               lockedBucket={bucket}
-              quotaStorage={quota.storageGB * 1024 * 1024 * 1024}
+              quotaStorage={quota.storageGB * 1_000_000_000}
               refreshRevision={usageRefreshTick + usageRevision}
               onConfigure={onOpenUsageSettings}
             />
@@ -301,25 +305,27 @@ export function FileBrowserView({
           >
             <PageHeader
               left={
-                <div className="relative h-8 w-full min-w-[128px] max-w-[260px]">
+                <div className="relative h-8 w-full min-w-0 max-w-[260px]">
                   <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
                   <Input
                     ref={searchInput}
                     value={query}
-                    onFocus={() => setSearchFocused(true)}
-                    onBlur={() =>
-                      window.setTimeout(() => {
-                        setSearchFocused(false);
-                      }, 150)
-                    }
+                    onFocus={() => {
+                      window.clearTimeout(searchBlurTimer.current);
+                      setSearchFocused(true);
+                    }}
+                    onBlur={() => {
+                      searchBlurTimer.current = window.setTimeout(() => setSearchFocused(false), 150);
+                    }}
                     onChange={(event) => {
                       setQuery(event.target.value);
                       if (globalSearch) exitGlobalSearch();
                     }}
-                    placeholder={t("筛选或搜索…")}
-                    aria-label={t("搜索文件")}
+                    placeholder={t("筛选当前文件夹…")}
+                    aria-label={t("筛选当前文件夹或搜索整桶")}
                     className="h-8 w-full rounded-lg bg-card/80 py-0 pr-7 pl-8 text-xs leading-none shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:bg-white/[0.04]"
                     onKeyDown={(event) => {
+                      if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                       if (event.key === "Enter") {
                         event.preventDefault();
                         setSearchFocused(false);
@@ -385,6 +391,7 @@ export function FileBrowserView({
                 </div>
               }
             >
+              {!globalSearch ? <ObjectDisplayControls display={display} onChange={changeDisplay} /> : null}
               <Tooltip>
                 <TooltipTrigger asChild>
                   <button
@@ -408,7 +415,7 @@ export function FileBrowserView({
                     onClick={() => refresh(true)}
                     className="btn-toolbar-secondary inline-flex size-8 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:text-foreground"
                   >
-                    <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
+                    <RefreshIcon busy={loading} />
                   </button>
                 </TooltipTrigger>
                 <TooltipContent>{t("刷新")}</TooltipContent>
@@ -424,7 +431,7 @@ export function FileBrowserView({
                     <span>{t("上传")}</span>
                   </button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-56">
+                <DropdownMenuContent align="end" className="w-max min-w-56 whitespace-nowrap">
                   <DropdownMenuItem onSelect={() => fileInput.current?.click()}>
                     <Upload /> {t("上传文件")}
                   </DropdownMenuItem>
@@ -464,6 +471,11 @@ export function FileBrowserView({
                 onChange={(event) => void handleZipInput(event)}
               />
             </PageHeader>
+            {!globalSearch && listing?.nextToken ? (
+              <p className="mt-2 text-[11px] text-muted-foreground">
+                {t("已加载 {count} 项，仅对已加载项排序", { count: listing.folders.length + listing.files.length })}
+              </p>
+            ) : null}
           </div>
 
           <ScrollArea
@@ -474,7 +486,10 @@ export function FileBrowserView({
               onScroll: (event) => setIsScrolled(event.currentTarget.scrollTop > 4),
             }}
           >
-            <div className="app-stage-rail flex min-h-full w-full flex-col px-5 pt-1 pb-20 md:px-7">
+            <div className={cn(
+              "app-stage-rail flex min-h-full w-full flex-col px-5 pt-1 pb-20 md:px-7",
+              !globalSearch && display.layout === "grid" && "file-tile-rail",
+            )}>
           {dragging
             ? createPortal(
                 <div
@@ -524,7 +539,7 @@ export function FileBrowserView({
               onExit={exitGlobalSearch}
               onPreview={setPreview}
               onDownload={(file) => void downloadFile(file)}
-              onDetails={setDetailsFile}
+              onDetails={onDetails}
               onOpenFolder={(nextPrefix) => {
                 exitGlobalSearch();
                 openFolder(nextPrefix);
@@ -536,7 +551,7 @@ export function FileBrowserView({
               selected={searchSelected}
               onToggle={toggleSearchSelected}
               onToggleAll={toggleAllSearchSelected}
-              onDownloadSelected={() => downloadFiles(searchSelectedFiles(), "")}
+              onDownloadSelected={() => downloadFiles(searchSelectedFiles())}
               onDeleteSelected={deleteSearchSelected}
               onClearSelection={() => setSearchSelected(new Set())}
             />
@@ -564,20 +579,22 @@ export function FileBrowserView({
               )}
             >
               <ObjectsGrid
+                display={display}
+                onDisplayChange={changeDisplay}
                 connectionId={connectionId}
                 bucket={bucket}
                 publicBaseUrl={publicBaseUrl}
                 folders={listing.folders}
                 files={listing.files}
                 query={query}
-                hasPrefix={prefix.length > 0}
+                prefix={listing.prefix}
                 selected={selected}
                 onSelectSet={setSelected}
                 onToggle={toggleSelected}
                 onToggleAll={toggleAllSelected}
                 onOpenFolder={openFolder}
                 onDeleteFolder={setPendingFolderDelete}
-                onDetails={setDetailsFile}
+                onDetails={onDetails}
                 onPreview={setPreview}
                 onMove={openMove}
                 onCopy={openCopy}
@@ -615,7 +632,7 @@ export function FileBrowserView({
               />
             </div>
           ) : loading ? (
-            <FileListSkeleton rows={showFileSkeleton ? 6 : 0} viewMode="grid" />
+            <FileListSkeleton rows={showFileSkeleton ? 6 : 0} viewMode={display.layout} />
           ) : null}
 
           {listing?.nextToken ? (

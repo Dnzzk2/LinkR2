@@ -1,37 +1,42 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { confirmedLocalDeletes, DEFAULT_TRASH_LOCAL } from "../localDelete";
+import { localDeletePlan, DEFAULT_TRASH_LOCAL } from "../localDelete";
+import type { LocalFileEntry } from "../../types";
 
-const first = {
-  spaceId: "s1", spaceName: "Demo", relativePath: "photo.jpg", name: "photo.jpg",
-  keys: ["a"], exists: true, fingerprint: "v1",
+const photo: LocalFileEntry = {
+  relativePath: "cards/ photo.jpg", name: " photo.jpg", version: "v1", fingerprint: "hash",
+  contentType: "image/jpeg", lastModified: "", size: 3, uploads: [],
 };
-const second = { ...first, relativePath: "b.jpg", keys: ["b"] };
 
 test("cloud deletion defaults to retaining local files", () => {
   assert.equal(DEFAULT_TRASH_LOCAL, false);
 });
 
-test("cloud-only deletion has no local cleanup plan", () => {
-  assert.equal(confirmedLocalDeletes([], ["remote-key"]).size, 0);
+test("a confirmation captures the exact file path and version before a refresh", () => {
+  const selected = { ...photo };
+  const plan = localDeletePlan("A", [selected]);
+  selected.relativePath = "new";
+  selected.version = "v2";
+  assert.deepEqual(plan, { spaceId: "A", items: [
+    { path: "cards/ photo.jpg", version: "v1", fingerprint: "hash", intent: "local" },
+  ] });
 });
 
-test("unconfirmed cloud deletes never trash a local original", () => {
-  assert.equal(confirmedLocalDeletes([first], []).size, 0);
-  assert.equal(confirmedLocalDeletes([{ ...first, keys: [] }], ["a"]).size, 0);
-  assert.equal(confirmedLocalDeletes([{ ...first, fingerprint: "" }], ["a"]).size, 0);
+test("visible receipts cannot implicitly add a remote action", () => {
+  const uploads = [{ key: "key" }] as LocalFileEntry["uploads"];
+  assert.deepEqual(localDeletePlan("A", [{ ...photo, uploads }]), localDeletePlan("A", [photo]));
 });
 
-test("partial deletes keep failed files and shared originals", () => {
-  const shared = { ...first, relativePath: "shared.jpg", keys: ["a", "b"] };
-  const result = confirmedLocalDeletes([first, second, shared], ["a"]);
-  assert.deepEqual([...result.get("s1")!], [["photo.jpg", "v1"]]);
-  assert.equal(confirmedLocalDeletes([shared], ["a", "b"]).size, 1);
+test("a missing version never gets filled from another item", () => {
+  const result = localDeletePlan("B", [photo, { name: "folder", relativePath: "folder" }]);
+  assert.deepEqual(result.items[1], { path: "folder", version: "", intent: "local" });
 });
 
-test("deletion retains the exact path and version per space", () => {
-  const other = { ...first, spaceId: "s2", relativePath: " photo.jpg", fingerprint: "v2" };
-  const result = confirmedLocalDeletes([first, other], ["a"]);
-  assert.equal(result.get("s1")?.get("photo.jpg"), "v1");
-  assert.equal(result.get("s2")?.get(" photo.jpg"), "v2");
+test("same-name local files in different spaces retain independent versions", () => {
+  const a = localDeletePlan("A", [photo]);
+  const b = localDeletePlan("B", [{ ...photo, version: "v2" }]);
+  assert.equal(a.spaceId, "A");
+  assert.equal(b.spaceId, "B");
+  assert.equal(a.items[0].version, "v1");
+  assert.equal(b.items[0].version, "v2");
 });

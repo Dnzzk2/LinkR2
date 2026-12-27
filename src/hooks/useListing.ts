@@ -97,6 +97,8 @@ export function useListing({ activeConnectionId, t, onMutate }: ListingInput) {
     const nextConnection = currentConnectionRef.current;
     const nextBucket = currentBucketRef.current;
     const nextPrefix = data.prefix;
+    const sameLocation = prev?.connectionId === nextConnection &&
+      prev.bucket === nextBucket && prev.prefix === nextPrefix;
     lastCommittedLocation.current = {
       connectionId: nextConnection,
       bucket: nextBucket,
@@ -130,7 +132,8 @@ export function useListing({ activeConnectionId, t, onMutate }: ListingInput) {
     const update = () => {
       flushSync(() => {
         setListing(data);
-        setNavDirection(nextDirection);
+        // Changing data-nav would replay the tile entrance on a same-folder refresh.
+        if (!sameLocation) setNavDirection(nextDirection);
         setLoadId((value) => value + 1);
         setLoading(false);
       });
@@ -142,8 +145,10 @@ export function useListing({ activeConnectionId, t, onMutate }: ListingInput) {
     };
     const root = document.documentElement;
     const canTransitionFileList =
+      !sameLocation &&
+      data.files.length + data.folders.length <= 30 &&
       supportsViewTransition &&
-      !prefersReducedMotion &&
+      !prefersReducedMotion() &&
       Boolean(doc.startViewTransition) &&
       !root.classList.contains("auth-transition") &&
       Boolean(document.querySelector(".file-list"));
@@ -276,6 +281,9 @@ export function useListing({ activeConnectionId, t, onMutate }: ListingInput) {
   const clearListingCache = useCallback(() => listingCache.current.clear(), []);
 
   const resetListingState = useCallback(() => {
+    listingCache.current.clear();
+    locationGenRef.current.bump();
+    lastCommittedLocation.current = null;
     setBuckets([]);
     setBucket("");
     setPrefix("");

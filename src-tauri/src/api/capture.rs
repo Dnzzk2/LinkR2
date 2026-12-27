@@ -28,11 +28,6 @@ pub(super) fn set_port(port: u16) {
     let _ = PORT.set(port);
 }
 
-pub(crate) fn reset() {
-    let _guard = PAIRING_LOCK.lock().ok();
-    let _ = vault::clear_capture_pairing();
-}
-
 pub(super) fn is_capture_path(path: &str) -> bool {
     matches!(path, STATUS_PATH | TARGETS_PATH | FOLDERS_PATH | IMAGE_PATH)
 }
@@ -120,8 +115,11 @@ pub(super) async fn revoke(headers: HeaderMap) -> Response {
     if !authorized(&headers) {
         return error(StatusCode::UNAUTHORIZED, "请先解锁 LinkR2。");
     }
-    reset();
-    Json(json!({"ok": true})).into_response()
+    let _guard = PAIRING_LOCK.lock().expect("capture pairing lock");
+    match vault::clear_capture_pairing() {
+        Ok(()) => Json(json!({"ok": true})).into_response(),
+        Err(cause) => super::vault_error(cause),
+    }
 }
 
 fn extension_origin(headers: &HeaderMap) -> Option<&str> {
@@ -154,7 +152,7 @@ fn verify_headers(headers: &HeaderMap) -> AuthVerdict {
     let Some(pairing) = vault::capture_pairing() else {
         return AuthVerdict::Invalid;
     };
-    if pairing.token != token {
+    if !pairing.matches(token) {
         return AuthVerdict::Invalid;
     }
     if let Some(bound) = pairing.origin.as_deref() {
@@ -164,6 +162,9 @@ fn verify_headers(headers: &HeaderMap) -> AuthVerdict {
     }
     if !vault::is_unlocked() {
         return AuthVerdict::Locked;
+    }
+    if pairing.origin.is_some() {
+        return AuthVerdict::Allowed;
     }
     match vault::bind_capture_origin(token, origin) {
         Ok(true) => AuthVerdict::Allowed,

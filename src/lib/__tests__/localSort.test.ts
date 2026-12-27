@@ -96,6 +96,7 @@ test("filterAndSortLocalFiles supports natural name order, size/type/time sort, 
     query: "",
     sort: { field: "modified", dir: "desc" },
     cloudFilter: "uploaded",
+    statusByPath: new Map([["img-2.jpg", "uploaded"]]),
   });
   assert.deepEqual(
     uploadedOnly.map((f) => f.name),
@@ -148,8 +149,10 @@ test("filterAndSortLocalFolders and summarizeLocalDirectory return accurate tota
     totalBytes: 3500,
     statusCounts: {
       local_only: 1,
-      uploaded: 1,
+      uploaded: 0,
       locally_modified: 0,
+      cloud_changed: 0,
+      unverified: 1,
       cloud_missing: 0,
       association_error: 0,
     },
@@ -204,6 +207,8 @@ test("all five material states can be filtered and summarized", () => {
     local_only: 1,
     uploaded: 1,
     locally_modified: 1,
+    cloud_changed: 0,
+    unverified: 0,
     cloud_missing: 1,
     association_error: 1,
   });

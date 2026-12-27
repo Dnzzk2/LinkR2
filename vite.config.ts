@@ -3,7 +3,9 @@ import react from "@vitejs/plugin-react";
 import { fileURLToPath, URL } from "node:url";
 import { defineConfig } from "vite";
 
-const apiTarget = process.env.VITE_API_TARGET || "http://127.0.0.1:8788";
+// The development proxy carries a per-launch desktop token. Its upstream
+// must be the loopback server started by the dev scripts.
+const apiTarget = "http://127.0.0.1:8788";
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
@@ -19,7 +21,11 @@ export default defineConfig({
     proxy: {
       "/api": {
         target: apiTarget,
-        changeOrigin: false,
+        changeOrigin: true,
+      },
+      "/preview-media": {
+        target: apiTarget,
+        changeOrigin: true,
       },
     },
   },

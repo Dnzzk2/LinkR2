@@ -28,7 +28,6 @@ type ConnectionsInput = {
   setView: (view: AppView) => void;
   setSelected: (next: Set<string>) => void;
   setPreview: (file: FileEntry | null) => void;
-  setDetailsFile: (file: FileEntry | null) => void;
   setPendingDelete: (file: FileEntry | null) => void;
   setPendingFolderDelete: (folder: { prefix: string; name: string } | null) => void;
   setBucket: (bucket: string) => void;
@@ -55,7 +54,6 @@ export function useConnections({
   setView,
   setSelected,
   setPreview,
-  setDetailsFile,
   setPendingDelete,
   setPendingFolderDelete,
   setBucket,
@@ -67,7 +65,8 @@ export function useConnections({
   setUsageSettings,
   resetListingState,
 }: ConnectionsInput) {
-  const suppressLocationSave = useRef(false);
+  const [suppressLocationSave, setSuppressLocationSave] = useState(false);
+  const activation = useRef(0);
   const [credentialsRevision, setCredentialsRevision] = useState(0);
 
   const bumpCredentialsRevision = useCallback(() => {
@@ -166,7 +165,10 @@ export function useConnections({
     initialBucket?: string,
     initialPrefix?: string,
   ) => {
-    suppressLocationSave.current = true;
+    const generation = ++activation.current;
+    // Background discovery during a local restore must not freeze local
+    // navigation. Only a pending cloud destination needs to defer history.
+    setSuppressLocationSave(selectBucket);
     setConnectionHealth((current) => ({ ...current, [connection.id]: "testing" }));
     setActiveConnectionId(connection.id);
     setActiveConnection(connection.id);
@@ -183,6 +185,7 @@ export function useConnections({
       const buckets = connection.bucket
         ? [{ name: connection.bucket }]
         : (await api.buckets(connection.id)).buckets;
+      if (generation !== activation.current) return;
       setBuckets(buckets);
       setBucketsByConnection((current) => ({ ...current, [connection.id]: buckets }));
       if (selectBucket) {
@@ -199,6 +202,7 @@ export function useConnections({
       setConnectionHealth((current) => ({ ...current, [connection.id]: "ok" }));
       clearIssue(connection.id);
     } catch (cause) {
+      if (generation !== activation.current) return;
       setConnectionHealth((current) => ({ ...current, [connection.id]: "error" }));
       setConnectionIssues((current) => ({
         ...current,
@@ -206,11 +210,12 @@ export function useConnections({
       }));
       throw cause;
     } finally {
-      suppressLocationSave.current = false;
+      if (generation === activation.current) setSuppressLocationSave(false);
     }
   }, []);
 
   function openOverview() {
+    cancelActivation();
     setView("objects");
     setBucket("");
     setPrefix("");
@@ -218,10 +223,10 @@ export function useConnections({
     setListing(null);
     setSelected(new Set());
     setPreview(null);
-    setDetailsFile(null);
   }
 
   function changeBucket(nextBucket: string) {
+    cancelActivation();
     if (activeConnectionId) {
       setExpandedConnections((current) => new Set(current).add(activeConnectionId));
     }
@@ -237,15 +242,14 @@ export function useConnections({
     setQuery("");
     setListing(null);
     setPreview(null);
-    setDetailsFile(null);
     setPendingDelete(null);
     setPendingFolderDelete(null);
     setSelected(new Set());
   }
 
   async function changeConnection(connection: ConnectionInfo) {
+    setView("objects");
     if (connection.id === activeConnectionId) {
-      setView("objects");
       return;
     }
     try {
@@ -398,6 +402,7 @@ export function useConnections({
 
   async function openBucketEntry(connection: ConnectionInfo, name: string) {
     if (connection.id !== activeConnectionId) {
+      setView("objects");
       try {
         await activateConnection(connection, true, name);
       } catch (cause) {
@@ -534,7 +539,13 @@ export function useConnections({
     }
   }
 
+  function cancelActivation() {
+    activation.current++;
+    setSuppressLocationSave(false);
+  }
+
   return {
+    cancelActivation,
     connections,
     setConnections,
     connectionOpen,

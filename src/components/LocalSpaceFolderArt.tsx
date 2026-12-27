@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { PreviewImage } from "@/components/PreviewMedia";
+import { useId, useState } from "react";
 
 import documentDark from "@/assets/spacedrive-icons/Document.webp";
 import documentLight from "@/assets/spacedrive-icons/Document_Light.webp";
@@ -8,111 +9,7 @@ import { extensionOf, fileKind } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { LocalFileEntry } from "@/types";
 
-const localFolderPreviewCache = new Map<string, LocalFileEntry[]>();
-const localFolderPreviewInflight = new Map<string, Promise<LocalFileEntry[]>>();
-
-export function invalidateLocalFolderPreview(spaceId: string, relativePath?: string) {
-  if (!relativePath) {
-    for (const key of localFolderPreviewCache.keys()) {
-      if (key.startsWith(`${spaceId}:`)) localFolderPreviewCache.delete(key);
-    }
-    return;
-  }
-  localFolderPreviewCache.delete(`${spaceId}:${relativePath}`);
-}
-
-function pickLocalPreviewFiles(files: LocalFileEntry[]): LocalFileEntry[] {
-  if (files.length === 0) return [];
-  const images = files.filter(
-    (f) => fileKind(f.name) === "image" || f.contentType.startsWith("image/"),
-  );
-  const others = files.filter(
-    (f) => !(fileKind(f.name) === "image" || f.contentType.startsWith("image/")),
-  );
-  return [...images, ...others].slice(0, 2);
-}
-
-function useLocalFolderPreviewFiles(
-  spaceId: string,
-  relativePath: string,
-  tileRef: React.RefObject<HTMLDivElement | null>,
-): LocalFileEntry[] {
-  const cacheKey = `${spaceId}:${relativePath}`;
-  const [files, setFiles] = useState<LocalFileEntry[]>(
-    () => localFolderPreviewCache.get(cacheKey) ?? [],
-  );
-
-  useEffect(() => {
-    const cached = localFolderPreviewCache.get(cacheKey);
-    if (cached) {
-      setFiles(cached);
-      return;
-    }
-    setFiles([]);
-    const node = tileRef.current;
-    if (!node) return;
-
-    let cancelled = false;
-    const load = () => {
-      let req = localFolderPreviewInflight.get(cacheKey);
-      if (!req) {
-        req = api
-          .listLocal(spaceId, relativePath)
-          .then((res) => {
-            const picked = pickLocalPreviewFiles(res.files);
-            localFolderPreviewCache.set(cacheKey, picked);
-            return picked;
-          })
-          .catch(() => {
-            localFolderPreviewCache.set(cacheKey, []);
-            return [];
-          })
-          .finally(() => {
-            localFolderPreviewInflight.delete(cacheKey);
-          });
-        localFolderPreviewInflight.set(cacheKey, req);
-      }
-      void req.then((picked) => {
-        if (!cancelled) setFiles(picked);
-      });
-    };
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          observer.disconnect();
-          load();
-        }
-      },
-      { rootMargin: "140px" },
-    );
-    observer.observe(node);
-
-    return () => {
-      cancelled = true;
-      observer.disconnect();
-    };
-  }, [cacheKey, relativePath, spaceId, tileRef]);
-
-  return files;
-}
-
-function LocalFolderPeekSheet({
-  spaceId,
-  file,
-  position,
-}: {
-  spaceId: string;
-  file?: LocalFileEntry;
-  position: "left" | "right";
-}) {
-  const [imgError, setImgError] = useState(false);
-  const isImage =
-    Boolean(file) &&
-    (fileKind(file!.name) === "image" || file!.contentType.startsWith("image/"));
-  const thumb = isImage && file ? api.localThumbUrl(spaceId, file.relativePath, 160) : null;
-  const showImage = Boolean(thumb && !imgError);
-
+function LocalFolderSheet({ position }: { position: "left" | "right" }) {
   const placementClass =
     position === "left"
       ? "left-[14px] top-[10px] w-[42px] h-[34px] -rotate-[4deg] group-hover/item:-translate-y-[3px] group-hover/item:-rotate-[6deg]"
@@ -126,26 +23,10 @@ function LocalFolderPeekSheet({
         placementClass,
       )}
     >
-      {showImage ? (
-        <img
-          src={thumb!}
-          alt=""
-          loading="lazy"
-          decoding="async"
-          draggable={false}
-          onError={() => setImgError(true)}
-          className="h-full w-full object-cover"
-        />
-      ) : file ? (
-        <div className="flex h-full w-full items-center justify-center bg-gradient-to-b from-white to-slate-100 dark:from-[#263246] dark:to-[#1a2230]">
-          <FileTypeIcon name={file.name} size={15} />
-        </div>
-      ) : (
-        <div className="flex h-full w-full flex-col justify-center gap-[3px] bg-gradient-to-b from-white to-sky-50/90 px-2 dark:from-white/20 dark:to-white/10">
-          <span className="h-[2px] w-3/4 rounded-full bg-sky-200/90 dark:bg-white/25" />
-          <span className="h-[2px] w-1/2 rounded-full bg-sky-200/70 dark:bg-white/18" />
-        </div>
-      )}
+      <div className="flex h-full w-full flex-col justify-center gap-[3px] bg-gradient-to-b from-white to-sky-50/90 px-2 dark:from-white/20 dark:to-white/10">
+        <span className="h-[2px] w-3/4 rounded-full bg-sky-200/90 dark:bg-white/25" />
+        <span className="h-[2px] w-1/2 rounded-full bg-sky-200/70 dark:bg-white/18" />
+      </div>
     </div>
   );
 }
@@ -172,15 +53,7 @@ export function LocalFolderClipDefs() {
 }
 
 /** Sculpted frosted liquid-glass macOS folder matching LinkR2's R2 bucket grid. */
-export function LocalFolderArt({
-  spaceId,
-  relativePath,
-}: {
-  spaceId: string;
-  relativePath: string;
-}) {
-  const tileRef = useRef<HTMLDivElement>(null);
-  const previewFiles = useLocalFolderPreviewFiles(spaceId, relativePath, tileRef);
+export function LocalFolderArt() {
   const uid = useId();
   const rimGradId = `${uid}-rim`;
   const bevelGradId = `${uid}-bevel`;
@@ -188,7 +61,6 @@ export function LocalFolderArt({
 
   return (
     <div
-      ref={tileRef}
       className="relative h-[74px] w-[90px] drop-shadow-[0_7px_14px_rgba(37,99,235,0.18)] drop-shadow-[0_2px_4px_rgba(15,23,42,0.08)] dark:drop-shadow-[0_10px_18px_rgba(0,0,0,0.52)] dark:drop-shadow-[0_2px_6px_rgba(56,149,248,0.18)]"
     >
       <div
@@ -218,10 +90,8 @@ export function LocalFolderArt({
         </svg>
       </div>
 
-      <LocalFolderPeekSheet spaceId={spaceId} file={previewFiles[0]} position="left" />
-      {previewFiles.length !== 1 ? (
-        <LocalFolderPeekSheet spaceId={spaceId} file={previewFiles[1]} position="right" />
-      ) : null}
+      <LocalFolderSheet position="left" />
+      <LocalFolderSheet position="right" />
 
       <div
         aria-hidden="true"
@@ -231,7 +101,7 @@ export function LocalFolderArt({
 
       <div
         style={{ clipPath: "url(#linkr2-local-folder-front)" }}
-        className="origin-bottom absolute inset-x-0 bottom-0 top-[26%] flex flex-col justify-end overflow-hidden bg-[linear-gradient(168deg,rgba(224,244,255,0.58)_0%,rgba(128,200,255,0.44)_36%,rgba(62,155,245,0.54)_74%,rgba(40,128,234,0.68)_100%)] px-2.5 pb-1.5 backdrop-blur-[8px] backdrop-saturate-[190%] transition-transform duration-200 ease-[var(--ease-out-strong)] group-hover/item:[transform:perspective(680px)_rotateX(-11deg)] motion-reduce:group-hover/item:transform-none dark:bg-[linear-gradient(168deg,rgba(168,218,255,0.34)_0%,rgba(78,154,234,0.36)_40%,rgba(38,106,192,0.52)_76%,rgba(24,80,158,0.68)_100%)]"
+        className="origin-bottom absolute inset-x-0 bottom-0 top-[26%] flex flex-col justify-end overflow-hidden bg-[linear-gradient(168deg,rgba(224,244,255,0.58)_0%,rgba(128,200,255,0.44)_36%,rgba(62,155,245,0.54)_74%,rgba(40,128,234,0.68)_100%)] px-2.5 pb-1.5 folder-glass-front transition-transform duration-200 ease-[var(--ease-out-strong)] group-hover/item:[transform:perspective(680px)_rotateX(-11deg)] motion-reduce:group-hover/item:transform-none dark:bg-[linear-gradient(168deg,rgba(168,218,255,0.34)_0%,rgba(78,154,234,0.36)_40%,rgba(38,106,192,0.52)_76%,rgba(24,80,158,0.68)_100%)]"
       >
         <div
           aria-hidden="true"
@@ -338,7 +208,8 @@ export function LocalFinderFileArt({
       )}
 
       {showImage ? (
-        <img
+        <PreviewImage
+          data-preview-key={file.relativePath}
           src={thumbUrl!}
           alt={file.name}
           loading="lazy"

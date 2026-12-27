@@ -1,18 +1,19 @@
-import type { LocalReceiptMatch } from "../types";
+import type { LocalFileEntry, LocalFolderEntry } from "../types";
 
 export const DEFAULT_TRASH_LOCAL = false;
 
-/** A single original may be linked to several selected remote keys. */
-export function confirmedLocalDeletes(matches: LocalReceiptMatch[], deletedKeys: string[]) {
-  const deleted = new Set(deletedKeys);
-  const groups = new Map<string, Map<string, string>>();
-  for (const match of matches) {
-    if (!match.fingerprint || !match.keys?.length || !match.keys.every((key) => deleted.has(key))) {
-      continue;
-    }
-    const group = groups.get(match.spaceId) ?? new Map<string, string>();
-    group.set(match.relativePath, match.fingerprint);
-    groups.set(match.spaceId, group);
-  }
-  return groups;
+/** Freeze the displayed local versions. Cloud receipts never grant delete intent. */
+export function localDeletePlan(
+  spaceId: string,
+  entries: readonly (LocalFileEntry | LocalFolderEntry)[],
+) {
+  return {
+    spaceId,
+    items: entries.map(entry => ({
+      path: entry.relativePath,
+      version: entry.version ?? "",
+      ...("fingerprint" in entry && entry.fingerprint ? { fingerprint: entry.fingerprint } : {}),
+      intent: "local" as const,
+    })),
+  };
 }

@@ -100,7 +100,7 @@ export function IncompleteTransferItem({
 
 export function BatchTransferDialog({
   open,
-  mode,
+  mode: requestedMode,
   files,
   bucket,
   prefix,
@@ -155,8 +155,6 @@ export function BatchTransferDialog({
   }
 
   const count = files.length;
-  const samePlace =
-    targetBucket === bucket && targetPrefix.replace(/\/+$/, "") === prefix.replace(/\/+$/, "");
   const collisions = findBatchTransferCollisions(
     files.map((file) => file.key),
     targetPrefix,
@@ -214,7 +212,7 @@ export function BatchTransferDialog({
         files,
         normalizedTargetPrefix,
         targetBucket,
-        mode === "move",
+        false,
         {
           objectExists: async (key) =>
             (await api.objectExists(targetBucket, key, connectionId)).exists,
@@ -229,7 +227,7 @@ export function BatchTransferDialog({
                 ifNoneMatch: item.ifNoneMatch,
               })),
               targetBucket,
-              mode === "move",
+              false,
               connectionId,
             ),
         },
@@ -265,8 +263,8 @@ export function BatchTransferDialog({
       open={open}
       title={
         result
-          ? t(mode === "move" ? "移动结果" : "复制结果")
-          : t(mode === "move" ? "移动 {count} 个文件" : "复制 {count} 个文件", { count })
+          ? t("复制结果")
+          : t("复制 {count} 个文件", { count })
       }
       onClose={onClose}
       footer={
@@ -285,9 +283,9 @@ export function BatchTransferDialog({
               type="submit"
               form="batch-transfer-form"
               busy={busy}
-              disabled={Boolean(collisionMessage) || (samePlace && mode === "move")}
+              disabled={Boolean(collisionMessage)}
             >
-              {t(mode === "move" ? "移动" : "复制")}
+              {t("复制")}
             </AsyncButton>
           </div>
         )
@@ -303,9 +301,7 @@ export function BatchTransferDialog({
             <div className="min-w-0 flex-1">
               <p className="text-[13px] leading-[18px] font-semibold text-foreground">
                 {t(
-                  mode === "move"
-                    ? "已移动 {done} 个文件，另有 {failed} 个未完成"
-                    : "已复制 {done} 个文件，另有 {failed} 个未完成",
+                  "已复制 {done} 个文件，另有 {failed} 个未完成",
                   { done: outcome.successCount, failed: incompleteCount },
                 )}
               </p>
@@ -347,6 +343,11 @@ export function BatchTransferDialog({
         </div>
       ) : (
         <form id="batch-transfer-form" onSubmit={submit}>
+          {requestedMode === "move" && (
+            <p className="mb-3 text-xs text-muted-foreground">
+              {t("无法保证源文件版本一致，请使用复制，核对后单独删除源文件。")}
+            </p>
+          )}
           <FieldGroup>
             {buckets.length > 1 ? (
               <Field>
@@ -385,19 +386,13 @@ export function BatchTransferDialog({
               </FieldDescription>
               <FieldError reserveSpace>
                 {error ??
-                  collisionMessage ??
-                  (samePlace && mode === "move" ? t("目标和源目录相同，移动没有意义。") : null)}
+                  collisionMessage}
               </FieldError>
             </Field>
 
             <p className="rounded-md bg-muted px-3 py-2 text-[11px] text-muted-foreground">
               {t(
-                mode === "move"
-                  ? "将消耗 {total} 次 Class A：复制 {copies} 次 + 删除源文件 {deletes} 次。"
-                  : "将消耗 {total} 次 Class A。",
-                mode === "move"
-                  ? { total: count * 2, copies: count, deletes: count }
-                  : { total: count },
+                "将消耗 {total} 次 Class A。", { total: count },
               )}
             </p>
           </FieldGroup>

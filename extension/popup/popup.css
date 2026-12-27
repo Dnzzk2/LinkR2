@@ -1,49 +1,71 @@
 @font-face {
-  font-family: "LinkR2 Space Grotesk";
-  src: url("../assets/fonts/space-grotesk-600.ttf") format("truetype");
+  /* Wordmark-only Instrument Sans subset for the LinkR2 wordmark. */
+  font-family: "LinkR2 Instrument Sans";
+  src: url("../assets/fonts/instrument-sans-wordmark.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "LinkR2 IBM Plex Sans";
+  src: url("../assets/fonts/ibm-plex-sans-latin-wght-normal.woff2") format("woff2");
+  font-weight: 100 700;
+  font-style: normal;
+  font-display: block;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191,
+    U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  /* UI-only subset of IBM Plex Sans SC; other glyphs fall back to system CJK. */
+  font-family: "LinkR2 UI SC";
+  src: url("../assets/fonts/linkr2-ui-sc-400.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: block;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "LinkR2 UI SC";
+  src: url("../assets/fonts/linkr2-ui-sc-500.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: block;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "LinkR2 UI SC";
+  src: url("../assets/fonts/linkr2-ui-sc-600.woff2") format("woff2");
   font-weight: 600;
   font-style: normal;
   font-display: block;
+  line-gap-override: 0%;
 }
 
 @font-face {
-  font-family: "LinkR2 Space Grotesk";
-  src: url("../assets/fonts/space-grotesk-700.ttf") format("truetype");
-  font-weight: 700;
+  font-family: "LinkR2 IBM Plex Mono";
+  src: url("../assets/fonts/ibm-plex-mono-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
   font-style: normal;
   font-display: block;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191,
+    U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
 @font-face {
-  font-family: "LinkR2 Geist";
-  src: url("../assets/fonts/geist-latin-wght-normal.woff2") format("woff2");
-  font-weight: 100 900;
+  font-family: "LinkR2 IBM Plex Mono";
+  src: url("../assets/fonts/ibm-plex-mono-latin-500-normal.woff2") format("woff2");
+  font-weight: 500;
   font-style: normal;
   font-display: block;
-}
-
-@font-face {
-  font-family: "LinkR2 Inter";
-  src: url("../assets/fonts/inter-latin-wght-normal.woff2") format("woff2");
-  font-weight: 100 900;
-  font-style: normal;
-  font-display: block;
-}
-
-@font-face {
-  font-family: "LinkR2 Geist Mono";
-  src: url("../assets/fonts/geist-mono-latin-wght-normal.woff2") format("woff2");
-  font-weight: 100 900;
-  font-style: normal;
-  font-display: block;
-}
-
-@font-face {
-  font-family: "LinkR2 JetBrains Mono";
-  src: url("../assets/fonts/jetbrains-mono-latin-wght-normal.woff2") format("woff2");
-  font-weight: 100 900;
-  font-style: normal;
-  font-display: block;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191,
+    U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
 /* Minimal, flat, serene LinkR2 popover — zero nested cards, zero layout jump */
@@ -67,10 +89,8 @@
   --ok: #22c55e;
   --warn: #d97706;
   --err: #dc2626;
-  --mono: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
-  --font:
-    -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
-    "Microsoft YaHei", sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, "PingFang SC", monospace;
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro", "SF Pro Text", "SF Pro Display", system-ui, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   --l2-icon-optical-y: 0em;
   --l2-pill-pad-t: 0em;
   --l2-pill-pad-b: 0em;
@@ -203,12 +223,7 @@ input:focus-visible {
   display: inline-flex;
   align-items: baseline;
   color: var(--fg);
-  font-family:
-    "LinkR2 Space Grotesk",
-    "Space Grotesk",
-    -apple-system,
-    BlinkMacSystemFont,
-    sans-serif;
+  font-family: "LinkR2 Instrument Sans", var(--font);
   font-size: 14.5px;
   font-weight: 600;
   line-height: 1;
@@ -302,6 +317,61 @@ input:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.site-setting {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  color: var(--fg);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.site-setting bdi {
+  flex: 1;
+  min-width: 0;
+  text-align: right;
+  font: 11px var(--mono);
+  color: var(--muted);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.site-setting input {
+  appearance: none;
+  margin: 0;
+  width: 30px;
+  height: 18px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--muted);
+  cursor: pointer;
+}
+
+.site-setting input:checked {
+  background: var(--brand);
+}
+
+.site-setting input:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.site-setting input::before {
+  content: "";
+  display: block;
+  margin: 1px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: white;
+}
+
+.site-setting input:checked::before {
+  transform: translateX(12px);
 }
 
 /* Screenshot actions: two clean, equal flat buttons */

@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import { ScrollOverlay } from "@/components/ui/scroll-area";
 import { highlightCode } from "@/lib/shiki";
 
 type CodeEditorProps = {
   value: string;
+  disabled?: boolean;
   language?: string;
   ariaLabel: string;
   onChange: (value: string) => void;
@@ -18,12 +19,14 @@ type CodeEditorProps = {
  */
 export function CodeEditor({
   value,
+  disabled,
   language,
   ariaLabel,
   onChange,
   onSave,
 }: CodeEditorProps) {
-  const [html, setHtml] = useState<string | null>(null);
+  const [highlight, setHighlight] = useState<{ value: string; html: string } | null>(null);
+  const html = highlight?.value === value ? highlight.html : null;
   const [dark, setDark] = useState(() =>
     document.documentElement.classList.contains("dark"),
   );
@@ -48,10 +51,10 @@ export function CodeEditor({
     const timer = window.setTimeout(() => {
       void highlightCode(source, language, dark)
         .then((output) => {
-          if (!cancelled) setHtml(output);
+          if (!cancelled) setHighlight({ value, html: output });
         })
         .catch(() => {
-          if (!cancelled) setHtml(null);
+          if (!cancelled) setHighlight(null);
         });
     }, 30);
 
@@ -60,6 +63,8 @@ export function CodeEditor({
       window.clearTimeout(timer);
     };
   }, [value, language, dark]);
+
+  useLayoutEffect(syncScroll, [html]);
 
   function syncScroll() {
     const ta = textareaRef.current;
@@ -75,7 +80,7 @@ export function CodeEditor({
       onSave();
       return;
     }
-    if (event.key === "Tab") {
+    if (!disabled && event.key === "Tab") {
       event.preventDefault();
       const el = event.currentTarget;
       const start = el.selectionStart;
@@ -90,25 +95,21 @@ export function CodeEditor({
   }
 
   return (
-    <div className="sb-root relative h-[calc(65vh-2.25rem)] w-full overflow-hidden bg-background">
+    <div className="sb-root relative h-full w-full overflow-hidden bg-background">
       <div
         ref={backdropRef}
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 overflow-hidden [&_pre]:m-0! [&_pre]:min-h-full! [&_pre]:w-max! [&_pre]:min-w-full! [&_pre]:bg-transparent! [&_pre]:p-4! [&_pre]:pr-6! [&_pre]:font-mono! [&_pre]:text-xs! [&_pre]:leading-relaxed! [&_pre]:whitespace-pre! [&_code]:font-mono! [&_code]:text-xs! [&_code]:leading-relaxed!"
+        hidden={!html}
+        className="pointer-events-none absolute inset-0 overflow-hidden [&_pre]:m-0! [&_pre]:min-h-full! [&_pre]:w-max! [&_pre]:min-w-full! [&_pre]:bg-transparent! [&_pre]:px-5! [&_pre]:py-6! md:[&_pre]:px-8! [&_pre]:font-mono! [&_pre]:text-[13px]! [&_pre]:leading-[1.75]! [&_pre]:whitespace-pre! [&_code]:font-mono! [&_code]:slashed-zero [&_code]:text-[13px]! [&_code]:leading-[1.75]!"
         style={{ tabSize: 2 }}
       >
-        {html ? (
-          <div dangerouslySetInnerHTML={{ __html: html }} />
-        ) : (
-          <pre className="m-0 min-h-full p-4 pr-6 font-mono text-xs leading-relaxed whitespace-pre text-foreground">
-            {value.endsWith("\n") ? `${value} ` : value}
-          </pre>
-        )}
+        {html && <div dangerouslySetInnerHTML={{ __html: html }} />}
       </div>
 
       <textarea
         ref={textareaRef}
         value={value}
+        readOnly={disabled}
         onChange={(event) => onChange(event.target.value)}
         onScroll={syncScroll}
         onKeyDown={handleKeyDown}
@@ -119,7 +120,7 @@ export function CodeEditor({
         aria-label={ariaLabel}
         style={{ tabSize: 2 }}
         className={
-          "sb-viewport relative z-10 h-full w-full resize-none overflow-auto bg-transparent p-4 pr-6 font-mono text-xs leading-relaxed whitespace-pre outline-none " +
+          "sb-viewport relative z-10 h-full w-full resize-none overflow-auto bg-transparent px-5 py-6 md:px-8 font-mono slashed-zero text-[13px] leading-[1.75] whitespace-pre outline-none " +
           (html ? "text-transparent caret-foreground selection:bg-primary/25" : "text-foreground caret-foreground")
         }
       />

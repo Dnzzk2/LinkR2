@@ -46,10 +46,11 @@ test("search covers localized labels and English family aliases, and empty query
 });
 
 test("global font index counts built-ins before system rows and wraps navigation", () => {
-  const builtin = [{ id: "system" }, { id: "geist" }];
+  const builtin = [{ id: "plex" }, { id: "system" }];
   const system = prepareSystemFontOptions(raw, "mono", "en").options;
   const index = fontIndexById(builtin, system);
-  assert.equal(index.get("geist"), 1);
+  assert.equal(index.get("plex"), 0);
+  assert.equal(index.get("system"), 1);
   assert.equal(index.get("local:Menlo"), 2);
   assert.equal(index.get("local:Zed Mono"), 3);
   assert.equal(nextActiveIndex(3, 1, 4), 0);

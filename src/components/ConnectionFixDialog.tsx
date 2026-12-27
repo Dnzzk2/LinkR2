@@ -9,7 +9,7 @@ import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { useI18n } from "@/lib/i18n";
 import { messageOf } from "@/lib/format";
-import { CF_API_TOKEN_TEMPLATE_URL, openExternalUrl } from "@/lib/platform";
+import { cfApiTokenTemplateUrl, openExternalUrl } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import type { ConnectionFixMode, ConnectionInfo, ConnectionIssue } from "@/types";
 
@@ -232,7 +232,7 @@ export function ConnectionFixDialog({
               <div className="space-y-3">
                 <ol className="space-y-2.5 text-sm">
                   {[
-                    t("点击下方按钮前往 Cloudflare，所有必需权限已为你预选好。"),
+                    t("打开 Cloudflare，确认目标账号和预选权限（含 Billing Read）。"),
                     t("直接点击 Continue to summary → Create Token 生成并复制令牌。"),
                     t("回到连接设置粘贴该 API Token，LinkR2 会自动派生并更新 S3 密钥。"),
                   ].map((step, index) => (
@@ -249,7 +249,7 @@ export function ConnectionFixDialog({
                     type="button"
                     size="sm"
                     variant="outline"
-                    onClick={() => void openExternalUrl(CF_API_TOKEN_TEMPLATE_URL)}
+                    onClick={() => void openExternalUrl(cfApiTokenTemplateUrl(connection?.accountId ?? connection?.accountKey))}
                   >
                     {t("一键前往 Cloudflare 生成")}
                     <ArrowUpRight className="opacity-60" />
@@ -257,7 +257,7 @@ export function ConnectionFixDialog({
                 </div>
                 <p className="text-xs text-muted-foreground text-pretty">
                   {t(
-                    "只需要一个 Cloudflare API Token 即可同时覆盖文件管理、用量趋势与生命周期规则。",
+                    "Billing Read 仅用于读取账期，文件操作无需此权限。",
                   )}
                 </p>
               </div>

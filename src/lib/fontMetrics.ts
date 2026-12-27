@@ -133,7 +133,7 @@ function measureCanvasOpticalOffset(resolvedFontFamily: string): number {
   }
 }
 
-const BALANCED_PRESET_IDS = new Set(["system", "geist", "inter", "jetbrains"]);
+const BALANCED_PRESET_IDS = new Set(["sf-pro", "system", "plex"]);
 
 /**
  * Built-in balanced sans/mono presets require zero optical shift; skipping DOM
@@ -141,7 +141,7 @@ const BALANCED_PRESET_IDS = new Set(["system", "geist", "inter", "jetbrains"]);
  * quirk on `-apple-system`.
  */
 export function needsOpticalAlignment(fontId: string): boolean {
-  const id = String(fontId || "system").trim();
+  const id = String(fontId || "").trim();
   return id.length > 0 && !BALANCED_PRESET_IDS.has(id);
 }
 

@@ -438,7 +438,7 @@ fn content_type_for_ext(ext: &str) -> String {
     .to_string()
 }
 
-fn image_dimensions_supported(width: u32, height: u32) -> bool {
+pub(crate) fn image_dimensions_supported(width: u32, height: u32) -> bool {
     width > 0 && height > 0 && u64::from(width) * u64::from(height) <= MAX_IMAGE_PIXELS
 }
 
@@ -454,9 +454,9 @@ fn decode_image_with_format(bytes: &[u8]) -> Result<Option<(image::DynamicImage,
         return Ok(None);
     }
     if !image_dimensions_supported(w, h) {
-        return Err(format!(
-            "图片超过 3200 万像素处理上限。为避免高内存占用，请先缩小图片或关闭图片转码与 EXIF 处理。"
-        ));
+        return Err(
+            "图片超过 3200 万像素处理上限。为避免高内存占用，请先缩小图片或关闭图片转码与 EXIF 处理。".into(),
+        );
     }
     let Ok(img) = image::DynamicImage::from_decoder(decoder) else {
         return Ok(None);
@@ -605,9 +605,14 @@ pub fn build_public_url(base: &str, key: &str) -> String {
 
 pub fn format_share_link(url: &str, filename: &str, content_type: &str, link_format: &str) -> String {
     let is_image = content_type.starts_with("image/");
+    let clean_label = filename.replace(['\n', '\r'], " ");
     match link_format {
         "url" => url.to_string(),
         "html" => {
+            let escape = |text: &str| text.replace('&', "&amp;").replace('<', "&lt;")
+                .replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&#39;");
+            let url = escape(url);
+            let filename = escape(&clean_label);
             if is_image {
                 format!("<img src=\"{url}\" alt=\"{filename}\" />")
             } else {
@@ -615,6 +620,12 @@ pub fn format_share_link(url: &str, filename: &str, content_type: &str, link_for
             }
         }
         _ => {
+            let filename = clean_label.replace('\\', "\\\\")
+                .replace('[', "\\[").replace(']', "\\]")
+                .replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+                .replace('`', "\\`").replace('*', "\\*").replace('_', "\\_");
+            let url = url.replace('(', "%28").replace(')', "%29")
+                .replace(' ', "%20").replace('<', "%3C").replace('>', "%3E");
             if is_image {
                 format!("![{filename}]({url})")
             } else {
@@ -714,8 +725,37 @@ fn read_paths_as_inputs(paths: Vec<std::path::PathBuf>, source_label: &str) -> R
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum UploadMode {
     Quick,
-    Flat,
-    Archive,
+    Capture,
+    Original,
+    PublishWebp,
+}
+
+// Manual publishing has an explicit, fixed recipe, independent of tray
+// preferences. Never fall back to uploading source bytes on decode failure.
+fn publish_webp(bytes: &[u8]) -> Result<ProcessedAsset, String> {
+    let invalid = || "处理版仅支持可解码的 PNG 和 JPEG 图片。".to_string();
+    let reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format().map_err(|_| invalid())?;
+    if !matches!(reader.format(), Some(ImageFormat::Jpeg | ImageFormat::Png)) {
+        return Err(invalid());
+    }
+    let mut decoder = reader.into_decoder().map_err(|_| invalid())?;
+    let (width, height) = decoder.dimensions();
+    if !image_dimensions_supported(width, height) {
+        return Err("图片尺寸无效或超过 3200 万像素。".into());
+    }
+    let orientation = decoder.orientation().map_err(|_| invalid())?;
+    let mut image = image::DynamicImage::from_decoder(decoder).map_err(|_| invalid())?;
+    image.apply_orientation(orientation);
+    if image.width() > 1920 {
+        image = image.resize(1920, image.height(), FilterType::Lanczos3);
+    }
+    let mut output = Cursor::new(Vec::new());
+    image.write_to(&mut output, ImageFormat::WebP).map_err(|_| "WebP 编码失败，未上传原件。")?;
+    let bytes = output.into_inner();
+    if bytes.is_empty() || bytes.len() > MAX_QUICK_UPLOAD_BYTES {
+        return Err("处理后文件为空或超过 50 MiB 上限。".into());
+    }
+    Ok(ProcessedAsset { bytes, ext: "webp".into(), content_type: "image/webp".into() })
 }
 
 async fn upload_named_inputs(
@@ -725,7 +765,7 @@ async fn upload_named_inputs(
     mode: UploadMode,
 ) -> Result<QuickUploadResult, String> {
     let cfg = vault::quick_upload_config_typed();
-    if !cfg.enabled {
+    if matches!(mode, UploadMode::Quick | UploadMode::Capture) && !cfg.enabled {
         return Err("快捷图床功能已在偏好设置中关闭。".to_string());
     }
     if inputs.is_empty() {
@@ -754,26 +794,46 @@ async fn upload_named_inputs(
     for input in inputs {
         // Path-backed inputs are read only when their upload begins. This keeps
         // a multi-file tray/drop upload from retaining every full file at once.
-        let (original_name, raw_bytes) = input.read()?;
+        let (original_name, raw_bytes) = tokio::task::spawn_blocking(move || input.read())
+            .await.map_err(|_| "读取文件失败。")??;
         let original_size = raw_bytes.len();
-        let processed = if mode == UploadMode::Archive {
+        let processed = if mode == UploadMode::Original {
             let path = Path::new(&original_name);
             ProcessedAsset {
                 bytes: raw_bytes,
                 ext: path.extension().and_then(|e| e.to_str()).map(sanitize_ext).unwrap_or_default(),
                 content_type: crate::local_spaces::guess_content_type(path).to_string(),
             }
+        } else if mode == UploadMode::PublishWebp {
+            tokio::task::spawn_blocking(move || publish_webp(&raw_bytes)).await
+                .map_err(|_| "图片处理失败，未上传原件。")??
         } else {
-            process_asset_bytes(raw_bytes, &original_name, &cfg)?
+            let name = original_name.clone();
+            let settings = cfg.clone();
+            tokio::task::spawn_blocking(move || process_asset_bytes(raw_bytes, &name, &settings))
+                .await.map_err(|_| "图片处理失败，未上传原件。")??
         };
-        let base_key = render_path_template(
-            &destination.directory,
-            &template,
-            &original_name,
-            &processed.ext,
-            &processed.bytes,
-            date_parts,
-        );
+        let base_key = if matches!(mode, UploadMode::Original | UploadMode::PublishWebp) {
+            let name = if mode == UploadMode::PublishWebp {
+                format!("{}.webp", sanitize_filename_stem(&original_name))
+            } else {
+                original_name.clone()
+            };
+            let dir = destination.directory.trim_matches('/');
+            if dir.is_empty() { name } else { format!("{dir}/{name}") }
+        } else {
+            render_path_template(
+                &destination.directory, &template, &original_name, &processed.ext,
+                &processed.bytes, date_parts,
+            )
+        };
+        // Unlike passive receipt checks, an explicit upload may refresh a
+        // cold storage estimate before the first budgeted name lookup.
+        let policy = vault::quota_policy_typed();
+        if policy.block_uploads && policy.block_on_storage && policy.unknown_usage == "block" {
+            usage::for_connection(&target.connection_id, &bucket, false)
+                .await.map_err(|_| usage::CHECK_PAUSED)?;
+        }
         let key = resolve_unique_key(base_key, |candidate| {
             let local_hit = used_keys.contains(&candidate);
             let target_ref = &target;
@@ -782,7 +842,11 @@ async fn upload_named_inputs(
                 if local_hit {
                     Ok(true)
                 } else {
-                    s3::object_exists(target_ref, bucket_ref, &candidate).await
+                    match s3::checked_head(target_ref, bucket_ref, &candidate).await {
+                        Ok(_) => Ok(true),
+                        Err(reason) if reason == "S3 404" => Ok(false),
+                        Err(reason) => Err(reason),
+                    }
                 }
             }
         })
@@ -798,6 +862,8 @@ async fn upload_named_inputs(
         )
         .await?;
         let content_type = processed.content_type.clone();
+        // Authenticated attempts (including a conflicting 412) can be billed.
+        usage::record_operation(Some(&target.connection_id), 'A', 1);
         let uploaded_etag = match s3::put_object_conditional(
             &target,
             &bucket,
@@ -820,7 +886,6 @@ async fn upload_named_inputs(
                 return Err(cause);
             }
         };
-        usage::record_operation(Some(&target.connection_id), 'A', 1);
         usage::complete_single_upload(Some(&target.connection_id), &bucket, &key);
         activity::record(&json!({
             "type": "upload",
@@ -1002,7 +1067,7 @@ pub async fn upload_capture(
         }],
         Some(target),
         false,
-        UploadMode::Flat,
+        UploadMode::Capture,
     )
     .await
 }
@@ -1011,12 +1076,12 @@ pub async fn upload_from_local_space(
     filename: String,
     bytes: Vec<u8>,
     target: QuickUploadTarget,
-    archive: bool,
+    publish: bool,
 ) -> Result<QuickUploadHistoryItem, String> {
     if target.connection_id.trim().is_empty() || target.bucket.trim().is_empty() {
         return Err("请先选择目标连接与存储桶。".to_string());
     }
-    let mode = if archive { UploadMode::Archive } else { UploadMode::Flat };
+    let mode = if publish { UploadMode::PublishWebp } else { UploadMode::Original };
     let result = upload_named_inputs(
         vec![UploadInput::Bytes {
             name: filename,
@@ -1057,6 +1122,18 @@ mod tests {
             (2026, 1, 2, 123),
         );
         assert_eq!(traversal, "2026/shot.png");
+    }
+
+    #[test]
+    fn manual_webp_publishing_never_falls_back_to_source_data() {
+        assert!(publish_webp(b"not an image").is_err());
+        let mut png = Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(2048, 64).write_to(&mut png, ImageFormat::Png).unwrap();
+        let webp = publish_webp(png.get_ref()).unwrap();
+        assert_eq!(webp.content_type, "image/webp");
+        let reader = ImageReader::new(Cursor::new(webp.bytes)).with_guessed_format().unwrap();
+        assert_eq!(reader.format(), Some(ImageFormat::WebP));
+        assert_eq!(reader.into_dimensions().unwrap(), (1920, 60));
     }
 
     #[test]
@@ -1122,6 +1199,17 @@ mod tests {
             format_share_link("https://cdn.example.com/doc.pdf", "doc.pdf", "application/pdf", "markdown"),
             "[doc.pdf](https://cdn.example.com/doc.pdf)"
         );
+    }
+
+    #[test]
+    fn retained_filenames_are_escaped_in_share_formats() {
+        let url = "https://cdn.example.test/asset(a)?x=1&y=2";
+        let label = "a\"]\n<b>.png";
+        assert_eq!(format_share_link(url, label, "image/png", "url"), url);
+        assert_eq!(format_share_link(url, label, "image/png", "html"),
+            r#"<img src="https://cdn.example.test/asset(a)?x=1&amp;y=2" alt="a&quot;] &lt;b&gt;.png" />"#);
+        assert_eq!(format_share_link(url, label, "image/png", "markdown"),
+            r#"![a"\] &lt;b&gt;.png](https://cdn.example.test/asset%28a%29?x=1&y=2)"#);
     }
 
     #[test]

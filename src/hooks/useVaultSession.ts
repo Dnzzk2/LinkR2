@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 
-import { api, readDesktopSyncToken, setActiveConnection } from "@/lib/api";
-import { messageOf } from "@/lib/format";
-import { ONBOARDING_KEY, readSavedLocation } from "@/lib/location";
+import { api, setActiveConnection } from "@/lib/api";
+import { clearMediaGrants } from "@/lib/media";
+import { errorCodeOf, messageOf } from "@/lib/format";
+import { ONBOARDING_KEY, readSavedLocation, type SavedLocation } from "@/lib/location";
 import { prefersReducedMotion, supportsViewTransition } from "@/lib/motion";
-import { notify } from "@/lib/notify";
+import { clearNotifications, notify } from "@/lib/notify";
 import { clearPreviewCache } from "@/lib/previewCache";
+import { receiptChecks } from "@/lib/localReceiptChecks";
 import { clearBucketUsageCache } from "@/lib/bucketUsageCache";
 import { bumpThumbnailCacheEpoch as clearThumbnailCache } from "@/lib/thumbnailCache";
 import { clearOverviewCache, prewarmOverview } from "@/lib/overviewCache";
@@ -20,6 +22,7 @@ import type {
 } from "@/types";
 
 type VaultSessionInput = {
+  restoreLocal: (saved: SavedLocation | null) => Promise<boolean>;
   activateConnection: (
     connection: ConnectionInfo,
     selectBucket?: boolean,
@@ -47,6 +50,7 @@ type VaultSessionInput = {
  * App does not have to know which hooks own which slice.
  */
 export function useVaultSession({
+  restoreLocal,
   activateConnection,
   setConnections,
   setConnectionHealth,
@@ -65,6 +69,7 @@ export function useVaultSession({
   const [vault, setVault] = useState<VaultStatus | null>(null);
   const [booting, setBooting] = useState(true);
   const [bootError, setBootError] = useState<string | null>(null);
+  const [accessRequired, setAccessRequired] = useState(false);
   const [locking, setLocking] = useState(false);
   const [onboardingActive, setOnboardingActive] = useState(false);
   const [workspaceEntering, setWorkspaceEntering] = useState(false);
@@ -76,7 +81,7 @@ export function useVaultSession({
 
   const runWorkspaceEntrance = useCallback((apply: () => void) => {
     const playFallbackMotion = () => {
-      if (prefersReducedMotion) return;
+      if (prefersReducedMotion()) return;
       if (enteringTimerRef.current !== null) {
         window.clearTimeout(enteringTimerRef.current);
       }
@@ -99,7 +104,7 @@ export function useVaultSession({
       };
     };
 
-    if (supportsViewTransition && !prefersReducedMotion && doc.startViewTransition) {
+    if (supportsViewTransition && !prefersReducedMotion() && doc.startViewTransition) {
       const root = document.documentElement;
       root.classList.remove("folder-nav-in", "folder-nav-out", "view-mode-swap");
       root.classList.add("auth-transition");
@@ -133,21 +138,19 @@ export function useVaultSession({
 
     try {
       const auth = await api.authStatus();
+      setAccessRequired(false);
       let status = auth.vault ?? {
         initialized: auth.required,
         unlocked: auth.authenticated,
       };
       let authenticated = auth.authenticated;
       if (status.initialized && status.unlocked && !authenticated) {
-        const syncToken = readDesktopSyncToken();
-        if (syncToken) {
-          try {
-            const synced = await api.syncDesktopSession(syncToken);
-            status = synced.vault;
-            authenticated = Boolean(synced.vault.unlocked);
-          } catch {
-            // Fall through to locked state if sync token is unavailable.
-          }
+        try {
+          const synced = await api.syncDesktopSession();
+          status = synced.vault;
+          authenticated = Boolean(synced.vault.unlocked);
+        } catch {
+          // Fall through to the locked state if the other window just locked.
         }
       }
       setVault(authenticated ? status : { ...status, unlocked: false });
@@ -175,38 +178,46 @@ export function useVaultSession({
         // Preferences are optional for boot; defaults are safe.
       }
 
-      const result = await api.connections();
+      const saved = readSavedLocation();
+      const [result, hasLocal] = await Promise.all([api.connections(), restoreLocal(saved)]);
       setConnections(result.connections);
       setConnectionHealth({});
+      const restoreView = saved?.view === "local" && !hasLocal ? "objects" : saved?.view;
+      setView(restoreView ?? "objects");
       if (result.connections.length === 0) {
-        if (!localStorage.getItem(ONBOARDING_KEY)) setOnboardingActive(true);
+        if (!hasLocal && !localStorage.getItem(ONBOARDING_KEY)) setOnboardingActive(true);
         resetListingState();
         return;
       }
 
-      const saved = readSavedLocation();
       // Restore the page first: a connection that cannot list buckets makes
       // activateConnection throw, and the page must not fall back to Overview.
-      if (saved?.view) setView(saved.view);
       const initial =
         result.connections.find((item) => item.id === saved?.connectionId) ??
         result.connections[0];
+      if (restoreView === "local") {
+        // Leave slow or offline bucket discovery in the sidebar. Selecting
+        // the previous cloud prefix would also issue an invisible object LIST.
+        void activateConnection(initial, false).catch(() => {});
+        return;
+      }
       try {
         await activateConnection(
           initial,
           true,
-          saved?.bucket,
-          saved?.prefix ?? "",
+          initial.id === saved?.connectionId ? saved.bucket : undefined,
+          initial.id === saved?.connectionId ? saved.prefix : "",
         );
       } catch {
         // activateConnection records the failure inline; startup stays quiet.
       }
     } catch (cause) {
+      setAccessRequired(errorCodeOf(cause) === "DESKTOP_AUTH_REQUIRED");
       setBootError(messageOf(cause));
     } finally {
       setBooting(false);
     }
-  }, [activateConnection]);
+  }, [activateConnection, restoreLocal]);
 
   useEffect(() => {
     void bootstrap();
@@ -214,6 +225,7 @@ export function useVaultSession({
 
 
   const applyLockLocal = useCallback(() => {
+    clearNotifications();
     resetUploads();
     setActiveConnection("");
 
@@ -228,7 +240,9 @@ export function useVaultSession({
     resetUsage();
     setUsageSettings(null);
     clearPreviewCache();
+    clearMediaGrants();
     clearBucketUsageCache();
+    receiptChecks.clear();
     clearThumbnailCache();
     clearOverviewCache();
     setView("objects");
@@ -268,11 +282,11 @@ export function useVaultSession({
     if (enteringRef.current) return;
     enteringRef.current = true;
     try {
-      setConnections(result.connections);
-      setConnectionHealth({});
       setBootError(null);
+      const saved = readSavedLocation();
+      const hasLocal = await restoreLocal(saved);
       const willOnboard =
-        result.connections.length === 0 && !localStorage.getItem(ONBOARDING_KEY);
+        result.connections.length === 0 && !hasLocal && !localStorage.getItem(ONBOARDING_KEY);
       if (willOnboard) {
         setOnboardingActive(true);
       }
@@ -284,19 +298,23 @@ export function useVaultSession({
         // Preferences are optional; defaults are safe.
       }
 
-      const saved = readSavedLocation();
-      if (saved?.view) setView(saved.view);
+      const restoreView = saved?.view === "local" && !hasLocal ? "objects" : saved?.view ?? "objects";
+      setView(restoreView);
+      setConnections(result.connections);
+      setConnectionHealth({});
       const initial =
         result.connections.find((item) => item.id === saved?.connectionId) ??
         result.connections[0];
-      if (initial) {
+      if (initial && restoreView === "local") {
+        void activateConnection(initial, false).catch(() => {});
+      } else if (initial) {
         try {
           await Promise.all([
             activateConnection(
               initial,
               true,
-              saved?.bucket,
-              saved?.prefix ?? "",
+              initial.id === saved?.connectionId ? saved.bucket : undefined,
+              initial.id === saved?.connectionId ? saved.prefix : "",
             ),
             // Pre-warm Overview in parallel (capped at 450ms) so entering Overview
             // after login never flashes a skeleton or empty frame.
@@ -337,7 +355,7 @@ export function useVaultSession({
 
   useEffect(() => {
     const onVaultState = (event: Event) => {
-      const detail = (event as CustomEvent<{ unlocked?: boolean; token?: string }>).detail;
+      const detail = (event as CustomEvent<{ unlocked?: boolean }>).detail;
       if (!detail || typeof detail.unlocked !== "boolean") return;
 
       if (!detail.unlocked) {
@@ -348,15 +366,9 @@ export function useVaultSession({
       }
 
       if (vaultUnlockedRef.current || syncingVaultRef.current || enteringRef.current) return;
-      const token =
-        typeof detail.token === "string" && detail.token.length > 0
-          ? detail.token
-          : readDesktopSyncToken();
-      if (!token) return;
-
       syncingVaultRef.current = true;
       void api
-        .syncDesktopSession(token)
+        .syncDesktopSession()
         .then((synced) => {
           if (synced.vault.unlocked && !vaultUnlockedRef.current) {
             return enterAppRef.current({
@@ -398,6 +410,7 @@ export function useVaultSession({
     setVault,
     booting,
     bootError,
+    accessRequired,
     locking,
     onboardingActive,
     setOnboardingActive,

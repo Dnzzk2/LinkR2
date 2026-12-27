@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Maximize2, RefreshCw } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Maximize2 } from "lucide-react";
 
+import { KpiValue } from "@/components/KpiValue";
+import { RefreshIcon } from "@/components/RefreshIcon";
 import { Button } from "@/components/ui/button";
 import { ErrorState } from "@/components/ui/error-state";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
@@ -8,6 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import { Dialog } from "./Dialog";
 import { api } from "@/lib/api";
+import { formatStorage } from "@/lib/usage";
 import { formatBytes, messageOf } from "@/lib/format";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { useI18n } from "@/lib/i18n";
@@ -82,17 +85,19 @@ function MetricChart({
   const [cursor, setCursor] = useState<{ left: number; top: number } | null>(null);
   const width = 800;
   const height = expanded ? 420 : 280;
-  const left = 68;
   const right = 16;
   const top = 18;
   const bottom = 34;
-  const plotWidth = width - left - right;
   const plotHeight = height - top - bottom;
   const count = Math.max(1, points.length);
   const totals = points.map((point) =>
     series.reduce((sum, item) => sum + chartValue(item.value(point), Boolean(rate)), 0),
   );
   const max = Math.max(1, ...totals, quota ? 1 : 0);
+  const ticks = [0.25, 0.5, 0.75, 1].map(ratio => ({ ratio, label: formatValue(max * ratio) }));
+  // Reserve the widest formatted tick, including grouping separators and units.
+  const left = Math.max(68, ...ticks.map(({ label }) => label.length * 7 + 12));
+  const plotWidth = width - left - right;
   const x = (index: number) => left + (count === 1 ? plotWidth / 2 : (index / (count - 1)) * plotWidth);
   const y = (value: number) => top + plotHeight - (value / max) * plotHeight;
   const time = locale === "zh" ? METRIC_TIME_FORMATS.zh : METRIC_TIME_FORMATS.en;
@@ -137,7 +142,7 @@ function MetricChart({
             </linearGradient>
           ))}
         </defs>
-        {[0.25, 0.5, 0.75, 1].map((ratio) => (
+        {ticks.map(({ ratio, label }) => (
           <g key={ratio}>
             <line
               x1={left}
@@ -152,9 +157,9 @@ function MetricChart({
               x={left - 8}
               y={top + plotHeight * (1 - ratio) + 4}
               textAnchor="end"
-              className="fill-muted-foreground text-[11px]"
+              className="fill-muted-foreground font-mono text-[11px] tabular-nums"
             >
-              {formatValue(max * ratio)}
+              {label}
             </text>
           </g>
         ))}
@@ -170,7 +175,7 @@ function MetricChart({
               strokeDasharray="6 5"
               strokeOpacity="0.75"
             />
-            <text x={width - right} y={y(quota) - 6} textAnchor="end" className="fill-[var(--chart-4)] text-[11px] font-medium">
+            <text x={width - right} y={y(quota) - 6} textAnchor="end" className="fill-[var(--chart-4)] font-mono text-[11px] tabular-nums font-medium">
               {t("额度")}
             </text>
           </g>
@@ -207,7 +212,7 @@ function MetricChart({
           : points.map((point, index) => {
               let offset = 0;
               return (
-                <g key={`${point.t}-${index}`}>
+                <g key={point.t}>
                   {series.map((item, seriesIndex) => {
                     const value = chartValue(item.value(point), Boolean(rate));
                     const heightValue = (value / max) * plotHeight;
@@ -234,10 +239,10 @@ function MetricChart({
             })}
         {points.length > 1 ? (
           <>
-            <text x={left} y={height - 10} className="fill-muted-foreground text-[11px]">
+            <text x={left} y={height - 10} className="fill-muted-foreground font-mono text-[11px] tabular-nums">
               {time.format(new Date(points[0].t))}
             </text>
-            <text x={width - right} y={height - 10} textAnchor="end" className="fill-muted-foreground text-[11px]">
+            <text x={width - right} y={height - 10} textAnchor="end" className="fill-muted-foreground font-mono text-[11px] tabular-nums">
               {time.format(new Date(points[points.length - 1].t))}
             </text>
           </>
@@ -277,7 +282,7 @@ function MetricChart({
             }, ${cursor.top > 68 ? "calc(-100% - 12px)" : "12px"})`,
           }}
         >
-          <div className="mb-1 text-muted-foreground">{time.format(new Date(points[hover].t))}</div>
+          <div className="mb-1 font-mono text-muted-foreground tabular-nums">{time.format(new Date(points[hover].t))}</div>
           {series.map((item) => {
             const val = formatValue(chartValue(item.value(points[hover]), Boolean(rate)));
             return (
@@ -286,7 +291,7 @@ function MetricChart({
                   <span data-slot="status-dot" className="size-2 rounded-full" style={{ backgroundColor: item.color }} />
                   {item.label}
                 </span>
-                <span className="font-medium tabular-nums">
+                <span className="text-right font-mono font-medium whitespace-nowrap tabular-nums">
                   {rate ? `${val}/s` : val}
                 </span>
               </div>
@@ -300,29 +305,41 @@ function MetricChart({
 
 export function UsageMetricsPanel({
   connectionId,
+  billingStart,
   buckets,
   quotaStorage,
   lockedBucket,
   refreshRevision = 0,
-  accountSelector,
   onConfigure,
 }: {
   connectionId: string;
+  billingStart?: string | null;
   buckets: string[];
   quotaStorage: number;
   lockedBucket?: string;
   refreshRevision?: number;
-  accountSelector?: ReactNode;
   onConfigure?: () => void;
 }) {
-  const { locale, t } = useI18n();
+  const { t } = useI18n();
   const [range, setRange] = useState<UsageRange>("30d");
-  const [bucket, setBucket] = useState(lockedBucket || "all");
+  const [selection, setSelection] = useState({ connectionId, bucket: "all" });
+  const bucket = lockedBucket || (selection.connectionId === connectionId ? selection.bucket : "all");
   const [tab, setTab] = useState<Tab>("storage");
   const [rate, setRate] = useState(false);
-  const [metrics, setMetrics] = useState<UsageMetrics | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  // Keep a chart visible during refresh only for the exact same query.
+  const scope = JSON.stringify([connectionId, range, bucket, range === "mtd" ? billingStart : null]);
+  const [result, setResult] = useState<{
+    scope: string;
+    metrics: UsageMetrics | null;
+    error: string | null;
+  } | null>(null);
+  const metrics = result?.scope === scope ? result.metrics : null;
+  const missingPeriod = range === "mtd" && billingStart === null;
+  const error = missingPeriod ? t("账期待确认，请同步 Cloudflare 账期或填写账单日。")
+    : result?.scope === scope ? result.error : null;
+  const [pending, setPending] = useState<"manual" | "external" | null>(null);
+  const loading = pending !== null;
+  const showPlaceholder = Boolean(connectionId) && !metrics && !error;
   const [attempt, setAttempt] = useState(0);
   const [fullscreen, setFullscreen] = useState(false);
   const lastAttempt = useRef(attempt);
@@ -331,36 +348,36 @@ export function UsageMetricsPanel({
   const options = useMemo(() => [...new Set(buckets.filter(Boolean))], [buckets]);
 
   useEffect(() => {
-    setBucket(lockedBucket || "all");
-  }, [connectionId, lockedBucket]);
-
-  useEffect(() => {
-    if (!connectionId) return;
+    if (!connectionId || missingPeriod) {
+      setPending(null);
+      return;
+    }
     let cancelled = false;
     // Range/bucket switches can reuse the server cache; explicit sync and the
     // panel refresh button must bypass it so the chart matches the freshly
     // fetched quota totals instead of showing stale class totals for 5 minutes.
-    const forceRefresh =
-      attempt !== lastAttempt.current || refreshRevision !== lastRefreshRevision.current;
+    const manual = attempt !== lastAttempt.current;
+    const forceRefresh = manual || refreshRevision !== lastRefreshRevision.current;
     lastAttempt.current = attempt;
     lastRefreshRevision.current = refreshRevision;
-    setLoading(true);
-    setError(null);
+    // The page toolbar already signals a full sync. Only spin here for a local click.
+    setPending(manual ? "manual" : "external");
+    setResult((previous) => previous?.scope === scope ? previous : null);
     api
       .metrics(connectionId, range, bucket === "all" ? "" : bucket, forceRefresh)
-      .then((result) => {
-        if (!cancelled) setMetrics(result.metrics);
+      .then(({ metrics }) => {
+        if (!cancelled) setResult({ scope, metrics, error: null });
       })
       .catch((cause: unknown) => {
-        if (!cancelled) setError(messageOf(cause));
+        if (!cancelled) setResult({ scope, metrics: null, error: messageOf(cause) });
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) setPending(null);
       });
     return () => {
       cancelled = true;
     };
-  }, [connectionId, range, bucket, attempt, refreshRevision]);
+  }, [connectionId, range, bucket, attempt, refreshRevision, scope, missingPeriod]);
 
   const points = metrics?.points ?? [];
   const series: Series[] =
@@ -382,7 +399,7 @@ export function UsageMetricsPanel({
   // keep dividing storage/object/bandwidth values by seconds.
   const rateActive = tab === "operations" && rate;
   const formatter =
-    tab === "storage" || tab === "bandwidth"
+    tab === "storage" ? formatStorage : tab === "bandwidth"
       ? formatBytes
       : rateActive
         ? formatRate
@@ -397,12 +414,12 @@ export function UsageMetricsPanel({
       const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
       const delta = latest - (vals[0] ?? 0);
       return [
-        { label: t("最新存储"), value: formatBytes(latest) },
-        { label: t("周期峰值"), value: formatBytes(peak) },
-        { label: t("周期均值"), value: formatBytes(avg) },
+        { label: t("最新存储"), value: formatStorage(latest) },
+        { label: t("区间峰值"), value: formatStorage(peak) },
+        { label: t("区间均值"), value: formatStorage(avg) },
         {
           label: t("区间变化"),
-          value: `${delta >= 0 ? "+" : "−"}${formatBytes(Math.abs(delta))}`,
+          value: `${delta >= 0 ? "+" : "−"}${formatStorage(Math.abs(delta))}`,
         },
       ];
     }
@@ -414,8 +431,8 @@ export function UsageMetricsPanel({
       const delta = latest - (vals[0] ?? 0);
       return [
         { label: t("最新对象数"), value: formatNumber(latest) },
-        { label: t("周期峰值"), value: formatNumber(peak) },
-        { label: t("周期均值"), value: formatNumber(avg) },
+        { label: t("区间峰值"), value: formatNumber(peak) },
+        { label: t("区间均值"), value: formatNumber(avg) },
         {
           label: t("区间变化"),
           value: `${delta >= 0 ? "+" : "−"}${formatNumber(Math.abs(delta))}`,
@@ -450,7 +467,7 @@ export function UsageMetricsPanel({
   return (
     <div className="space-y-4">
       <Card className="overview-card gap-0 overflow-hidden py-0">
-        <CardHeader className="border-b border-border/60 px-5 py-3 [.border-b]:pb-3">
+        <CardHeader className="grid-rows-1 border-b border-border/60 px-5 py-3 [.border-b]:pb-3">
           <div className="flex flex-wrap items-center gap-2">
             <div className="flex flex-wrap items-center gap-1">
               {TABS.map((value) => (
@@ -463,7 +480,7 @@ export function UsageMetricsPanel({
                   // active tab changes its text metrics, so the tab the user
                   // just clicked (and the ones after it) jumps sideways.
                   className={cn(
-                    "h-7 cursor-pointer rounded-md px-2.5 text-xs font-medium transition-colors",
+                    "inline-flex h-8 cursor-pointer items-center justify-center rounded-lg px-2.5 text-xs font-medium transition-colors",
                     tab === value
                       ? "bg-foreground/[0.08] text-foreground dark:bg-white/[0.09]"
                       : "text-muted-foreground hover:text-foreground",
@@ -496,11 +513,12 @@ export function UsageMetricsPanel({
             ) : null}
 
             <div className="ml-auto flex flex-wrap items-center gap-1.5">
-              {accountSelector}
-
               {options.length > 1 && !lockedBucket ? (
-                <Select value={bucket} onValueChange={setBucket}>
-                  <SelectTrigger size="sm" className="h-7 w-32 py-0 text-xs" aria-label={t("Bucket")}>
+                <Select
+                  value={bucket}
+                  onValueChange={(value) => setSelection({ connectionId, bucket: value })}
+                >
+                  <SelectTrigger size="sm" className="w-32 rounded-lg py-0 text-xs" aria-label={t("Bucket")}>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -519,7 +537,7 @@ export function UsageMetricsPanel({
                 onChange={setRange}
                 options={(["24h", "7d", "30d", "mtd"] as const).map((value) => ({
                   value,
-                  label: value === "mtd" ? (locale === "zh" ? "本月" : "MTD") : t(value),
+                  label: value === "mtd" ? t("本周期") : t(value),
                 }))}
                 ariaLabel={t("时间范围")}
               />
@@ -527,22 +545,22 @@ export function UsageMetricsPanel({
               <Button
                 type="button"
                 variant="ghost"
-                size="icon-xs"
-                className="size-7 text-muted-foreground hover:text-foreground"
+                size="icon-sm"
+                className={cn("rounded-lg text-muted-foreground hover:text-foreground",
+                  loading && "disabled:pointer-events-auto disabled:opacity-100")}
                 aria-label={t("刷新")}
-                
+                aria-busy={loading}
                 onClick={() => setAttempt((value) => value + 1)}
-                disabled={loading}
+                disabled={loading || missingPeriod}
               >
-                <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
+                <RefreshIcon busy={pending === "manual"} />
               </Button>
               <Button
                 type="button"
                 variant="ghost"
-                size="icon-xs"
-                className="size-7 text-muted-foreground hover:text-foreground"
+                size="icon-sm"
+                className="rounded-lg text-muted-foreground hover:text-foreground"
                 aria-label={t("全屏")}
-                
                 onClick={() => setFullscreen(true)}
                 disabled={!metrics}
               >
@@ -553,35 +571,31 @@ export function UsageMetricsPanel({
         </CardHeader>
 
         <div className="grid grid-cols-2 divide-y border-b border-border/60 bg-muted/20 sm:grid-cols-4 sm:divide-x sm:divide-y-0">
-          {loading && !metrics
+          {showPlaceholder
             ? Array.from({ length: 4 }, (_, idx) => (
-                <div key={idx} className="min-w-0 px-5 py-3">
-                  <Skeleton className="my-0.5 h-3 w-16" />
-                  <Skeleton className="mt-1.5 h-4 w-20" />
+                <div key={idx} className="data-placeholder flex min-w-0 flex-col gap-0.5 px-5 py-3">
+                  <Skeleton className="my-0.5 h-3 w-16 max-w-full" />
+                  <Skeleton className="my-0.5 h-4 w-20 max-w-full" />
                 </div>
               ))
             : summaryItems.length > 0
               ? summaryItems.map((item) => (
-                  <div key={item.label} className="min-w-0 px-5 py-3">
+                  <div key={item.label} className="data-refresh-in min-w-0 px-5 py-3">
                     <p className="truncate text-xs leading-4 text-muted-foreground">{item.label}</p>
-                    <p className="mt-0.5 truncate text-sm leading-5 font-semibold tracking-tight text-foreground tabular-nums">
-                      {item.value}
-                    </p>
+                    <KpiValue compact value={item.value} className="mt-0.5" />
                   </div>
                 ))
               : Array.from({ length: 4 }, (_, idx) => (
                   <div key={idx} className="min-w-0 px-5 py-3">
                     <p className="truncate text-xs leading-4 text-muted-foreground">—</p>
-                    <p className="mt-0.5 truncate text-sm leading-5 font-semibold tracking-tight text-muted-foreground/60 tabular-nums">
-                      —
-                    </p>
+                    <KpiValue compact value="—" className="mt-0.5 text-muted-foreground/60" />
                   </div>
                 ))}
         </div>
 
-        <CardContent className="px-5 py-4">
+        <CardContent className="px-5 py-4" aria-busy={loading || showPlaceholder}>
           <div className="mb-2 flex min-h-4 flex-wrap items-center justify-end gap-x-4 gap-y-1 text-xs leading-4 text-muted-foreground">
-            {!loading && !error && points.length > 0 && series.length > 1
+            {points.length > 0 && series.length > 1
               ? series.map((item) => (
                   <span key={item.label} className="inline-flex items-center gap-1.5">
                     <span data-slot="status-dot" className="size-2 rounded-full" style={{ backgroundColor: item.color }} />
@@ -591,13 +605,20 @@ export function UsageMetricsPanel({
                 ))
               : null}
           </div>
-          {loading ? (
-            <div className="flex w-full flex-col justify-between gap-2 p-1.5" style={CHART_PLACEHOLDER} aria-busy="true">
+          {showPlaceholder ? (
+            <div className="data-placeholder flex w-full flex-col justify-between gap-2 p-1.5" style={CHART_PLACEHOLDER} aria-busy="true">
               <Skeleton className="min-h-0 w-full flex-1 rounded-lg opacity-65" />
               <div className="flex shrink-0 justify-between">
                 <Skeleton className="h-3 w-20" />
                 <Skeleton className="h-3 w-20" />
               </div>
+            </div>
+          ) : missingPeriod ? (
+            <div className="flex flex-col items-center justify-center gap-2 text-sm text-muted-foreground" style={CHART_PLACEHOLDER}>
+              <span>{error}</span>
+              {onConfigure ? (
+                <Button type="button" variant="outline" size="sm" onClick={onConfigure}>{t("用量与额度")}</Button>
+              ) : null}
             </div>
           ) : error ? (
             <ErrorState
@@ -611,6 +632,7 @@ export function UsageMetricsPanel({
                     type="button"
                     variant="outline"
                     size="sm"
+                    disabled={loading}
                     onClick={() => setAttempt((value) => value + 1)}
                   >
                     {t("重试")}
@@ -624,7 +646,7 @@ export function UsageMetricsPanel({
               }
             />
           ) : points.length === 0 ? (
-            <div className="flex w-full items-center justify-center p-1.5 text-sm text-muted-foreground" style={CHART_PLACEHOLDER}>
+            <div className="data-empty-in flex w-full items-center justify-center p-1.5 text-sm text-muted-foreground" style={CHART_PLACEHOLDER}>
               {t("这个时间范围内没有数据。")}
             </div>
           ) : (

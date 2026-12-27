@@ -6,7 +6,7 @@
 
 - 审核基线为 Git `25a263f`。先看 `git status --short`、`README.md`、`docs/PRODUCT.md` 和相关实现。若当前版本已有修复，验证并补齐缺失测试即可。行号仅作定位参考。
 - 保留用户已有改动，尤其是审核时已修改的 `src/styles.css`。沿用 Tauri v2、React、TypeScript、Rust 和现有交互，新增提示同步维护中英文。
-- 前端使用 pnpm，Rust 使用 Cargo。无需为本轮修复迁移锁文件或更换测试框架。用模拟客户端、固定数据和本地测试完成验证，避免对真实 R2 对象执行写入或删除。
+- 前端使用 npm，Rust 使用 Cargo。无需为本轮修复迁移锁文件或更换测试框架。用模拟客户端、固定数据和本地测试完成验证，避免对真实 R2 对象执行写入或删除。
 - 以下风险来自代码审阅，尚未在真实 R2 环境复现。先用测试构造失败场景，再改实现。每项完成后记录实际结果。
 
 ## A · P0 上传冲突检测
@@ -90,10 +90,10 @@
 审核基线通过前端 15 项、Rust 35 项及 TypeScript 类型检查。新增用例应实际进入测试命令。仓库根目录运行以下命令。
 
 ```sh
-pnpm run typecheck
-pnpm run test:web
+npm run typecheck
+npm run test:web
 (cd src-tauri && cargo test --locked)
-pnpm run build
+npm run build
 git diff --check
 git status --short
 ```
@@ -101,7 +101,7 @@ git status --short
 如果 tsx CLI 在受限环境无法创建 IPC 管道，可改用已验证的等价入口。
 
 ```sh
-pnpm exec node --import tsx --test src/lib/__tests__/*.test.ts
+node --import tsx --test src/lib/__tests__/*.test.ts
 ```
 
 交付时按 A–D 分别列出修改文件、行为变化、回归用例和未覆盖场景。报告各命令的实际结果，区分已通过、失败和未运行。说明 API 兼容性、仍存在的并发窗口和回滚方式。

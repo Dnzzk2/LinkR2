@@ -177,7 +177,7 @@ export function GlobalSearchResults({
 
       {state.results.length > 0 ? (
         <ScrollArea
-          className="max-h-[60vh]"
+          className="data-refresh-in max-h-[60vh]"
           viewportClassName="app-scroll divide-y divide-border"
         >
           {state.results.map((file) => {
@@ -249,7 +249,7 @@ export function GlobalSearchResults({
                         <MoreHorizontal />
                       </Button>
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="w-44">
+                    <DropdownMenuContent align="end" className="w-max min-w-44 whitespace-nowrap">
                       <DropdownMenuItem onSelect={() => onCopyLink(file)}>
                         <Link2 /> {t("复制链接")}
                       </DropdownMenuItem>
@@ -271,7 +271,7 @@ export function GlobalSearchResults({
           })}
         </ScrollArea>
       ) : (
-        <div className="px-4 py-8 text-center text-sm text-muted-foreground">
+        <div className="data-empty-in px-4 py-8 text-center text-sm text-muted-foreground">
           {state.running
             ? t("扫描中，匹配的文件会出现在这里…")
             : state.error

@@ -5,6 +5,7 @@ import {
   bucketAliasOf,
   bucketDisplayName,
   buildPublicUrl,
+  downloadRelativePath,
   folderAncestors,
   normalizeDroppedPath,
   parentOf,
@@ -19,6 +20,29 @@ test("parentOf, baseOf, and folderAncestors handle nested and root keys", () => 
   assert.equal(baseOf("a/b"), "b");
   assert.deepEqual(folderAncestors("a/b/c.txt"), ["a/b/", "a/"]);
   assert.deepEqual(folderAncestors("a.txt"), []);
+});
+
+test("downloadRelativePath keeps the basename for single files and structure for batches", () => {
+  assert.equal(
+    downloadRelativePath("photos/2026/cover.png", "photos/", false),
+    "cover.png",
+  );
+  assert.equal(
+    downloadRelativePath("photos/2026/cover.png", "photos/", true),
+    "2026/cover.png",
+  );
+  assert.equal(
+    downloadRelativePath("photos/2026/cover.png", "photos", true),
+    "2026/cover.png",
+  );
+  assert.equal(
+    downloadRelativePath("photos/2026/cover.png", "other/", true),
+    "cover.png",
+  );
+  assert.equal(
+    downloadRelativePath("photos/2026/cover.png", "", true),
+    "photos/2026/cover.png",
+  );
 });
 
 test("normalizeDroppedPath cleans leading slashes and collapses duplicate separators", () => {

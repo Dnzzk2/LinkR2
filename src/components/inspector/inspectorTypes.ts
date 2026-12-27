@@ -1,15 +1,16 @@
-import type { LocalMaterialStatus } from "@/lib/localStatus";
-import type { FileEntry, LocalFileEntry, LocalReceiptMatch, UploadReceipt } from "@/types";
+import type { LocalCloudCheck, LocalMaterialStatus } from "@/lib/localStatus";
+import type { FileEntry, LocalFileEntry, LocalReceiptMatch } from "@/types";
 
 export type LocalInspectorTarget = {
   kind: "local";
   spaceId: string;
+  subpath: string;
   spaceName: string;
-  folderPath?: string;
   onRevealFolder?: () => void;
   /** Compact 44x44 inline micro-thumbnail enabled only in list view. */
   showThumbnail?: boolean;
   files: LocalFileEntry[];
+  cloudChecksByPath: ReadonlyMap<string, ReadonlyMap<string, LocalCloudCheck>>;
   statusByPath: ReadonlyMap<string, LocalMaterialStatus>;
   busyAction?: boolean;
   onPreview: (file: LocalFileEntry) => void;
@@ -21,7 +22,6 @@ export type LocalInspectorTarget = {
   onReveal: (path: string) => void;
   onDelete: (files: LocalFileEntry[]) => void;
   onOpenRemoteLocation: (connectionId: string, bucket: string, key: string) => void;
-  onDeleteRemoteOnly: (receipt: UploadReceipt) => void;
   onReceiptMutated: () => void;
 };
 

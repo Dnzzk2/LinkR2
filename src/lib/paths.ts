@@ -20,6 +20,29 @@ export function baseOf(path: string): string {
   return slash >= 0 ? path.slice(slash + 1) : path;
 }
 
+/**
+ * Relative name an object should use when downloaded into a local folder.
+ * A single file keeps only its basename; a batch keeps the folder structure
+ * beneath the prefix the user is currently browsing.
+ */
+export function downloadRelativePath(
+  key: string,
+  prefix: string,
+  preserveStructure: boolean,
+): string {
+  if (!preserveStructure) return baseOf(key);
+  const normalizedPrefix =
+    prefix && !prefix.endsWith("/") ? `${prefix}/` : prefix.replace(/^\/+/, "");
+  if (normalizedPrefix) {
+    if (key.startsWith(normalizedPrefix)) {
+      const relative = key.slice(normalizedPrefix.length);
+      if (relative) return relative;
+    }
+    return baseOf(key);
+  }
+  return key.replace(/^\/+/, "");
+}
+
 /** "a/b/c.txt" -> ["a/b/", "a/"] */
 export function folderAncestors(path: string): string[] {
   const result: string[] = [];

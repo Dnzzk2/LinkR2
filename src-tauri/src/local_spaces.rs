@@ -5,7 +5,7 @@
 //! source URLs live in `local-index.json` inside LinkR2's app data directory so
 //! user folders stay spotless, while enabling:
 //! - One-click "copy image host link" without re-uploading duplicates
-//! - Optional one-step dual delete (local + cloud, or cloud + local)
+//! - Version-bound deletion plans (linked deletion requires a verified endpoint)
 //! - "Archive to bucket & trash local" after verified 200 OK upload
 //! - Fingerprint matching so Finder renames preserve receipts
 
@@ -27,11 +27,20 @@ use crate::{desktop_native, quick_upload, sigv4};
 const MAX_LOCAL_UPLOAD_BYTES: usize = 50 * 1024 * 1024;
 const LEGACY_SAMPLE_BYTES: u64 = 64 * 1024;
 
+#[cfg(test)]
+mod benchmark;
+mod observations;
+
+pub(crate) use observations::{clear as clear_observations, inspect_visible, RequestedFile};
+use observations::{snapshot as index_snapshot, Budget, Inspection};
+
 static INDEX_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UploadReceipt {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub processed: bool,
     pub connection_id: String,
     pub bucket: String,
     pub key: String,
@@ -42,11 +51,16 @@ pub struct UploadReceipt {
     pub uploaded_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub etag: Option<String>,
+    // Older etags may have been overwritten by HEAD. Never promote one on read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upload_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct LocalAssetMeta {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verified_version: Option<String>,
     pub space_id: String,
     pub relative_path: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -78,6 +92,7 @@ fn folder_order_key(space_id: &str, subpath: &str) -> String {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalFolderEntry {
+    pub version: String,
     pub relative_path: String,
     pub name: String,
 }
@@ -85,6 +100,11 @@ pub struct LocalFolderEntry {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalFileEntry {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub metadata_pending: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
+    pub version: String,
     pub relative_path: String,
     pub name: String,
     pub size: u64,
@@ -195,8 +215,16 @@ fn index_path() -> PathBuf {
 
 fn read_index_unlocked() -> Result<LocalIndexFile, String> {
     match fs::read(index_path()) {
-        Ok(raw) => serde_json::from_slice(&raw)
-            .map_err(|_| "本地索引损坏，已保留原文件。".to_string()),
+        Ok(raw) => {
+            let index: LocalIndexFile = serde_json::from_slice(&raw)
+                .map_err(|_| "本地索引损坏，已保留原文件。".to_string())?;
+            // Legacy indexes can omit the version. Never round-trip a newer
+            // schema through serde defaults and lose its unknown fields.
+            if index.version > 1 {
+                return Err("本地索引来自新版 LinkR2，已保留原文件。".to_string());
+            }
+            Ok(index)
+        }
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(LocalIndexFile {
             version: 1,
             ..Default::default()
@@ -209,19 +237,19 @@ fn write_index_unlocked(index: &LocalIndexFile) -> Result<(), String> {
     let path = index_path();
     let parent = path.parent().unwrap_or(Path::new("."));
     let persist = || -> std::io::Result<()> {
-        fs::create_dir_all(parent)?;
-        let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
-        serde_json::to_writer_pretty(&mut tmp, index)?;
-        tmp.as_file().sync_all()?;
-        tmp.persist(&path)?;
-        Ok(())
+        // Keep a single rollback snapshot before the first write of 0.1.1.
+        let backup = parent.join("local-index.pre-0.1.1.json");
+        if path.try_exists()? && !backup.try_exists()? {
+            let mut original = File::open(&path)?;
+            crate::private_fs::persist(&backup, false, true, |file| {
+                std::io::copy(&mut original, file).map(|_| ())
+            })?;
+        }
+        crate::private_fs::persist(&path, true, true, |file| {
+            serde_json::to_writer_pretty(file, index).map_err(Into::into)
+        })
     };
     persist().map_err(|err| format!("写入本地索引失败：{err}"))
-}
-
-fn index_snapshot() -> Result<LocalIndexFile, String> {
-    let _guard = INDEX_LOCK.lock().map_err(|_| "本地索引不可用。")?;
-    read_index_unlocked()
 }
 
 pub fn normalize_rel_path(raw: &str) -> Result<String, String> {
@@ -316,6 +344,8 @@ pub fn fingerprint_bytes(bytes: &[u8]) -> String {
 }
 
 pub fn fingerprint_file(path: &Path) -> Option<String> {
+    #[cfg(test)]
+    benchmark::HASHES.set(benchmark::HASHES.get()+1);
     let file = File::open(path).ok()?;
     let meta = file.metadata().ok()?;
     if !meta.is_file() || meta.len() > MAX_LOCAL_UPLOAD_BYTES as u64 {
@@ -452,6 +482,100 @@ pub fn link_existing_space(root_path: &str, custom_name: Option<&str>) -> Result
     })
 }
 
+// A cheap identity snapshot, also available for folders and files over 50 MiB.
+pub fn entry_version(meta: &fs::Metadata) -> String {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        format!("{}:{}:{}:{}:{}:{}:{}", meta.dev(), meta.ino(), meta.len(),
+            meta.mtime(), meta.mtime_nsec(), meta.ctime(), meta.ctime_nsec())
+    }
+    #[cfg(not(unix))]
+    format!("{:?}:{}:{:?}", meta.created(), meta.len(), meta.modified())
+}
+
+// After a restore, HFS+ can return the exact same inode and second-resolution
+// timestamps. Consume the old confirmation even if the bytes are identical.
+// Bound memory and invalidate outstanding snapshots on restart or rollover.
+struct TrashRevisions {
+    initial: uuid::Uuid,
+    removed: HashMap<String, uuid::Uuid>,
+}
+
+fn trash_revisions() -> &'static Mutex<TrashRevisions> {
+    static REVISIONS: std::sync::OnceLock<Mutex<TrashRevisions>> = std::sync::OnceLock::new();
+    REVISIONS.get_or_init(|| Mutex::new(TrashRevisions {
+        initial: uuid::Uuid::new_v4(),
+        removed: HashMap::new(),
+    }))
+}
+
+impl TrashRevisions {
+    fn snapshot(&self, identity: &str) -> String {
+        let revision = self.removed.get(identity).unwrap_or(&self.initial);
+        format!("{revision}:{identity}")
+    }
+
+    fn consume(&mut self, identity: String) {
+        if self.removed.len() >= 16384 {
+            self.initial = uuid::Uuid::new_v4();
+            self.removed.clear();
+        }
+        self.removed.insert(identity, uuid::Uuid::new_v4());
+    }
+}
+
+fn snapshot_identity(path: &Path, meta: &fs::Metadata) -> Option<String> {
+    if !meta.is_file() && !meta.is_dir() {
+        return None;
+    }
+    let mut identity = entry_version(meta);
+    #[cfg(unix)]
+    let coarse = {
+        use std::os::unix::fs::MetadataExt;
+        meta.ctime_nsec() == 0 && meta.mtime_nsec() == 0
+    };
+    #[cfg(not(unix))]
+    let coarse = true;
+    if coarse && meta.is_file() {
+        // Do not hash arbitrarily large files on directory load. An unavailable
+        // snapshot keeps the item browsable but cannot authorize removal.
+        identity.push(':');
+        identity.push_str(&fingerprint_file(path)?);
+    }
+    Some(identity)
+}
+
+pub fn snapshot_version(path: &Path, meta: &fs::Metadata) -> Option<String> {
+    let identity = snapshot_identity(path, meta)?;
+    Some(trash_revisions().lock().ok()?.snapshot(&identity))
+}
+
+type RawFile = (String, String, u64, String, PathBuf, String);
+
+fn file_entry(
+    raw: RawFile, inspection: Inspection, matched: Option<&LocalAssetMeta>, indexed: Option<&LocalAssetMeta>,
+) -> LocalFileEntry {
+    let (relative_path, name, size, last_modified, path, version) = raw;
+    LocalFileEntry {
+        version,
+        metadata_pending: inspection.pending,
+        fingerprint: matched.and_then(|m| m.fingerprint.clone()).filter(|fp| fp.split_once(':').is_some_and(|(_, digest)| digest.len() == 64)),
+        relative_path,
+        name,
+        size,
+        last_modified,
+        content_type: guess_content_type(&path).to_string(),
+        width: inspection.dimensions.map(|(w, _)| w),
+        height: inspection.dimensions.map(|(_, h)| h),
+        source_page_url: matched.and_then(|m| m.source_page_url.clone()),
+        source_title: matched.and_then(|m| m.source_title.clone()),
+        captured_at: matched.and_then(|m| m.captured_at.clone()),
+        locally_modified: !inspection.pending && matched.is_none() && indexed.is_some_and(|m| !m.uploads.is_empty()),
+        uploads: matched.map(|m| m.uploads.clone()).unwrap_or_default(),
+    }
+}
+
 pub fn list_directory(space: &LocalSpace, subpath: &str) -> Result<LocalListing, String> {
     if !Path::new(&space.root_path).is_dir() {
         return Ok(LocalListing {
@@ -470,7 +594,7 @@ pub fn list_directory(space: &LocalSpace, subpath: &str) -> Result<LocalListing,
 
     let read_dir = fs::read_dir(&dir_path).map_err(|e| format!("读取目录失败：{e}"))?;
     let mut folders = Vec::new();
-    let mut raw_files: Vec<(String, String, u64, String, PathBuf)> = Vec::new();
+    let mut raw_files: Vec<RawFile> = Vec::new();
 
     for entry in read_dir.flatten() {
         let Ok(name) = entry.file_name().into_string() else { continue };
@@ -488,6 +612,7 @@ pub fn list_directory(space: &LocalSpace, subpath: &str) -> Result<LocalListing,
         };
         if meta.is_dir() {
             folders.push(LocalFolderEntry {
+                version: snapshot_version(&path, &meta).unwrap_or_default(),
                 relative_path: rel,
                 name,
             });
@@ -496,78 +621,119 @@ pub fn list_directory(space: &LocalSpace, subpath: &str) -> Result<LocalListing,
                 .modified()
                 .map(system_time_iso)
                 .unwrap_or_else(|_| sigv4::now_iso());
-            raw_files.push((rel, name, meta.len(), modified, path));
+            let version = snapshot_version(&path, &meta).unwrap_or_default();
+            raw_files.push((rel, name, meta.len(), modified, path, version));
         }
     }
 
     folders.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
 
-    // A corrupt sidecar must never make the user's real files inaccessible.
+    // A corrupt index file must never make the user's real files inaccessible.
     let index = index_snapshot().unwrap_or_default();
     let existing_names: std::collections::HashSet<&str> = raw_files.iter()
-        .map(|(_, name, _, _, _)| name.as_str()).collect();
+        .map(|(_, name, _, _, _, _)| name.as_str()).collect();
     let manual_order = index.folder_orders.get(&folder_order_key(&space.id, &normalized_sub))
         .into_iter().flatten().filter(|n| existing_names.contains(n.as_str())).cloned().collect();
-    let mut by_path = HashMap::new();
+    let by_path: HashMap<_, _> = index.entries.iter()
+        .filter(|item| item.space_id == space.id)
+        .map(|item| (item.relative_path.as_str(), item)).collect();
+    // Most listings have no unindexed candidates. Avoid resolving and
+    // canonicalizing every indexed path (including unrelated subdirectories).
+    let mut candidates = HashMap::<u64, usize>::new();
+    for (rel, _, size, ..) in &raw_files {
+        if !by_path.contains_key(rel.as_str()) {
+            *candidates.entry(*size).or_default() += 1;
+        }
+    }
+    // Bound both path probes and reads. Only heal sizes for which every old
+    // path and every new candidate can be checked; a partial match could
+    // attach the wrong receipt to a duplicate.
+    const MAX_RENAME_PROBES: usize = 64;
+    const MAX_CANDIDATES_PER_SIZE: usize = 32;
+    candidates.retain(|_, n| *n <= MAX_CANDIDATES_PER_SIZE);
+    let mut remaining_probes = MAX_RENAME_PROBES;
+    let mut uncertain_sizes = std::collections::HashSet::new();
     let mut missing = HashMap::new();
     let mut missing_sizes = std::collections::HashSet::new();
-    for entry in index.entries.iter().filter(|item| item.space_id == space.id) {
-        by_path.insert(entry.relative_path.as_str(), entry);
-        let Some(fp) = &entry.fingerprint else { continue };
-        if let Ok((old, _)) = resolve_safe_path(space, &entry.relative_path) {
-            if matches!(old.try_exists(), Ok(false)) {
-                if let Some((size, _)) = fp.split_once(':') {
-                    missing_sizes.insert(size.to_string());
+    if !candidates.is_empty() {
+        for &entry in by_path.values() {
+            let Some(fp) = &entry.fingerprint else { continue };
+            let Some(size) = fp.split_once(':').and_then(|(n, _)| n.parse::<u64>().ok()) else { continue };
+            if !candidates.contains_key(&size) { continue; }
+            let (parent, name) = entry.relative_path.rsplit_once('/').unwrap_or(("", &entry.relative_path));
+            if parent == normalized_sub && existing_names.contains(name) { continue; }
+            if remaining_probes == 0 {
+                uncertain_sizes.insert(size);
+                continue;
+            }
+            remaining_probes -= 1;
+            let exists = resolve_safe_path(space, &entry.relative_path)
+                .ok()
+                .and_then(|(old, _)| old.try_exists().ok());
+            match exists {
+                Some(false) => {
+                    missing_sizes.insert(size);
+                    missing.entry(fp.as_str()).and_modify(|v| *v = None).or_insert(Some(entry));
                 }
-                // Ambiguous duplicates must never inherit another file's receipt.
-                missing.entry(fp.as_str()).and_modify(|v| *v = None).or_insert(Some(entry));
+                None => { uncertain_sizes.insert(size); }
+                Some(true) => {}
             }
         }
     }
 
+    let mut budget = Budget::for_directory(raw_files.len());
     let mut files = Vec::with_capacity(raw_files.len());
     let mut healed = Vec::new();
-    for (rel, name, size, modified, path) in raw_files {
+    let mut pending_moves = HashMap::<String, Option<usize>>::new();
+    let mut inspected = Vec::with_capacity(raw_files.len());
+    for raw in raw_files {
+        let (rel, _, size, _, path, version) = &raw;
+        let at_path = by_path.get(rel.as_str()).copied();
+        // Do not guess which of thousands of equally sized files was renamed.
+        let candidate = at_path.is_none() && missing_sizes.contains(size)
+            && !uncertain_sizes.contains(size);
+        let checked = budget.inspect(path, version, *size, guess_content_type(path), at_path, candidate);
+        if candidate {
+            if let Some(fp) = &checked.fingerprint {
+                pending_moves.entry(fp.clone()).and_modify(|v| *v = None).or_insert(Some(inspected.len()));
+            } else {
+                uncertain_sizes.insert(*size);
+            }
+        }
+        inspected.push((raw, checked));
+    }
+    for (i, (raw, checked)) in inspected.into_iter().enumerate() {
+        let rel = &raw.0;
         let at_path = by_path.get(rel.as_str()).copied();
         let mut matched = None;
-        if at_path.is_some() || missing_sizes.contains(&size.to_string()) {
-            if let Some(fp) = fingerprint_file(&path) {
-                matched = at_path.filter(|e| same_version(e.fingerprint.as_deref(), &fp));
-                if at_path.is_none() {
-                    if let Some(entry) = missing.remove(fp.as_str()).flatten() {
-                        healed.push((entry.relative_path.clone(), rel.clone(), fp));
-                        matched = Some(entry);
-                    }
+        if let Some(fp) = &checked.fingerprint {
+            matched = at_path.filter(|e| same_version(e.fingerprint.as_deref(), fp));
+            if at_path.is_none() && !uncertain_sizes.contains(&raw.2) && pending_moves.get(fp) == Some(&Some(i)) {
+                if let Some(entry) = missing.remove(fp.as_str()).flatten() {
+                    healed.push((entry.relative_path.clone(), rel.clone(), fp.clone(), raw.5.clone()));
+                    matched = Some(entry);
                 }
             }
         }
-        let content_type = guess_content_type(&path);
-        let dims = probe_image_dimensions(&path, content_type);
-        files.push(LocalFileEntry {
-            relative_path: rel,
-            name,
-            size,
-            last_modified: modified,
-            content_type: content_type.to_string(),
-            width: dims.map(|(w, _)| w),
-            height: dims.map(|(_, h)| h),
-            source_page_url: matched.and_then(|m| m.source_page_url.clone()),
-            source_title: matched.and_then(|m| m.source_title.clone()),
-            captured_at: matched.and_then(|m| m.captured_at.clone()),
-            locally_modified: matched.is_none() && at_path.is_some_and(|m| !m.uploads.is_empty()),
-            uploads: matched.map(|m| m.uploads.clone()).unwrap_or_default(),
-        });
+        files.push(file_entry(raw, checked, matched, at_path));
     }
     if !healed.is_empty() {
         let _guard = INDEX_LOCK.lock().map_err(|_| "本地索引不可用。")?;
         if let Ok(mut fresh) = read_index_unlocked() {
-            for (old, new, fp) in healed {
+            for (old, new, fp, version) in healed {
+                if !resolve_safe_path(space, &old).is_ok_and(|(path, _)| matches!(path.try_exists(), Ok(false)))
+                    || !resolve_safe_path(space, &new).is_ok_and(|(path, _)|
+                        fs::symlink_metadata(&path).ok().and_then(|m| snapshot_version(&path, &m)).as_ref() == Some(&version))
+                {
+                    continue;
+                }
                 if fresh.entries.iter().any(|e| e.space_id == space.id && e.relative_path == new) {
                     continue;
                 }
                 if let Some(entry) = fresh.entries.iter_mut().find(|e| e.space_id == space.id
                     && e.relative_path == old && e.fingerprint.as_deref() == Some(&fp)) {
                     entry.relative_path = new;
+                    entry.verified_version = observations::identity(&version).map(str::to_owned);
                 }
             }
             write_index_unlocked(&fresh)?;
@@ -624,15 +790,19 @@ pub fn save_folder_order(
 }
 
 pub fn list_subfolders(space: &LocalSpace, subpath: &str) -> Result<Vec<String>, String> {
-    let listing = list_directory(space, subpath)?;
-    Ok(listing
-        .folders
-        .into_iter()
-        .map(|f| format!("{}/", f.relative_path))
-        .collect())
+    let (directory, parent) = resolve_safe_path(space, subpath)?;
+    let mut folders = Vec::new();
+    for entry in fs::read_dir(directory).map_err(|e| format!("读取目录失败：{e}"))?.flatten() {
+        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) { continue; }
+        let Ok(name) = entry.file_name().into_string() else { continue };
+        if name.starts_with('.') { continue; }
+        folders.push(if parent.is_empty() { format!("{name}/") } else { format!("{parent}/{name}/") });
+    }
+    folders.sort_by_cached_key(|name| name.to_lowercase());
+    Ok(folders)
 }
 
-fn unique_file_path(dir: &Path, filename: &str) -> Result<(PathBuf, String), String> {
+pub(crate) fn unique_file_path(dir: &Path, filename: &str) -> Result<(PathBuf, String), String> {
     // Only new imports are sanitized. Moving an existing entry preserves its name.
     let clean = filename.to_owned();
     let (stem, ext) = match clean.rfind('.') {
@@ -704,7 +874,8 @@ pub fn save_bytes_to_space(
         .filter(|s| !s.is_empty());
 
     if clean_url.is_some() || clean_title.is_some() {
-        record_capture_source(&space.id, &relative_path, fp, clean_url, clean_title);
+        let identity = observations::verified_identity(&dest_path, &fp);
+        record_capture_source(&space.id, &relative_path, fp, identity, clean_url, clean_title);
     }
 
     Ok(SavedLocalAsset {
@@ -730,6 +901,7 @@ pub fn create_subfolder(space: &LocalSpace, subpath: &str, folder_name: &str) ->
     }
     fs::create_dir_all(&target).map_err(|e| format!("创建文件夹失败：{e}"))?;
     Ok(LocalFolderEntry {
+        version: snapshot_version(&target, &fs::metadata(&target).map_err(|e| e.to_string())?).unwrap_or_default(),
         relative_path: normalized,
         name: clean,
     })
@@ -1074,28 +1246,38 @@ pub fn list_all_subfolders(space: &LocalSpace) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-pub fn trash_entry_checked(space: &LocalSpace, relative_path: &str, expected: Option<&str>) -> Result<(), String> {
+pub fn trash_entry_checked(space: &LocalSpace, relative_path: &str, expected: Option<&str>, version: &str) -> Result<(), String> {
     let (full, normalized) = resolve_safe_path(space, relative_path)?;
     if normalized.is_empty() {
         return Err("不能直接删除根目录，请使用取消关联。".to_string());
     }
+    let meta = fs::symlink_metadata(&full).map_err(|_| "文件不存在，请刷新。")?;
+    let identity = snapshot_identity(&full, &meta).ok_or("无法确认文件版本，已保留。")?;
     if let Some(fp) = expected {
         if fingerprint_file(&full).as_deref() != Some(fp) {
             return Err("文件已变更或无法校验，已跳过本地删除。".to_string());
         }
     }
     if !full.exists() { return Err("目标已不存在，请刷新后重试。".to_string()); }
-    desktop_native::trash_item(&full)?;
+    {
+        let mut revisions = trash_revisions().lock().map_err(|_| "无法确认文件版本，已保留。")?;
+        if revisions.snapshot(&identity) != version {
+            return Err("文件已变更，已保留。".into());
+        }
+        desktop_native::trash_item(&full, &meta)?;
+        revisions.consume(identity);
+    }
     #[cfg(not(test))]
     crate::thumbnails::remove_local(&space.id, &normalized);
     remove_local_meta(&space.id, &normalized);
     Ok(())
 }
 
-pub fn record_capture_source(
+fn record_capture_source(
     space_id: &str,
     relative_path: &str,
     fingerprint: String,
+    verified_version: Option<String>,
     source_page_url: Option<String>,
     source_title: Option<String>,
 ) {
@@ -1116,6 +1298,7 @@ pub fn record_capture_source(
             existing.captured_at = None;
         }
         existing.fingerprint = Some(fingerprint);
+        existing.verified_version = verified_version;
         if source_page_url.is_some() {
             existing.source_page_url = source_page_url;
         }
@@ -1130,6 +1313,7 @@ pub fn record_capture_source(
             space_id: space_id.to_string(),
             relative_path: relative_path.to_string(),
             fingerprint: Some(fingerprint),
+            verified_version,
             source_page_url,
             source_title,
             captured_at: Some(now),
@@ -1139,11 +1323,19 @@ pub fn record_capture_source(
     let _ = write_index_unlocked(&index);
 }
 
+#[cfg(test)]
 pub fn record_upload_receipt(
+    space_id: &str, relative_path: &str, fingerprint: Option<String>, receipt: UploadReceipt,
+) -> Result<(), String> {
+    record_verified_upload(space_id, relative_path, fingerprint, receipt, None)
+}
+
+fn record_verified_upload(
     space_id: &str,
     relative_path: &str,
     fingerprint: Option<String>,
     receipt: UploadReceipt,
+    verified_version: Option<String>,
 ) -> Result<(), String> {
     let _guard = INDEX_LOCK.lock().map_err(|_| "本地索引不可用。")?;
     let mut index = read_index_unlocked()?;
@@ -1160,6 +1352,7 @@ pub fn record_upload_receipt(
                 meta.captured_at = None;
             }
             meta.fingerprint = Some(fp);
+            meta.verified_version = verified_version;
         }
         meta.uploads.retain(|u| {
             !(u.connection_id == receipt.connection_id
@@ -1172,6 +1365,7 @@ pub fn record_upload_receipt(
             space_id: space_id.to_string(),
             relative_path: relative_path.to_string(),
             fingerprint,
+            verified_version,
             source_page_url: None,
             source_title: None,
             captured_at: None,
@@ -1193,29 +1387,6 @@ pub fn remove_local_meta(space_id: &str, relative_path: &str) {
             && (e.relative_path == relative_path || e.relative_path.starts_with(&prefix)))
     });
     if index.entries.len() != before {
-        let _ = write_index_unlocked(&index);
-    }
-}
-
-pub fn remove_remote_receipt(connection_id: &str, bucket: &str, key: &str) {
-    let Ok(_guard) = INDEX_LOCK.lock() else {
-        return;
-    };
-    let Ok(mut index) = read_index_unlocked() else { return };
-    let mut changed = false;
-    for entry in &mut index.entries {
-        let before = entry.uploads.len();
-        entry.uploads.retain(|u| {
-            !(u.connection_id == connection_id && u.bucket == bucket && u.key == key)
-        });
-        if entry.uploads.len() != before {
-            changed = true;
-        }
-    }
-    index
-        .entries
-        .retain(|e| !e.uploads.is_empty() || e.source_page_url.is_some() || e.source_title.is_some());
-    if changed {
         let _ = write_index_unlocked(&index);
     }
 }
@@ -1267,90 +1438,28 @@ fn rebuild_receipt_link(
     Some((url, formatted, true, false))
 }
 
-/// Update matching upload receipts when an R2 object is moved/renamed inside LinkR2
-/// or rediscovered via ETag after an external move. Never touches local or R2 files.
-pub fn relocate_remote_receipt(
-    old_connection_id: &str,
-    old_bucket: &str,
-    old_key: &str,
-    new_connection_id: &str,
-    new_bucket: &str,
-    new_key: &str,
-    new_etag: Option<&str>,
-) -> Option<UploadReceipt> {
-    let Ok(_guard) = INDEX_LOCK.lock() else {
-        return None;
-    };
-    let mut index = read_index_unlocked().ok()?;
-    let mut updated_receipt: Option<UploadReceipt> = None;
-    let mut changed = false;
-    let cleaned_etag = new_etag
-        .map(|v| v.trim().trim_matches('"').to_string())
-        .filter(|v| !v.is_empty());
-
-    let rebuilt = rebuild_receipt_link(new_connection_id, new_bucket, new_key);
-
-    for entry in &mut index.entries {
-        for receipt in &mut entry.uploads {
-            if receipt.connection_id == old_connection_id
-                && receipt.bucket == old_bucket
-                && receipt.key == old_key
-            {
-                receipt.connection_id = new_connection_id.to_string();
-                receipt.bucket = new_bucket.to_string();
-                receipt.key = new_key.to_string();
-                if let Some((ref url, ref formatted, is_presigned, is_public_host)) = rebuilt {
-                    receipt.url = url.clone();
-                    receipt.formatted_link = formatted.clone();
-                    receipt.is_presigned = is_presigned;
-                    receipt.is_public_host = is_public_host;
-                }
-                if let Some(ref etag) = cleaned_etag {
-                    receipt.etag = Some(etag.clone());
-                }
-                if updated_receipt.is_none() {
-                    updated_receipt = Some(receipt.clone());
-                }
-                changed = true;
-            }
-        }
-    }
-
-    if changed {
-        write_index_unlocked(&index).ok()?;
-    }
-    updated_receipt
+pub fn receipt_snapshot(space: &LocalSpace, path: &str, conn: &str, bucket: &str, key: &str) -> Option<UploadReceipt> {
+    let index = index_snapshot().ok()?;
+    let entry = index.entries.iter().find(|e| e.space_id == space.id && e.relative_path == path)?;
+    let mut matches = entry.uploads.iter().filter(|u| u.connection_id == conn && u.bucket == bucket && u.key == key);
+    let first = matches.next()?;
+    matches.next().is_none().then(|| first.clone())
 }
 
-pub fn update_receipt_etag(connection_id: &str, bucket: &str, key: &str, etag: &str) {
-    let cleaned = etag.trim().trim_matches('"');
-    if cleaned.is_empty() {
-        return;
-    }
-    let Ok(_guard) = INDEX_LOCK.lock() else {
-        return;
-    };
-    let Ok(mut index) = read_index_unlocked() else { return };
-    let mut changed = false;
-    for entry in &mut index.entries {
-        for receipt in &mut entry.uploads {
-            if receipt.connection_id == connection_id
-                && receipt.bucket == bucket
-                && receipt.key == key
-                && receipt.etag.as_deref() != Some(cleaned)
-            {
-                receipt.etag = Some(cleaned.to_string());
-                changed = true;
-            }
-        }
-    }
-    if changed {
-        let _ = write_index_unlocked(&index);
-    }
+// Remove only the receipt that was actually checked. A later upload to the same
+// key or a second local source must never lose its own receipt.
+pub fn forget_receipt(space_id: &str, path: &str, receipt: &UploadReceipt) -> Result<(), String> {
+    let _guard = INDEX_LOCK.lock().map_err(|_| "本地索引不可用。")?;
+    let mut index = read_index_unlocked()?;
+    let entry = index.entries.iter_mut().find(|e| e.space_id == space_id && e.relative_path == path)
+        .ok_or("关联已变化。")?;
+    let position = entry.uploads.iter().position(|u| u == receipt).ok_or("关联已变化。")?;
+    entry.uploads.remove(position);
+    write_index_unlocked(&index)
 }
 
 /// Reverse lookup: given an R2 object (connectionId, bucket, key), find local source files
-/// that were uploaded from a registered local space so R2 delete dialogs can offer one-step cleanup.
+/// that were uploaded from a registered local space for inspection.
 pub fn find_local_sources_for_remote(
     connection_id: &str,
     bucket: &str,
@@ -1394,6 +1503,8 @@ fn probe_image_dimensions(path: &Path, content_type: &str) -> Option<(u32, u32)>
     if !content_type.starts_with("image/") || content_type.contains("svg") {
         return None;
     }
+    #[cfg(test)]
+    benchmark::PROBES.set(benchmark::PROBES.get()+1);
     let reader = ImageReader::open(path).ok()?.with_guessed_format().ok()?;
     let (w, h) = reader.into_dimensions().ok()?;
     if w > 0 && h > 0 {
@@ -1403,28 +1514,39 @@ fn probe_image_dimensions(path: &Path, content_type: &str) -> Option<(u32, u32)>
     }
 }
 
-pub fn render_local_thumbnail(space_id: &str, rel: &str, path: &Path, max_dim: u32) -> Result<Vec<u8>, String> {
+pub fn render_local_thumbnail(
+    space_id: &str,
+    rel: &str,
+    path: &Path,
+    max_dim: u32,
+) -> Result<crate::thumbnails::ThumbOutcome, String> {
     let max_dim = max_dim.clamp(64, 960);
-    let meta = fs::metadata(path).map_err(|_| "文件不存在。".to_string())?;
-    let mtime = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .map(|d| d.as_nanos()).unwrap_or_default();
-    let version = format!("{}-{mtime}", meta.len());
+    let meta = fs::symlink_metadata(path).map_err(|_| "文件不存在。".to_string())?;
+    if !meta.is_file() {
+        return Err("文件不存在。".to_string());
+    }
+    let version = entry_version(&meta);
     crate::thumbnails::local_thumbnail(space_id, rel, max_dim, &version, || {
-        let raw = fs::read(path).map_err(|_| "无法读取图片文件。".to_string())?;
-    let format = image::guess_format(&raw).map_err(|_| "不支持缩略图格式。".to_string())?;
-    let img = ImageReader::with_format(Cursor::new(&raw), format)
-        .decode()
-        .map_err(|_| "图片解码失败。".to_string())?;
-    let thumb = if img.width() > max_dim || img.height() > max_dim {
-        img.resize(max_dim, max_dim, FilterType::Triangle)
-    } else {
-        img
-    };
-    let mut encoded = Vec::new();
-    thumb
-        .write_to(&mut Cursor::new(&mut encoded), ImageFormat::WebP)
-        .map_err(|_| "缩略图编码失败。".to_string())?;
-
+        if meta.len() > crate::thumbnails::MAX_SOURCE_BYTES {
+            return Err("原图超过 25 MB 缩略图上限。".to_string());
+        }
+        let reader = ImageReader::open(path)
+            .and_then(|r| r.with_guessed_format())
+            .map_err(|_| "不支持缩略图格式。".to_string())?;
+        let img = crate::thumbnails::decode_thumbnail(reader)
+            .ok_or_else(|| "图片格式不支持或超过 3200 万像素缩略图上限。".to_string())?;
+        let thumb = if img.width() > max_dim || img.height() > max_dim {
+            img.resize(max_dim, max_dim, FilterType::Triangle)
+        } else {
+            img
+        };
+        let mut encoded = Vec::new();
+        thumb
+            .write_to(&mut Cursor::new(&mut encoded), ImageFormat::WebP)
+            .map_err(|_| "缩略图编码失败。".to_string())?;
+        if !fs::symlink_metadata(path).is_ok_and(|current| entry_version(&current) == version) {
+            return Err("文件已变化，请刷新后重试。".to_string());
+        }
         Ok(encoded)
     })
 }
@@ -1436,9 +1558,12 @@ pub struct PromoteBody {
     pub relative_paths: Vec<String>,
     pub target: Option<quick_upload::QuickUploadTarget>,
     pub trash_local_after: bool,
+    pub publish_webp: bool,
+    pub expected_versions: HashMap<String, String>,
     pub reuse_existing_link: bool,
     pub reuse_paths: Vec<String>,
     pub receipt_key: Option<String>,
+    pub expected_upload_ids: HashMap<String, String>,
     pub copy_clipboard: bool,
 }
 
@@ -1454,9 +1579,15 @@ pub struct PromoteResult {
     pub uploads: Vec<quick_upload::QuickUploadHistoryItem>,
 }
 
-fn reuse_receipt(space: &LocalSpace, rel: &str, body: &PromoteBody) -> Result<PromotedLocalItem, String> {
+async fn reuse_receipt(space: &LocalSpace, rel: &str, body: &PromoteBody) -> Result<PromotedLocalItem, String> {
     let (path, normalized) = resolve_safe_path(space, rel)?;
-    let fp = fingerprint_file(&path).ok_or("无法确认本地文件版本。")?;
+    let version = snapshot_version(&path, &fs::symlink_metadata(&path).map_err(|e| e.to_string())?)
+        .ok_or("无法确认本地文件版本。")?;
+    if body.expected_versions.get(rel).is_some_and(|expected| expected != &version) {
+        return Err("文件已变更，请刷新后再复制。".into());
+    }
+    let fp = tokio::task::spawn_blocking(move || fingerprint_file(&path)).await
+        .ok().flatten().ok_or("无法确认本地文件版本。")?;
     let index = index_snapshot()?;
     let entry = matching_meta(&index, &space.id, &normalized, &fp)
         .ok_or("本地文件已修改或记录失效，请刷新后重新选择上传。")?;
@@ -1466,6 +1597,28 @@ fn reuse_receipt(space: &LocalSpace, rel: &str, body: &PromoteBody) -> Result<Pr
             receipt.connection_id == target.connection_id && receipt.bucket == target.bucket
         })) && body.receipt_key.as_ref().map_or(true, |key| key == &receipt.key)
     }).ok_or("未找到匹配的上传记录，请刷新后重试。")?;
+    // A cached badge is only a hint. A new link must refer to the exact
+    // receipt selected by the user and a currently matching remote object.
+    if body.expected_upload_ids.get(rel).is_some_and(|id| receipt.upload_id.as_ref() != Some(id)) {
+        return Err("上传记录已变化，请刷新后再复制。".into());
+    }
+    let expected = receipt.upload_id.as_deref().filter(|id| !id.is_empty())
+        .and(receipt.etag.as_deref()).and_then(crate::s3::strong_tag)
+        .ok_or("旧记录缺少版本信息，请重新上传后复制链接。")?;
+    let target = vault::target(Some(&receipt.connection_id)).ok_or("对应的 R2 连接已不存在。")?;
+    let remote = crate::s3::checked_head(&target, &receipt.bucket, &receipt.key).await.map_err(|e| {
+        if e.starts_with("S3 404") { "云端对象已不存在，请重新上传后复制链接。" }
+        else if e == crate::usage::CHECK_PAUSED { "额度保护已暂停校验，请检查账号额度后重试。" }
+        else { "无法确认云端版本，请检查连接后重试。" }
+    })?;
+    if remote["etag"].as_str().and_then(crate::s3::strong_tag) != Some(expected) {
+        return Err("云端版本已变化，请检查对象后重新上传。".into());
+    }
+    let (current, _) = resolve_safe_path(space, rel)?;
+    if fs::symlink_metadata(&current).ok().and_then(|m| snapshot_version(&current, &m)).as_ref() != Some(&version)
+        || receipt_snapshot(space, &normalized, &receipt.connection_id, &receipt.bucket, &receipt.key).as_ref() != Some(receipt) {
+        return Err("上传记录已变化，请刷新后再复制。".into());
+    }
     let (url, formatted_link, is_presigned, is_public_host) =
         rebuild_receipt_link(&receipt.connection_id, &receipt.bucket, &receipt.key)
             .ok_or("无法生成链接，请检查原连接。")?;
@@ -1502,36 +1655,84 @@ fn read_upload(space: &LocalSpace, rel: &str) -> Result<(String, String, Vec<u8>
     Ok((normalized, filename, bytes, fp))
 }
 
+// Only a verified, newly uploaded original is eligible for cleanup. Keep
+// receipt persistence ahead of the final version check and native Trash call.
+fn finish_upload(
+    space: &LocalSpace,
+    path: &str,
+    version: &str,
+    fp: &str,
+    receipt: UploadReceipt,
+    archive_verified: Option<bool>,
+    trash: impl FnOnce(&LocalSpace, &str, Option<&str>, &str) -> Result<(), String>,
+) -> Result<bool, String> {
+    let (current, _) = resolve_safe_path(space, path)?;
+    if fs::symlink_metadata(&current).ok().and_then(|m| snapshot_version(&current, &m)).as_deref() != Some(version)
+        || fingerprint_file(&current).as_deref() != Some(fp)
+    {
+        return Err("上传期间本地文件已变更，未移除文件或关联旧版本。".into());
+    }
+    let has_version = receipt.etag.as_deref().and_then(crate::s3::strong_tag).is_some();
+    record_verified_upload(&space.id, path, Some(fp.to_owned()), receipt,
+        observations::identity(version).map(str::to_owned))?;
+    match archive_verified {
+        None => Ok(false),
+        Some(true) if has_version => {
+            trash(space, path, Some(fp), version)?;
+            Ok(true)
+        }
+        _ => Err("无法确认云端版本，已保留本地原图。".into()),
+    }
+}
+
 async fn promote_one(space: &LocalSpace, rel: &str, body: &PromoteBody, result: &mut PromoteResult)
     -> Result<PromotedLocalItem, String> {
     if body.reuse_existing_link || body.reuse_paths.iter().any(|p| p == rel) {
-        return reuse_receipt(space, rel, body);
+        return reuse_receipt(space, rel, body).await;
     }
     let target = body.target.clone().ok_or("请选择目标连接与存储桶。")?;
-    let (normalized, filename, bytes, fp) = read_upload(space, rel)?;
-    let item = quick_upload::upload_from_local_space(filename, bytes, target, body.trash_local_after).await?;
+    let (initial, _) = resolve_safe_path(space, rel)?;
+    let meta = fs::symlink_metadata(&initial).map_err(|e| e.to_string())?;
+    let version = snapshot_version(&initial, &meta).ok_or("无法确认文件版本，已保留。")?;
+    if (body.trash_local_after && !body.expected_versions.contains_key(rel))
+        || body.expected_versions.get(rel).is_some_and(|v| v != &version)
+    {
+        return Err("文件已变更，已保留。".into());
+    }
+    let source = space.clone();
+    let relative = rel.to_owned();
+    let (normalized, filename, bytes, fp) = tokio::task::spawn_blocking(move || read_upload(&source, &relative))
+        .await.map_err(|_| "读取文件失败。")??;
+    if fs::symlink_metadata(&initial).ok().and_then(|m| snapshot_version(&initial, &m)).as_ref() != Some(&version) {
+        return Err("文件已变更，已保留。".into());
+    }
+    let item = quick_upload::upload_from_local_space(filename, bytes, target, body.publish_webp).await?;
     result.uploads.push(item.clone());
     let receipt = UploadReceipt {
+        processed: body.publish_webp,
+        upload_id: Some(uuid::Uuid::new_v4().to_string()),
         connection_id: item.connection_id.clone(), bucket: item.bucket.clone(), key: item.key.clone(),
         url: item.url.clone(), formatted_link: item.formatted_link.clone(), is_presigned: item.is_presigned,
         is_public_host: !item.is_presigned, uploaded_at: item.uploaded_at.clone(), etag: item.etag.clone(),
     };
-    // The network round trip may outlive a Finder edit. Never trash or tag its replacement.
-    let finish = || -> Result<bool, String> {
-        let (current, _) = resolve_safe_path(space, &normalized)?;
-        if fingerprint_file(&current).as_ref() != Some(&fp) {
-            return Err("上传期间本地文件已变更，未移除文件或关联旧版本。".to_string());
+    // A successful PUT may have been superseded before local cleanup.
+    let archive_verified = if body.trash_local_after {
+        match (vault::target(Some(&item.connection_id)), item.etag.as_deref()) {
+            (Some(target), Some(tag)) => crate::s3::checked_head(&target, &item.bucket, &item.key)
+                .await.ok().is_some_and(|meta| {
+                    crate::s3::strong_tag(tag).is_some_and(|expected| {
+                        meta["etag"].as_str().and_then(crate::s3::strong_tag) == Some(expected)
+                    })
+                }),
+            _ => false,
         }
-        record_upload_receipt(&space.id, &normalized, Some(fp.clone()), receipt)?;
-        if body.trash_local_after {
-            if item.etag.is_none() {
-                return Err("云端未返回 ETag，已保留本地原图。".to_string());
-            }
-            trash_entry_checked(space, &normalized, Some(&fp))?;
-        }
-        Ok(body.trash_local_after)
-    };
-    let trashed_local = finish().unwrap_or_else(|message| {
+    } else { false };
+    let source = space.clone();
+    let saved_path = normalized.clone();
+    let archive_check = body.trash_local_after.then_some(archive_verified);
+    let trashed_local = tokio::task::spawn_blocking(move || finish_upload(
+        &source, &saved_path, &version, &fp, receipt, archive_check, trash_entry_checked,
+    )).await.unwrap_or_else(|_| Err("保存回执失败，请检查本地文件。".into())).unwrap_or_else(|message| {
         result.warnings.push(MoveLocalError { path: normalized.clone(), message });
         false
     });
@@ -1542,13 +1743,53 @@ async fn promote_one(space: &LocalSpace, rel: &str, body: &PromoteBody, result: 
     })
 }
 
-pub async fn promote_local_files(space: &LocalSpace, body: PromoteBody) -> Result<PromoteResult, String> {
+fn preflight_promotion(space: &LocalSpace, body: &PromoteBody) -> Result<(), String> {
     if body.relative_paths.is_empty() || body.relative_paths.len() > 20 {
         return Err("单次请选择 1 到 20 个本地文件。".to_string());
+    }
+    if body.publish_webp && (body.trash_local_after || body.reuse_existing_link || !body.reuse_paths.is_empty()) {
+        return Err("发布处理版必须保留本地原件，不能复用旧链接。".into());
     }
     if body.trash_local_after && (body.reuse_existing_link || !body.reuse_paths.is_empty()) {
         return Err("归档必须上传原始文件，不能复用已有链接。".to_string());
     }
+    // Validate the whole local selection before the first network write.
+    // Each item is checked again right before reading and before cleanup.
+    for rel in &body.relative_paths {
+        if body.reuse_existing_link || body.reuse_paths.contains(rel) { continue; }
+        let (path, _) = resolve_safe_path(space, rel)?;
+        let meta = fs::symlink_metadata(&path).map_err(|_| format!("{rel}：文件已变更，已保留。"))?;
+        if !meta.is_file() { return Err("只能上传普通文件。".into()); }
+        if meta.len() > MAX_LOCAL_UPLOAD_BYTES as u64 {
+            return Err(format!("{rel}：文件超过 50 MiB 上限。"));
+        }
+        if let Some(expected) = body.expected_versions.get(rel) {
+            if snapshot_version(&path, &meta).as_ref() != Some(expected) {
+                return Err(format!("{rel}：文件已变更，已保留。"));
+            }
+        } else if body.trash_local_after {
+            return Err("归档前请刷新目录并重新选择原件。".into());
+        }
+        if body.publish_webp {
+            let invalid = || format!("{rel}：处理版仅支持可解码的 PNG 和 JPEG 图片。");
+            let reader = image::ImageReader::open(&path).and_then(|reader| reader.with_guessed_format())
+                .map_err(|_| invalid())?;
+            if !matches!(reader.format(), Some(image::ImageFormat::Jpeg | image::ImageFormat::Png)) {
+                return Err(invalid());
+            }
+            let (width, height) = reader.into_dimensions().map_err(|_| invalid())?;
+            if !quick_upload::image_dimensions_supported(width, height) {
+                return Err(format!("{rel}：图片尺寸无效或超过 3200 万像素。"));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub async fn promote_local_files(space: &LocalSpace, body: PromoteBody) -> Result<PromoteResult, String> {
+    let source = space.clone();
+    let body = tokio::task::spawn_blocking(move || preflight_promotion(&source, &body).map(|_| body))
+        .await.map_err(|_| "读取文件失败。")??;
     let mut result = PromoteResult::default();
     let mut seen = std::collections::HashSet::new();
     for rel in &body.relative_paths {
@@ -1558,10 +1799,12 @@ pub async fn promote_local_files(space: &LocalSpace, body: PromoteBody) -> Resul
             Err(message) => result.errors.push(MoveLocalError { path: rel.clone(), message }),
         }
     }
-    result.clipboard_text = result.items.iter()
-        .map(|item| item.formatted_link.as_str()).collect::<Vec<_>>().join("\n");
-    if body.copy_clipboard && !result.clipboard_text.is_empty() {
-        result.copied = desktop_native::write_clipboard_text(&result.clipboard_text).is_ok();
+    if body.copy_clipboard {
+        result.clipboard_text = result.items.iter()
+            .map(|item| item.formatted_link.as_str()).collect::<Vec<_>>().join("\n");
+        if !result.clipboard_text.is_empty() {
+            result.copied = desktop_native::write_clipboard_text(&result.clipboard_text).is_ok();
+        }
     }
     Ok(result)
 }
@@ -1569,6 +1812,34 @@ pub async fn promote_local_files(space: &LocalSpace, body: PromoteBody) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restored_identity_requires_fresh_confirmation_without_invalidating_other_files() {
+        let mut revisions = TrashRevisions {
+            initial: uuid::Uuid::new_v4(),
+            removed: HashMap::new(),
+        };
+        let old = revisions.snapshot("restored");
+        let other = revisions.snapshot("other");
+        revisions.consume("restored".into());
+        assert_ne!(revisions.snapshot("restored"), old);
+        assert_eq!(revisions.snapshot("other"), other);
+    }
+
+    #[test]
+    fn upgrade_backup_survives_multiple_updates_and_restores_old_order() {
+        let path = index_path();
+        let old = br#"{"version":1,"entries":[],"folderOrders":{"s::":["image.png"]}}"#;
+        fs::write(&path,old).unwrap();
+        let mut index=read_index_unlocked().unwrap();
+        index.folder_orders.clear();
+        write_index_unlocked(&index).unwrap();
+        write_index_unlocked(&index).unwrap();
+        let backup=path.with_file_name("local-index.pre-0.1.1.json");
+        assert_eq!(fs::read(&backup).unwrap(),old);
+        fs::copy(backup,&path).unwrap();
+        assert_eq!(read_index_unlocked().unwrap().folder_orders["s::"],["image.png"]);
+    }
 
     #[test]
     fn normalize_rel_path_blocks_traversal_and_nul() {
@@ -1584,7 +1855,29 @@ mod tests {
     }
 
     #[test]
-    fn corrupt_sidecar_does_not_hide_real_local_files() {
+    fn future_index_is_read_only_and_local_files_remain_browsable() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let space = LocalSpace {
+            id: "future-index".into(),
+            name: "Example".into(),
+            root_path: root.to_string_lossy().into_owned(),
+            created_at: String::new(),
+        };
+        fs::write(root.join("note.txt"), b"still here").unwrap();
+        let bytes = br#"{"version":2,"entries":[],"unknownField":true}"#;
+        fs::write(index_path(), bytes).unwrap();
+        let listing = list_directory(&space, "").unwrap();
+        assert_eq!(listing.files.len(), 1);
+        assert_eq!(listing.files[0].name, "note.txt");
+        assert!(save_folder_order(&space, "", vec!["note.txt".into()]).is_err());
+        assert_eq!(fs::read(index_path()).unwrap(), bytes);
+        fs::write(index_path(), br#"{"entries":[]}"#).unwrap();
+        assert!(save_folder_order(&space, "", vec!["note.txt".into()]).is_ok());
+    }
+
+    #[test]
+    fn corrupt_index_file_does_not_hide_real_local_files() {
         let tmp = std::env::temp_dir().join(format!("linkr2-ls-corrupt-{}", uuid::Uuid::new_v4()));
         let root = tmp.join("space");
         fs::create_dir_all(&root).unwrap();
@@ -1741,7 +2034,41 @@ mod tests {
     }
 
     #[test]
-    fn relocate_remote_receipt_updates_moved_bucket_key_and_etag() {
+    fn archive_retains_original_on_unverified_upload_index_or_trash_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let space = LocalSpace { id: "archive".into(), name: "Archive".into(),
+            root_path: dir.path().to_string_lossy().into_owned(), created_at: String::new() };
+        let file = dir.path().join("a.jpg");
+        fs::write(&file, b"first").unwrap();
+        let version = snapshot_version(&file, &fs::metadata(&file).unwrap()).unwrap();
+        let fp = fingerprint_file(&file).unwrap();
+        let mut receipt = UploadReceipt {
+            processed: false,
+            connection_id: "test".into(), bucket: "bucket".into(), key: "a".into(),
+            url: String::new(), formatted_link: String::new(), is_presigned: false,
+            is_public_host: false, uploaded_at: String::new(), etag: None, upload_id: Some("id".into()),
+        };
+        let archive = |receipt, confirmed| finish_upload(
+            &space, "a.jpg", &version, &fp, receipt, Some(confirmed), trash_entry_checked);
+        assert!(archive(receipt.clone(), true).is_err());
+        receipt.etag = Some("v1".into());
+        assert!(archive(receipt.clone(), false).is_err());
+        let failure = finish_upload(&space, "a.jpg", &version, &fp, receipt.clone(), Some(true),
+            |_, _, _, _| Err("trash_failed".into()));
+        assert_eq!(failure, Err("trash_failed".into()));
+        assert_eq!(fs::read(&file).unwrap(), b"first");
+        assert_eq!(receipt_snapshot(&space, "a.jpg", "test", "bucket", "a"), Some(receipt.clone()));
+        fs::write(index_path(), b"{bad index").unwrap();
+        assert!(archive(receipt.clone(), true).unwrap_err().contains("索引"));
+        assert_eq!(fs::read(&file).unwrap(), b"first");
+        fs::write(&file, b"newer").unwrap();
+        assert!(archive(receipt, true).unwrap_err().contains("变更"));
+        assert_eq!(fs::read(&file).unwrap(), b"newer");
+        assert_eq!(fs::read(index_path()).unwrap(), b"{bad index");
+    }
+
+    #[test]
+    fn observing_a_different_key_cannot_move_a_receipt() {
         let space_id = format!("s-reloc-{}", uuid::Uuid::new_v4());
         let conn_id = format!("c-reloc-{}", uuid::Uuid::new_v4());
         record_upload_receipt(
@@ -1749,6 +2076,7 @@ mod tests {
             "hero.png",
             None,
             UploadReceipt {
+                processed: false,
                 connection_id: conn_id.clone(),
                 bucket: "bucket-a".to_string(),
                 key: "old/hero.png".to_string(),
@@ -1758,22 +2086,16 @@ mod tests {
                 is_public_host: true,
                 uploaded_at: "2026-12-22T00:00:00Z".to_string(),
                 etag: Some("abc123".to_string()),
+                upload_id: None,
             },
         ).unwrap();
 
-        let moved = relocate_remote_receipt(
-            &conn_id,
-            "bucket-a",
-            "old/hero.png",
-            &conn_id,
-            "bucket-b",
-            "archive/hero-renamed.png",
-            Some("\"abc123\""),
-        )
-        .expect("receipt should be relocated");
-        assert_eq!(moved.bucket, "bucket-b");
-        assert_eq!(moved.key, "archive/hero-renamed.png");
-        assert_eq!(moved.etag.as_deref(), Some("abc123"));
+        let space = LocalSpace { id: space_id.clone(), root_path: String::new(),
+            name: String::new(), created_at: String::new() };
+        assert!(receipt_snapshot(&space, "hero.png", &conn_id, "bucket-b", "old/hero.png").is_none());
+        assert!(receipt_snapshot(&space, "hero.png", &conn_id, "bucket-a", "archive/hero.png").is_none());
+        let saved = receipt_snapshot(&space, "hero.png", &conn_id, "bucket-a", "old/hero.png").unwrap();
+        assert_eq!(saved.etag.as_deref(), Some("abc123"));
 
         remove_local_meta(&space_id, "hero.png");
     }

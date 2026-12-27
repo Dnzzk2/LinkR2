@@ -28,7 +28,7 @@
   },
   "content_scripts": [
     {
-      "matches": ["<all_urls>"],
+      "matches": ["http://*/*", "https://*/*"],
       "js": ["content/content.js"],
       "run_at": "document_idle"
     }
@@ -37,12 +37,15 @@
     {
       "resources": [
         "assets/linkr2-icon.svg",
-        "assets/fonts/geist-latin-wght-normal.woff2",
-        "assets/fonts/inter-latin-wght-normal.woff2",
-        "assets/fonts/geist-mono-latin-wght-normal.woff2",
-        "assets/fonts/jetbrains-mono-latin-wght-normal.woff2"
+        "assets/fonts/ibm-plex-sans-latin-wght-normal.woff2",
+        "assets/fonts/ibm-plex-mono-latin-400-normal.woff2",
+        "assets/fonts/ibm-plex-mono-latin-500-normal.woff2",
+        "assets/fonts/linkr2-ui-sc-400.woff2",
+        "assets/fonts/linkr2-ui-sc-500.woff2",
+        "assets/fonts/linkr2-ui-sc-600.woff2"
       ],
-      "matches": ["<all_urls>"]
+      "matches": ["http://*/*", "https://*/*"],
+      "use_dynamic_url": true
     }
   ],
   "commands": {

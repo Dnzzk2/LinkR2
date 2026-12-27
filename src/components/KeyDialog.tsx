@@ -71,7 +71,7 @@ export function KeyDialog({
   return (
     <Dialog
       open={open}
-      title={title}
+      title={t(title)}
       onClose={() => {
         if (!busy) onClose();
       }}
@@ -110,7 +110,7 @@ export function KeyDialog({
             </Field>
           ) : null}
           <Field data-invalid={Boolean(error)}>
-            <FieldLabel htmlFor={inputId}>{label}</FieldLabel>
+            <FieldLabel htmlFor={inputId}>{t(label)}</FieldLabel>
             <Input
               id={inputId}
               value={value}

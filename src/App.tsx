@@ -1,4 +1,5 @@
-import { LOCATION_KEY } from "./lib/location";
+import { resolveLocalPlace, type Place, type SavedLocation } from "./lib/location";
+import { useLocationHistory } from "./hooks/useLocationHistory";
 import {
   lazy,
   Suspense,
@@ -7,7 +8,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
 } from "react";
 
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -21,9 +21,13 @@ import {
   type InspectorTarget,
   type LocalInspectorTarget,
 } from "./components/InspectorDrawer";
-import { BucketUsageStrip } from "./components/BucketUsageStrip";
+import { AppLocalFirstWelcome } from "./components/AppLocalFirstWelcome";
+import { BucketStatusBar } from "./components/BucketStatusBar";
+import { LocalStatusBar } from "./components/LocalStatusBar";
 import { SelectionBar } from "./components/SelectionBar";
+import { StagePreviewProvider } from "./components/StagePreviewContext";
 import { ConnectionDialogs } from "./components/dialogs/ConnectionDialogs";
+import { DownloadDestinationDialog } from "./components/DownloadDestinationDialog";
 import { FileActionDialogs } from "./components/dialogs/FileActionDialogs";
 import { FolderMoveDialogs } from "./components/FolderMoveDialogs";
 import { SearchDialogs } from "./components/dialogs/SearchDialogs";
@@ -58,28 +62,27 @@ import { LocalSpaceDialog, type LocalSpaceDialogMode } from "./components/LocalS
 import { KeyDialog } from "./components/KeyDialog";
 
 import type { PreferencesTab } from "./components/PreferencesPanel";
-import { DEFAULT_QUOTA_POLICY } from "./lib/quotaPolicy";
+import { DEFAULT_ACCOUNT_QUOTA, DEFAULT_QUOTA_POLICY } from "./lib/quotaPolicy";
 import { countResumable } from "./lib/upload";
-import { FolderPlus, Image as ImageIcon, Link2 } from "lucide-react";
 import { api } from "./lib/api";
-import { formatBytes, messageOf } from "./lib/format";
+import { messageOf } from "./lib/format";
 import {
-  MASONRY_MAX_ROW_HEIGHT,
-  MASONRY_MIN_ROW_HEIGHT,
   readStoredMasonrySize,
   writeStoredMasonrySize,
 } from "./lib/localMasonry";
-import { compactLocalPath, type LocalDirectoryStats } from "./lib/localSort";
-import { formatLocalStatusSummary } from "./lib/localStatus";
+import { compactLocalPath, type LocalCloudFilter, type LocalDirectoryStats } from "./lib/localSort";
 import { useI18n } from "./lib/i18n";
 import { USAGE_CHANGED_EVENT } from "./lib/activity";
+import { planPromotion, type DraggedFile } from "./lib/localPromotionPlan";
 import { reportPromotion } from "./lib/localPromotion";
 import { notify } from "./lib/notify";
+import { receiptChecks } from "@/lib/localReceiptChecks";
 import { clearBucketUsageCache } from "./lib/bucketUsageCache";
 import { clearOverviewCache } from "./lib/overviewCache";
 import { clearPreviewCache } from "./lib/previewCache";
-import { ArchiveJobNotice } from "./components/ArchiveJobNotice";
 import { useDownloads } from "./hooks/useDownloads";
+import { useOperationResults } from "./hooks/useOperationResults";
+import { OperationResultsDialog } from "./components/OperationResultsDialog";
 import { useVaultSession } from "./hooks/useVaultSession";
 import { ConnectionIssueCard } from "./components/ConnectionIssueCard";
 import { AppGate } from "./components/AppGate";
@@ -95,8 +98,6 @@ import { NightSky } from "./components/NightSky";
 import { FileTypeIconSprite } from "./components/FileTypeIcon";
 import { OverviewSkeleton } from "./components/OverviewSkeleton";
 import { ViewLoading } from "./components/ViewLoading";
-import { Button } from "./components/ui/button";
-import { useArchive } from "./hooks/useArchive";
 import { useConnections } from "./hooks/useConnections";
 import { useDocumentTitle } from "./hooks/useDocumentTitle";
 import { useFileActions } from "./hooks/useFileActions";
@@ -152,9 +153,54 @@ export default function App() {
       return true;
     }
   });
+  const [stageHostEl, setStageHostEl] = useState<HTMLElement | null>(null);
+  const workspaceLayerRef = useRef<HTMLDivElement | null>(null);
+  const [imageViewerActive, setImageViewerActive] = useState(false);
+  const [lockedWorkspaceWidth, setLockedWorkspaceWidth] = useState<number | null>(null);
+  const unlockWidthTimerRef = useRef<number | null>(null);
+  const sidebarOpenRef = useRef(sidebarOpen);
+  sidebarOpenRef.current = sidebarOpen;
 
   const toggleSidebar = useCallback(() => {
     setSidebarOpen((open) => !open);
+  }, []);
+
+  const handleImageViewerActiveChange = useCallback((active: boolean) => {
+    if (unlockWidthTimerRef.current !== null) {
+      window.clearTimeout(unlockWidthTimerRef.current);
+      unlockWidthTimerRef.current = null;
+    }
+    if (active) {
+      if (sidebarOpenRef.current && window.innerWidth >= 768) {
+        const width = workspaceLayerRef.current?.getBoundingClientRect().width ?? 0;
+        if (width > 0) setLockedWorkspaceWidth(width);
+      }
+      setImageViewerActive(true);
+      return;
+    }
+    setImageViewerActive(false);
+    unlockWidthTimerRef.current = window.setTimeout(() => {
+      unlockWidthTimerRef.current = null;
+      setLockedWorkspaceWidth(null);
+    }, 270);
+  }, []);
+
+  useEffect(() => {
+    const onResize = () => {
+      if (unlockWidthTimerRef.current !== null) {
+        window.clearTimeout(unlockWidthTimerRef.current);
+        unlockWidthTimerRef.current = null;
+      }
+      setLockedWorkspaceWidth(null);
+    };
+    window.addEventListener("resize", onResize);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      if (unlockWidthTimerRef.current !== null) {
+        window.clearTimeout(unlockWidthTimerRef.current);
+        unlockWidthTimerRef.current = null;
+      }
+    };
   }, []);
 
   useEffect(() => {
@@ -164,6 +210,8 @@ export default function App() {
       // Storage can be unavailable; the toggle still works for the session.
     }
   }, [sidebarOpen]);
+
+  const effectiveSidebarOpen = sidebarOpen && !imageViewerActive;
   const [preferences, setPreferences] = useState<QuotaPolicy>(DEFAULT_QUOTA_POLICY);
   const [prefsTabRequest, setPrefsTabRequest] = useState<{
     tab: PreferencesTab;
@@ -195,13 +243,13 @@ export default function App() {
     setInspectorOpen(false);
   }, []);
 
-  const noopSetDetailsFile = useCallback(() => {}, []);
-
   // Decoupled local inspiration spaces state
   const [localSpaces, setLocalSpaces] = useState<LocalSpaceSummary[]>([]);
   const [localDefaultRoot, setLocalDefaultRoot] = useState("");
   const [activeLocalSpaceId, setActiveLocalSpaceId] = useState("");
   const [localSubpath, setLocalSubpath] = useState("");
+  const [localFilter, setLocalFilter] = useState<LocalCloudFilter>("all");
+  useEffect(() => setLocalFilter("all"), [activeLocalSpaceId, localSubpath, view]);
   const [localStats, setLocalStats] = useState<LocalDirectoryStats | null>(null);
   const [localMasonrySize, setLocalMasonrySize] = useState<number>(readStoredMasonrySize);
   const [localRefreshSignal, setLocalRefreshSignal] = useState(0);
@@ -211,14 +259,24 @@ export default function App() {
   const [renamingLocalBusy, setRenamingLocalBusy] = useState(false);
   const [renamingLocalError, setRenamingLocalError] = useState<string | null>(null);
 
-  const loadLocalSpaces = useCallback(async () => {
+  const spacesGeneration = useRef(0);
+  const loadLocalSpaces = useCallback(async (saved?: SavedLocation | null) => {
+    const generation = ++spacesGeneration.current;
     try {
       const res = await api.localSpaces();
+      if (generation !== spacesGeneration.current) return false;
       setLocalSpaces(res.spaces);
       setLocalDefaultRoot(res.defaultRoot);
+      if (saved !== undefined) {
+        const place = resolveLocalPlace(saved, res.spaces);
+        setActiveLocalSpaceId(place?.spaceId ?? "");
+        setLocalSubpath(place?.subpath ?? "");
+        return Boolean(place);
+      }
     } catch {
       // Ignore while locked or during boot.
     }
+    return false;
   }, []);
 
   // `patchListing` must also invalidate cached search hits, but the search hook
@@ -273,7 +331,7 @@ export default function App() {
         refresh();
       }
     },
-    [activeConnectionId, bucket, clearListingCache, refresh],
+    [activeConnectionId, bucket, clearListingCache, refresh, t],
   );
 
   const triggerPaletteQuickUpload = useCallback(async () => {
@@ -317,7 +375,9 @@ export default function App() {
     [exitGlobalSearch, globalSearchState, setSelected],
   );
 
+  const results = useOperationResults();
   const actions = useFileActions({
+    report: results.report,
     activeConnectionId,
     bucket,
     prefix,
@@ -329,6 +389,7 @@ export default function App() {
     patchResults: patchSearchResults,
     fileEntryFor,
     fileSizeFor,
+    fileFor: (key) => listing?.files.find((file) => file.key === key),
     clearListingCache,
     refresh,
     searchSelectedFiles,
@@ -352,7 +413,6 @@ export default function App() {
     setView,
     setSelected,
     setPreview,
-    setDetailsFile: noopSetDetailsFile,
     setPendingDelete,
     setPendingFolderDelete,
     setBucket,
@@ -428,6 +488,7 @@ export default function App() {
     clearListingCache();
     clearSearchCacheRef.current();
     clearBucketUsageCache();
+    receiptChecks.clear();
     clearPreviewCache();
     clearOverviewCache();
     if (connections.length > 0) {
@@ -545,6 +606,7 @@ export default function App() {
   );
 
   const uploadsApi = useUploads({
+    report: results.report,
     activeConnectionId,
     bucket,
     prefix,
@@ -569,13 +631,8 @@ export default function App() {
     resetUploads,
   } = uploadsApi;
 
-  const { archiveJob, setArchiveJob, startArchive, cancelArchive } = useArchive({
-    activeConnectionId,
-    prefix,
-    t,
-  });
-
   const session = useVaultSession({
+    restoreLocal: loadLocalSpaces,
     activateConnection,
     setConnections,
     setConnectionHealth,
@@ -592,11 +649,15 @@ export default function App() {
     syncResumableCount: () => setResumableCount(countResumable()),
   });
   const { locking, logout } = session;
+  const workspaceReady = Boolean(session.vault?.unlocked && !session.booting &&
+    !session.bootError && !session.onboardingActive);
+  useEffect(() => {
+    if (!workspaceReady) results.clear();
+  }, [workspaceReady, results.clear]);
 
   useEffect(() => {
     if (
-      !session.vault?.unlocked ||
-      session.onboardingActive ||
+      !workspaceReady ||
       connections.length > 0 ||
       localSpaces.length === 0 ||
       view !== "objects" ||
@@ -613,8 +674,7 @@ export default function App() {
     bucket,
     connections.length,
     localSpaces,
-    session.onboardingActive,
-    session.vault?.unlocked,
+    workspaceReady,
     setView,
     view,
   ]);
@@ -625,12 +685,67 @@ export default function App() {
 
   const searchInput = useRef<HTMLInputElement>(null);
 
+  function openPlace(place: Place) {
+    if (!workspaceReady || (suppressLocationSave && place.view === "objects")) return;
+    if (globalSearchState) exitGlobalSearch();
+    setSelected(new Set());
+    setPreview(null);
+    setQuery("");
+    if (place.view === "local") {
+      setActiveLocalSpaceId(place.spaceId);
+      setLocalSubpath(place.subpath);
+      setView("local");
+      return;
+    }
+    const connection = connections.find(item => item.id === place.connectionId);
+    if (!connection) return;
+    setView("objects");
+    setBucketTab("files");
+    if (connection.id !== activeConnectionId) {
+      void activateConnection(connection, true, place.bucket, place.prefix)
+        .catch(cause => notify(messageOf(cause), "error"));
+    } else {
+      changeBucket(place.bucket);
+      setPrefix(place.prefix);
+    }
+  }
+  const navigation = useLocationHistory({
+    ready: workspaceReady,
+    suppress: suppressLocationSave && view !== "local",
+    location: {
+      view, connectionId: activeConnectionId, bucket, prefix,
+      localSpaceId: activeLocalSpaceId || undefined,
+      localSubpath: activeLocalSpaceId ? localSubpath : undefined,
+    },
+    available: place => {
+      if (place.view === "local") return localSpaces.some(space => space.id === place.spaceId);
+      const connection = connections.find(item => item.id === place.connectionId);
+      if (!connection) return false;
+      if (!place.bucket) return true;
+      if (connection.bucket) return place.bucket === connection.bucket;
+      return bucketsByConnection[place.connectionId]?.some(item => item.name === place.bucket) ?? true;
+    },
+    open: openPlace,
+  });
+
   const shortcutRef = useRef<(event: KeyboardEvent) => void>(() => {});
   useEffect(() => {
     function handleShortcut(event: KeyboardEvent) {
+      if (!workspaceReady || event.defaultPrevented || event.isComposing || preview || imageViewerActive) return;
       const target = event.target as HTMLElement | null;
       if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
-      if (document.querySelector('[data-slot="dialog-content"], [data-slot="context-menu-content"]')) {
+      if (
+        document.querySelector(
+          '[data-slot="dialog-content"], [data-slot="context-menu-content"], [data-stage-preview="true"]',
+        )
+      ) {
+        return;
+      }
+
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey &&
+        (event.key === "[" || event.key === "]")) {
+        event.preventDefault();
+        (event.key === "[" ? navigation.back : navigation.forward)?.();
         return;
       }
 
@@ -769,12 +884,16 @@ export default function App() {
   }, [loadLocalSpaces]);
 
   useEffect(() => {
-    if (session.vault?.unlocked) {
-      void loadLocalSpaces();
-    } else {
+    if (!session.vault?.unlocked) {
+      connectionsApi.cancelActivation();
+      spacesGeneration.current++;
       setLocalSpaces([]);
+      setActiveLocalSpaceId("");
+      setLocalSubpath("");
+      setLocalDefaultRoot("");
+      setCommandOpen(false);
     }
-  }, [session.vault?.unlocked, loadLocalSpaces]);
+  }, [session.vault?.unlocked]);
 
   const activeLocalSpace = useMemo(
     () => localSpaces.find((s) => s.id === activeLocalSpaceId) ?? null,
@@ -789,14 +908,24 @@ export default function App() {
     (
       spaceId: string,
       relativePaths: string[],
+      files: DraggedFile[],
       connection: ConnectionInfo,
       bucketName: string,
     ) => {
       void (async () => {
         try {
+          const plan = planPromotion(relativePaths, new Map(files.map((file) => [file.relativePath, file])));
+          if (!plan.valid) {
+            const issue = plan.issues[0];
+            notify(plan.tooMany || !issue
+              ? t("单次请选择 1 到 20 个本地文件。")
+              : `${issue.path} · ${t(issue.reason)}`, "error");
+            return;
+          }
           const res = await api.promoteLocalFiles({
             spaceId,
-            relativePaths,
+            relativePaths: plan.paths,
+            expectedVersions: plan.versions,
             target: {
               connectionId: connection.id,
               bucket: bucketName,
@@ -804,9 +933,9 @@ export default function App() {
             },
             trashLocalAfter: false,
             reuseExistingLink: false,
-            copyClipboard: true,
+            copyClipboard: false,
           });
-          await reportPromotion(res);
+          await reportPromotion(res, false, t);
           if (res.items.length === 0) return;
           clearListingCache();
           setUsageRevision((v) => v + 1);
@@ -819,21 +948,8 @@ export default function App() {
         }
       })();
     },
-    [activeConnectionId, bucket, clearListingCache, refresh],
+    [activeConnectionId, bucket, clearListingCache, refresh, t],
   );
-
-  useEffect(() => {
-    if (!activeConnectionId || suppressLocationSave.current) return;
-    localStorage.setItem(
-      LOCATION_KEY,
-      JSON.stringify({
-        connectionId: activeConnectionId,
-        bucket,
-        prefix,
-        view,
-      }),
-    );
-  }, [activeConnectionId, bucket, prefix, view, suppressLocationSave]);
 
   useDocumentTitle(
     {
@@ -893,14 +1009,23 @@ export default function App() {
     setSelected(new Set());
   }
 
-  const { downloadFile, downloadFiles, downloadSelected } = useDownloads({
+  const {
+    downloadFile,
+    downloadFiles,
+    downloadSelected,
+    retryDownload,
+    destinationDialog,
+  } = useDownloads({
+    ready: workspaceReady,
+    report: results.report,
+    onSaved: () => setLocalRefreshSignal(value => value + 1),
     t,
     activeConnectionId,
     bucket,
     prefix,
     selected,
     visibleFiles: listing?.files ?? [],
-    startArchive,
+    localSpaces,
   });
   const paletteBuckets = useMemo(
     () =>
@@ -929,19 +1054,13 @@ export default function App() {
     connections.find((item) => item.id === activeConnectionId) ?? null;
   const showBucketStatusBar = uploadsVisible;
   const showLocalStatusBar = view === "local" && Boolean(activeLocalSpace);
-  const activeBucketQuota = activeConnectionForIssue?.quota ?? {
-    storageGB: 10,
-    classA: 1_000_000,
-    classB: 10_000_000,
-  };
+  const activeBucketQuota = activeConnectionForIssue?.quota ?? DEFAULT_ACCOUNT_QUOTA;
 
   const [viewAnimState, setViewAnimState] = useState<{
     ready: boolean;
     lastView: AppView;
     switched: boolean;
   }>({ ready: false, lastView: view, switched: false });
-  const workspaceReady =
-    Boolean(session.vault?.unlocked) && !session.onboardingActive;
   if (workspaceReady !== viewAnimState.ready) {
     setViewAnimState({ ready: workspaceReady, lastView: view, switched: false });
   } else if (workspaceReady && view !== viewAnimState.lastView) {
@@ -963,7 +1082,7 @@ export default function App() {
       files: selectedEntries,
       onPreview: (file) => openPreview(file),
       onDownload: (file) => void downloadFile(file),
-      onDownloadMany: (files) => downloadFiles(files, bucket),
+      onDownloadMany: (files) => downloadFiles(files),
       onShare: (files) => openShare(files),
       onMove: (files) => setBatchTransfer({ mode: "move", files }),
       onCopy: (files) => setBatchTransfer({ mode: "copy", files }),
@@ -1004,10 +1123,23 @@ export default function App() {
   ]);
 
   const activeInspectorTarget: InspectorTarget | null =
-    view === "local" ? localInspectorTarget : cloudInspectorTarget;
+    view === "local"
+      ? localInspectorTarget?.spaceId === activeLocalSpaceId && localInspectorTarget.subpath === localSubpath
+        ? localInspectorTarget : null
+      : cloudInspectorTarget;
   const showInspectorDrawer = inspectorOpen && activeInspectorTarget !== null;
   const isFileStage =
     view === "local" || (view === "objects" && Boolean(bucket) && bucketTab === "files");
+
+  const stagePreviewContextValue = useMemo(
+    () => ({
+      stageHostEl,
+      imageViewerActive,
+      setImageViewerActive: handleImageViewerActiveChange,
+      workspaceSidebarOpen: sidebarOpen,
+    }),
+    [stageHostEl, imageViewerActive, handleImageViewerActiveChange, sidebarOpen],
+  );
 
   return (
     <AppGate
@@ -1020,6 +1152,7 @@ export default function App() {
       onConnectionSaved={handleConnectionSaved}
       theme={theme}
     >
+      <StagePreviewProvider value={stagePreviewContextValue}>
       <div
       className={cn(
         "app-shell relative flex h-dvh overflow-hidden text-foreground md:p-2.5",
@@ -1031,12 +1164,12 @@ export default function App() {
       onDrop={handleDrop}
     >
       <div
-        aria-hidden={!sidebarOpen}
-        inert={!sidebarOpen}
+        aria-hidden={!effectiveSidebarOpen}
+        inert={!effectiveSidebarOpen}
         className={cn(
-          "app-sidebar-wrap hidden md:block absolute inset-y-2.5 left-2.5 z-0 w-60",
-          !sidebarOpen && "pointer-events-none",
-          session.workspaceEntering && sidebarOpen && "workspace-enter-left",
+          "app-sidebar-wrap hidden md:block absolute inset-y-2.5 left-2.5 z-0 w-60 transition-[transform,opacity] duration-[var(--duration-sm)] ease-[var(--ease-out-strong)] motion-reduce:transition-none",
+          !effectiveSidebarOpen && "pointer-events-none -translate-x-3 opacity-0",
+          session.workspaceEntering && effectiveSidebarOpen && "workspace-enter-left",
         )}
       >
       <AppSidebar
@@ -1115,18 +1248,32 @@ export default function App() {
       </div>
 
       <main
+        ref={setStageHostEl}
         data-collapsed={sidebarOpen ? undefined : "true"}
         className={cn(
-          "app-main glass-stage relative z-10 flex min-h-0 min-w-0 flex-1 flex-row overflow-hidden transition-[margin-left] duration-250 ease-[var(--ease-out)] motion-reduce:transition-none md:rounded-2xl",
-          sidebarOpen ? "md:ml-[250px]" : "md:ml-0",
+          "app-main glass-stage relative z-10 flex min-h-0 min-w-0 flex-1 flex-row overflow-hidden transition-[margin-left] duration-[var(--duration-sm)] ease-[var(--ease-out-strong)] motion-reduce:transition-none md:rounded-2xl",
+          effectiveSidebarOpen ? "md:ml-[250px]" : "md:ml-0",
           session.workspaceEntering && "workspace-enter-right",
         )}
       >
         <NightSky />
         <FileTypeIconSprite />
 
+        <div
+          ref={workspaceLayerRef}
+          aria-hidden={imageViewerActive || undefined}
+          inert={imageViewerActive || undefined}
+          style={lockedWorkspaceWidth !== null ? { width: `${lockedWorkspaceWidth}px` } : undefined}
+          className={cn(
+            "workspace-layer relative flex min-h-0 min-w-0 flex-1 flex-row overflow-hidden",
+            lockedWorkspaceWidth !== null && "ml-auto shrink-0 flex-none",
+          )}
+        >
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <AppHeader
+          onShowResults={results.show}
+          onBack={navigation.back}
+          onForward={navigation.forward}
           fullBleed={isFileStage}
           themeMode={mode}
           setThemeMode={setMode}
@@ -1192,12 +1339,21 @@ export default function App() {
                 viewAnimState.switched && "view-enter",
               )}
             >
-              <Suspense fallback={<ViewLoading />}>
+              <Suspense fallback={<ViewLoading variant={view === "local" ? "local" : "files"} />}>
                 {view === "local" && activeLocalSpace ? (
                   <LocalSpaceView
+                    report={results.report}
+                    key={JSON.stringify([activeLocalSpace.id, localSubpath])}
                     space={activeLocalSpace}
                     subpath={localSubpath}
                     onSubpathChange={setLocalSubpath}
+                    onMissingFolder={() => {
+                      navigation.forget({ view: "local", spaceId: activeLocalSpace.id, subpath: localSubpath });
+                      setLocalSubpath("");
+                      notify(t("无法访问原文件夹，已返回空间根目录。"), "info");
+                    }}
+                    cloudFilter={localFilter}
+                    setCloudFilter={setLocalFilter}
                     connections={connections}
                     bucketsByConnection={bucketsByConnection}
                     activeConnectionId={activeConnectionId}
@@ -1292,7 +1448,17 @@ export default function App() {
           >
           <Suspense
             fallback={
-              view === "objects" && !bucket ? <OverviewSkeleton /> : <ViewLoading />
+              view === "preferences" ? (
+                <ViewLoading variant="preferences" />
+              ) : view === "usage" ? (
+                <ViewLoading variant="usage" />
+              ) : view === "activity" ? (
+                <ViewLoading variant="activity" />
+              ) : bucket ? (
+                <ViewLoading variant="bucket-usage" />
+              ) : (
+                <OverviewSkeleton />
+              )
             }
           >
           {view === "preferences" ? (
@@ -1387,44 +1553,16 @@ export default function App() {
               }
             />
           ) : connections.length === 0 ? (
-            <div className="flex min-h-[55vh] flex-1 items-center justify-center py-10">
-              <div className="w-full max-w-lg rounded-2xl border border-border/70 bg-card/70 p-7 shadow-sm backdrop-blur-sm md:p-9">
-                <p className="text-xs font-medium uppercase tracking-[0.16em] text-muted-foreground">
-                  {t("本地优先工作区")}
-                </p>
-                <h1 className="mt-3 font-display text-3xl tracking-tight md:text-4xl">
-                  {t("从本地文件夹开始")}
-                </h1>
-                <p className="mt-3 max-w-md text-sm leading-6 text-muted-foreground">
-                  {t("无需配置 R2，即可采集、整理、预览和搜索本地素材。之后也可以随时添加云端连接。")}
-                </p>
-                <div className="mt-6 flex flex-wrap gap-2.5">
-                  <Button
-                    type="button"
-                    className="gap-2"
-                    onClick={() => {
-                      setLocalDialogMode("create");
-                      setLocalDialogOpen(true);
-                    }}
-                  >
-                    <FolderPlus className="size-4" />
-                    {t("新建灵感文件夹")}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    className="gap-2"
-                    onClick={() => {
-                      setLocalDialogMode("link");
-                      setLocalDialogOpen(true);
-                    }}
-                  >
-                    <Link2 className="size-4" />
-                    {t("关联已有文件夹")}
-                  </Button>
-                </div>
-              </div>
-            </div>
+            <AppLocalFirstWelcome
+              onCreateSpace={() => {
+                setLocalDialogMode("create");
+                setLocalDialogOpen(true);
+              }}
+              onLinkSpace={() => {
+                setLocalDialogMode("link");
+                setLocalDialogOpen(true);
+              }}
+            />
           ) : (
             <OverviewPage
               issues={connectionIssues}
@@ -1469,7 +1607,7 @@ export default function App() {
 
         {view === "objects" && bucketTab === "files" && !showInspectorDrawer ? (
           <SelectionBar
-            count={selected.size}
+            count={imageViewerActive || preview !== null ? 0 : selected.size}
             hasFooter={false}
             onDownload={downloadSelected}
             onShare={() =>
@@ -1494,89 +1632,22 @@ export default function App() {
         </div>
 
         {showBucketStatusBar ? (
-          <footer className="h-12 shrink-0 border-t border-border/60 bg-transparent select-none">
-            <div className="app-stage-rail flex h-full w-full items-center px-5 md:px-7">
-              <BucketUsageStrip
-                connectionId={activeConnectionId}
-                bucket={bucket}
-                quota={activeBucketQuota}
-                mode="footer"
-                refreshRevision={credentialsRevision + usageRevision}
-                onOpenUsage={() => changeBucketTab("usage")}
-              />
-            </div>
-          </footer>
+          <BucketStatusBar
+            connectionId={activeConnectionId}
+            bucket={bucket}
+            quota={activeBucketQuota}
+            refreshRevision={credentialsRevision + usageRevision}
+            onOpenUsage={() => changeBucketTab("usage")}
+          />
         ) : showLocalStatusBar && activeLocalSpace ? (
-          <footer className="h-12 shrink-0 border-t border-border/60 bg-transparent select-none">
-            <div className="app-stage-rail flex h-full w-full items-center justify-between gap-3 px-5 text-xs text-muted-foreground md:px-7">
-              <div className="flex min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap tabular-nums">
-                {localStats ? (
-                  <>
-                    <span className="shrink-0 font-medium text-foreground">
-                      {localStats.filteredLabel
-                        ? localStats.filteredLabel
-                        : localStats.folderCount > 0 && localStats.fileCount > 0
-                          ? `${localStats.folderCount} 文件夹 · ${localStats.fileCount} 文件`
-                          : localStats.folderCount > 0
-                            ? `${localStats.folderCount} 个文件夹`
-                            : localStats.fileCount > 0
-                              ? `${localStats.fileCount} 个文件`
-                              : "空文件夹"}
-                    </span>
-                    {localStats.fileCount > 0 ? (
-                      <>
-                        <span aria-hidden="true" className="shrink-0">
-                          ·
-                        </span>
-                        <span className="shrink-0">{formatBytes(localStats.totalBytes)}</span>
-                        <span aria-hidden="true" className="shrink-0">
-                          ·
-                        </span>
-                        <span
-                          className="truncate"
-                          title={formatLocalStatusSummary(localStats.statusCounts)}
-                        >
-                          {formatLocalStatusSummary(localStats.statusCounts)}
-                        </span>
-                      </>
-                    ) : null}
-                  </>
-                ) : null}
-              </div>
-              {localStats?.viewMode === "gallery" ? (
-                <div
-                  className="flex shrink-0 items-center gap-2"
-                  title="调节瀑布流图片尺寸"
-                >
-                  <ImageIcon className="size-3 shrink-0 text-muted-foreground/65" />
-                  <input
-                    type="range"
-                    min={MASONRY_MIN_ROW_HEIGHT}
-                    max={MASONRY_MAX_ROW_HEIGHT}
-                    step={1}
-                    value={localMasonrySize}
-                    onChange={(e) => {
-                      const next = Number(e.target.value);
-                      setLocalMasonrySize(next);
-                      writeStoredMasonrySize(next);
-                    }}
-                    style={
-                      {
-                        "--zoom-pct": `${(
-                          ((localMasonrySize - MASONRY_MIN_ROW_HEIGHT) /
-                            (MASONRY_MAX_ROW_HEIGHT - MASONRY_MIN_ROW_HEIGHT)) *
-                          100
-                        ).toFixed(1)}%`,
-                      } as CSSProperties
-                    }
-                    aria-label="无极调节瀑布流图片尺寸"
-                    className="zoom-slider w-24"
-                  />
-                  <ImageIcon className="size-3.5 shrink-0 text-muted-foreground/85" />
-                </div>
-              ) : null}
-            </div>
-          </footer>
+          <LocalStatusBar
+            localStats={localStats}
+            localMasonrySize={localMasonrySize}
+            onLocalMasonrySizeChange={(next) => {
+              setLocalMasonrySize(next);
+              writeStoredMasonrySize(next);
+            }}
+          />
         ) : null}
         </div>
 
@@ -1586,6 +1657,7 @@ export default function App() {
           hasFooter={showBucketStatusBar || showLocalStatusBar}
           onClose={closeInspector}
         />
+        </div>
       </main>
 
       <Suspense fallback={null}>
@@ -1609,9 +1681,6 @@ export default function App() {
           }}
           onNavigate={(next) => {
             setPreview(next);
-            if (!search.state) {
-              setSelected(new Set([next.key]));
-            }
           }}
           onDownload={(file) => void downloadFile(file)}
           onSaved={(savedFile, updated) => {
@@ -1647,7 +1716,6 @@ export default function App() {
         connectionId={activeConnectionId}
         connections={connections}
         publicBaseUrl={resolvePublicBaseUrl(activeConnectionForIssue, bucket)}
-        onLocalMutated={() => setLocalRefreshSignal((v) => v + 1)}
       />
       <LocalSpaceDialog
         open={localDialogOpen}
@@ -1663,8 +1731,32 @@ export default function App() {
           setActiveLocalSpaceId(space.id);
           setLocalSubpath("");
           setView("local");
-          notify(`已就绪本地灵感文件夹「${space.name}」`, "success");
+          notify(t("已打开本地文件夹「{name}」", { name: space.name }), "success");
         }}
+      />
+      <OperationResultsDialog
+        results={results}
+        onActivity={() => setView("activity")}
+        canRetry={retry => {
+          if (retry.kind === "delete") {
+            return view === "objects" && retry.connectionId === activeConnectionId &&
+              retry.bucket === bucket && retry.prefix === prefix;
+          }
+          const target = retry.destination;
+          return connections.some(connection => connection.id === retry.plan.connectionId) &&
+            (target.kind === "folder" || localSpaces.some(space => space.id === target.spaceId && space.exists));
+        }}
+        onRetry={(retry, onConfirmed) => retry.kind === "download"
+          ? retryDownload(retry, onConfirmed) : actions.retryDelete(retry, onConfirmed)}
+      />
+      <DownloadDestinationDialog
+        open={destinationDialog.open}
+        count={destinationDialog.count}
+        spaces={localSpaces}
+        initialSpaceId={activeLocalSpaceId}
+        initialSubpath={localSubpath}
+        onClose={destinationDialog.onClose}
+        onConfirm={destinationDialog.onConfirm}
       />
       <KeyDialog
         open={renamingLocalSpace !== null}
@@ -1700,8 +1792,6 @@ export default function App() {
       <ConnectionDialogs
         connections={connectionsApi}
         usage={usage}
-        bucket={bucket}
-        activeConnectionId={activeConnectionId}
         preferences={preferences}
         usageSettings={usageSettings}
         setUsageSettings={setUsageSettings}
@@ -1769,10 +1859,29 @@ export default function App() {
       />
 
       <CommandPalette
+        recent={navigation.recent}
+        onOpenPlace={openPlace}
+        onLock={() => void logout()}
+        onAddConnection={() => {
+          setEditingConnection(null);
+          setConnectionOpen(true);
+        }}
+        onAddSpace={() => {
+          setLocalDialogMode("link");
+          setLocalDialogOpen(true);
+        }}
         open={commandOpen}
         onClose={() => setCommandOpen(false)}
         connections={connections}
         buckets={paletteBuckets}
+        localSpaces={localSpaces}
+        onSelectLocal={(space) => {
+          setActiveLocalSpaceId(space.id);
+          setLocalSubpath("");
+          setLocalFilter("all");
+          setView("local");
+        }}
+        onLocalFilter={view === "local" && activeLocalSpace ? setLocalFilter : undefined}
         activeConnection={connections.find((item) => item.id === activeConnectionId) ?? null}
         onNavigate={navigateFromPalette}
         onSelectConnection={(connection) => void toggleConnectionGroup(connection)}
@@ -1796,20 +1905,14 @@ export default function App() {
         onDone={handleBatchTransferDone}
       />
 
-      {archiveJob ? (
-        <ArchiveJobNotice
-          job={archiveJob}
-          onCancel={cancelArchive}
-          onDismiss={() => setArchiveJob(null)}
-        />
-      ) : null}
       <Toaster
         theme={theme}
         position="top-center"
-        sidebarOpen={sidebarOpen}
+        sidebarOpen={effectiveSidebarOpen}
         autoTopOffset
       />
       </div>
+      </StagePreviewProvider>
     </AppGate>
   );
 }

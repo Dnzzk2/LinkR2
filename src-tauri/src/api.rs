@@ -3,30 +3,35 @@ use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use axum::extract::{Path, Query, RawQuery, Request};
+use axum::extract::{Path, Query, RawQuery};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
-use axum::middleware::{self, Next};
+use axum::middleware;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use futures_util::{stream, StreamExt};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use tower_http::services::{ServeDir, ServeFile};
 
 use crate::{
-    activity, archive, batch_transfer, cloudflare, desktop_native, local_spaces, metrics, overview,
-    quick_upload, s3, session, sigv4, thumbnails, usage, vault,
+    activity, archive, batch_transfer, cloudflare, desktop_native, download_to_folder, local_spaces,
+    metrics, overview, quick_upload, s3, session, sigv4, thumbnails, usage, vault,
 };
 
+mod access;
+mod archive_download;
+pub(crate) mod downloads;
 pub(crate) mod capture;
+mod media;
 pub(crate) mod local;
 
-/// Loopback port for the desktop API. The dev sidecar uses 8787, so these do
-/// not collide.
+/// Loopback port for the desktop API.
 pub const API_PORT: u16 = 8788;
 const PORT_ATTEMPTS: u16 = 8;
 
 /// Master-password attempts allowed per sliding window before the unlock route
-/// throttles, matching the Node sidecar's 8 attempts / 5 minutes.
+/// throttles.
 const UNLOCK_WINDOW: Duration = Duration::from_secs(5 * 60);
 const MAX_UNLOCK_ATTEMPTS: usize = 8;
 
@@ -58,7 +63,7 @@ impl AttemptWindow {
         self.attempts.len() < self.max
     }
 
-    fn record_failure(&mut self, now: Instant) {
+    fn record(&mut self, now: Instant) {
         self.prune(now);
         self.attempts.push(now);
     }
@@ -70,6 +75,24 @@ impl AttemptWindow {
 
 static UNLOCK_ATTEMPTS: Mutex<AttemptWindow> =
     Mutex::new(AttemptWindow::new(UNLOCK_WINDOW, MAX_UNLOCK_ATTEMPTS));
+
+// Unlike the password failure budget, every prompt consumes a slot, including
+// successful and cancelled prompts. A permit lives in the blocking task so a
+// dropped HTTP request cannot start a second system prompt.
+static BIOMETRIC_ATTEMPTS: Mutex<AttemptWindow> =
+    Mutex::new(AttemptWindow::new(Duration::from_secs(60), 4));
+static BIOMETRIC_PROMPT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+
+fn begin_biometric_prompt() -> Option<tokio::sync::SemaphorePermit<'static>> {
+    let permit = BIOMETRIC_PROMPT.try_acquire().ok()?;
+    let mut attempts = BIOMETRIC_ATTEMPTS.lock().ok()?;
+    let now = Instant::now();
+    if !attempts.allow(now) {
+        return None;
+    }
+    attempts.record(now);
+    Some(permit)
+}
 
 struct Config {
     session_secret: String,
@@ -107,6 +130,11 @@ fn dist_dir() -> PathBuf {
     }
 
     let mut candidates: Vec<PathBuf> = Vec::new();
+    // cargo run can leave an older packaged dist beside the binary. Only a
+    // development build may prefer the source tree over the installed assets.
+    if cfg!(debug_assertions) {
+        candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../dist"));
+    }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             candidates.push(dir.join("dist"));
@@ -126,7 +154,7 @@ fn dist_dir() -> PathBuf {
 
 /// API routes plus the built frontend, so the webview runs same-origin with
 /// the API and cookies keep working.
-pub fn router() -> Router {
+fn router(access: access::Access) -> Router {
     let dist = dist_dir();
     let index = dist.join("index.html");
 
@@ -184,6 +212,7 @@ pub fn router() -> Router {
             axum::routing::patch(local::rename_space).delete(local::delete_space),
         )
         .route("/api/local/list", get(local::list_entries))
+        .route("/api/local/inspect", post(local::inspect_entries))
         .route("/api/local/folders", get(local::list_folders))
         .route("/api/local/folder", post(local::create_folder))
         .route("/api/local/rename", post(local::rename_entry))
@@ -198,6 +227,11 @@ pub fn router() -> Router {
         .route("/api/local/delete", post(local::delete_entries))
         .route("/api/local/remote-delete", post(local::delete_remote_only))
         .route("/api/local/reveal", post(local::reveal_entry))
+        .route("/api/media", post(media::grant))
+        .route("/preview-media/local/file", get(local::read_file))
+        .route("/preview-media/local/thumb", get(local::read_thumb))
+        .route("/preview-media/buckets/{bucket}/thumbnail", get(object_thumbnail))
+        .route("/preview-media/buckets/{bucket}/object/content", get(object_content))
         .route("/api/local/file", get(local::read_file))
         .route("/api/local/thumb", get(local::read_thumb))
         .route("/api/local/promote", post(local::promote_files))
@@ -290,6 +324,11 @@ pub fn router() -> Router {
             get(thumbnail_cache_stats).delete(clear_thumbnail_cache),
         )
         .route("/api/buckets/{bucket}/archive", get(download_archive))
+        .route("/api/downloads/reveal", post(downloads::reveal))
+        .route(
+            "/api/buckets/{bucket}/download-to-folder",
+            post(download_to_folder_handler),
+        )
         .route(
             "/api/s3-put",
             axum::routing::put(proxy_s3_put)
@@ -299,111 +338,8 @@ pub fn router() -> Router {
         // clean error instead of an HTML body it cannot parse.
         .route("/api/{*rest}", axum::routing::any(not_found))
         .fallback_service(ServeDir::new(dist).not_found_service(ServeFile::new(index)))
-        .layer(middleware::from_fn(guard_local_request))
-}
-
-fn is_loopback_host(host: &str) -> bool {
-    let trimmed = host.trim();
-    if trimmed.is_empty() {
-        return false;
-    }
-    if let Some(rest) = trimmed.strip_prefix('[') {
-        let Some((addr, after)) = rest.split_once(']') else {
-            return false;
-        };
-        if addr != "::1" {
-            return false;
-        }
-        return after.is_empty()
-            || after
-                .strip_prefix(':')
-                .is_some_and(|port| !port.is_empty() && port.parse::<u16>().is_ok());
-    }
-    let (name, port) = match trimmed.split_once(':') {
-        Some((h, p)) => {
-            if p.is_empty() || p.parse::<u16>().is_err() {
-                return false;
-            }
-            (h, Some(p))
-        }
-        None => (trimmed, None),
-    };
-    let _ = port;
-    name == "127.0.0.1" || name.eq_ignore_ascii_case("localhost")
-}
-
-fn is_allowed_origin(origin: &str) -> bool {
-    let trimmed = origin.trim();
-    if trimmed.eq_ignore_ascii_case("null") || trimmed.is_empty() {
-        return false;
-    }
-    if trimmed.eq_ignore_ascii_case("tauri://localhost") {
-        return true;
-    }
-    let rest = trimmed
-        .strip_prefix("http://")
-        .or_else(|| trimmed.strip_prefix("https://"));
-    let Some(authority) = rest else {
-        return false;
-    };
-    let authority = authority.split('/').next().unwrap_or("");
-    if authority.eq_ignore_ascii_case("tauri.localhost") {
-        return true;
-    }
-    is_loopback_host(authority)
-}
-
-async fn guard_local_request(request: Request, next: Next) -> Response {
-    if let Some(host) = request.headers().get(header::HOST) {
-        if !host.to_str().is_ok_and(is_loopback_host) {
-            return error(StatusCode::FORBIDDEN, "非法 Host 请求已被拒绝。");
-        }
-    }
-    let is_capture = capture::is_capture_path(request.uri().path());
-    let capture_origin = if is_capture {
-        capture::cors_origin(&request)
-    } else {
-        None
-    };
-    if is_capture && request.method() == axum::http::Method::OPTIONS {
-        return capture::preflight(&request);
-    }
-    if is_capture {
-        if let Err(response) = capture::authorize(&request) {
-            return capture::with_cors(&request, response);
-        }
-    } else if request.uri().path().starts_with("/api/") {
-        if let Some(origin) = request.headers().get(header::ORIGIN) {
-            if !origin.to_str().is_ok_and(is_allowed_origin) {
-                return error(StatusCode::FORBIDDEN, "跨站请求已被拒绝。");
-            }
-        }
-        if let Some(fetch_site) = request.headers().get("sec-fetch-site") {
-            if fetch_site
-                .to_str()
-                .is_ok_and(|value| value.trim().eq_ignore_ascii_case("cross-site"))
-            {
-                return error(StatusCode::FORBIDDEN, "跨站请求已被拒绝。");
-            }
-        }
-    }
-    let mut response = next.run(request).await;
-    if is_capture {
-        capture::with_cors_origin(capture_origin.as_deref(), &mut response);
-    }
-    // Prevent WKWebView from serving stale cached index.html across app updates.
-    if response
-        .headers()
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|ct| ct.starts_with("text/html"))
-    {
-        response.headers_mut().insert(
-            header::CACHE_CONTROL,
-            HeaderValue::from_static("no-cache, no-store, must-revalidate"),
-        );
-    }
-    response
+        .layer(middleware::from_fn_with_state(access, access::guard))
+        .layer(middleware::from_fn(media::security_headers))
 }
 
 async fn not_found() -> Response {
@@ -451,8 +387,9 @@ async fn desktop_open_external(headers: HeaderMap, Json(body): Json<Value>) -> R
     let Some(url) = body
         .get("url")
         .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|value| value.starts_with("https://") || value.starts_with("http://"))
+        .filter(|value| !value.chars().any(char::is_control))
+        .and_then(|value| reqwest::Url::parse(value.trim()).ok())
+        .filter(|value| matches!(value.scheme(), "http" | "https") && value.host().is_some())
     else {
         return error(StatusCode::BAD_REQUEST, "仅支持打开 http/https 链接。");
     };
@@ -467,8 +404,10 @@ async fn desktop_open_external(headers: HeaderMap, Json(body): Json<Value>) -> R
     });
     #[cfg(target_os = "windows")]
     std::thread::spawn(move || {
-        let _ = std::process::Command::new("cmd")
-            .args(["/C", "start", "", &target])
+        // Pass the validated URL as a single argument, never through cmd.exe.
+        let _ = std::process::Command::new("rundll32.exe")
+            .arg("url.dll,FileProtocolHandler")
+            .arg(target)
             .status();
     });
     Json(json!({ "ok": true })).into_response()
@@ -515,15 +454,33 @@ async fn vault_status() -> Json<Value> {
     Json(vault::status())
 }
 
-async fn vault_setup(Json(body): Json<Value>) -> Response {
-    let password = body.get("password").and_then(Value::as_str).unwrap_or("");
+// Keep scrypt and durable vault writes off the HTTP workers. Serializing the
+// expensive password flows also bounds memory and closes parallel-attempt gaps.
+static PASSWORD_TASK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+async fn vault_task<T: Send + 'static>(
+    task: impl FnOnce() -> Result<T, vault::VaultError> + Send + 'static,
+) -> Result<T, vault::VaultError> {
+    tokio::task::spawn_blocking(task).await.map_err(|_| vault::VaultError::Corrupt)?
+}
+
+fn protected_field(body: &mut Value, name: &str) -> zeroize::Zeroizing<String> {
+    zeroize::Zeroizing::new(match body.get_mut(name).map(Value::take) {
+        Some(Value::String(value)) => value,
+        _ => String::new(),
+    })
+}
+
+async fn vault_setup(Json(mut body): Json<Value>) -> Response {
+    let password = protected_field(&mut body, "password");
     if password.len() < 8 {
         return error(StatusCode::BAD_REQUEST, "主密码至少 8 位。");
     }
     if password.len() > 1024 {
         return error(StatusCode::BAD_REQUEST, "主密码过长。");
     }
-    match vault::setup(password) {
+    let _task = PASSWORD_TASK.lock().await;
+    match vault_task(move || vault::setup(&password)).await {
         Ok(()) => {
             thumbnails::clear_all();
             crate::invalidation::structural_changed();
@@ -538,7 +495,7 @@ async fn vault_setup(Json(body): Json<Value>) -> Response {
     }
 }
 
-async fn vault_unlock(Json(body): Json<Value>) -> Response {
+async fn vault_unlock(Json(mut body): Json<Value>) -> Response {
     if !vault::status()["initialized"].as_bool().unwrap_or(false) {
         return (
             StatusCode::PRECONDITION_REQUIRED,
@@ -547,13 +504,14 @@ async fn vault_unlock(Json(body): Json<Value>) -> Response {
             .into_response();
     }
 
-    let password = body.get("password").and_then(Value::as_str).unwrap_or("");
+    let password = protected_field(&mut body, "password");
     if password.len() > 1024 {
         return error(StatusCode::BAD_REQUEST, "主密码过长。");
     }
 
     // Throttle before touching scrypt so a local script cannot grind the
     // master password for free.
+    let _task = PASSWORD_TASK.lock().await;
     let now = Instant::now();
     if !UNLOCK_ATTEMPTS
         .lock()
@@ -563,7 +521,7 @@ async fn vault_unlock(Json(body): Json<Value>) -> Response {
         return error(StatusCode::TOO_MANY_REQUESTS, "尝试太多，请 5 分钟后再试。");
     }
 
-    match vault::unlock(password) {
+    match vault_task(move || vault::unlock(&password)).await {
         Ok(connections) => {
             UNLOCK_ATTEMPTS.lock().expect("unlock window").reset();
             let valid_ids: HashSet<String> = connections
@@ -584,37 +542,31 @@ async fn vault_unlock(Json(body): Json<Value>) -> Response {
                 UNLOCK_ATTEMPTS
                     .lock()
                     .expect("unlock window")
-                    .record_failure(Instant::now());
+                    .record(Instant::now());
             }
             vault_error(cause)
         }
     }
 }
 
-async fn vault_change_password(headers: HeaderMap, Json(body): Json<Value>) -> Response {
+async fn vault_change_password(headers: HeaderMap, Json(mut body): Json<Value>) -> Response {
     if !authorized(&headers) {
         return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
     }
-    let current_password = body
-        .get("currentPassword")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let new_password = body
-        .get("newPassword")
-        .and_then(Value::as_str)
-        .unwrap_or("");
+    let current_password = protected_field(&mut body, "currentPassword");
+    let new_password = protected_field(&mut body, "newPassword");
     if current_password.is_empty() {
         return error(StatusCode::BAD_REQUEST, "请输入当前主密码。");
     }
 
+    let _task = PASSWORD_TASK.lock().await;
     let now = Instant::now();
     if !UNLOCK_ATTEMPTS.lock().expect("unlock window").allow(now) {
         return error(StatusCode::TOO_MANY_REQUESTS, "尝试太多，请 5 分钟后再试。");
     }
 
-    match vault::change_password(current_password, new_password) {
+    match vault_task(move || vault::change_password(&current_password, &new_password)).await {
         Ok(new_key) => {
-            capture::reset();
             UNLOCK_ATTEMPTS.lock().expect("unlock window").reset();
             thumbnails::clear_all();
             let account = vault::vault_keychain_account();
@@ -634,7 +586,7 @@ async fn vault_change_password(headers: HeaderMap, Json(body): Json<Value>) -> R
                 UNLOCK_ATTEMPTS
                     .lock()
                     .expect("unlock window")
-                    .record_failure(Instant::now());
+                    .record(Instant::now());
             }
             vault_error(cause)
         }
@@ -662,22 +614,23 @@ async fn vault_export_backup(headers: HeaderMap) -> Response {
     }
 }
 
-async fn vault_verify_backup(headers: HeaderMap, Json(body): Json<Value>) -> Response {
+async fn vault_verify_backup(headers: HeaderMap, Json(mut body): Json<Value>) -> Response {
     if !authorized(&headers) {
         return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
     }
-    let backup = body.get("backup").and_then(Value::as_str).unwrap_or("");
-    let password = body.get("password").and_then(Value::as_str).unwrap_or("");
+    let backup = protected_field(&mut body, "backup");
+    let password = protected_field(&mut body, "password");
     if password.is_empty() {
         return error(StatusCode::BAD_REQUEST, "请输入该备份文件对应的主密码。");
     }
 
+    let _task = PASSWORD_TASK.lock().await;
     let now = Instant::now();
     if !UNLOCK_ATTEMPTS.lock().expect("unlock window").allow(now) {
         return error(StatusCode::TOO_MANY_REQUESTS, "尝试太多，请 5 分钟后再试。");
     }
 
-    match vault::verify_backup(backup, password) {
+    match vault_task(move || vault::verify_backup(&backup, &password)).await {
         Ok(info) => {
             UNLOCK_ATTEMPTS.lock().expect("unlock window").reset();
             Json(json!({
@@ -693,20 +646,17 @@ async fn vault_verify_backup(headers: HeaderMap, Json(body): Json<Value>) -> Res
                 UNLOCK_ATTEMPTS
                     .lock()
                     .expect("unlock window")
-                    .record_failure(Instant::now());
+                    .record(Instant::now());
             }
             vault_error(cause)
         }
     }
 }
 
-async fn vault_restore_backup(headers: HeaderMap, Json(body): Json<Value>) -> Response {
-    let backup = body.get("backup").and_then(Value::as_str).unwrap_or("");
-    let password = body.get("password").and_then(Value::as_str).unwrap_or("");
-    let current_password = body
-        .get("currentPassword")
-        .and_then(Value::as_str)
-        .unwrap_or("");
+async fn vault_restore_backup(headers: HeaderMap, Json(mut body): Json<Value>) -> Response {
+    let backup = protected_field(&mut body, "backup");
+    let password = protected_field(&mut body, "password");
+    let current_password = protected_field(&mut body, "currentPassword");
     if password.is_empty() {
         return error(StatusCode::BAD_REQUEST, "请输入该备份文件对应的主密码。");
     }
@@ -719,22 +669,24 @@ async fn vault_restore_backup(headers: HeaderMap, Json(body): Json<Value>) -> Re
         return error(StatusCode::BAD_REQUEST, "恢复备份前请输入当前主密码。");
     }
 
+    let _task = PASSWORD_TASK.lock().await;
     let now = Instant::now();
     if !UNLOCK_ATTEMPTS.lock().expect("unlock window").allow(now) {
         return error(StatusCode::TOO_MANY_REQUESTS, "尝试太多，请 5 分钟后再试。");
     }
 
-    let outcome = if initialized {
-        vault::restore_backup_authenticated(current_password, backup, password)
-    } else {
-        vault::restore_backup_uninitialized(backup, password)
-    };
+    let outcome = vault_task(move || {
+        if initialized {
+            vault::restore_backup_authenticated(&current_password, &backup, &password)
+        } else {
+            vault::restore_backup_uninitialized(&backup, &password)
+        }
+    }).await;
 
     match outcome {
         Ok(connections) => {
             UNLOCK_ATTEMPTS.lock().expect("unlock window").reset();
             thumbnails::clear_all();
-            capture::reset();
             quick_upload::clear_history();
             crate::invalidation::session_reset();
             let account = vault::vault_keychain_account();
@@ -758,28 +710,29 @@ async fn vault_restore_backup(headers: HeaderMap, Json(body): Json<Value>) -> Re
                 UNLOCK_ATTEMPTS
                     .lock()
                     .expect("unlock window")
-                    .record_failure(Instant::now());
+                    .record(Instant::now());
             }
             vault_error(cause)
         }
     }
 }
 
-async fn vault_enable_biometrics(headers: HeaderMap, Json(body): Json<Value>) -> Response {
+async fn vault_enable_biometrics(headers: HeaderMap, Json(mut body): Json<Value>) -> Response {
     if !authorized(&headers) {
         return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
     }
-    let password = body.get("password").and_then(Value::as_str).unwrap_or("");
+    let password = protected_field(&mut body, "password");
     if password.is_empty() {
         return error(StatusCode::BAD_REQUEST, "开启 Touch ID 解锁需要先验证当前主密码。");
     }
 
+    let _task = PASSWORD_TASK.lock().await;
     let now = Instant::now();
     if !UNLOCK_ATTEMPTS.lock().expect("unlock window").allow(now) {
         return error(StatusCode::TOO_MANY_REQUESTS, "尝试太多，请 5 分钟后再试。");
     }
 
-    let vk = match vault::verify_current_password(password) {
+    let vk = match vault_task(move || vault::verify_current_password(&password)).await {
         Ok(vk) => {
             UNLOCK_ATTEMPTS.lock().expect("unlock window").reset();
             vk
@@ -789,7 +742,7 @@ async fn vault_enable_biometrics(headers: HeaderMap, Json(body): Json<Value>) ->
                 UNLOCK_ATTEMPTS
                     .lock()
                     .expect("unlock window")
-                    .record_failure(Instant::now());
+                    .record(Instant::now());
             }
             return vault_error(cause);
         }
@@ -800,7 +753,11 @@ async fn vault_enable_biometrics(headers: HeaderMap, Json(body): Json<Value>) ->
         return error(StatusCode::BAD_REQUEST, "当前设备不支持 Touch ID。");
     }
 
-    let auth_res = tokio::task::spawn_blocking(|| {
+    let Some(permit) = begin_biometric_prompt() else {
+        return error(StatusCode::TOO_MANY_REQUESTS, "Touch ID 验证正在进行或请求过于频繁，请稍后再试。");
+    };
+    let auth_res = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
         desktop_native::authenticate_biometrics("启用 Touch ID 解锁 LinkR2")
     })
     .await;
@@ -862,7 +819,11 @@ async fn vault_unlock_biometrics() -> Response {
         return error(StatusCode::BAD_REQUEST, "当前未启用 Touch ID 解锁，请使用主密码。");
     }
 
-    let auth_res = tokio::task::spawn_blocking(|| {
+    let Some(permit) = begin_biometric_prompt() else {
+        return error(StatusCode::TOO_MANY_REQUESTS, "Touch ID 验证正在进行或请求过于频繁，请稍后再试。");
+    };
+    let auth_res = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
         desktop_native::authenticate_biometrics("解锁 LinkR2")
     })
     .await;
@@ -887,7 +848,7 @@ async fn vault_unlock_biometrics() -> Response {
             UNLOCK_ATTEMPTS
                 .lock()
                 .expect("unlock window")
-                .record_failure(Instant::now());
+                .record(Instant::now());
             return error(StatusCode::UNAUTHORIZED, &msg);
         }
         Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "生物识别验证失败。"),
@@ -899,7 +860,7 @@ async fn vault_unlock_biometrics() -> Response {
             UNLOCK_ATTEMPTS
                 .lock()
                 .expect("unlock window")
-                .record_failure(Instant::now());
+                .record(Instant::now());
             return error(StatusCode::UNAUTHORIZED, "未能从钥匙串读取密钥，请使用主密码解锁。");
         }
     };
@@ -928,7 +889,7 @@ async fn vault_unlock_biometrics() -> Response {
                 UNLOCK_ATTEMPTS
                     .lock()
                     .expect("unlock window")
-                    .record_failure(Instant::now());
+                    .record(Instant::now());
             }
             vault_error(cause)
         }
@@ -1053,22 +1014,23 @@ async fn desktop_window_action(Json(body): Json<Value>) -> Response {
 /// Issue a valid HttpOnly session cookie to a sibling Tauri webview (e.g. tray
 /// popover or main window) once the vault has already been unlocked in the
 /// other window, authorized by the per-process secret injected by `lib.rs`.
-async fn desktop_sync_session(Json(body): Json<Value>) -> Response {
-    let Some(expected) = DESKTOP_SYNC_SECRET.get() else {
-        return error(StatusCode::FORBIDDEN, "仅桌面端支持会话同步。");
-    };
-    let provided = body.get("token").and_then(Value::as_str).unwrap_or("");
-    if provided.is_empty() || provided.as_bytes() != expected.as_bytes() {
-        return error(StatusCode::FORBIDDEN, "桌面端会话同步令牌无效。");
-    }
+async fn desktop_sync_session(headers: HeaderMap) -> Response {
+    // The same per-launch token is checked in access::guard for every API.
     if !vault::is_unlocked() {
         return error(StatusCode::UNAUTHORIZED, "Vault 未解锁。");
     }
-    session_response(json!({
+    let data = json!({
         "ok": true,
         "vault": vault::status(),
         "connections": vault::list_connections(),
-    }))
+    });
+    // WebViews normally share a cookie jar. Keep the current session so
+    // opening the tray won't invalidate range grants in the main window.
+    if authorized(&headers) {
+        Json(data).into_response()
+    } else {
+        session_response(data)
+    }
 }
 
 async fn quick_upload_history(headers: HeaderMap) -> Response {
@@ -1250,22 +1212,20 @@ async fn proxy_s3_put(headers: HeaderMap, body: axum::body::Bytes) -> Response {
     let Some(target_url) = headers
         .get("x-r2-target-url")
         .and_then(|value| value.to_str().ok())
-        .map(str::trim)
-        .filter(|value| value.starts_with("https://") || value.starts_with("http://"))
+        .filter(|value| !value.chars().any(char::is_control))
+        .and_then(|value| reqwest::Url::parse(value.trim()).ok())
+        .filter(|value| matches!(value.scheme(), "http" | "https") && value.host().is_some())
     else {
         return error(StatusCode::BAD_REQUEST, "缺少有效的目标上传地址。");
     };
 
-    let Some(target_host) = host_of(target_url) else {
-        return error(StatusCode::BAD_REQUEST, "目标上传地址无效。");
-    };
-    let allowed = vault::list_connections().iter().any(|conn| {
-        conn.get("endpoint")
-            .and_then(Value::as_str)
-            .and_then(host_of)
-            .map(|h| h.eq_ignore_ascii_case(&target_host))
-            .unwrap_or(false)
-    });
+    let allowed = target_url.username().is_empty() && target_url.password().is_none()
+        && vault::list_connections().iter().any(|conn| {
+            conn.get("endpoint")
+                .and_then(Value::as_str)
+                .and_then(|endpoint| reqwest::Url::parse(endpoint).ok())
+                .is_some_and(|endpoint| endpoint.origin() == target_url.origin())
+        });
     if !allowed {
         return error(StatusCode::FORBIDDEN, "目标主机不在已配置的连接中。");
     }
@@ -1275,7 +1235,7 @@ async fn proxy_s3_put(headers: HeaderMap, body: axum::body::Bytes) -> Response {
         .and_then(|value| value.to_str().ok())
         .unwrap_or("application/octet-stream");
 
-    let client = reqwest::Client::new();
+    let client = crate::http_clients::transfer();
     let upstream = match client
         .put(target_url)
         .header(header::CONTENT_TYPE, content_type)
@@ -1327,10 +1287,7 @@ async fn presign_download(
     let Some(host) = host_of(&target.endpoint) else {
         return error(StatusCode::BAD_REQUEST, "Endpoint 无效。");
     };
-    if let Err(msg) =
-        usage::assert_quota(Some(&target.connection_id), &bucket, usage::QuotaAction::Download, 0)
-            .await
-    {
+    if let Err(msg) = usage::begin_download(&target.connection_id, &bucket).await {
         return error(StatusCode::FORBIDDEN, &msg);
     }
 
@@ -1372,7 +1329,6 @@ async fn presign_download(
         content_length: None,
         query,
     });
-    usage::record_operation(Some(&target.connection_id), 'B', 1);
     presign_response(url, expires_in)
 }
 
@@ -1455,33 +1411,18 @@ async fn download_archive(
         return error(StatusCode::BAD_REQUEST, "一次最多打包 100 个文件。");
     }
 
-    if let Err(msg) =
-        usage::assert_quota(Some(&target.connection_id), &bucket, usage::QuotaAction::Download, 0)
-            .await
-    {
-        return error(StatusCode::FORBIDDEN, &msg);
-    }
-
-    let mut builder = archive::ZipBuilder::new();
-    let mut seen = std::collections::HashSet::new();
-    for key in &keys {
-        let bytes = match s3::get_object_bytes(&target, &bucket, key).await {
-            Ok(data) => data,
-            Err(cause) => return error(StatusCode::BAD_GATEWAY, &cause),
-        };
-        let name = archive::deduplicate_name(key, &prefix, &mut seen);
-        builder.add_file(&name, &bytes);
-        usage::record_operation(Some(&target.connection_id), 'B', 1);
-    }
-
-    let zip_bytes = builder.finish();
+    let (zip, size) = match archive_download::stage(&target, &bucket, &keys, &prefix).await {
+        Ok(archive) => archive,
+        Err(response) => return response,
+    };
     let filename = archive::archive_filename(&bucket, &prefix);
     let disposition = format!(
         "attachment; filename=\"archive.zip\"; filename*=UTF-8''{}",
         sigv4::uri_encode(&filename, true)
     );
 
-    let mut response = (StatusCode::OK, zip_bytes).into_response();
+    let mut response = Response::new(zip);
+    response.headers_mut().insert(header::CONTENT_LENGTH, size.into());
     response.headers_mut().insert(
         header::CONTENT_TYPE,
         HeaderValue::from_static("application/zip"),
@@ -1494,6 +1435,66 @@ async fn download_archive(
         HeaderValue::from_static("no-store"),
     );
     response
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DownloadToFolderBody {
+    #[serde(default)]
+    destination_dir: Option<String>,
+    #[serde(default)]
+    space_id: Option<String>,
+    #[serde(default)]
+    subpath: Option<String>,
+    #[serde(default)]
+    items: Vec<download_to_folder::DownloadItem>,
+}
+
+async fn download_to_folder_handler(
+    Path(bucket): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<DownloadToFolderBody>,
+) -> Response {
+    let target = match resolve_target(&headers, None, Some(&bucket)) {
+        Ok(target) => target,
+        Err(response) => return response,
+    };
+    if body.items.is_empty() {
+        return error(StatusCode::BAD_REQUEST, "没有选择文件。");
+    }
+    if body.items.len() > download_to_folder::max_items_per_request() {
+        return error(StatusCode::BAD_REQUEST, "一次最多下载 100 个文件。");
+    }
+    let destination = match body
+        .space_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        Some(space_id) => {
+            let Some(space) = vault::find_local_space(space_id) else {
+                return error(StatusCode::NOT_FOUND, "本地空间不存在。");
+            };
+            match local_spaces::resolve_safe_path(
+                &space,
+                body.subpath.as_deref().unwrap_or(""),
+            ) {
+                Ok((path, _)) if path.is_dir() => path,
+                Ok(_) => return error(StatusCode::BAD_REQUEST, "目标文件夹不存在。"),
+                Err(message) => return error(StatusCode::BAD_REQUEST, &message),
+            }
+        }
+        None => match download_to_folder::resolve_destination(
+            body.destination_dir.as_deref().unwrap_or(""),
+        ) {
+            Ok(path) => path,
+            Err(message) => return error(StatusCode::BAD_REQUEST, &message),
+        },
+    };
+    let mut outcome =
+        download_to_folder::download_items(&target, &bucket, &destination, &body.items).await;
+    downloads::remember(&headers, &mut outcome);
+    Json(outcome).into_response()
 }
 
 
@@ -1797,7 +1798,6 @@ async fn multipart_uploads(Path(bucket): Path<String>, headers: HeaderMap) -> Re
     };
     match s3::list_multipart_uploads(&target, &bucket).await {
         Ok(uploads) => {
-            usage::record_operation(Some(&target.connection_id), 'A', 1);
             let items: Vec<Value> = uploads
                 .into_iter()
                 .map(|u| {
@@ -1814,19 +1814,43 @@ async fn multipart_uploads(Path(bucket): Path<String>, headers: HeaderMap) -> Re
     }
 }
 
-async fn multipart_abort_all(Path(bucket): Path<String>, headers: HeaderMap) -> Response {
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AbortItem {
+    key: String,
+    upload_id: String,
+}
+
+async fn multipart_abort_all(
+    Path(bucket): Path<String>,
+    headers: HeaderMap,
+    Json(mut uploads): Json<Vec<AbortItem>>,
+) -> Response {
     let target = match resolve_target(&headers, None, Some(&bucket)) {
         Ok(target) => target,
         Err(response) => return response,
     };
-    let uploads = match s3::list_multipart_uploads(&target, &bucket).await {
-        Ok(list) => list,
-        Err(cause) => return error(StatusCode::BAD_GATEWAY, &cause),
-    };
+    // Abort only the immutable IDs the user reviewed. A second LIST here
+    // could include unrelated uploads started after the confirmation.
+    if uploads.is_empty() || uploads.len() > 200 || uploads.iter().any(|u| {
+        u.key.is_empty() || u.upload_id.is_empty() || u.key.len() > 1024 || u.upload_id.len() > 2048
+    }) {
+        return error(StatusCode::BAD_REQUEST, "分片列表不完整，请重新扫描。");
+    }
+    let mut seen = HashSet::new();
+    uploads.retain(|u| seen.insert((u.key.clone(), u.upload_id.clone())));
     let mut aborted = 0usize;
     let mut failed: Vec<Value> = Vec::new();
-    for upload in uploads {
-        match s3::abort_multipart(&target, &bucket, &upload.key, &upload.upload_id).await {
+    let calls = stream::iter(uploads).map(|upload| {
+        let (target, bucket) = (&target, &bucket);
+        async move {
+            let result = s3::abort_multipart(target, bucket, &upload.key, &upload.upload_id).await;
+            (upload, result)
+        }
+    }).buffered(crate::rate_limit::R2_WRITE_CONCURRENCY);
+    futures_util::pin_mut!(calls);
+    while let Some((upload, result)) = calls.next().await {
+        match result {
             Ok(()) => {
                 usage::abort_multipart_upload(Some(&target.connection_id), &upload.upload_id);
                 aborted += 1;
@@ -1972,38 +1996,46 @@ async fn object_exists(
     }
 }
 
-/// Same-origin object content proxy for PreviewDialog when the bucket's CORS
-/// policy blocks direct browser `fetch()` from the local desktop origin.
+/// Same-origin stream for private previews, including byte ranges.
 async fn object_content(
     Path(bucket): Path<String>,
     headers: HeaderMap,
     Query(params): Query<std::collections::HashMap<String, String>>,
 ) -> Response {
-    let target = match resolve_target(&headers, None, Some(&bucket)) {
+    let target = match resolve_target(&headers, params.get("connection").map(String::as_str), Some(&bucket)) {
         Ok(target) => target,
         Err(response) => return response,
     };
     let Some(key) = params.get("key").filter(|value| !value.is_empty()) else {
         return error(StatusCode::BAD_REQUEST, "缺少 key。");
     };
-    if let Err(msg) =
-        usage::assert_quota(Some(&target.connection_id), &bucket, usage::QuotaAction::Download, 0)
-            .await
-    {
-        return error(StatusCode::FORBIDDEN, &msg);
-    }
-    match s3::get_object_bytes(&target, &bucket, key).await {
-        Ok(bytes) => {
-            usage::record_operation(Some(&target.connection_id), 'B', 1);
-            let mut response = (StatusCode::OK, bytes).into_response();
-            response.headers_mut().insert(
-                header::CACHE_CONTROL,
-                HeaderValue::from_static("private, max-age=60"),
-            );
-            response
+    let range = match headers.get(header::RANGE) {
+        None => None,
+        Some(value) => match value.to_str().ok().filter(|s| media::single_range(s)) {
+            Some(range) => Some(range),
+            None => return error(StatusCode::RANGE_NOT_SATISFIABLE, "无效的字节范围。"),
         }
-        Err(cause) => error(StatusCode::BAD_GATEWAY, &cause),
+    };
+    let (upstream, permit) = match s3::send_object_get(&target, &bucket, key, range).await {
+        Ok(pair) => pair,
+        Err(cause) => {
+            let (status, message) = cause.into_parts();
+            return error(status, &message);
+        }
+    };
+    let mut builder = Response::builder()
+        .status(upstream.status())
+        .header(header::CONTENT_TYPE, media::content_type(std::path::Path::new(key)));
+    for name in [header::ACCEPT_RANGES, header::CONTENT_RANGE, header::CONTENT_LENGTH] {
+        if let Some(value) = upstream.headers().get(&name) {
+            builder = builder.header(name, value);
+        }
     }
+    // Hold the read slot until the client finishes or cancels the stream.
+    let stream = futures_util::stream::try_unfold((upstream, permit), |(mut response, permit)| async move {
+        Ok::<_, reqwest::Error>(response.chunk().await?.map(|chunk| (chunk, (response, permit))))
+    });
+    builder.body(axum::body::Body::from_stream(stream)).expect("valid preview response")
 }
 
 async fn search(
@@ -2085,23 +2117,17 @@ async fn object_thumbnail(
     match thumbnails::get_or_fetch(&target, &bucket, key, version).await {
         Ok(outcome) => {
             let mut response = (StatusCode::OK, outcome.bytes).into_response();
-            if let Ok(ct) = HeaderValue::from_str(&outcome.content_type) {
-                response.headers_mut().insert(header::CONTENT_TYPE, ct);
-            }
-            response.headers_mut().insert(
-                header::CACHE_CONTROL,
-                HeaderValue::from_static("private, max-age=3600"),
-            );
+            let mime = match outcome.content_type.as_str() {
+                "image/jpeg" => "image/jpeg",
+                "image/png" => "image/png",
+                "image/svg+xml" => "image/svg+xml",
+                _ => return error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "不支持的缩略图格式。"),
+            };
+            response.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
             response.headers_mut().insert(
                 "X-Thumb-Cache",
                 HeaderValue::from_static(if outcome.hit { "hit" } else { "miss" }),
             );
-            if outcome.content_type == "image/svg+xml" {
-                response.headers_mut().insert(
-                    header::CONTENT_SECURITY_POLICY,
-                    HeaderValue::from_static("default-src 'none'; style-src 'unsafe-inline'"),
-                );
-            }
             response
         }
         Err(cause) => error(cause.status, &cause.message),
@@ -2251,11 +2277,8 @@ async fn batch_copy(
         format!("{raw_prefix}/")
     };
     let moved = body.get("move").and_then(Value::as_bool).unwrap_or(false);
-    if let Err(msg) =
-        usage::assert_quota(Some(&target.connection_id), &target_bucket, usage::QuotaAction::Copy, 0)
-            .await
-    {
-        return error(StatusCode::FORBIDDEN, &msg);
+    if moved {
+        return error(StatusCode::CONFLICT, "无法保证源文件版本一致，请使用复制，核对后单独删除源文件。");
     }
 
     let client = batch_transfer::S3BatchTransferClient { target: &target };
@@ -2283,34 +2306,32 @@ async fn batch_copy(
         }
     };
 
-    let mut moved_deleted: Vec<String> = Vec::new();
     for item in &output.items {
         if item.status.target_written() {
-            usage::record_operation(Some(&target.connection_id), 'A', 1);
             thumbnails::remove_key(&target.connection_id, &target_bucket, &item.to);
         }
-        if item.status == batch_transfer::BatchTransferStatus::Moved {
-            thumbnails::remove_key(&target.connection_id, &bucket, &item.from);
-            local_spaces::relocate_remote_receipt(
-                &target.connection_id,
-                &bucket,
-                &item.from,
-                &target.connection_id,
-                &target_bucket,
-                &item.to,
-                None,
-            );
-            moved_deleted.push(item.from.clone());
-        }
-    }
-    if moved {
-        preserve_parent_folders(&target, &bucket, &moved_deleted).await;
     }
     crate::invalidation::content_changed();
 
     Json(output).into_response()
 }
 
+
+fn delete_failure(key: &str, code: &str) -> Value {
+    let message = match code {
+        "version_missing" => "缺少版本信息，请刷新后重新确认。",
+        "remote_changed" => "云端对象已更新，请刷新后重新确认。",
+        "missing" => "云端对象已不存在，请刷新。",
+        "unsupported" => "此连接不支持按版本删除，已停止操作。",
+        "failed" => "云端拒绝删除，请检查连接权限。",
+        "outcome_unknown" => "暂时无法确认云端结果，请刷新核对。",
+        _ => "无法确认当前版本，请刷新后重试。",
+    };
+    json!({
+        "key": key, "code": code, "message": message,
+        "retryable": matches!(code, "failed" | "unverified"),
+    })
+}
 
 async fn batch_delete(
     Path(bucket): Path<String>,
@@ -2332,39 +2353,49 @@ async fn batch_delete(
     }
 
     let mut keys: Vec<String> = Vec::new();
+    let mut seen = HashSet::new();
     for item in items {
         let Some(key) = item.as_str().filter(|value| !value.is_empty()) else {
             return error(StatusCode::BAD_REQUEST, "keys 里每个元素都必须是字符串。");
         };
-        if !keys.iter().any(|existing| existing == key) {
+        if seen.insert(key) {
             keys.push(key.to_string());
         }
     }
 
-    let mut deleted: Vec<Value> = Vec::new();
     let mut deleted_keys: Vec<String> = Vec::new();
     let mut errors: Vec<Value> = Vec::new();
-    for key in keys {
-        match s3::delete_object(&target, &bucket, &key).await {
+    // Pipeline independent HEAD + conditional DELETE pairs. Keep the order of
+    // the user's selection and the global, per-account S3 read/write limits.
+    let calls = stream::iter(keys).map(|key| {
+        let expected = body.get("versions").and_then(|v| v.get(&key)).and_then(Value::as_str);
+        let (target, bucket) = (&target, &bucket);
+        async move {
+            let result = s3::delete_selected(target, bucket, &key, expected).await;
+            (key, result)
+        }
+    }).buffered(crate::rate_limit::R2_READ_CONCURRENCY);
+    futures_util::pin_mut!(calls);
+    while let Some((key, result)) = calls.next().await {
+        match result {
             Ok(()) => {
                 if key.ends_with('/') {
                     thumbnails::remove_prefix(&target.connection_id, &bucket, &key);
                 } else {
                     thumbnails::remove_key(&target.connection_id, &bucket, &key);
-                    local_spaces::remove_remote_receipt(&target.connection_id, &bucket, &key);
+                    // Keep upload history so the next verification can report a missing object.
                 }
-                deleted.push(json!(key));
                 deleted_keys.push(key);
             }
-            Err(cause) => errors.push(json!({ "key": key, "message": cause })),
+            Err(code) => errors.push(delete_failure(&key, code)),
         }
     }
     preserve_parent_folders(&target, &bucket, &deleted_keys).await;
-    if !deleted.is_empty() {
+    if !deleted_keys.is_empty() {
         crate::invalidation::content_changed();
     }
 
-    Json(json!({ "deleted": deleted, "errors": errors })).into_response()
+    Json(json!({ "deleted": deleted_keys, "errors": errors })).into_response()
 }
 
 async fn copy_object(
@@ -2393,19 +2424,16 @@ async fn copy_object(
         return response;
     }
     let moved = body.get("move").and_then(Value::as_bool).unwrap_or(false);
+    if moved {
+        return error(StatusCode::CONFLICT, "无法保证源文件版本一致，请使用复制，核对后单独删除源文件。");
+    }
     let if_none_match = body.get("ifNoneMatch").and_then(Value::as_bool).unwrap_or(false);
 
     if source_key == destination_key && target_bucket == bucket {
         return error(StatusCode::BAD_REQUEST, "源 key 和目标 key 不能相同。");
     }
-    if let Err(msg) =
-        usage::assert_quota(Some(&target.connection_id), &target_bucket, usage::QuotaAction::Copy, 0)
-            .await
-    {
-        return error(StatusCode::FORBIDDEN, &msg);
-    }
 
-    match s3::copy_object_with_options(
+    match s3::guarded_copy(
         &target,
         &bucket,
         source_key,
@@ -2416,58 +2444,8 @@ async fn copy_object(
     .await
     {
         Ok(()) => {
-            usage::record_operation(Some(&target.connection_id), 'A', 1);
             crate::invalidation::content_changed();
             thumbnails::remove_key(&target.connection_id, &target_bucket, destination_key);
-            if moved {
-                match s3::delete_object(&target, &bucket, source_key).await {
-                    Ok(()) => {
-                        thumbnails::remove_key(&target.connection_id, &bucket, source_key);
-                        local_spaces::relocate_remote_receipt(
-                            &target.connection_id,
-                            &bucket,
-                            source_key,
-                            &target.connection_id,
-                            &target_bucket,
-                            destination_key,
-                            None,
-                        );
-                        preserve_parent_folders(&target, &bucket, &[source_key.to_string()]).await;
-                        return Json(json!({
-                            "key": destination_key,
-                            "bucket": target_bucket,
-                            "moved": true,
-                            "copied": true,
-                            "items": [{
-                                "from": source_key,
-                                "to": destination_key,
-                                "status": "moved",
-                            }],
-                        }))
-                        .into_response();
-                    }
-                    Err(cause) => {
-                        let message = format!(
-                            "目标副本已创建（{target_bucket}/{destination_key}），但未能确认原文件是否已删除：{cause}。请核对两处列表后再操作，避免重复复制。"
-                        );
-                        return Json(json!({
-                            "key": destination_key,
-                            "bucket": target_bucket,
-                            "moved": false,
-                            "copied": true,
-                            "sourceDeleteFailed": true,
-                            "error": message,
-                            "items": [{
-                                "from": source_key,
-                                "to": destination_key,
-                                "status": "source_delete_failed",
-                                "error": message,
-                            }],
-                        }))
-                        .into_response();
-                    }
-                }
-            }
             Json(json!({
                 "key": destination_key,
                 "bucket": target_bucket,
@@ -2481,7 +2459,9 @@ async fn copy_object(
             }))
             .into_response()
         }
-        Err(cause) => error(StatusCode::BAD_GATEWAY, &cause),
+        Err(s3::CopyError::Quota(message)) => error(StatusCode::FORBIDDEN, &message),
+        Err(s3::CopyError::Conflict(message)) => error(StatusCode::CONFLICT, &message),
+        Err(cause) => error(StatusCode::BAD_GATEWAY, &cause.message()),
     }
 }
 
@@ -3303,15 +3283,19 @@ async fn delete_object(
         return error(StatusCode::BAD_REQUEST, "缺少 key。");
     };
 
-    match s3::delete_object(&target, &bucket, key).await {
+    match s3::delete_selected(&target, &bucket, key, params.get("etag").map(String::as_str)).await {
         Ok(()) => {
             thumbnails::remove_key(&target.connection_id, &bucket, key);
-            local_spaces::remove_remote_receipt(&target.connection_id, &bucket, key);
-            preserve_parent_folders(&target, &bucket, &[key.to_string()]).await;
+            // Keep upload history so the next verification can report a missing object.
+            preserve_parent_folders(&target, &bucket, std::slice::from_ref(key)).await;
             crate::invalidation::content_changed();
             Json(json!({ "deleted": true })).into_response()
         }
-        Err(cause) => error(StatusCode::BAD_GATEWAY, &cause),
+        Err(code) => {
+            let mut failure = delete_failure(key, code);
+            failure["error"] = failure["message"].clone();
+            (StatusCode::BAD_GATEWAY, Json(failure)).into_response()
+        }
     }
 }
 
@@ -3445,8 +3429,13 @@ async fn delete_bucket(Path(bucket): Path<String>, headers: HeaderMap) -> Respon
     }
 }
 
-async fn vault_lock() -> Response {
-    vault::lock();
+async fn vault_lock(headers: HeaderMap) -> Response {
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "会话已失效，请重新解锁。");
+    }
+    if tokio::task::spawn_blocking(vault::lock).await.is_err() {
+        return error(StatusCode::INTERNAL_SERVER_ERROR, "无法锁定 LinkR2。");
+    }
     crate::invalidation::session_reset();
     quick_upload::clear_history();
     notify_vault_state(false);
@@ -3486,10 +3475,14 @@ static WINDOW_ACTION: OnceLock<std::sync::Arc<dyn Fn(&str, &Value) + Send + Sync
 static UPLOAD_NOTIFY: OnceLock<std::sync::Arc<dyn Fn(&quick_upload::QuickUploadResult) + Send + Sync>> = OnceLock::new();
 static LOCAL_CAPTURE_NOTIFY: OnceLock<std::sync::Arc<dyn Fn(&local_spaces::SavedLocalAsset) + Send + Sync>> = OnceLock::new();
 static VAULT_STATE_NOTIFY: OnceLock<std::sync::Arc<dyn Fn(bool) + Send + Sync>> = OnceLock::new();
-static DESKTOP_SYNC_SECRET: OnceLock<String> = OnceLock::new();
+static DESKTOP_SECRET: OnceLock<String> = OnceLock::new();
 
-pub fn desktop_sync_token() -> String {
-    DESKTOP_SYNC_SECRET.get_or_init(|| random_hex(32)).clone()
+pub(crate) fn desktop_token() -> &'static str {
+    DESKTOP_SECRET.get_or_init(|| random_hex(32))
+}
+
+pub(crate) fn dev_origin() -> Option<String> {
+    access::dev_origin()
 }
 
 fn notify_vault_state(unlocked: bool) {
@@ -3533,14 +3526,33 @@ where
 /// Binds the local API and returns the port it got. A second instance (or a
 /// leftover test server) must not crash the app, so the neighbouring ports are
 /// tried in order and the window is pointed at whichever one was free.
-pub fn spawn() -> u16 {
+pub(crate) fn spawn() -> u16 {
+    spawn_with_access(desktop_token(), dev_origin())
+}
+
+pub fn spawn_standalone() -> u16 {
+    let vite = cfg!(debug_assertions) && std::env::args().any(|arg| arg == "--vite");
+    let dev = vite.then(|| "http://127.0.0.1:5173".to_owned());
+    spawn_with_access(&access::standalone_token(), dev)
+}
+
+fn spawn_with_access(token: &str, dev: Option<String>) -> u16 {
+    if let Err(cause) = crate::private_fs::initialize() {
+        eprintln!("LinkR2: could not secure application data: {cause}");
+        std::process::exit(1);
+    }
     let mut last_error = None;
 
-    for offset in 0..PORT_ATTEMPTS {
+    // A Vite proxy has a fixed upstream. Never send its desktop secret to
+    // a different process through an occupied development port.
+    let attempts = if dev.is_some() { 1 } else { PORT_ATTEMPTS };
+    for offset in 0..attempts {
         let port = API_PORT + offset;
         match std::net::TcpListener::bind(("127.0.0.1", port)) {
             Ok(listener) => {
                 capture::set_port(port);
+                session::bind_port(port);
+                let access = access::Access::new(port, token, dev);
                 let _ = listener.set_nonblocking(true);
                 std::thread::spawn(move || {
                     let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
@@ -3548,7 +3560,7 @@ pub fn spawn() -> u16 {
                     runtime.block_on(async {
                         let listener =
                             tokio::net::TcpListener::from_std(listener).expect("local API listener");
-                        if let Err(cause) = axum::serve(listener, router()).await {
+                        if let Err(cause) = axum::serve(listener, router(access)).await {
                             eprintln!("LinkR2: local API stopped: {cause}");
                         }
                     });
@@ -3579,7 +3591,7 @@ pub fn session_from_headers(headers: &HeaderMap) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        after_multipart_confirmed, is_allowed_origin, is_loopback_host, parent_prefix_of,
+        after_multipart_confirmed, parent_prefix_of,
         resolve_connection_id, upload_already_gone, AttemptWindow,
     };
     use std::time::{Duration, Instant};
@@ -3592,7 +3604,7 @@ mod tests {
         for offset in 0..3 {
             let at = start + Duration::from_secs(offset);
             assert!(window.allow(at), "attempt {offset} should be allowed");
-            window.record_failure(at);
+            window.record(at);
         }
 
         // Budget exhausted: the fourth attempt is rejected without consuming
@@ -3625,19 +3637,14 @@ mod tests {
     }
 
     #[test]
-    fn validates_loopback_hosts_and_origins() {
-        assert!(is_loopback_host("127.0.0.1:8788"));
-        assert!(is_loopback_host("localhost:5174"));
-        assert!(is_loopback_host("[::1]:8788"));
-        assert!(!is_loopback_host("evil.com:8788"));
-        assert!(!is_loopback_host("127.0.0.1.evil.com"));
-        assert!(!is_loopback_host(""));
-
-        assert!(is_allowed_origin("http://127.0.0.1:8788"));
-        assert!(is_allowed_origin("http://localhost:5174"));
-        assert!(is_allowed_origin("tauri://localhost"));
-        assert!(!is_allowed_origin("https://evil.com"));
-        assert!(!is_allowed_origin("null"));
+    fn biometric_prompt_is_exclusive_and_counts_every_attempt() {
+        let first = super::begin_biometric_prompt().unwrap();
+        assert!(super::begin_biometric_prompt().is_none());
+        drop(first);
+        for _ in 0..3 {
+            assert!(super::begin_biometric_prompt().is_some());
+        }
+        assert!(super::begin_biometric_prompt().is_none());
     }
 
     #[test]

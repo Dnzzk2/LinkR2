@@ -159,7 +159,7 @@ export function GeneralSettingsCard({
               <div className="flex items-center gap-2">
                 <span className="text-sm font-semibold text-foreground">LinkR2</span>
                 <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
-                  v0.1.0
+                  v0.1.1
                 </span>
               </div>
               <p className="mt-0.5 text-xs text-muted-foreground">

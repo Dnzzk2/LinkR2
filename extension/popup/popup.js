@@ -1,4 +1,10 @@
 import {
+  captureHost,
+  DISABLED_SITES,
+  readDisabledHosts,
+  setCaptureLocked,
+} from "../lib/site-policy.js";
+import {
   checkTarget,
   isLocalTarget,
   listFolders,
@@ -28,6 +34,9 @@ const SYNC_UI_CACHE_KEY = "linkr2_popup_ui_v1";
 const SVG_NS = "http://www.w3.org/2000/svg";
 
 const els = {
+  siteSetting: document.getElementById("site-setting"),
+  siteHost: document.getElementById("site-host"),
+  siteEnabled: document.getElementById("site-enabled"),
   brandLogo: document.querySelector(".brand-logo"),
   statusPill: document.getElementById("status-pill"),
   statusText: document.getElementById("status-text"),
@@ -131,9 +140,9 @@ function updateFontConsentModal() {
   }
   const uiName = fontDisplayName("ui", desktopFonts.ui);
   const monoName = fontDisplayName("mono", desktopFonts.mono);
-  if (desktopFonts.ui !== "system") {
+  if (desktopFonts.ui !== DEFAULT_FONTS.ui && desktopFonts.ui !== "system") {
     els.fontConsentDesc.textContent = `检测到本机 LinkR2 正在使用「${uiName}」，是否同步到插件界面与网页浮层？`;
-  } else if (desktopFonts.mono !== "system") {
+  } else if (desktopFonts.mono !== DEFAULT_FONTS.mono) {
     els.fontConsentDesc.textContent = `检测到本机 LinkR2 正在使用「${monoName}」等宽字体，是否同步到插件界面与网页浮层？`;
   } else {
     els.fontConsentDesc.textContent =
@@ -202,6 +211,52 @@ function makeSvg(size, paths, className = "") {
   return svg;
 }
 
+let siteRequest = 0;
+function syncCaptureActions() {
+  const paused = !els.siteSetting.hidden && !els.siteEnabled.checked;
+  const locked = els.statusPill.dataset.state === "locked";
+  els.areaShotBtn.disabled = paused || locked;
+  els.visibleShotBtn.disabled = paused || locked;
+  if (pairing) els.footerHint.textContent = paused ? "此站点已暂停采集" : QUICK_CAPTURE_HINT;
+}
+
+async function loadSiteSetting() {
+  const request = ++siteRequest;
+  try {
+    const [[tab], blocked] = await Promise.all([
+      chrome.tabs.query({ active: true, currentWindow: true }),
+      readDisabledHosts(),
+    ]);
+    if (request !== siteRequest) return;
+    const host = captureHost(tab?.url);
+    els.siteHost.textContent = host;
+    els.siteSetting.hidden = !host;
+    els.siteEnabled.checked = !!host && !blocked.has(host);
+    els.siteEnabled.disabled = !host;
+    syncCaptureActions();
+  } catch {
+    if (request === siteRequest) els.siteSetting.hidden = true;
+  }
+}
+
+async function changeSiteSetting() {
+  const host = els.siteHost.textContent;
+  if (!host) return;
+  const next = els.siteEnabled.checked;
+  els.siteEnabled.disabled = true;
+  syncCaptureActions();
+  try {
+    const blocked = await readDisabledHosts();
+    if (next) blocked.delete(host);
+    else blocked.add(host);
+    await chrome.storage.local.set({ [DISABLED_SITES]: [...blocked] });
+  } catch {
+    showToast("未能保存站点偏好，请重试。");
+  } finally {
+    await loadSiteSetting();
+  }
+}
+
 function setStatus(text, state = "") {
   if (els.statusText.textContent !== text) {
     els.statusText.textContent = text;
@@ -213,6 +268,7 @@ function setStatus(text, state = "") {
   } else {
     delete els.statusPill.dataset.state;
   }
+  syncCaptureActions();
 }
 
 function setPickerOpen(open) {
@@ -300,7 +356,7 @@ function renderPaired() {
   els.pairCard.hidden = true;
   els.changePairBtn.hidden = false;
   els.forgetPairBtn.hidden = false;
-  els.footerHint.textContent = QUICK_CAPTURE_HINT;
+  syncCaptureActions();
   syncTargetSummary();
 }
 
@@ -733,6 +789,7 @@ async function verifyPairing({ quiet = false } = {}) {
   try {
     const target = await checkTarget(current);
     if (pairing !== current) return;
+    await setCaptureLocked(false);
     hideConnectionNote();
     const changed =
       pairing.bucket !== target.bucket || pairing.directory !== target.directory;
@@ -774,6 +831,7 @@ async function verifyPairing({ quiet = false } = {}) {
       setPairMessage(cause.message, "error");
       setStatus("未连接");
     } else if (cause instanceof VaultLockedError) {
+      await setCaptureLocked(true);
       setStatus("已锁定", "locked");
       showConnectionNote("LinkR2 已锁定，解锁后自动恢复。");
     } else {
@@ -816,6 +874,7 @@ async function submitPairing(event) {
     const storeUpdates = { [PAIRING_KEY]: pairing };
     if (target.fonts) storeUpdates[DESKTOP_FONTS_KEY] = desktopFonts;
     await chrome.storage.local.set(storeUpdates);
+    await setCaptureLocked(false);
     await chrome.storage.local.remove(TARGET_KEY);
     applyPopupFonts();
     renderPaired();
@@ -860,6 +919,8 @@ async function forgetPairing() {
 }
 
 function wireEvents() {
+  els.siteEnabled.addEventListener("change", () => void changeSiteSetting());
+  chrome.tabs.onActivated.addListener(() => void loadSiteSetting());
   els.pairForm.addEventListener("submit", (event) => void submitPairing(event));
   els.pairCode.addEventListener("input", () => setPairMessage());
   els.changePairBtn.addEventListener("click", showPairForm);
@@ -925,7 +986,7 @@ function wireEvents() {
       } catch {
         showToast("当前页面不支持框选截图");
       } finally {
-        els.areaShotBtn.disabled = false;
+        syncCaptureActions();
       }
     })();
   });
@@ -949,7 +1010,7 @@ function wireEvents() {
       } catch {
         showToast("当前页面不支持截图");
       } finally {
-        els.visibleShotBtn.disabled = false;
+        syncCaptureActions();
         if (labelSpan) labelSpan.textContent = prevText;
       }
     })();
@@ -968,6 +1029,7 @@ function wireEvents() {
   });
 
   chrome.storage.onChanged.addListener((changes, areaName) => {
+    if (areaName === "local" && changes[DISABLED_SITES]) void loadSiteSetting();
     if (areaName === "local" && changes[PAIRING_KEY]) {
       const next = changes[PAIRING_KEY].newValue || null;
       if (JSON.stringify(next) !== JSON.stringify(pairing)) {
@@ -1022,6 +1084,7 @@ async function init() {
   wireEvents();
   // Synchronous frame-0 paint prevents Chrome popup height/content jump on open.
   const hadSyncCache = hydrateSynchronouslyBeforeFirstPaint();
+  void loadSiteSetting();
 
   const [local, session] = await Promise.all([
     chrome.storage.local.get([

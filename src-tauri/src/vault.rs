@@ -1,13 +1,15 @@
-//! Vault compatibility with the Node sidecar.
-//!
-//! Same file shape, same KDF (scrypt N=32768 r=8 p=1, 32-byte key) and the
-//! same AES-256-GCM sealing with the AAD labels the Node code uses, so an
-//! existing vault file can be opened by either implementation.
+//! Encrypted local vault using scrypt (N=32768 r=8 p=1, 32-byte key) and
+//! AES-256-GCM sealing.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::io::Write;
+use std::sync::{Arc, Mutex};
+use zeroize::{Zeroize, Zeroizing};
+
+mod store;
+use store::Transaction;
 
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
@@ -20,9 +22,9 @@ use serde_json::{json, Map, Value};
 
 const KEY_BYTES: usize = 32;
 const VERIFIER_PLAINTEXT: &str = "r2lab-vault-v1";
-const DEFAULT_STORAGE_GB: f64 = 10.0;
-const DEFAULT_CLASS_A: f64 = 1_000_000.0;
-const DEFAULT_CLASS_B: f64 = 10_000_000.0;
+const DEFAULT_STORAGE_GB: f64 = 8.0;
+const DEFAULT_CLASS_A: f64 = 800_000.0;
+const DEFAULT_CLASS_B: f64 = 8_000_000.0;
 
 /// The unlocked vault key. Zeroizes its bytes on drop, so locking the vault
 /// actually erases the key instead of only forgetting a copy of it.
@@ -50,7 +52,7 @@ impl std::ops::Deref for VaultKey {
 
 impl Drop for VaultKey {
     fn drop(&mut self) {
-        self.0.fill(0);
+        self.0.zeroize();
     }
 }
 
@@ -150,6 +152,8 @@ pub struct StoredConnection {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quota: Option<Quota>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manual_anchor_day: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub public_base_url: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub public_base_urls: BTreeMap<String, String>,
@@ -214,41 +218,80 @@ pub struct FontPreferences {
     pub mono: String,
 }
 
+const DEFAULT_UI_FONT: &str = "sf-pro";
+const DEFAULT_MONO_FONT: &str = "system";
+
 impl Default for FontPreferences {
     fn default() -> Self {
         Self {
-            ui: "system".to_string(),
-            mono: "system".to_string(),
+            ui: DEFAULT_UI_FONT.to_string(),
+            mono: DEFAULT_MONO_FONT.to_string(),
         }
     }
 }
 
-fn sanitize_font_id(raw: &str) -> String {
+fn sanitize_font_id(raw: &str, role: &str) -> String {
+    let fallback = if role == "mono" {
+        DEFAULT_MONO_FONT
+    } else {
+        DEFAULT_UI_FONT
+    };
     let trimmed = raw.trim();
     if trimmed.is_empty()
         || trimmed.len() > 120
         || trimmed.chars().any(|c| c.is_control())
     {
-        return "system".to_string();
+        return fallback.to_string();
     }
     if let Some(rest) = trimmed.strip_prefix("local:") {
         if rest.trim().is_empty() {
-            return "system".to_string();
+            return fallback.to_string();
         }
         return format!("local:{}", rest.trim());
     }
-    match trimmed {
-        "system" | "geist" | "inter" | "serif" | "jetbrains" => trimmed.to_string(),
-        _ => "system".to_string(),
+    match (role, trimmed) {
+        ("mono", "plex" | "system") | ("ui", "sf-pro" | "plex" | "system" | "serif") => {
+            trimmed.to_string()
+        }
+        _ => fallback.to_string(),
     }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CapturePairing {
-    pub token: String,
+    // Legacy plaintext is accepted on read and removed on the next unlock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    token: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    token_hash: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
+}
+
+impl CapturePairing {
+    // The extension already holds the random 256-bit token. Only a verifier
+    // is needed here, including when returning 423 while the vault is locked.
+    pub(crate) fn matches(&self, candidate: &str) -> bool {
+        use subtle::ConstantTimeEq;
+        if let Some(hash) = &self.token_hash {
+            let candidate = crate::sigv4::sha256_hex(candidate.as_bytes());
+            return bool::from(hash.as_bytes().ct_eq(candidate.as_bytes()));
+        }
+        self.token.as_ref().is_some_and(|legacy|
+            !legacy.is_empty() && bool::from(legacy.as_bytes().ct_eq(candidate.as_bytes())))
+    }
+}
+
+fn migrate_pairing(tx: &Transaction, file: &mut VaultFile) -> Result<(), VaultError> {
+    if let Some(pairing) = file.capture_pairing.as_mut() {
+        if let Some(token) = pairing.token.take() {
+            let token = Zeroizing::new(token);
+            pairing.token_hash = Some(crate::sigv4::sha256_hex(token.as_bytes()));
+            tx.commit(file)?;
+        }
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -308,7 +351,7 @@ impl Default for QuotaPolicy {
             block_on_class_a: true,
             block_on_class_b: true,
             warning_percent: 80,
-            hard_percent: 100,
+            hard_percent: 90,
             unknown_usage: "allow".to_string(),
         }
     }
@@ -321,8 +364,8 @@ pub fn vault_path() -> PathBuf {
         }
     }
 
-    // Development: reuse the repo's .data folder (the web sidecar uses the same
-    // file), whether the binary runs from the repo root or from src-tauri.
+    // Development: reuse the repo's .data folder, whether the binary runs from
+    // the repo root or from src-tauri.
     for candidate in [PathBuf::from(".data/vault.json"), PathBuf::from("../.data/vault.json")] {
         if candidate.exists() {
             return candidate;
@@ -348,19 +391,15 @@ pub fn vault_path() -> PathBuf {
 }
 
 fn write_raw_0600(path: &Path, body: &str) -> Result<(), VaultError> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|_| VaultError::Corrupt)?;
-    }
-    let temp = path.with_extension("json.tmp");
-    fs::write(&temp, body).map_err(|_| VaultError::Corrupt)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&temp, fs::Permissions::from_mode(0o600))
-            .map_err(|_| VaultError::Corrupt)?;
-    }
-    fs::rename(&temp, path).map_err(|_| VaultError::Corrupt)?;
-    Ok(())
+    crate::private_fs::write_atomic(path, body.as_bytes()).map_err(|_| VaultError::Corrupt)
+}
+
+fn create_vault_at(path: &Path, body: &[u8]) -> Result<(), VaultError> {
+    crate::private_fs::persist(path, false, true, |file| file.write_all(body))
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::AlreadyExists => VaultError::AlreadyExists,
+            _ => VaultError::Corrupt,
+        })
 }
 
 fn read_vault_at(path: &Path) -> Result<VaultFile, VaultError> {
@@ -375,8 +414,8 @@ fn read_vault_at(path: &Path) -> Result<VaultFile, VaultError> {
     Ok(file)
 }
 
-fn read_vault() -> Result<VaultFile, VaultError> {
-    read_vault_at(&vault_path())
+fn read_vault() -> Result<Arc<VaultFile>, VaultError> {
+    store::snapshot(&vault_path())
 }
 
 fn write_vault_at(path: &Path, file: &VaultFile) -> Result<(), VaultError> {
@@ -384,16 +423,24 @@ fn write_vault_at(path: &Path, file: &VaultFile) -> Result<(), VaultError> {
     write_raw_0600(path, &body)
 }
 
-fn write_vault(file: &VaultFile) -> Result<(), VaultError> {
-    write_vault_at(&vault_path(), file)
+/// Verify that another desktop instance has not changed the password or
+/// restored a different vault since this instance was unlocked.
+fn edit_vault() -> Result<(Transaction, VaultFile, VaultKey), VaultError> {
+    let tx = Transaction::begin(vault_path())?;
+    let key = require_key()?;
+    let file = tx.load()?;
+    if open(&key, &file.verifier, b"verifier").as_deref() != Some(VERIFIER_PLAINTEXT.as_bytes()) {
+        return Err(VaultError::Unauthorized);
+    }
+    Ok((tx, file, key))
 }
 
 fn derive_key(password: &str, salt: &[u8], n: u32, r: u32, p: u32) -> Result<[u8; KEY_BYTES], VaultError> {
-    let log_n = (n as f64).log2().round() as u8;
-    if 1u32 << log_n != n {
+    // Imported v1 backups must fit the same resource envelope as this app.
+    if n < 2 || !n.is_power_of_two() || n > 32_768 || r > 8 || p > 1 {
         return Err(VaultError::Corrupt);
     }
-    let params = Params::new(log_n, r, p, KEY_BYTES).map_err(|_| VaultError::Corrupt)?;
+    let params = Params::new(n.ilog2() as u8, r, p, KEY_BYTES).map_err(|_| VaultError::Corrupt)?;
     let mut key = [0u8; KEY_BYTES];
     scrypt(password.as_bytes(), salt, &params, &mut key).map_err(|_| VaultError::Corrupt)?;
     Ok(key)
@@ -439,15 +486,16 @@ fn setup_at(path: &Path, password: &str) -> Result<[u8; KEY_BYTES], VaultError> 
         "kdf": { "name": "scrypt", "salt": B64.encode(salt), "N": 32768, "r": 8, "p": 1 },
         "verifier": seal(&key, VERIFIER_PLAINTEXT.as_bytes(), b"verifier"),
         "connections": seed_connections(&key),
+        "quotaPolicy": QuotaPolicy::default(),
     });
     let body = serde_json::to_string_pretty(&file).map_err(|_| VaultError::Corrupt)?;
-    write_raw_0600(path, &body)?;
+    create_vault_at(path, body.as_bytes())?;
     Ok(key)
 }
 
-/// Build the first connection from the `R2_*` environment variables, matching
-/// what the retired Node sidecar did. Absent variables yield an empty list,
-/// which is the normal path when the connection is added in the UI instead.
+/// Build the first connection from the `R2_*` environment variables. Absent
+/// variables yield an empty list, which is the normal path when the connection
+/// is added in the UI instead.
 fn seed_connections(key: &[u8; KEY_BYTES]) -> Vec<StoredConnection> {
     let read = |name: &str| {
         std::env::var(name)
@@ -479,7 +527,8 @@ fn seed_connections(key: &[u8; KEY_BYTES]) -> Vec<StoredConnection> {
         endpoint,
         region: read("R2_REGION").unwrap_or_else(|| "auto".to_string()),
         bucket,
-        quota: None,
+        quota: Some(Quota::default()),
+        manual_anchor_day: None,
         public_base_url: None,
         public_base_urls: BTreeMap::new(),
         bucket_aliases: BTreeMap::new(),
@@ -492,25 +541,25 @@ fn seed_connections(key: &[u8; KEY_BYTES]) -> Vec<StoredConnection> {
 
 /// Create a fresh vault once; refuses to overwrite an existing vault file (409).
 pub fn setup(password: &str) -> Result<(), VaultError> {
-    let mut unlocked = UNLOCKED.lock().expect("vault lock");
+    let _tx = Transaction::begin(vault_path())?;
     let path = vault_path();
     let mut key = setup_at(&path, password)?;
-    *unlocked = Some(VaultKey::new(key));
-    key.fill(0);
+    *UNLOCKED.lock().expect("vault lock") = Some(VaultKey::new(key));
+    key.zeroize();
     Ok(())
 }
 
 fn verify_at(path: &Path, password: &str) -> Result<([u8; KEY_BYTES], VaultFile), VaultError> {
     let file = read_vault_at(path)?;
     let salt = B64.decode(&file.kdf.salt).map_err(|_| VaultError::Corrupt)?;
-    let key = derive_key(password, &salt, file.kdf.n, file.kdf.r, file.kdf.p)?;
+    let key = Zeroizing::new(derive_key(password, &salt, file.kdf.n, file.kdf.r, file.kdf.p)?);
 
     let verifier = open(&key, &file.verifier, b"verifier").ok_or(VaultError::Unauthorized)?;
     if verifier != VERIFIER_PLAINTEXT.as_bytes() {
         return Err(VaultError::Unauthorized);
     }
 
-    Ok((key, file))
+    Ok((*key, file))
 }
 
 pub fn vault_keychain_account() -> String {
@@ -521,36 +570,41 @@ pub fn vault_keychain_account() -> String {
 }
 
 pub fn unlock(password: &str) -> Result<Vec<Value>, VaultError> {
-    let (mut key, file) = verify_at(&vault_path(), password)?;
-    *UNLOCKED.lock().expect("vault lock") = Some(VaultKey::new(key));
-    key.fill(0);
+    let tx = Transaction::begin(vault_path())?;
+    let (key, mut file) = verify_at(&vault_path(), password)?;
+    let key = Zeroizing::new(key);
+    migrate_pairing(&tx, &mut file)?;
+    *UNLOCKED.lock().expect("vault lock") = Some(VaultKey::new(*key));
     Ok(file.connections.iter().map(public_connection).collect())
 }
 
-pub fn unlock_with_raw_key(mut raw_key: [u8; KEY_BYTES]) -> Result<Vec<Value>, VaultError> {
-    let file = read_vault()?;
+pub fn unlock_with_raw_key(raw_key: [u8; KEY_BYTES]) -> Result<Vec<Value>, VaultError> {
+    let raw_key = Zeroizing::new(raw_key);
+    let tx = Transaction::begin(vault_path())?;
+    let mut file = tx.load()?;
     let verifier = open(&raw_key, &file.verifier, b"verifier");
     if verifier.as_deref() != Some(VERIFIER_PLAINTEXT.as_bytes()) {
-        raw_key.fill(0);
         return Err(VaultError::Unauthorized);
     }
-    *UNLOCKED.lock().expect("vault lock") = Some(VaultKey::new(raw_key));
-    raw_key.fill(0);
+    migrate_pairing(&tx, &mut file)?;
+    *UNLOCKED.lock().expect("vault lock") = Some(VaultKey::new(*raw_key));
     Ok(file.connections.iter().map(public_connection).collect())
 }
 
 pub fn verify_current_password(password: &str) -> Result<VaultKey, VaultError> {
     let (mut key, _) = verify_at(&vault_path(), password)?;
     let vk = VaultKey::new(key);
-    key.fill(0);
+    key.zeroize();
     Ok(vk)
 }
 
 pub fn lock() {
+    let _guard = store::exclusive();
     // Dropping the stored VaultKey zeroizes the key bytes.
     // Persistent browser capture pairings stay stored in vault.json and are
     // gated by `is_unlocked()` until the user unlocks again or explicitly revokes.
     drop(UNLOCKED.lock().expect("vault lock").take());
+    crate::session::revoke_all();
 }
 
 pub fn is_unlocked() -> bool {
@@ -558,7 +612,8 @@ pub fn is_unlocked() -> bool {
 }
 
 pub fn status() -> Value {
-    let initialized = read_vault().is_ok();
+    // A damaged vault still exists. Never offer destructive re-initialization.
+    let initialized = !matches!(read_vault(), Err(VaultError::Missing));
     let biometrics = crate::desktop_native::biometrics_status(&vault_keychain_account());
     json!({
         "initialized": initialized,
@@ -610,8 +665,7 @@ pub fn target(connection_id: Option<&str>) -> Option<Target> {
 }
 
 /// Account id and Analytics token for a connection (both needed for usage).
-/// Falls back to any other connection sharing the same Cloudflare account key,
-/// matching the Node sidecar's `getAccountAnalytics`.
+/// Falls back to any other connection sharing the same Cloudflare account key.
 pub fn analytics_target(connection_id: &str) -> Option<(String, String)> {
     let key = UNLOCKED.lock().ok()?.clone()?;
     let file = read_vault().ok()?;
@@ -650,6 +704,7 @@ pub struct ConnectionMeta {
     pub account_key: String,
     pub bucket: Option<String>,
     pub quota: Quota,
+    pub manual_anchor_day: Option<u8>,
 }
 
 pub fn connection_meta(connection_id: Option<&str>) -> Option<ConnectionMeta> {
@@ -662,7 +717,8 @@ pub fn connection_meta(connection_id: Option<&str>) -> Option<ConnectionMeta> {
         id: connection.id.clone(),
         account_key: account_key_of(&connection.endpoint, connection.account_id.as_deref()),
         bucket: connection.bucket.clone(),
-        quota: connection.quota.clone().unwrap_or_default(),
+        quota: stored_quota(connection),
+        manual_anchor_day: connection.manual_anchor_day,
     })
 }
 
@@ -678,7 +734,8 @@ pub fn connection_metas() -> Vec<ConnectionMeta> {
             id: connection.id.clone(),
             account_key: account_key_of(&connection.endpoint, connection.account_id.as_deref()),
             bucket: connection.bucket.clone(),
-            quota: connection.quota.clone().unwrap_or_default(),
+            quota: stored_quota(connection),
+            manual_anchor_day: connection.manual_anchor_day,
         })
         .collect()
 }
@@ -688,7 +745,7 @@ pub fn quota_policy_typed() -> QuotaPolicy {
     let base = file
         .as_ref()
         .and_then(|file| file.quota_policy.clone())
-        .unwrap_or_default();
+        .unwrap_or_else(legacy_policy);
     normalize_quota_policy(None, &base)
 }
 
@@ -698,7 +755,7 @@ pub fn connection_quota(connection_id: &str) -> Option<Quota> {
         .connections
         .iter()
         .find(|item| item.id == connection_id)
-        .map(|item| item.quota.clone().unwrap_or_default())
+        .map(stored_quota)
 }
 
 pub fn connection_bucket_aliases(connection_id: &str) -> BTreeMap<String, String> {
@@ -706,33 +763,33 @@ pub fn connection_bucket_aliases(connection_id: &str) -> BTreeMap<String, String
         .ok()
         .and_then(|file| {
             file.connections
-                .into_iter()
+                .iter()
                 .find(|item| item.id == connection_id)
-                .map(|item| item.bucket_aliases)
+                .map(|item| item.bucket_aliases.clone())
         })
         .unwrap_or_default()
 }
 
 pub fn capture_pairing() -> Option<CapturePairing> {
-    read_vault().ok()?.capture_pairing
+    read_vault().ok()?.capture_pairing.clone()
 }
 
 pub fn set_capture_pairing(token: String) -> Result<(), VaultError> {
-    require_key()?;
-    let mut file = read_vault()?;
+    let (tx, mut file, _key) = edit_vault()?;
     file.capture_pairing = Some(CapturePairing {
-        token,
+        token_hash: Some(crate::sigv4::sha256_hex(token.as_bytes())),
+        token: None,
         origin: None,
     });
-    write_vault(&file)
+    tx.commit(&file)
 }
 
 pub fn bind_capture_origin(token: &str, origin: &str) -> Result<bool, VaultError> {
-    let mut file = read_vault()?;
+    let (tx, mut file, _key) = edit_vault()?;
     let Some(pairing) = file.capture_pairing.as_mut() else {
         return Ok(false);
     };
-    if pairing.token != token {
+    if !pairing.matches(token) {
         return Ok(false);
     }
     match pairing.origin.as_deref() {
@@ -740,19 +797,19 @@ pub fn bind_capture_origin(token: &str, origin: &str) -> Result<bool, VaultError
         Some(_) => Ok(false),
         None => {
             pairing.origin = Some(origin.to_owned());
-            write_vault(&file)?;
+            tx.commit(&file)?;
             Ok(true)
         }
     }
 }
 
 pub fn clear_capture_pairing() -> Result<(), VaultError> {
-    let mut file = read_vault()?;
+    let (tx, mut file, _key) = edit_vault()?;
     if file.capture_pairing.is_none() {
         return Ok(());
     }
     file.capture_pairing = None;
-    write_vault(&file)
+    tx.commit(&file)
 }
 
 pub fn data_dir() -> PathBuf {
@@ -764,7 +821,7 @@ pub fn data_dir() -> PathBuf {
 
 pub fn list_local_spaces() -> Vec<LocalSpace> {
     read_vault()
-        .map(|file| file.local_spaces)
+        .map(|file| file.local_spaces.clone())
         .unwrap_or_default()
 }
 
@@ -772,12 +829,12 @@ pub fn find_local_space(id: &str) -> Option<LocalSpace> {
     read_vault()
         .ok()?
         .local_spaces
-        .into_iter()
+        .iter()
         .find(|space| space.id == id)
+        .cloned()
 }
 
 pub fn add_local_space(name: String, root_path: String) -> Result<LocalSpace, VaultError> {
-    require_key()?;
     let trimmed_name: String = name.trim().chars().take(64).collect();
     if trimmed_name.is_empty() {
         return Err(VaultError::BadRequest("文件夹名称不能为空。".to_string()));
@@ -785,7 +842,7 @@ pub fn add_local_space(name: String, root_path: String) -> Result<LocalSpace, Va
     if root_path.trim().is_empty() {
         return Err(VaultError::BadRequest("文件夹路径不能为空。".to_string()));
     }
-    let mut file = read_vault()?;
+    let (tx, mut file, _key) = edit_vault()?;
     if let Some(existing) = file
         .local_spaces
         .iter()
@@ -800,17 +857,16 @@ pub fn add_local_space(name: String, root_path: String) -> Result<LocalSpace, Va
         created_at: crate::sigv4::now_iso(),
     };
     file.local_spaces.push(space.clone());
-    write_vault(&file)?;
+    tx.commit(&file)?;
     Ok(space)
 }
 
 pub fn rename_local_space(id: &str, name: String) -> Result<LocalSpace, VaultError> {
-    require_key()?;
     let trimmed: String = name.trim().chars().take(64).collect();
     if trimmed.is_empty() {
         return Err(VaultError::BadRequest("文件夹名称不能为空。".to_string()));
     }
-    let mut file = read_vault()?;
+    let (tx, mut file, _key) = edit_vault()?;
     let space = file
         .local_spaces
         .iter_mut()
@@ -818,53 +874,50 @@ pub fn rename_local_space(id: &str, name: String) -> Result<LocalSpace, VaultErr
         .ok_or(VaultError::NotFound)?;
     space.name = trimmed;
     let updated = space.clone();
-    write_vault(&file)?;
+    tx.commit(&file)?;
     Ok(updated)
 }
 
 pub fn remove_local_space(id: &str) -> Result<(), VaultError> {
-    require_key()?;
-    let mut file = read_vault()?;
+    let (tx, mut file, _key) = edit_vault()?;
     let before = file.local_spaces.len();
     file.local_spaces.retain(|s| s.id != id);
     if file.local_spaces.len() == before {
         return Err(VaultError::NotFound);
     }
-    write_vault(&file)?;
+    tx.commit(&file)?;
     Ok(())
 }
 
 pub fn font_preferences() -> FontPreferences {
     read_vault()
         .ok()
-        .and_then(|file| file.fonts)
+        .and_then(|file| file.fonts.clone())
         .map(|prefs| FontPreferences {
-            ui: sanitize_font_id(&prefs.ui),
-            mono: sanitize_font_id(&prefs.mono),
+            ui: sanitize_font_id(&prefs.ui, "ui"),
+            mono: sanitize_font_id(&prefs.mono, "mono"),
         })
         .unwrap_or_default()
 }
 
 pub fn set_font_preferences(input: &Value) -> Result<FontPreferences, VaultError> {
-    require_key()?;
     let next = FontPreferences {
         ui: sanitize_font_id(
-            input
-                .get("ui")
-                .and_then(Value::as_str)
-                .unwrap_or("system"),
+            input.get("ui").and_then(Value::as_str).unwrap_or_default(),
+            "ui",
         ),
         mono: sanitize_font_id(
             input
                 .get("mono")
                 .and_then(Value::as_str)
-                .unwrap_or("system"),
+                .unwrap_or_default(),
+            "mono",
         ),
     };
-    let mut file = read_vault()?;
+    let (tx, mut file, _key) = edit_vault()?;
     if file.fonts.as_ref() != Some(&next) {
         file.fonts = Some(next.clone());
-        write_vault(&file)?;
+        tx.commit(&file)?;
     }
     Ok(next)
 }
@@ -902,7 +955,7 @@ fn account_key_of(endpoint: &str, account_id: Option<&str>) -> String {
 }
 
 fn public_connection(connection: &StoredConnection) -> Value {
-    let quota = connection.quota.clone().unwrap_or_default();
+    let quota = stored_quota(connection);
     let mut map = Map::new();
     map.insert("id".into(), json!(connection.id));
     map.insert("name".into(), json!(connection.name));
@@ -915,6 +968,9 @@ fn public_connection(connection: &StoredConnection) -> Value {
     );
     if let Some(value) = &connection.account_label {
         map.insert("accountLabel".into(), json!(value));
+    }
+    if let Some(day) = connection.manual_anchor_day {
+        map.insert("manualAnchorDay".into(), json!(day));
     }
     map.insert("endpoint".into(), json!(connection.endpoint));
     map.insert("region".into(), json!(connection.region));
@@ -947,14 +1003,32 @@ fn public_connection(connection: &StoredConnection) -> Value {
 }
 
 // ---------------------------------------------------------------------------
-// Preferences and connection CRUD (writes go through write_vault).
+// Preferences and connection CRUD (writes go through edit_vault).
 // ---------------------------------------------------------------------------
 
 const MAX_QUOTA: Quota = Quota {
-    storage_gb: DEFAULT_STORAGE_GB,
-    class_a: DEFAULT_CLASS_A,
-    class_b: DEFAULT_CLASS_B,
+    storage_gb: 10.0,
+    class_a: 1_000_000.0,
+    class_b: 10_000_000.0,
 };
+
+// Older vaults omitted values that matched the original defaults. Preserve
+// their effective limits when opening the file or changing unrelated settings.
+fn stored_quota(item: &StoredConnection) -> Quota {
+    item.quota.clone().unwrap_or(MAX_QUOTA)
+}
+
+fn legacy_policy() -> QuotaPolicy {
+    QuotaPolicy { hard_percent: 100, ..QuotaPolicy::default() }
+}
+
+fn manual_anchor(input: &Value) -> Result<Option<u8>, VaultError> {
+    if input.is_null() {
+        return Ok(None);
+    }
+    input.as_u64().filter(|n| (1..=31).contains(n)).map(|n| Some(n as u8))
+        .ok_or_else(|| VaultError::BadRequest("账单日应为 1 至 31 的整数。".to_string()))
+}
 
 fn require_key() -> Result<VaultKey, VaultError> {
     UNLOCKED
@@ -1002,7 +1076,7 @@ fn validate_quota(quota: &Quota) -> Result<(), VaultError> {
         || quota.class_b > MAX_QUOTA.class_b
     {
         return Err(VaultError::BadRequest(
-            "额度不能超过 Cloudflare 免费额度：10 GB / 100 万 Class A / 1000 万 Class B。"
+            "应用上限为 10 GB 当前存储、100 万 Class A 和 1000 万 Class B。"
                 .to_string(),
         ));
     }
@@ -1050,17 +1124,16 @@ pub fn quota_policy() -> Value {
     let base = file
         .as_ref()
         .and_then(|file| file.quota_policy.clone())
-        .unwrap_or_default();
+        .unwrap_or_else(legacy_policy);
     serde_json::to_value(normalize_quota_policy(None, &base)).unwrap_or(Value::Null)
 }
 
 pub fn update_quota_policy(input: &Value) -> Result<Value, VaultError> {
-    require_key()?;
-    let mut file = read_vault()?;
-    let base = file.quota_policy.clone().unwrap_or_default();
+    let (tx, mut file, _key) = edit_vault()?;
+    let base = file.quota_policy.clone().unwrap_or_else(legacy_policy);
     let next = normalize_quota_policy(Some(input), &base);
     file.quota_policy = Some(next.clone());
-    write_vault(&file)?;
+    tx.commit(&file)?;
     Ok(serde_json::to_value(next).unwrap_or(Value::Null))
 }
 
@@ -1074,8 +1147,7 @@ fn text_field(input: &Value, name: &str) -> Option<String> {
 }
 
 pub fn add_connection(input: &Value) -> Result<Value, VaultError> {
-    let key = require_key()?;
-    let mut file = read_vault()?;
+    let (tx, mut file, key) = edit_vault()?;
 
     let endpoint = normalize_endpoint(input.get("endpoint").and_then(Value::as_str).unwrap_or(""));
     if endpoint.is_empty() {
@@ -1098,7 +1170,7 @@ pub fn add_connection(input: &Value) -> Result<Value, VaultError> {
         .or_else(|| shared.as_ref().and_then(|item| item.account_label.clone()));
     let quota = normalize_quota(
         input.get("quota"),
-        &shared.as_ref().and_then(|item| item.quota.clone()).unwrap_or_default(),
+        &shared.as_ref().map(stored_quota).unwrap_or_default(),
     );
     validate_quota(&quota)?;
 
@@ -1113,6 +1185,10 @@ pub fn add_connection(input: &Value) -> Result<Value, VaultError> {
         region: text_field(input, "region").unwrap_or_else(|| "auto".to_string()),
         bucket: input.get("bucket").and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty()).map(str::to_string),
         quota: Some(quota),
+        manual_anchor_day: match &shared {
+            Some(item) => item.manual_anchor_day,
+            None => manual_anchor(&input["manualAnchorDay"])?,
+        },
         public_base_url: text_field(input, "publicBaseUrl"),
         public_base_urls: BTreeMap::new(),
         bucket_aliases: BTreeMap::new(),
@@ -1124,19 +1200,19 @@ pub fn add_connection(input: &Value) -> Result<Value, VaultError> {
     };
 
     file.connections.push(connection.clone());
-    write_vault(&file)?;
+    tx.commit(&file)?;
     Ok(public_connection(&connection))
 }
 
 pub fn update_connection(id: &str, input: &Value) -> Result<Value, VaultError> {
-    let key = require_key()?;
-    let mut file = read_vault()?;
+    let (tx, mut file, key) = edit_vault()?;
     let index = file
         .connections
         .iter()
         .position(|item| item.id == id)
         .ok_or(VaultError::NotFound)?;
 
+    let previous_account = account_key_of(&file.connections[index].endpoint, file.connections[index].account_id.as_deref());
     if let Some(value) = input.get("name").and_then(Value::as_str) {
         let trimmed = value.trim();
         if !trimmed.is_empty() {
@@ -1198,6 +1274,11 @@ pub fn update_connection(id: &str, input: &Value) -> Result<Value, VaultError> {
     }
 
     let account_key = account_key_of(&file.connections[index].endpoint, file.connections[index].account_id.as_deref());
+    if account_key != previous_account {
+        file.connections[index].manual_anchor_day = file.connections.iter()
+            .find(|item| item.id != id && account_key_of(&item.endpoint, item.account_id.as_deref()) == account_key)
+            .and_then(|item| item.manual_anchor_day);
+    }
     if let Some(value) = input.get("accountLabel") {
         let label = value.as_str().map(str::trim).filter(|v| !v.is_empty()).map(str::to_string);
         for item in file.connections.iter_mut() {
@@ -1206,8 +1287,16 @@ pub fn update_connection(id: &str, input: &Value) -> Result<Value, VaultError> {
             }
         }
     }
+    if let Some(value) = input.get("manualAnchorDay") {
+        let day = manual_anchor(value)?;
+        for item in &mut file.connections {
+            if account_key_of(&item.endpoint, item.account_id.as_deref()) == account_key {
+                item.manual_anchor_day = day;
+            }
+        }
+    }
     if let Some(quota_input) = input.get("quota") {
-        let base = file.connections[index].quota.clone().unwrap_or_default();
+        let base = stored_quota(&file.connections[index]);
         let next = normalize_quota(Some(quota_input), &base);
         validate_quota(&next)?;
         for item in file.connections.iter_mut() {
@@ -1235,24 +1324,24 @@ pub fn update_connection(id: &str, input: &Value) -> Result<Value, VaultError> {
     }
 
     let connection = file.connections[index].clone();
-    write_vault(&file)?;
+    tx.commit(&file)?;
     Ok(public_connection(&connection))
 }
 
 pub fn delete_connection(id: &str) -> Result<(), VaultError> {
-    require_key()?;
-    let mut file = read_vault()?;
+    let (tx, mut file, _key) = edit_vault()?;
     let before = file.connections.len();
     file.connections.retain(|item| item.id != id);
     if file.connections.len() == before {
         return Err(VaultError::NotFound);
     }
-    write_vault(&file)?;
+    tx.commit(&file)?;
     Ok(())
 }
 
 /// Drop deleted bucket metadata (aliases and per-bucket URLs) from the vault.
 pub fn cleanup_bucket_metadata(connection_id: &str, bucket: &str) {
+    let Ok(_tx) = Transaction::begin(vault_path()) else { return; };
     if require_key().is_err() {
         return;
     }
@@ -1404,12 +1493,11 @@ pub fn quick_upload_config() -> Value {
 }
 
 pub fn update_quick_upload_config(input: &Value) -> Result<QuickUploadConfig, VaultError> {
-    require_key()?;
-    let mut file = read_vault()?;
+    let (tx, mut file, _key) = edit_vault()?;
     let base = file.quick_upload.clone().unwrap_or_default();
     let next = normalize_quick_upload(Some(input), &base);
     file.quick_upload = Some(next.clone());
-    write_vault(&file)?;
+    tx.commit(&file)?;
     Ok(next)
 }
 
@@ -1437,6 +1525,7 @@ fn reencrypt_vault_file(
         p: 1,
     };
     file.verifier = seal(new_key, VERIFIER_PLAINTEXT.as_bytes(), b"verifier");
+    file.capture_pairing = None;
 
     for conn in &mut file.connections {
         let access = open(
@@ -1496,7 +1585,7 @@ fn change_password_at(
     rand::thread_rng().fill_bytes(&mut salt);
     let new_key = derive_key(new_password, &salt, 32_768, 8, 1)?;
     let next_file = reencrypt_vault_file(&old_key, &new_key, &salt, file)?;
-    old_key.fill(0);
+    old_key.zeroize();
     write_vault_at(path, &next_file)?;
     Ok(new_key)
 }
@@ -1505,14 +1594,14 @@ pub fn change_password(
     current_password: &str,
     new_password: &str,
 ) -> Result<VaultKey, VaultError> {
-    let mut unlocked = UNLOCKED.lock().expect("vault lock");
-    if unlocked.is_none() {
+    let _tx = Transaction::begin(vault_path())?;
+    if !is_unlocked() {
         return Err(VaultError::Unauthorized);
     }
     let mut new_key = change_password_at(&vault_path(), current_password, new_password)?;
     let returned = VaultKey::new(new_key);
-    *unlocked = Some(VaultKey::new(new_key));
-    new_key.fill(0);
+    *UNLOCKED.lock().expect("vault lock") = Some(VaultKey::new(new_key));
+    new_key.zeroize();
     Ok(returned)
 }
 
@@ -1602,11 +1691,11 @@ pub fn verify_backup(backup_raw: &str, password: &str) -> Result<VerifiedBackup,
         vault_file.kdf.p,
     )?;
     let verifier = open(&key, &vault_file.verifier, b"verifier").ok_or_else(|| {
-        key.fill(0);
+        key.zeroize();
         VaultError::Unauthorized
     })?;
     if verifier != VERIFIER_PLAINTEXT.as_bytes() {
-        key.fill(0);
+        key.zeroize();
         return Err(VaultError::Unauthorized);
     }
 
@@ -1633,14 +1722,14 @@ pub fn verify_backup(backup_raw: &str, password: &str) -> Result<VerifiedBackup,
             None => true,
         };
         if !ok_access || !ok_secret || !ok_analytics {
-            key.fill(0);
+            key.zeroize();
             return Err(VaultError::Corrupt);
         }
     }
 
     let connection_count = vault_file.connections.len();
     let vk = VaultKey::new(key);
-    key.fill(0);
+    key.zeroize();
 
     Ok(VerifiedBackup {
         vault_file,
@@ -1658,17 +1747,22 @@ fn restore_backup_at(
     current_password: Option<&str>,
 ) -> Result<(VaultKey, Vec<Value>), VaultError> {
     if let Some(existing_pw) = current_password {
-        let _ = verify_at(path, existing_pw)?;
-        if let Ok(raw_existing) = fs::read_to_string(path) {
-            let _ = write_raw_0600(&path.with_extension("json.pre-restore.bak"), &raw_existing);
-        }
+        let (mut old_key, _) = verify_at(path, existing_pw)?;
+        old_key.zeroize();
     } else if path.exists() {
         return Err(VaultError::AlreadyExists);
     }
 
     let mut verified = verify_backup(backup_raw, backup_password)?;
     verified.vault_file.capture_pairing = None;
-    write_vault_at(path, &verified.vault_file)?;
+    if current_password.is_some() {
+        let raw = fs::read_to_string(path).map_err(|_| VaultError::Corrupt)?;
+        write_raw_0600(&path.with_extension("json.pre-restore.bak"), &raw)?;
+        write_vault_at(path, &verified.vault_file)?;
+    } else {
+        let raw = serde_json::to_vec_pretty(&verified.vault_file).map_err(|_| VaultError::Corrupt)?;
+        create_vault_at(path, &raw)?;
+    }
     let public = verified
         .vault_file
         .connections
@@ -1682,10 +1776,10 @@ pub fn restore_backup_uninitialized(
     backup_raw: &str,
     password: &str,
 ) -> Result<Vec<Value>, VaultError> {
-    let mut unlocked = UNLOCKED.lock().expect("vault lock");
+    let _tx = Transaction::begin(vault_path())?;
     let path = vault_path();
     let (key, public) = restore_backup_at(&path, backup_raw, password, None)?;
-    *unlocked = Some(key);
+    *UNLOCKED.lock().expect("vault lock") = Some(key);
     Ok(public)
 }
 
@@ -1694,14 +1788,14 @@ pub fn restore_backup_authenticated(
     backup_raw: &str,
     backup_password: &str,
 ) -> Result<Vec<Value>, VaultError> {
-    let mut unlocked = UNLOCKED.lock().expect("vault lock");
-    if unlocked.is_none() {
+    let _tx = Transaction::begin(vault_path())?;
+    if !is_unlocked() {
         return Err(VaultError::Unauthorized);
     }
     let path = vault_path();
     let (key, public) =
         restore_backup_at(&path, backup_raw, backup_password, Some(current_password))?;
-    *unlocked = Some(key);
+    *UNLOCKED.lock().expect("vault lock") = Some(key);
     Ok(public)
 }
 
@@ -1770,6 +1864,7 @@ mod tests {
             region: "auto".to_string(),
             bucket: None,
             quota: None,
+            manual_anchor_day: None,
             public_base_url: None,
             public_base_urls: urls,
             bucket_aliases: aliases,
@@ -1826,6 +1921,7 @@ mod tests {
             region: "auto".to_string(),
             bucket: Some("media".to_string()),
             quota: None,
+            manual_anchor_day: None,
             public_base_url: None,
             public_base_urls: BTreeMap::new(),
             bucket_aliases: BTreeMap::new(),
@@ -1889,6 +1985,7 @@ mod tests {
             region: "auto".to_string(),
             bucket: None,
             quota: None,
+            manual_anchor_day: None,
             public_base_url: None,
             public_base_urls: BTreeMap::new(),
             bucket_aliases: BTreeMap::new(),
@@ -1983,5 +2080,34 @@ mod tests {
         assert!(switched.path_template.is_empty());
         assert_eq!(switched.file_name_template, "{name}-{rand6}.{ext}");
         assert_eq!(switched.prefix, "");
+    }
+
+    #[test]
+    fn font_preferences_sanitize_removed_presets_by_role() {
+        assert_eq!(
+            FontPreferences::default(),
+            FontPreferences {
+                ui: "sf-pro".to_string(),
+                mono: "system".to_string(),
+            }
+        );
+        assert_eq!(
+            serde_json::from_str::<FontPreferences>("{}").unwrap(),
+            FontPreferences::default()
+        );
+        assert_eq!(sanitize_font_id("sf-pro", "ui"), "sf-pro");
+        assert_eq!(sanitize_font_id("plex", "ui"), "plex");
+        assert_eq!(sanitize_font_id("serif", "ui"), "serif");
+        assert_eq!(sanitize_font_id("system", "ui"), "system");
+        assert_eq!(sanitize_font_id("local:LXGW WenKai", "ui"), "local:LXGW WenKai");
+        assert_eq!(sanitize_font_id("geom", "ui"), "sf-pro");
+        assert_eq!(sanitize_font_id("geist", "ui"), "sf-pro");
+        assert_eq!(sanitize_font_id("", "ui"), "sf-pro");
+        assert_eq!(sanitize_font_id("", "mono"), "system");
+        assert_eq!(sanitize_font_id("sf-pro", "mono"), "system");
+        assert_eq!(sanitize_font_id("plex", "mono"), "plex");
+        assert_eq!(sanitize_font_id("system", "mono"), "system");
+        assert_eq!(sanitize_font_id("jetbrains", "mono"), "system");
+        assert_eq!(sanitize_font_id("local:Menlo", "mono"), "local:Menlo");
     }
 }

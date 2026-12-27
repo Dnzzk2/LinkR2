@@ -48,6 +48,7 @@ export function SelectionBar({
     <div
       data-selection-bar="true"
       aria-hidden={!shown}
+      inert={!shown || count === 0}
       className={cn(
         "pointer-events-none absolute inset-x-3 z-40 flex justify-center @container",
         hasFooter ? "bottom-16" : "bottom-6",

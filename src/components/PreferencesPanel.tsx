@@ -226,7 +226,7 @@ export function PreferencesPanel({
         if (active) setThumbStats(data);
       })
       .catch(() => {
-        // Cache stats are optional when API sidecar is unavailable.
+        // Cache stats are optional when the local API is unavailable.
       });
     return () => {
       active = false;
@@ -406,7 +406,7 @@ export function PreferencesPanel({
 
               <SettingsCardFooter>
                 <span className="text-xs text-muted-foreground">
-                  {t("每个账号的具体免费额度与告警线可在用量中心单独配置。")}
+                  {t("在 R2 用量页设置每个账号的应用限额和账单日。")}
                 </span>
                 <Button
                   type="button"
@@ -590,7 +590,7 @@ export function PreferencesPanel({
                         </span>
                       </div>
                       <FieldDescription>
-                        {t("默认关闭：达到额度 100% 才阻止。开启后可提前止损。")}
+                        {t("新用户默认在应用限额的 90% 时阻止。关闭后在 100% 时阻止。")}
                       </FieldDescription>
                     </Field>
                   </FieldGroup>
@@ -606,10 +606,10 @@ export function PreferencesPanel({
                         update({ unknownUsage: value as QuotaPolicy["unknownUsage"] })
                       }
                     >
-                      <SelectTrigger className="w-56 rounded-lg">
+                      <SelectTrigger className="w-max min-w-56 rounded-lg">
                         <SelectValue />
                       </SelectTrigger>
-                      <SelectContent>
+                      <SelectContent className="whitespace-nowrap">
                         <SelectItem value="allow">{t("允许操作，只提示")}</SelectItem>
                         <SelectItem value="block">{t("阻止可能产生费用的操作")}</SelectItem>
                       </SelectContent>
@@ -657,7 +657,7 @@ export function PreferencesPanel({
               <ul className="space-y-2 px-5 py-4 text-xs leading-relaxed text-muted-foreground">
                 <li className="flex items-start gap-2">
                   <span aria-hidden data-slot="status-dot" className="mt-1.5 size-1.5 shrink-0 rounded-full bg-muted-foreground/50" />
-                  <span>{t("R2 免费额度按 Cloudflare 账号统计：10 GB 存储、100 万 Class A、1000 万 Class B / 月。")}</span>
+                  <span>{t("每个账号每个计费周期的 Standard 免费额度为 10 GB-month、100 万 Class A 和 1000 万 Class B。低频访问存储不适用。")}</span>
                 </li>
                 <li className="flex items-start gap-2">
                   <span aria-hidden data-slot="status-dot" className="mt-1.5 size-1.5 shrink-0 rounded-full bg-muted-foreground/50" />

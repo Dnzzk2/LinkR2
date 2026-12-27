@@ -19,6 +19,14 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Test desktop, web and extension before packaging
+        run: |
+          npm run test:web
+          npm run extension:test
+          cargo test --locked --manifest-path src-tauri/Cargo.toml
+          cargo build --locked --manifest-path src-tauri/Cargo.toml --bin r2lab-api
+          npm run extension:bridge
+
       - name: Build signed app and DMG
         run: bash scripts/package-macos.sh
 
@@ -32,6 +40,7 @@ jobs:
           test -L "$MNT/Applications"
           test "$(readlink "$MNT/Applications")" = "/Applications"
           codesign --verify --deep --strict "$MNT/LinkR2.app"
+          test "$(plutil -extract CFBundleShortVersionString raw "$MNT/LinkR2.app/Contents/Info.plist")" = "$(node -p "require('./package.json').version")"
           hdiutil detach "$MNT"
           shasum -a 256 "$DMG"
 

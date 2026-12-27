@@ -57,6 +57,7 @@ function MultipartTab({
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [clearingAll, setClearingAll] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const contentHeightRef = useAnimatedHeight<HTMLDivElement>(240);
 
@@ -64,6 +65,8 @@ function MultipartTab({
     if (!open || !connectionId || !bucket) return;
     let cancelled = false;
     setLoading(true);
+    setConfirming(false);
+    setUploads([]);
     setError(null);
     api
       .listMultipartUploads(bucket, connectionId)
@@ -83,10 +86,11 @@ function MultipartTab({
 
   async function abortOne(item: IncompleteUpload) {
     if (busyId || clearingAll) return;
+    setConfirming(false);
     setBusyId(item.uploadId);
     try {
       await api.abortMultipart(bucket, item.key, item.uploadId, connectionId);
-      setUploads((list) => list.filter((u) => u.uploadId !== item.uploadId));
+      setUploads((list) => list.filter((u) => u.uploadId !== item.uploadId || u.key !== item.key));
       notify(t("已中止未完成分片 {key}", { key: item.key }), "success");
     } catch (cause) {
       notify(messageOf(cause), "error");
@@ -96,19 +100,30 @@ function MultipartTab({
   }
 
   async function abortAll() {
-    if (clearingAll || uploads.length === 0) return;
+    if (busyId || loading || clearingAll || uploads.length === 0) return;
+    if (!confirming) {
+      setConfirming(true);
+      return;
+    }
+    setConfirming(false);
     setClearingAll(true);
+    let aborted = 0;
     try {
-      const res = await api.abortAllMultipartUploads(bucket, connectionId);
-      if (res.failed.length === 0) {
-        setUploads([]);
-        notify(t("已清理全部 {count} 个未完成分片", { count: res.aborted }), "success");
+      for (let i = 0; i < uploads.length; i += 200) {
+        const batch = uploads.slice(i, i + 200);
+        const result = await api.abortMultipartBatch(bucket, batch, connectionId);
+        aborted += result.aborted;
+        const ids = new Set(batch.map(u => JSON.stringify([u.key, u.uploadId])));
+        for (const item of result.failed) ids.delete(JSON.stringify([item.key, item.uploadId]));
+        setUploads(list => list.filter(u => !ids.has(JSON.stringify([u.key, u.uploadId]))));
+      }
+      if (aborted === uploads.length) {
+        notify(t("已清理全部 {count} 个未完成分片", { count: aborted }), "success");
       } else {
-        setAttempt((v) => v + 1);
         notify(
           t("已清理 {ok} 个分片，{fail} 个失败", {
-            ok: res.aborted,
-            fail: res.failed.length,
+            ok: aborted,
+            fail: uploads.length - aborted,
           }), "warning"
         );
       }
@@ -126,6 +141,11 @@ function MultipartTab({
           {t("上传中断产生的残留分片不会显示在文件列表里，但仍会占用存储额度。")}
         </p>
         <div className="flex shrink-0 items-center gap-2">
+          {confirming && (
+            <Button type="button" variant="outline" size="xs" onClick={() => setConfirming(false)}>
+              {t("取消")}
+            </Button>
+          )}
           {uploads.length > 0 ? (
             <AsyncButton
               type="button"
@@ -133,10 +153,11 @@ function MultipartTab({
               size="xs"
               className="tabular-nums"
               busy={clearingAll}
+              disabled={loading || !!busyId}
               onClick={() => void abortAll()}
             >
               <Trash2 />
-              {t("一键清理全部（{count}）", { count: uploads.length })}
+              {t(confirming ? "确认中止这 {count} 项上传" : "清理列表中的 {count} 项", { count: uploads.length })}
             </AsyncButton>
           ) : null}
           <Button
@@ -144,7 +165,7 @@ function MultipartTab({
             variant="outline"
             size="xs"
             onClick={() => setAttempt((v) => v + 1)}
-            disabled={loading || clearingAll}
+            disabled={loading || clearingAll || !!busyId}
           >
             <RefreshCw className={loading ? "animate-spin" : undefined} />
             {t("重新扫描")}
@@ -177,7 +198,7 @@ function MultipartTab({
         >
           {uploads.map((item) => (
             <div
-              key={item.uploadId}
+              key={JSON.stringify([item.key, item.uploadId])}
               className="flex items-center justify-between gap-3 px-3 py-2.5 text-xs"
             >
               <div className="min-w-0 flex-1">
@@ -449,7 +470,7 @@ export function BucketMaintenanceDialog({
 
         <div ref={tabHeightRef}>
         {tab === "multipart" ? (
-          <MultipartTab bucket={bucket} connectionId={connectionId} open={open} />
+          <MultipartTab key={JSON.stringify([connectionId, bucket])} bucket={bucket} connectionId={connectionId} open={open} />
         ) : !hasCfToken ? (
           <div className="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border/70 bg-muted/15 px-4 py-8 text-center">
             <Layers className="size-5 text-muted-foreground" />

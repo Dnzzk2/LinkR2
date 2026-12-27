@@ -324,12 +324,12 @@ export function VaultSecurityCard({
 
       <SettingsSection
         title={t("加密备份与恢复")}
-        description={t("导出或校验带 SHA-256 完整性摘要的加密 JSON 备份，所有凭据始终保持密文态。")}
+        description={t("备份包含加密的连接凭据和配置。连接名称、本地文件夹路径等信息为明文，请妥善保管。")}
       >
         <div className="divide-y divide-border/60 dark:divide-white/[0.06]">
           <SettingRow
             title={t("导出加密备份")}
-            description={t("将全部连接凭据与配置打包为本地加密 JSON 文件，便于换机或容灾备份。")}
+            description={t("不含本地文件、采集来源、上传记录、自定义排序或扩展配对。请另行备份素材和本地索引。")}
             control={
               <AsyncButton
                 type="button"

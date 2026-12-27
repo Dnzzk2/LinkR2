@@ -1,3 +1,4 @@
+import { PreviewImage } from "@/components/PreviewMedia";
 import { useEffect, useState } from "react";
 import {
   ArrowUpRight,
@@ -20,6 +21,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { InlineError } from "@/components/ui/error-state";
 import { Input } from "@/components/ui/input";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { api, type ObjectMetadata } from "@/lib/api";
 import { fileKind, formatBytes, formatDate, messageOf } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
@@ -161,11 +163,10 @@ export function CloudSingleInspector({ target, file }: { target: CloudInspectorT
             <button
               type="button"
               onClick={() => target.onPreview(file)}
-              aria-label="大图预览"
-              title="点击查看大图预览"
+              aria-label={t("大图预览")}
               className="relative size-11 shrink-0 cursor-pointer overflow-hidden rounded-[9px] bg-black/[0.04] ring-1 ring-black/[0.08] dark:bg-white/[0.05] dark:ring-white/12"
             >
-              <img
+              <PreviewImage
                 src={microThumbUrl}
                 alt={file.name}
                 className="block size-full object-cover"
@@ -173,34 +174,40 @@ export function CloudSingleInspector({ target, file }: { target: CloudInspectorT
             </button>
           ) : null}
           <div className="min-w-0 flex-1">
-            <div title={file.name}>
+            <div>
               <MiddleTruncate
                 text={file.name}
-                className="text-[13.5px] leading-snug font-semibold tracking-[-0.01em] text-foreground"
+                className="text-[14px] leading-5 font-semibold tracking-[-0.01em] text-foreground"
               />
             </div>
-            <div className="mt-0.5 flex items-center gap-1.5 text-[11px] tabular-nums text-muted-foreground">
+            <div className="mt-0.5 flex items-center gap-1.5 text-xs tabular-nums text-muted-foreground">
               <span className="truncate">{target.bucket}</span>
               <span aria-hidden="true">·</span>
               <span className="shrink-0">{formatBytes(metadata?.size ?? file.size)}</span>
               {metadata?.storageClass ? (
-                <Badge variant="outline" className="h-4 px-1.5 text-[9.5px] font-normal">
+                <Badge variant="outline" className="h-5 min-w-0 truncate px-1.5 text-[11px] font-normal">
                   {metadata.storageClass}
                 </Badge>
               ) : null}
             </div>
           </div>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            aria-label="大图预览"
-            title="大图预览 (Space)"
-            onClick={() => target.onPreview(file)}
-            className="shrink-0 text-muted-foreground hover:text-foreground"
-          >
-            <Eye className="size-3.5" />
-          </Button>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label={t("大图预览")}
+                onClick={() => target.onPreview(file)}
+                className="shrink-0 text-muted-foreground hover:text-foreground"
+              >
+                <Eye className="size-3.5" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent className="z-[60]">
+              {t("大图预览")} <kbd className="rounded-[5px] bg-black/[0.06] px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground dark:bg-white/10">Space</kbd>
+            </TooltipContent>
+          </Tooltip>
         </div>
 
         <div className="space-y-2">
@@ -215,7 +222,7 @@ export function CloudSingleInspector({ target, file }: { target: CloudInspectorT
               className={PRIMARY_ACTION_BTN}
             >
               <LinkIcon className="size-3.5 shrink-0" />
-              <span>复制公网链接</span>
+              <span>{t("复制公网链接")}</span>
             </button>
           ) : (
             <button
@@ -224,7 +231,7 @@ export function CloudSingleInspector({ target, file }: { target: CloudInspectorT
               className={PRIMARY_ACTION_BTN}
             >
               <Share2 className="size-3.5 shrink-0" />
-              <span>生成分享链接</span>
+              <span>{t("生成分享链接")}</span>
             </button>
           )}
 
@@ -235,7 +242,7 @@ export function CloudSingleInspector({ target, file }: { target: CloudInspectorT
               className={DOCK_ITEM_CLASS}
             >
               <Download className="size-3.5 text-muted-foreground" />
-              <span>下载</span>
+              <span>{t("下载")}</span>
             </button>
             <button
               type="button"
@@ -243,7 +250,7 @@ export function CloudSingleInspector({ target, file }: { target: CloudInspectorT
               className={DOCK_ITEM_CLASS}
             >
               <Share2 className="size-3.5 text-muted-foreground" />
-              <span>分享</span>
+              <span>{t("分享")}</span>
             </button>
             <button
               type="button"
@@ -251,7 +258,7 @@ export function CloudSingleInspector({ target, file }: { target: CloudInspectorT
               className={DOCK_ITEM_CLASS}
             >
               <FolderInput className="size-3.5 text-muted-foreground" />
-              <span>移动</span>
+              <span>{t("移动")}</span>
             </button>
             <button
               type="button"
@@ -259,7 +266,7 @@ export function CloudSingleInspector({ target, file }: { target: CloudInspectorT
               className={DOCK_ITEM_CLASS}
             >
               <CopyPlus className="size-3.5 text-muted-foreground" />
-              <span>复制</span>
+              <span>{t("复制")}</span>
             </button>
           </div>
         </div>
@@ -268,7 +275,7 @@ export function CloudSingleInspector({ target, file }: { target: CloudInspectorT
       {/* Object Key (compact single-click copy row) */}
       <div className="space-y-1.5 border-t border-border/45 pt-4">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-[11px] font-medium text-muted-foreground">对象 Key</span>
+          <span className="text-xs font-medium text-foreground/85">{t("对象 Key")}</span>
           <button
             type="button"
             onClick={() =>
@@ -276,24 +283,23 @@ export function CloudSingleInspector({ target, file }: { target: CloudInspectorT
                 ?.writeText(file.key)
                 .then(() => notify(t("已复制对象 key"), "success"))
             }
-            className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+            className="inline-flex cursor-pointer items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
           >
             <Copy className="size-3" />
-            复制
+            {t("复制")}
           </button>
         </div>
         <div
-          title={file.key}
-          className={cn(GLASS_INSET, "px-2.5 py-2 font-mono text-[11px] leading-relaxed text-foreground/90")}
+          className={cn(GLASS_INSET, "max-h-28 overflow-y-auto px-2.5 py-2 font-mono text-xs leading-relaxed slashed-zero break-all text-foreground/90 select-text")}
         >
-          <MiddleTruncate text={file.key} />
+          <bdi>{file.key}</bdi>
         </div>
       </div>
 
       {/* Local origin match (read-only hint if uploaded from a local space) */}
       {localSources.length > 0 ? (
         <div className="space-y-1.5 border-t border-border/45 pt-4">
-          <p className="text-[11px] font-medium text-muted-foreground">关联本地来源</p>
+          <p className="text-xs font-medium text-foreground/85">{t("关联本地来源")}</p>
           {localSources.map((src) => (
             <button
               key={`${src.spaceId}:${src.relativePath}`}
@@ -319,16 +325,16 @@ export function CloudSingleInspector({ target, file }: { target: CloudInspectorT
       {/* Metadata & HTTP headers (clean hairline-divided rows, inline editable) */}
       <div className="space-y-1.5 border-t border-border/45 pt-4">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-[11px] font-medium text-muted-foreground">元数据与响应头</span>
+          <span className="text-xs font-medium text-foreground/85">{t("元数据与响应头")}</span>
           {!editing ? (
             <button
               type="button"
               disabled={loading}
               onClick={startEdit}
-              className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50"
+              className="inline-flex cursor-pointer items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50"
             >
               <Pencil className="size-3" />
-              编辑
+              {t("编辑")}
             </button>
           ) : null}
         </div>
@@ -342,7 +348,7 @@ export function CloudSingleInspector({ target, file }: { target: CloudInspectorT
                 size="xs"
                 onClick={() => setAttempt((v) => v + 1)}
               >
-                重试
+                {t("重试")}
               </Button>
             }
           >
@@ -354,17 +360,18 @@ export function CloudSingleInspector({ target, file }: { target: CloudInspectorT
           <div className="space-y-2.5 rounded-xl border border-border/80 bg-muted/20 p-2.5">
             {saveError ? <InlineError>{saveError}</InlineError> : null}
             <div className="space-y-1">
-              <label className="text-[11px] text-muted-foreground">Content-Type</label>
+              <label className="text-xs text-muted-foreground">Content-Type</label>
               <Input
+                aria-label="Content-Type"
                 value={contentType}
                 onChange={(e) => setContentType(e.target.value)}
                 placeholder="image/webp"
                 disabled={saving}
-                className="h-7 font-mono text-[11px]"
+                className="h-7 font-mono text-xs"
               />
             </div>
             <div className="space-y-1">
-              <label className="text-[11px] text-muted-foreground">Cache-Control</label>
+              <label className="text-xs text-muted-foreground">Cache-Control</label>
               <div className="flex flex-wrap gap-1">
                 {CACHE_CONTROL_PRESETS.map((preset) => (
                   <button
@@ -374,41 +381,44 @@ export function CloudSingleInspector({ target, file }: { target: CloudInspectorT
                     onClick={() => setCacheControl(preset.value)}
                     className="cursor-pointer rounded border border-border/80 bg-background px-1.5 py-0.5 text-[10px] text-muted-foreground hover:text-foreground"
                   >
-                    {preset.label}
+                    {t(preset.label)}
                   </button>
                 ))}
               </div>
               <Input
+                aria-label="Cache-Control"
                 value={cacheControl}
                 onChange={(e) => setCacheControl(e.target.value)}
                 placeholder="public, max-age=31536000"
                 disabled={saving}
-                className="h-7 font-mono text-[11px]"
+                className="h-7 font-mono text-xs"
               />
             </div>
             <div className="space-y-1">
-              <label className="text-[11px] text-muted-foreground">Content-Disposition</label>
+              <label className="text-xs text-muted-foreground">Content-Disposition</label>
               <Input
+                aria-label="Content-Disposition"
                 value={contentDisposition}
                 onChange={(e) => setContentDisposition(e.target.value)}
                 placeholder="inline"
                 disabled={saving}
-                className="h-7 font-mono text-[11px]"
+                className="h-7 font-mono text-xs"
               />
             </div>
             <div className="space-y-1">
-              <label className="text-[11px] text-muted-foreground">Content-Encoding</label>
+              <label className="text-xs text-muted-foreground">Content-Encoding</label>
               <Input
+                aria-label="Content-Encoding"
                 value={contentEncoding}
                 onChange={(e) => setContentEncoding(e.target.value)}
                 placeholder="gzip / br"
                 disabled={saving}
-                className="h-7 font-mono text-[11px]"
+                className="h-7 font-mono text-xs"
               />
             </div>
             <div className="space-y-1.5 border-t border-border/60 pt-2">
               <div className="flex items-center justify-between">
-                <span className="text-[11px] text-muted-foreground">x-amz-meta-*</span>
+                <span className="text-xs text-muted-foreground">x-amz-meta-*</span>
                 <Button
                   type="button"
                   variant="outline"
@@ -418,7 +428,7 @@ export function CloudSingleInspector({ target, file }: { target: CloudInspectorT
                     setPairs((cur) => [...cur, { id: nextPairId(), key: "", value: "" }])
                   }
                 >
-                  <Plus className="size-3" /> 添加
+                  <Plus className="size-3" /> {t("添加")}
                 </Button>
               </div>
               {pairs.map((pair) => (
@@ -430,9 +440,10 @@ export function CloudSingleInspector({ target, file }: { target: CloudInspectorT
                         cur.map((p) => (p.id === pair.id ? { ...p, key: e.target.value } : p)),
                       )
                     }
+                    aria-label="x-amz-meta-* key"
                     placeholder="key"
                     disabled={saving}
-                    className="h-7 flex-1 font-mono text-[11px]"
+                    className="h-7 flex-1 font-mono text-xs"
                   />
                   <Input
                     value={pair.value}
@@ -441,14 +452,16 @@ export function CloudSingleInspector({ target, file }: { target: CloudInspectorT
                         cur.map((p) => (p.id === pair.id ? { ...p, value: e.target.value } : p)),
                       )
                     }
+                    aria-label="x-amz-meta-* value"
                     placeholder="value"
                     disabled={saving}
-                    className="h-7 flex-1 font-mono text-[11px]"
+                    className="h-7 flex-1 font-mono text-xs"
                   />
                   <Button
                     type="button"
                     variant="ghost"
                     size="icon-xs"
+                    aria-label={t("删除元数据")}
                     disabled={saving}
                     onClick={() => setPairs((cur) => cur.filter((p) => p.id !== pair.id))}
                   >
@@ -465,7 +478,7 @@ export function CloudSingleInspector({ target, file }: { target: CloudInspectorT
                 disabled={saving}
                 onClick={() => setEditing(false)}
               >
-                取消
+                {t("取消")}
               </Button>
               <AsyncButton
                 type="button"
@@ -473,15 +486,16 @@ export function CloudSingleInspector({ target, file }: { target: CloudInspectorT
                 busy={saving}
                 onClick={() => void saveMetadata()}
               >
-                保存
+                {t("保存")}
               </AsyncButton>
             </div>
           </div>
         ) : (
           <div className="divide-y divide-border/40">
-            <InfoRow label="体积" value={formatBytes(metadata?.size ?? file.size)} />
+            <InfoRow label={t("体积")} mono value={formatBytes(metadata?.size ?? file.size)} />
             <InfoRow
-              label="修改时间"
+              label={t("修改时间")}
+              mono
               value={formatDate(metadata?.lastModified ?? file.lastModified)}
             />
             <InfoRow
@@ -493,7 +507,7 @@ export function CloudSingleInspector({ target, file }: { target: CloudInspectorT
             />
             <InfoRow
               label="Content-Type"
-              value={loading ? "读取中…" : (metadata?.contentType ?? "—")}
+              value={loading ? t("读取中…") : (metadata?.contentType ?? "—")}
               mono
             />
             {metadata?.cacheControl ? (

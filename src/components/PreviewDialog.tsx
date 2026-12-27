@@ -1,26 +1,23 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Braces,
   ChevronLeft,
   ChevronRight,
-  Clipboard,
   CloudUpload,
   Download,
   FolderOpen,
   Globe,
   Info,
   Link as LinkIcon,
-  Save,
 } from "lucide-react";
 import { notify } from "@/lib/notify";
 
-import { AsyncButton } from "@/components/AsyncButton";
 import { Button } from "@/components/ui/button";
-import { ErrorState, InlineError } from "@/components/ui/error-state";
+import { ErrorState } from "@/components/ui/error-state";
 import { useLastValue } from "@/hooks/useLastValue";
 import { logActivity } from "@/lib/activity";
 import { api, putFile } from "@/lib/api";
-import { adjacentFiles, findFileIndex, stepGalleryIndex } from "@/lib/gallery";
+import { findFileIndex, stepGalleryIndex } from "@/lib/gallery";
+import { cachedMediaUrl, mediaUrl, previewBytes, PreviewTooLarge } from "@/lib/media";
 import { useI18n } from "@/lib/i18n";
 import { buildPublicUrl, contentTypeForFilename } from "@/lib/paths";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -28,32 +25,27 @@ import { Dialog } from "./Dialog";
 import { extensionOf, fileKind, formatBytes, messageOf } from "@/lib/format";
 import {
   getCachedPreview,
-  getCachedPreviewUrl,
   previewCacheKey,
   setCachedPreview,
-  setCachedPreviewUrl,
 } from "@/lib/previewCache";
 import type { FileEntry } from "@/types";
 import { CodeBlock, CodeSkeleton } from "./preview/CodeBlock";
 import { CodeEditor } from "./preview/CodeEditor";
 import { CsvPreview } from "./preview/CsvPreview";
 import { DocxPreview } from "./preview/DocxPreview";
-import { ImagePreview } from "./preview/ImagePreview";
+import { ImageViewer } from "./preview/ImageViewer";
 import { JsonPreview } from "./preview/JsonPreview";
+import { TextViewer, type TextMode } from "./preview/TextViewer";
+import { RichEditor, canEditRich, HtmlPreview } from "./preview/RichEditor";
 import { MarkdownPreview } from "./preview/MarkdownPreview";
+import type { LocalPreviewActions } from "./preview/types";
 import { XlsxPreview } from "./preview/XlsxPreview";
 import { ZipPreview } from "./preview/ZipPreview";
 
 const TEXT_LIMIT = 2 * 1024 * 1024;
 const BINARY_LIMIT = 25 * 1024 * 1024;
 
-export type LocalPreviewActions = {
-  hasUploads: boolean;
-  dimensionsLabel?: string;
-  onReveal: (relativePath: string) => void;
-  onPromote: (relativePath: string) => void;
-  onCopyCloudLink: (relativePath: string) => void;
-};
+export type { LocalPreviewActions } from "./preview/types";
 
 type PreviewDialogProps = {
   file: FileEntry | null;
@@ -89,7 +81,7 @@ export function PreviewDialog({
 }: PreviewDialogProps) {
   const { t } = useI18n();
   const isLocal = Boolean(localSpaceId);
-  const [url, setUrl] = useState<string | null>(null);
+  const [fetchedUrl, setFetchedUrl] = useState<{ key: string; url: string } | null>(null);
   const [text, setText] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [buffer, setBuffer] = useState<ArrayBuffer | null>(null);
@@ -99,272 +91,166 @@ export function PreviewDialog({
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
-  const pendingNextFileRef = useRef<FileEntry | null>(null);
+  const pendingAction = useRef<(() => void) | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const [mode, setMode] = useState<"rich" | "source" | "edit">("rich");
+  const [mode, setMode] = useState<TextMode>("rich");
   const displayFile = useLastValue(file);
   const fileKey = file?.key ?? null;
   const [prevFileKey, setPrevFileKey] = useState<string | null>(fileKey);
   if (fileKey !== prevFileKey) {
     setPrevFileKey(fileKey);
-    setMode(file && fileKind(file.name) === "html" ? "source" : "rich");
+    setMode("rich");
+    setDraft("");
+    setText(null);
+    setError(null);
+    setNotice(null);
     setSaveError(null);
     setConfirmDiscard(false);
   }
 
-  useEffect(() => {
-    pendingNextFileRef.current = null;
-  }, [fileKey]);
+  const activeItemCacheKey = file
+    ? isLocal
+      ? `local::${localSpaceId}::${file.key}::${file.lastModified}::${file.size}`
+      : previewCacheKey(connectionId, bucket, file)
+    : null;
+  const resource = file
+    ? localSpaceId
+      ? api.localFileUrl(localSpaceId, file.key)
+      : `/preview-media/buckets/${encodeURIComponent(bucket)}/object/content?${new URLSearchParams({
+          key: file.key,
+          connection: connectionId,
+        })}`
+    : null;
+  const url = resource
+    ? cachedMediaUrl(resource) ??
+      (fetchedUrl?.key === activeItemCacheKey ? fetchedUrl.url : null)
+    : null;
 
   useEffect(() => {
-    if (text !== null) {
-      setDraft(text);
-    }
-  }, [text]);
-
-  useEffect(() => {
-    if (!file) return;
+    if (!file || !resource || !activeItemCacheKey) return;
     const controller = new AbortController();
-    let cancelled = false;
     const kind = fileKind(file.name);
     const needsText = ["markdown", "csv", "json", "code", "text", "html"].includes(kind);
     const needsBuffer = ["xlsx", "docx", "zip"].includes(kind);
-    const itemCacheKey = isLocal
-      ? `local::${localSpaceId}::${file.key}::${file.lastModified}::${file.size}`
-      : previewCacheKey(connectionId, bucket, file);
-    const textCacheKey =
-      needsText && file.size > 0 && file.size <= TEXT_LIMIT ? itemCacheKey : null;
-    const directLocalUrl = localSpaceId ? api.localFileUrl(localSpaceId, file.key) : null;
-    const cachedUrl = directLocalUrl ?? getCachedPreviewUrl(itemCacheKey);
-
-    setUrl(cachedUrl);
+    const limit = needsText ? TEXT_LIMIT : BINARY_LIMIT;
     setText(null);
     setBuffer(null);
     setError(null);
     setNotice(null);
+    setLoading(false);
 
-    if (textCacheKey) {
-      const cached = getCachedPreview(textCacheKey);
+    if (needsText || needsBuffer) {
+      if (file.size > limit) {
+        setNotice(t("文件超过 {size}，暂不解析内容。", { size: formatBytes(limit) }));
+        return;
+      }
+      if (file.size === 0) {
+        if (needsText) { setText(""); setDraft(""); }
+        else setBuffer(new ArrayBuffer(0));
+        return;
+      }
+      const cached = needsText ? getCachedPreview(activeItemCacheKey) : null;
       if (cached !== null) {
         setText(cached);
-        setLoading(false);
-        return () => {
-          cancelled = true;
-          controller.abort();
-        };
+        setDraft(cached);
+        return;
       }
-    }
-
-    if (!needsText && !needsBuffer && cachedUrl) {
-      setLoading(false);
-      return () => {
-        cancelled = true;
-        controller.abort();
-      };
     }
 
     setLoading(true);
-
-    async function fetchObjectResponse(signedUrl: string): Promise<Response> {
-      if (isLocal) {
-        const res = await fetch(signedUrl, {
-          credentials: "same-origin",
-          signal: controller.signal,
-        });
-        if (!res.ok) {
-          throw new Error(t("读取失败（HTTP {status}）", { status: res.status }));
-        }
-        return res;
-      }
-      try {
-        const direct = await fetch(signedUrl, { signal: controller.signal });
-        if (direct.ok) return direct;
-      } catch (cause) {
-        if (cause instanceof DOMException && cause.name === "AbortError") throw cause;
-        // Fall through to same-origin Rust proxy (avoids R2 CORS blocks on desktop).
-      }
-      const proxyUrl = `/api/buckets/${encodeURIComponent(bucket)}/object/content?key=${encodeURIComponent(file!.key)}`;
-      const proxy = await fetch(proxyUrl, {
-        credentials: "include",
-        headers: connectionId ? { "x-r2-connection": connectionId } : undefined,
-        signal: controller.signal,
-      });
-      if (!proxy.ok) {
-        throw new Error(t("读取失败（HTTP {status}）", { status: proxy.status }));
-      }
-      return proxy;
-    }
-
-    const urlPromise = cachedUrl
-      ? Promise.resolve({ url: cachedUrl })
-      : api.presignDownload(bucket, file.key, false).then((res) => {
-          setCachedPreviewUrl(itemCacheKey, res.url);
-          return res;
-        });
-
-    urlPromise
-      .then(async ({ url: signedUrl }) => {
-        if (cancelled) return;
-        setUrl(signedUrl);
-
+    const { signal } = controller;
+    void mediaUrl(resource)
+      .then(async (signedUrl) => {
+        if (signal.aborted) return;
+        setFetchedUrl({ key: activeItemCacheKey, url: signedUrl });
+        if (!needsText && !needsBuffer) return;
+        const bytes = await previewBytes(signedUrl, limit, signal);
+        if (signal.aborted) return;
         if (needsText) {
-          if (file.size > TEXT_LIMIT) {
-            setNotice(t("文件超过 {size}，暂不解析内容。", { size: formatBytes(TEXT_LIMIT) }));
-            return;
-          }
-          if (file.size === 0) {
-            setText("");
-            return;
-          }
-          const response = await fetchObjectResponse(signedUrl);
-          const body = await response.text();
-          if (!cancelled) {
-            setText(body);
-            if (textCacheKey) setCachedPreview(textCacheKey, body);
-          }
-        }
-
-        if (needsBuffer) {
-          if (file.size > BINARY_LIMIT) {
-            setNotice(t("文件超过 {size}，暂不解析内容。", { size: formatBytes(BINARY_LIMIT) }));
-            return;
-          }
-          const response = await fetchObjectResponse(signedUrl);
-          const body = await response.arrayBuffer();
-          if (!cancelled) setBuffer(body);
+          const value = new TextDecoder().decode(bytes);
+          setText(value);
+          setDraft(value);
+          setCachedPreview(activeItemCacheKey, value);
+        } else {
+          setBuffer(bytes);
         }
       })
       .catch((cause: unknown) => {
-        if (!cancelled && !(cause instanceof DOMException && cause.name === "AbortError")) {
+        if (signal.aborted) return;
+        if (cause instanceof PreviewTooLarge) {
+          setNotice(t("文件超过 {size}，暂不解析内容。", { size: formatBytes(limit) }));
+        } else {
           setError(messageOf(cause));
         }
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!signal.aborted) setLoading(false);
       });
 
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, [file, bucket, connectionId, localSpaceId, isLocal, attempt]);
+    return () => controller.abort();
+  }, [resource, activeItemCacheKey, attempt]);
 
   const kind = displayFile ? fileKind(displayFile.name) : "other";
   const isTextKind = ["markdown", "csv", "json", "code", "text", "html"].includes(
     kind,
   );
-  const supportsRich = ["markdown", "csv", "json", "code"].includes(kind);
+  // Source edits can introduce non-visual syntax. Recheck before returning to the visual editor.
+  const richCandidate = useDeferredValue(mode === "raw" ? draft : null);
+  const canReturnToRich = useMemo(() => canEditRich(kind, richCandidate), [kind, richCandidate]);
+  const richEdit = mode === "edit" || (richCandidate === draft && canReturnToRich);
   const canEdit = !isLocal && isTextKind && !loading && !error && !notice && text !== null;
-  const editMode = mode === "edit" && canEdit;
+  const editMode = (mode === "edit" || mode === "raw") && canEdit;
   const sourceMode = mode === "source" && isTextKind && text !== null;
   const isDirty = canEdit && draft !== text;
 
   const draftStats = useMemo(() => {
-    if (!editMode) return { lines: 0, bytes: 0 };
+    if (!isTextKind) return { lines: 0, bytes: 0 };
     const lines = draft.length === 0 ? 1 : draft.split("\n").length;
     const bytes = new TextEncoder().encode(draft).length;
     return { lines, bytes };
-  }, [editMode, draft]);
+  }, [isTextKind, draft]);
 
   const currentIndex = findFileIndex(files, file);
   const hasGallery = files.length > 1 && Boolean(onNavigate) && currentIndex >= 0;
 
-  useEffect(() => {
-    if (!file || loading || error || files.length <= 1) return;
-    const idx = findFileIndex(files, file);
-    const neighbors = adjacentFiles(files, idx);
-    if (neighbors.length === 0) return;
+  // Original files are no-store. Do not download adjacent originals that may
+  // never be viewed, especially on metered connections.
 
-    let cancelled = false;
-    const timer = window.setTimeout(() => {
-      for (const next of neighbors) {
-        if (cancelled) return;
-        const urlKey = previewCacheKey(connectionId, bucket, next);
-        const existingUrl = getCachedPreviewUrl(urlKey);
-        const nextKind = fileKind(next.name);
-        const warmNeighbor = (signedUrl: string) => {
-          if (cancelled) return;
-          if (nextKind === "image") {
-            const img = new Image();
-            img.src = signedUrl;
-            return;
-          }
-          const isSmallText =
-            ["markdown", "csv", "json", "code", "text", "html"].includes(nextKind) &&
-            next.size > 0 &&
-            next.size <= 256 * 1024;
-          if (isSmallText && getCachedPreview(urlKey) === null) {
-            fetch(signedUrl)
-              .then((res) => (res.ok ? res.text() : null))
-              .then((body) => {
-                if (!cancelled && body !== null) setCachedPreview(urlKey, body);
-              })
-              .catch(() => {});
-          }
-        };
-
-        if (isLocal && localSpaceId) {
-          warmNeighbor(api.localFileUrl(localSpaceId, next.key));
-        } else if (existingUrl) {
-          warmNeighbor(existingUrl);
-        } else {
-          api
-            .presignDownload(bucket, next.key, false)
-            .then(({ url: signedUrl }) => {
-              if (cancelled) return;
-              setCachedPreviewUrl(urlKey, signedUrl);
-              warmNeighbor(signedUrl);
-            })
-            .catch(() => {});
-        }
-      }
-    }, 120);
-
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [file, files, bucket, connectionId, localSpaceId, isLocal, loading, error]);
-
-  function requestClose() {
+  function requestLeave(action: () => void) {
     if (saving) return;
     if (isDirty) {
-      pendingNextFileRef.current = null;
+      pendingAction.current = action;
       setConfirmDiscard(true);
-      return;
+    } else {
+      action();
     }
-    onClose();
+  }
+
+  function requestClose() {
+    requestLeave(onClose);
   }
 
   function stepGallery(delta: -1 | 1) {
     if (!hasGallery || saving) return;
-    const nextIdx = stepGalleryIndex(files.length, currentIndex, delta);
-    const nextFile = nextIdx >= 0 ? files[nextIdx] : undefined;
-    if (!nextFile) return;
-    if (isDirty) {
-      pendingNextFileRef.current = nextFile;
-      setConfirmDiscard(true);
-      return;
-    }
-    onNavigate?.(nextFile);
+    const next = files[stepGalleryIndex(files.length, currentIndex, delta)];
+    if (next) requestLeave(() => onNavigate?.(next));
   }
 
   function discardAndClose() {
     setConfirmDiscard(false);
-    if (text !== null) setDraft(text);
-    if (pendingNextFileRef.current) {
-      const next = pendingNextFileRef.current;
-      pendingNextFileRef.current = null;
-      onNavigate?.(next);
-      return;
-    }
-    onClose();
+    const action = pendingAction.current;
+    pendingAction.current = null;
+    action?.();
   }
 
+  const isImageKind = kind === "image";
+
   useEffect(() => {
-    if (!file || editMode || confirmDiscard) return;
+    if (!file || isImageKind || editMode || confirmDiscard) return;
     function onKeyDown(event: KeyboardEvent) {
-      const target = event.target as HTMLElement | null;
+      if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (isTextKind && document.querySelector('[data-slot="dialog-content"], [role="menu"]')) return;
+      const target = event.target instanceof Element ? event.target : null;
       if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
 
       if (event.key === "ArrowLeft" && hasGallery) {
@@ -378,7 +264,7 @@ export function PreviewDialog({
         return;
       }
       if (event.key === " ") {
-        if (target?.closest("button, a, video, audio, [role='button']")) return;
+        if (target?.closest("button, a, summary, video, audio, [role='button']")) return;
         event.preventDefault();
         requestClose();
       }
@@ -386,7 +272,32 @@ export function PreviewDialog({
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [file, editMode, confirmDiscard, hasGallery, currentIndex, files, saving, isDirty]);
+  }, [file, isImageKind, editMode, confirmDiscard, hasGallery, currentIndex, files, saving, isDirty]);
+
+  // ImageViewer handles Escape and Space itself so reverse Hero FLIP + B2 run before unmount.
+  useEffect(() => {
+    if (!file || !isImageKind || editMode || confirmDiscard) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (document.querySelector('[data-slot="dialog-content"], [data-slot="context-menu-content"]')) {
+        return;
+      }
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
+
+      if (event.key === "ArrowLeft" && hasGallery) {
+        event.preventDefault();
+        stepGallery(-1);
+        return;
+      }
+      if (event.key === "ArrowRight" && hasGallery) {
+        event.preventDefault();
+        stepGallery(1);
+      }
+    }
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [file, isImageKind, editMode, confirmDiscard, hasGallery, currentIndex, files, saving, isDirty]);
 
   function formatJsonDraft() {
     setSaveError(null);
@@ -464,7 +375,7 @@ export function PreviewDialog({
 
   function copyContent() {
     if (text === null) return;
-    void copyText(editMode ? draft : text, t("已复制内容"));
+    void copyText(draft, t("已复制内容"));
   }
 
   function copyPublicUrl() {
@@ -475,67 +386,34 @@ export function PreviewDialog({
   function renderRich() {
     if (!displayFile) return null;
     if (editMode) {
+      const onChange = (next: string) => {
+        setDraft(next);
+        setSaveError(null);
+      };
+      if (mode === "edit" && (kind === "markdown" || kind === "html")) {
+        return <RichEditor kind={kind} value={draft} onChange={onChange} disabled={saving} />;
+      }
       return (
-        <div className="flex flex-col overflow-hidden rounded-lg border border-border bg-background animate-in fade-in-0 duration-150">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 bg-muted/30 px-3 py-1.5 text-[11px] text-muted-foreground">
-            <div className="flex items-center gap-3 tabular-nums">
-              <span>{t("{count} 行", { count: draftStats.lines })}</span>
-              <span>{formatBytes(draftStats.bytes)}</span>
-              {isDirty ? (
-                <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-600 dark:text-amber-400">
-                  {t("未保存")}
-                </span>
-              ) : null}
-            </div>
-            <div className="flex items-center gap-2">
-              {kind === "json" ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="xs"
-                  className="h-6 gap-1 px-2 text-[11px]"
-                  onClick={formatJsonDraft}
-                >
-                  <Braces className="size-3" />
-                  {t("格式化 JSON")}
-                </Button>
-              ) : null}
-              <span className="hidden text-[10px] sm:inline">⌘S / Ctrl+S</span>
-            </div>
-          </div>
-          <CodeEditor
-            value={draft}
-            language={extensionOf(displayFile.name)}
-            ariaLabel={t("编辑文件内容")}
-            onChange={(next) => {
-              setDraft(next);
-              if (saveError) setSaveError(null);
-              if (confirmDiscard) setConfirmDiscard(false);
-            }}
-            onSave={() => void saveDraft()}
-          />
-        </div>
+        <CodeEditor
+          value={draft}
+          language={extensionOf(displayFile.name)}
+          ariaLabel={t("编辑文件内容")}
+          onChange={onChange}
+          disabled={saving}
+          onSave={() => void saveDraft()}
+        />
       );
     }
-    if (sourceMode) {
+    if (sourceMode || kind === "text") {
       return (
-        <ScrollArea
-          axis="both"
-          className="h-full rounded-lg border border-border bg-background"
-          viewportClassName="p-4 pr-6"
-        >
-          <pre className="whitespace-pre-wrap break-words text-xs leading-relaxed">
-            {text}
-          </pre>
+        <ScrollArea className="h-full" viewportClassName="px-5 py-6 md:px-8">
+          <pre className="m-0 font-mono text-[13px] leading-[1.75] whitespace-pre-wrap [overflow-wrap:anywhere]">{draft}</pre>
         </ScrollArea>
       );
     }
-    if (kind === "image") {
-      return <ImagePreview src={url ?? undefined} alt={displayFile.name} />;
-    }
     if (kind === "video") {
       return (
-        <div className="flex h-[65vh] w-full items-center justify-center rounded-lg bg-black">
+        <div className="flex h-[65vh] w-full items-center justify-center rounded-lg bg-muted">
           <video
             className="h-full w-full rounded-lg object-contain"
             src={url ?? undefined}
@@ -556,52 +434,20 @@ export function PreviewDialog({
     if (kind === "pdf") {
       return (
         <iframe
-          className="h-[65vh] w-full rounded-lg border-0 bg-white"
+          className="h-[65vh] w-full rounded-lg border-0 bg-card"
           src={url ?? undefined}
           aria-label={displayFile.name}
           sandbox="allow-same-origin"
         />
       );
     }
-    if (kind === "markdown" && text !== null) return <MarkdownPreview text={text} />;
-    if (kind === "csv" && text !== null) {
-      return (
-        <CsvPreview
-          text={text}
-          delimiter={extensionOf(displayFile.name) === "tsv" ? "\t" : ","}
-        />
-      );
+    if (kind === "markdown") return <MarkdownPreview text={draft} />;
+    if (kind === "html") return <HtmlPreview text={draft} />;
+    if (kind === "csv") {
+      return <CsvPreview text={draft} delimiter={extensionOf(displayFile.name) === "tsv" ? "\t" : ","} />;
     }
-    if (kind === "json" && text !== null) return <JsonPreview text={text} />;
-    if (kind === "code" && text !== null) {
-      return <CodeBlock code={text} language={extensionOf(displayFile.name)} />;
-    }
-    if (kind === "text" && text !== null) {
-      return (
-        <ScrollArea
-          axis="both"
-          className="h-full rounded-lg border border-border bg-background"
-          viewportClassName="p-4 pr-6"
-        >
-          <pre className="whitespace-pre-wrap break-words text-xs leading-relaxed">
-            {text}
-          </pre>
-        </ScrollArea>
-      );
-    }
-    if (kind === "html" && text !== null) {
-      return (
-        <ScrollArea
-          axis="both"
-          className="h-full rounded-lg border border-border bg-background"
-          viewportClassName="p-4 pr-6"
-        >
-          <pre className="whitespace-pre-wrap break-words text-xs leading-relaxed">
-            {text}
-          </pre>
-        </ScrollArea>
-      );
-    }
+    if (kind === "json") return <JsonPreview text={draft} />;
+    if (kind === "code") return <CodeBlock code={draft} language={extensionOf(displayFile.name)} />;
     if (kind === "xlsx" && buffer) return <XlsxPreview buffer={buffer} />;
     if (kind === "docx" && buffer) return <DocxPreview buffer={buffer} />;
     if (kind === "zip" && buffer) return <ZipPreview buffer={buffer} />;
@@ -723,6 +569,76 @@ export function PreviewDialog({
     return <CodeSkeleton />;
   }
 
+  if (displayFile && kind === "image") {
+    if (!file) return null;
+    return (
+      <ImageViewer
+        file={displayFile}
+        src={url ?? undefined}
+        error={error}
+        onRetry={() => setAttempt((value) => value + 1)}
+        isLocal={isLocal}
+        localActions={localActions}
+        publicBaseUrl={publicBaseUrl}
+        hasGallery={hasGallery}
+        currentIndex={currentIndex}
+        total={files.length}
+        onPrevious={() => stepGallery(-1)}
+        onNext={() => stepGallery(1)}
+        onClose={requestClose}
+        onDownload={onDownload ? () => onDownload(displayFile) : undefined}
+        onOpenInspector={
+          onOpenInspector
+            ? () => {
+                onOpenInspector();
+                requestClose();
+              }
+            : undefined
+        }
+        onCopyPublicUrl={publicBaseUrl ? copyPublicUrl : undefined}
+      />
+    );
+  }
+
+  function renderContent() {
+    if (loading) return renderLoadingSkeleton();
+    if (error) {
+      return (
+        <ErrorState compact title={t("无法预览该文件")} detail={error} className="h-full"
+          actions={<Button variant="outline" size="sm" onClick={() => setAttempt(value => value + 1)}>{t("重试")}</Button>}
+        />
+      );
+    }
+    if (notice) {
+      return <div className="flex h-full items-center justify-center p-6 text-center text-sm text-muted-foreground">{notice}</div>;
+    }
+    if (isTextKind ? text === null : url === null && buffer === null) return null;
+    return renderRich();
+  }
+
+  if (isTextKind && displayFile) {
+    if (!file) return null;
+    return (
+      <TextViewer
+        file={displayFile} currentIndex={currentIndex} total={hasGallery ? files.length : 1}
+        mode={mode} local={localActions} readOnly={isLocal}
+        onMode={next => {
+          setMode(next === "edit" && !canEditRich(kind, draft) ? "raw" : next);
+        }}
+        ready={text !== null} richEdit={richEdit} dirty={isDirty} saving={saving}
+        saveError={saveError} confirmDiscard={confirmDiscard} {...draftStats}
+        onClose={requestClose} onContinue={() => { pendingAction.current = null; setConfirmDiscard(false); }}
+        onDiscard={discardAndClose} onSave={saveDraft} onFormat={formatJsonDraft}
+        onCopy={copyContent} onCopyUrl={publicBaseUrl ? copyPublicUrl : undefined}
+        onInspect={onOpenInspector ? () => requestLeave(onOpenInspector) : undefined}
+        onDownload={onDownload ? () => onDownload(displayFile) : undefined}
+        onStep={stepGallery}
+      >
+        {renderContent()}
+      </TextViewer>
+    );
+  }
+
   return (
     <Dialog
       open={file !== null}
@@ -739,7 +655,7 @@ export function PreviewDialog({
               </span>
             ) : null}
             <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-              {formatBytes(editMode ? draftStats.bytes : displayFile.size)}
+              {formatBytes(displayFile.size)}
             </span>
             <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-muted-foreground">
               {displayFile.key}
@@ -793,23 +709,11 @@ export function PreviewDialog({
               </>
             ) : (
               <>
-                {editMode ? (
-                  <AsyncButton
-                    type="button"
-                    size="sm"
-                    icon={<Save className="size-3.5" />}
-                    busy={saving}
-                    disabled={!isDirty}
-                    onClick={() => void saveDraft()}
-                  >
-                    {t("保存")}
-                  </AsyncButton>
-                ) : null}
                 {onDownload ? (
                   <Button
                     type="button"
                     size="sm"
-                    variant={editMode ? "outline" : "default"}
+                    variant="default"
                     onClick={() => onDownload(displayFile)}
                   >
                     <Download className="size-3.5" />
@@ -825,55 +729,6 @@ export function PreviewDialog({
       {displayFile ? (
         <div className="space-y-3">
           <div className="flex flex-wrap items-center gap-2">
-            {isTextKind ? (
-              <div className="flex rounded-md border border-border/70 bg-muted/30 p-0.5">
-                {supportsRich ? (
-                  <button
-                    type="button"
-                    aria-pressed={mode === "rich"}
-                    className={
-                      "rounded px-2.5 py-1 text-xs transition-colors " +
-                      (mode === "rich"
-                        ? "bg-background text-foreground shadow-sm"
-                        : "text-muted-foreground hover:text-foreground")
-                    }
-                    onClick={() => setMode("rich")}
-                  >
-                    {t("富预览")}
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  aria-pressed={mode === "source" || (!supportsRich && mode === "rich")}
-                  className={
-                    "rounded px-2.5 py-1 text-xs transition-colors " +
-                    (mode === "source" || (!supportsRich && mode === "rich")
-                      ? "bg-background text-foreground shadow-sm"
-                      : "text-muted-foreground hover:text-foreground")
-                  }
-                  onClick={() => setMode("source")}
-                >
-                  {supportsRich ? t("原格式") : t("预览")}
-                </button>
-                {!isLocal ? (
-                  <button
-                    type="button"
-                    aria-pressed={mode === "edit"}
-                    disabled={!canEdit}
-                    className={
-                      "rounded px-2.5 py-1 text-xs transition-colors disabled:opacity-40 " +
-                      (mode === "edit"
-                        ? "bg-background text-foreground shadow-sm"
-                        : "text-muted-foreground hover:text-foreground")
-                    }
-                    onClick={() => setMode("edit")}
-                  >
-                    {t("编辑")}
-                  </button>
-                ) : null}
-              </div>
-            ) : null}
-
             <div className="ml-auto flex shrink-0 items-center gap-1">
               {publicBaseUrl ? (
                 <Button
@@ -888,30 +743,14 @@ export function PreviewDialog({
                 </Button>
               ) : null}
 
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label={t("复制内容")}
-                
-                disabled={!isTextKind || text === null}
-                aria-hidden={!isTextKind}
-                tabIndex={isTextKind ? undefined : -1}
-                className={!isTextKind ? "pointer-events-none invisible" : undefined}
-                onClick={copyContent}
-              >
-                <Clipboard />
-              </Button>
-
               {hasGallery ? (
                 <div className="ml-1 flex items-center rounded-md border border-border/70 bg-muted/30 p-0.5">
                   <Button
                     type="button"
                     variant="ghost"
                     size="icon-xs"
-                    tabIndex={-1}
                     onMouseDown={(event) => event.preventDefault()}
-                    className="size-6 focus-visible:ring-0 focus-visible:outline-none"
+                    className="size-6 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring"
                     aria-label={t("上一个文件")}
                     
                     onClick={() => stepGallery(-1)}
@@ -925,9 +764,8 @@ export function PreviewDialog({
                     type="button"
                     variant="ghost"
                     size="icon-xs"
-                    tabIndex={-1}
                     onMouseDown={(event) => event.preventDefault()}
-                    className="size-6 focus-visible:ring-0 focus-visible:outline-none"
+                    className="size-6 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring"
                     aria-label={t("下一个文件")}
                     
                     onClick={() => stepGallery(1)}
@@ -939,63 +777,18 @@ export function PreviewDialog({
             </div>
           </div>
 
-          <div
-            className={
-              "grid transition-[grid-template-rows,opacity] duration-[var(--duration-sm)] ease-[var(--ease-out-strong)] motion-reduce:transition-none " +
-              (confirmDiscard ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0")
-            }
-          >
-            <div className="overflow-hidden">
-              {confirmDiscard ? (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs">
-                  <span>{t("有未保存的修改，确定放弃吗？")}</span>
-                  <div className="flex items-center gap-2">
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="outline"
-                      onClick={() => setConfirmDiscard(false)}
-                    >
-                      {t("继续编辑")}
-                    </Button>
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="destructive"
-                      onClick={discardAndClose}
-                    >
-                      {t("放弃修改")}
-                    </Button>
-                  </div>
-                </div>
-              ) : null}
-            </div>
-          </div>
-
-          <div
-            className={
-              "grid transition-[grid-template-rows,opacity] duration-[var(--duration-sm)] ease-[var(--ease-out-strong)] motion-reduce:transition-none " +
-              (saveError ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0")
-            }
-          >
-            <div className="overflow-hidden">
-              {saveError ? <InlineError>{saveError}</InlineError> : null}
-            </div>
-          </div>
-
           <div className="flex flex-col gap-3 sm:flex-row">
             <div className="group/stage relative h-[65vh] min-w-0 flex-1 overflow-hidden rounded-lg bg-muted/40">
-              {hasGallery && !editMode ? (
+              {hasGallery ? (
                 <>
                   <Button
                     type="button"
                     variant="secondary"
                     size="icon-sm"
-                    tabIndex={-1}
                     onMouseDown={(event) => event.preventDefault()}
                     aria-label={t("上一个文件")}
                     onClick={() => stepGallery(-1)}
-                    className="absolute top-1/2 left-2.5 z-10 -translate-y-1/2 rounded-full bg-background/80 opacity-0 shadow-sm backdrop-blur-sm transition-opacity group-hover/stage:opacity-100 focus-visible:ring-0 focus-visible:outline-none"
+                    className="absolute top-1/2 left-2.5 z-10 -translate-y-1/2 rounded-full bg-background/80 opacity-0 shadow-sm backdrop-blur-sm transition-opacity group-hover/stage:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <ChevronLeft className="size-4" />
                   </Button>
@@ -1003,46 +796,16 @@ export function PreviewDialog({
                     type="button"
                     variant="secondary"
                     size="icon-sm"
-                    tabIndex={-1}
                     onMouseDown={(event) => event.preventDefault()}
                     aria-label={t("下一个文件")}
                     onClick={() => stepGallery(1)}
-                    className="absolute top-1/2 right-5 z-10 -translate-y-1/2 rounded-full bg-background/80 opacity-0 shadow-sm backdrop-blur-sm transition-opacity group-hover/stage:opacity-100 focus-visible:ring-0 focus-visible:outline-none"
+                    className="absolute top-1/2 right-5 z-10 -translate-y-1/2 rounded-full bg-background/80 opacity-0 shadow-sm backdrop-blur-sm transition-opacity group-hover/stage:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <ChevronRight className="size-4" />
                   </Button>
                 </>
               ) : null}
-              {loading ? renderLoadingSkeleton() : null}
-
-              {!loading && error ? (
-                <ErrorState
-                  compact
-                  title={t("无法预览该文件")}
-                  detail={error}
-                  className="h-full"
-                  actions={
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setAttempt((value) => value + 1)}
-                    >
-                      {t("重试")}
-                    </Button>
-                  }
-                />
-              ) : null}
-
-              {!loading && !error && notice ? (
-                <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">
-                  <p className="text-sm text-muted-foreground">{notice}</p>
-                </div>
-              ) : null}
-
-              {!loading && !error && !notice && (url !== null || text !== null || buffer !== null) ? (
-                <div className="h-full w-full animate-in fade-in-0 duration-200">{renderRich()}</div>
-              ) : null}
+              <div className="h-full w-full animate-in fade-in-0 duration-200">{renderContent()}</div>
             </div>
 
           </div>

@@ -7,16 +7,17 @@ import {
   FolderOpen,
   Info,
   Plus,
-  RefreshCw,
   Search,
   Upload,
 } from "lucide-react";
 
+import { RefreshIcon } from "@/components/RefreshIcon";
 import { Button } from "@/components/ui/button";
 import { ErrorBanner, ErrorState } from "@/components/ui/error-state";
 import { MiddleTruncate } from "@/components/MiddleTruncate";
 import { BucketIcon } from "./Icons";
 import { PageHeader } from "./PageHeader";
+import { KpiValue } from "./KpiValue";
 import { OverviewSkeleton } from "./OverviewSkeleton";
 import { useAnimatedHeight } from "@/hooks/useAnimatedHeight";
 import type { ReactNode } from "react";
@@ -34,12 +35,10 @@ import {
   activitySourceBucket,
   activityTargetLabel,
 } from "@/lib/activityMeta";
-import { api } from "@/lib/api";
 import {
   getCachedEvents,
   getCachedOverview,
-  setCachedEvents,
-  setCachedOverview,
+  loadOverview,
 } from "@/lib/overviewCache";
 import { formatBytes, formatDate, messageOf } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
@@ -53,6 +52,9 @@ import type {
   ConnectionIssue,
   Overview,
 } from "@/types";
+
+const BUCKET_COLUMNS =
+  "grid grid-cols-[minmax(0,1fr)_84px_96px_20px] items-center gap-3 px-5 @[600px]/buckets:grid-cols-[minmax(0,1fr)_96px_96px_120px_20px]";
 
 const OVERVIEW_DATE_FORMATS = {
   zh: new Intl.DateTimeFormat("zh-CN", { month: "short", day: "numeric" }),
@@ -133,80 +135,50 @@ export function OverviewPage({
   const [loading, setLoading] = useState(() => !getCachedOverview());
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const [revealEpoch, setRevealEpoch] = useState(0);
   const lastRefreshRevision = useRef(refreshRevision);
-  const retriedRef = useRef(false);
   const hadCacheOnMount = useRef(Boolean(getCachedOverview()));
+  const hasOverviewRef = useRef(false);
+  const manualRefreshRef = useRef(false);
+  hasOverviewRef.current = overview !== null;
   const [query, setQuery] = useState("");
   const [connectionFilter, setConnectionFilter] = useState("all");
 
   useEffect(() => {
     if (refreshRevision > lastRefreshRevision.current) {
       lastRefreshRevision.current = refreshRevision;
-      retriedRef.current = false;
       setAttempt((value) => value + 1);
     }
   }, [refreshRevision]);
 
   useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    setError(null);
-    // Overview and recent activity feed the same two-column row. If they land
-    // separately, the Recent Operations card grows from its empty state after
-    // the rest of the page has painted and the whole row jumps a few pixels.
-    // Wait for both requests so the page reveals complete in one commit.
-    const eventsRequest = api.activity.list({ limit: 8 }).catch(() => null);
-    Promise.all([api.overview(attempt > 0), eventsRequest])
-      .then(([data, activity]) => {
-        if (cancelled) return;
-        setCachedOverview(data);
+    const controller = new AbortController();
+    const { signal } = controller;
+    const manual = manualRefreshRef.current;
+    manualRefreshRef.current = false;
+    const visibleRefresh = manual || !hasOverviewRef.current;
+    if (visibleRefresh) setLoading(true);
+    loadOverview({
+      refresh: attempt > 0,
+      hasOverview: hasOverviewRef.current,
+      signal,
+      onSnapshot(data, recentEvents) {
         setOverview(data);
-        if (activity) {
-          setCachedEvents(activity.events);
-          setEvents(activity.events);
-        } else {
-          setEvents([]);
-        }
-        if (attempt > 0) {
-          setRevealEpoch((epoch) => epoch + 1);
-        }
-      })
-      .catch((cause: unknown) => {
-        if (!cancelled) setError(messageOf(cause));
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
+        setEvents(recentEvents);
+        setError(null);
+        setLoading(false);
+      },
+    }).catch((cause: unknown) => {
+      if (signal.aborted) return;
+      if (visibleRefresh) setError(messageOf(cause));
+      setLoading(false);
+    });
+    return () => controller.abort();
   }, [attempt]);
 
-  // Analytics is configured but storage came back empty: retry once so the
-  // user does not have to press Refresh to see the storage breakdown.
-  useEffect(() => {
-    if (!overview?.partial || retriedRef.current) return;
-    retriedRef.current = true;
-    let cancelled = false;
-    const timer = setTimeout(() => {
-      if (cancelled) return;
-      api
-        .overview(true)
-        .then((fresh) => {
-          if (!cancelled) {
-            setCachedOverview(fresh);
-            setOverview(fresh);
-            setRevealEpoch((epoch) => epoch + 1);
-          }
-        })
-        .catch(() => undefined);
-    }, 1500);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [overview]);
+  function refreshManually() {
+    manualRefreshRef.current = true;
+    setAttempt((value) => value + 1);
+  }
 
   const buckets = useMemo(() => {
     const normalized = query.trim().toLowerCase();
@@ -259,12 +231,13 @@ export function OverviewPage({
   const maxActivity = Math.max(1, ...activity.map((day) => day.count));
   const activityTotal = activity.reduce((sum, day) => sum + day.count, 0);
 
-  const storageBuckets = (overview?.buckets ?? []).filter(
-    (bucket) => bucket.storageBytes !== null && bucket.storageBytes > 0,
+  const storageBuckets = useMemo(
+    () => (overview?.buckets ?? [])
+      .filter((bucket): bucket is StorageBucket => bucket.storageBytes !== null && bucket.storageBytes > 0)
+      .sort((a, b) => b.storageBytes - a.storageBytes),
+    [overview],
   );
-  // A single bucket is 100% of the tracked storage: the distribution says
-  // nothing, so the activity chart takes the full row instead of a card that
-  // would only be stretched to match its height.
+  // With one non-empty bucket there is no distribution to compare.
   const showStorageBreakdown = storageBuckets.length > 1;
   const actions = useMemo(
     () => [...(overview?.actions ?? [])].sort((a, b) => b.requests - a.requests),
@@ -288,10 +261,6 @@ export function OverviewPage({
   const objectsLast = objectsSeries[objectsSeries.length - 1]?.objects;
   const objectsDelta =
     objectsFirst !== undefined && objectsLast !== undefined ? objectsLast - objectsFirst : null;
-  const totalBucketStorage = (overview?.buckets ?? []).reduce(
-    (sum, bucket) => sum + (bucket.storageBytes ?? 0),
-    0,
-  );
   const dateFormat = locale === "zh" ? OVERVIEW_DATE_FORMATS.zh : OVERVIEW_DATE_FORMATS.en;
   const number = locale === "zh" ? OVERVIEW_NUMBER_FORMATS.zh : OVERVIEW_NUMBER_FORMATS.en;
 
@@ -309,7 +278,7 @@ export function OverviewPage({
   // shadow instead, which never touch layout.
   const filterChipClass = (active: boolean) =>
     cn(
-      "inline-flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-2 text-xs font-medium transition-colors",
+      "inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-2 text-xs font-medium transition-colors",
       active
         ? "border-border bg-background text-foreground shadow-sm dark:bg-secondary"
         : "border-transparent bg-muted/60 text-muted-foreground hover:bg-muted/80 hover:text-foreground",
@@ -332,11 +301,12 @@ export function OverviewPage({
       >
         <button
           type="button"
-          onClick={() => setAttempt((value) => value + 1)}
+          onClick={refreshManually}
           disabled={loading}
-          className="btn-toolbar-secondary inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors disabled:opacity-50"
+          aria-busy={loading}
+          className="btn-toolbar-secondary inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors"
         >
-          <RefreshCw className={cn("size-3.5 text-muted-foreground", loading && "animate-spin")} />
+          <RefreshIcon busy={loading} className="text-muted-foreground" />
           <span>{t("Refresh")}</span>
         </button>
         <button
@@ -351,7 +321,7 @@ export function OverviewPage({
 
       <div ref={noticeHeightRef}>{notice}</div>
 
-      {loading && !overview ? (
+      {loading && !overview && !error ? (
         <OverviewSkeleton />
       ) : error ? (
         <Card className="overview-card">
@@ -365,7 +335,8 @@ export function OverviewPage({
                   type="button"
                   variant="outline"
                   size="sm"
-                  onClick={() => setAttempt((value) => value + 1)}
+                  disabled={loading}
+                  onClick={refreshManually}
                 >
                   {t("Retry")}
                 </Button>
@@ -374,16 +345,7 @@ export function OverviewPage({
           </CardContent>
         </Card>
       ) : overview ? (
-        <div
-          key={revealEpoch > 0 ? `overview-${revealEpoch}` : "overview-initial"}
-          className={
-            revealEpoch > 0
-              ? "data-refresh-in space-y-6"
-              : hadCacheOnMount.current
-                ? "space-y-6"
-                : "overview-reveal space-y-6"
-          }
-        >
+        <div className={cn("space-y-6", !hadCacheOnMount.current && "overview-reveal")}>
           {(() => {
             if (notice) return null;
             const failing = overview.connections.filter((item) => Boolean(item.error));
@@ -450,11 +412,9 @@ export function OverviewPage({
                   >
                     <Icon className="size-3.5" />
                   </span>
-                  <p className="truncate text-xs font-medium text-muted-foreground">{label}</p>
+                  <p className="truncate text-xs font-normal text-muted-foreground">{label}</p>
                 </div>
-                <p className="font-heading mt-3 truncate text-[22px] font-semibold leading-[1.2] tracking-[-0.025em] tabular-nums">
-                  {value}
-                </p>
+                <KpiValue className="mt-3" value={value} />
               </div>
             ))}
           </div>
@@ -519,7 +479,7 @@ export function OverviewPage({
           <section className="overview-card overflow-hidden" ref={bucketsHeightRef}>
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 px-5 py-3">
               <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-                <h2 className="text-[13px] font-semibold text-foreground">{t("Buckets")}</h2>
+                <h2 className="text-[14px] font-semibold tracking-[-0.01em] text-foreground">{t("Buckets")}</h2>
                 <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                   <button
                     type="button"
@@ -570,19 +530,19 @@ export function OverviewPage({
                 <Input
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}
-                  className="h-7 w-full pl-8 text-xs"
+                  className="h-7 w-full rounded-md pl-8 text-xs"
                   placeholder={t("Search buckets")}
                   aria-label={t("Search buckets")}
                 />
               </div>
             </div>
 
-            <div>
-              <div className="grid grid-cols-[minmax(0,1.6fr)_84px_104px_20px] items-center gap-3 border-b border-border/60 bg-muted/20 px-5 py-2 text-[11px] font-medium text-muted-foreground sm:grid-cols-[minmax(0,1.6fr)_96px_112px_104px_20px]">
+            <div className="@container/buckets">
+              <div className={cn(BUCKET_COLUMNS, "border-b border-border/60 bg-muted/20 py-2 text-xs font-normal text-muted-foreground")}>
                 <span>{t("名称")}</span>
                 <span className="text-right">{t("Objects")}</span>
                 <span className="text-right">{t("存储")}</span>
-                <span className="hidden text-right sm:block">{t("创建于")}</span>
+                <span className="hidden text-right @[600px]/buckets:block">{t("创建于")}</span>
                 <span />
               </div>
 
@@ -600,26 +560,25 @@ export function OverviewPage({
                       <button
                         key={`${bucket.connectionId}:${bucket.name}`}
                         type="button"
-                        
-                        className="group grid w-full grid-cols-[minmax(0,1.6fr)_84px_104px_20px] items-center gap-3 px-5 py-2.5 text-left transition-colors hover:bg-muted/35 sm:grid-cols-[minmax(0,1.6fr)_96px_112px_104px_20px]"
+                        className={cn(BUCKET_COLUMNS, "group w-full py-2.5 text-left transition-colors hover:bg-muted/35")}
                         onClick={() => connection && onOpenBucket(connection, bucket.name)}
                       >
                         <span className="flex min-w-0 items-center gap-2.5">
                           <BucketIcon className="size-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-foreground" />
-                          <span className="truncate text-sm font-medium text-foreground">
+                          <span className="truncate text-[13px] leading-5 font-medium text-foreground">
                             {displayName}
                           </span>
                           <span className="hidden truncate text-xs text-muted-foreground/80 md:inline">
                             {alias ? `${bucket.name} · ${bucket.connectionName}` : bucket.connectionName}
                           </span>
                         </span>
-                        <span className="truncate text-right text-xs text-muted-foreground tabular-nums">
+                        <span className="truncate text-right font-mono text-xs text-muted-foreground tabular-nums">
                           {bucket.objectCount === null ? "—" : number.format(bucket.objectCount)}
                         </span>
-                        <span className="truncate text-right text-xs font-medium text-foreground tabular-nums">
+                        <span className="truncate text-right font-mono text-xs font-medium text-foreground tabular-nums">
                           {bucket.storageBytes === null ? "—" : formatBytes(bucket.storageBytes)}
                         </span>
-                        <span className="hidden truncate text-right text-xs text-muted-foreground tabular-nums sm:block">
+                        <span className="hidden truncate text-right font-mono text-xs text-muted-foreground tabular-nums @[600px]/buckets:block">
                           {bucket.creationDate ? formatDate(bucket.creationDate) : "—"}
                         </span>
                         <FolderOpen
@@ -642,16 +601,16 @@ export function OverviewPage({
 
           <div
             className={cn(
-              "grid grid-cols-1 items-start gap-5",
+              "grid grid-cols-1 items-stretch gap-5",
               showStorageBreakdown && "lg:grid-cols-2",
             )}
           >
             <Card className="overview-card flex flex-col">
-              <CardHeader className="px-6 pb-3">
+              <CardHeader className="px-5 pb-3">
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <CardTitle className="text-sm font-semibold">{t("Activity")}</CardTitle>
-                    <CardDescription className="font-mono text-[11px]">30d · Class A + B</CardDescription>
+                    <CardTitle className="text-[14px] font-semibold tracking-[-0.01em]">{t("Activity")}</CardTitle>
+                    <CardDescription className="font-mono text-xs">30d · Class A + B</CardDescription>
                   </div>
                   <span className="kpi-pill rounded-full px-2.5 py-1 text-xs font-medium tabular-nums">
                     {number.format(activityTotal)} {t("operations")}
@@ -659,7 +618,13 @@ export function OverviewPage({
                 </div>
               </CardHeader>
               <CardContent className="flex flex-1 flex-col px-5">
-                <ActivityChart activity={activity} maxActivity={maxActivity} />
+                {overview.activity.length ? (
+                  <ActivityChart activity={activity} maxActivity={maxActivity} />
+                ) : (
+                  <p className="chart-hatch flex h-40 items-center justify-center rounded-xl text-xs text-muted-foreground">
+                    {t("No activity data for this period.")}
+                  </p>
+                )}
                 <div className="mt-3 flex items-center justify-between gap-2 text-xs text-muted-foreground">
                   <div className="flex items-center gap-4">
                     <span className="flex items-center gap-1.5">
@@ -676,52 +641,11 @@ export function OverviewPage({
                     {dateFormat.format(activity[activity.length - 1].date)}
                   </span>
                 </div>
-                {overview.activity.length === 0 ? <p className="mt-2 text-xs text-muted-foreground">{t("No activity data for this period.")}</p> : null}
               </CardContent>
             </Card>
 
             {showStorageBreakdown ? (
-              <Card className="overview-card flex flex-col justify-between">
-                <CardHeader className="px-5 pb-2">
-                  <div className="flex items-baseline justify-between gap-2">
-                    <div>
-                      <CardTitle className="text-sm font-semibold">{t("Storage by bucket")}</CardTitle>
-                      <CardDescription className="text-xs">{t("Storage distribution across buckets")}</CardDescription>
-                    </div>
-                    <span className="kpi-pill rounded-full px-2.5 py-1 text-xs font-medium tabular-nums">
-                      {formatBytes(totalBucketStorage)}
-                    </span>
-                  </div>
-                </CardHeader>
-                <CardContent className="flex flex-col gap-3 px-5">
-                  {storageBuckets.length === 0 ? (
-                    <p className="py-4 text-center text-xs text-muted-foreground">{t("No storage data available.")}</p>
-                  ) : (
-                    storageBuckets.slice(0, 6).map((bucket) => {
-                      const storage = bucket.storageBytes ?? 0;
-                      const percent = totalBucketStorage > 0 ? (storage / totalBucketStorage) * 100 : 0;
-                      const connection = connections.find((item) => item.id === bucket.connectionId);
-                      const displayName = bucketDisplayName(connection, bucket.name);
-                      return (
-                        <div key={`${bucket.connectionId}:${bucket.name}`}>
-                          <div className="flex items-baseline justify-between gap-2 text-xs">
-                            <span className="truncate font-medium text-foreground" >
-                              {displayName}
-                            </span>
-                            <span className="shrink-0 tabular-nums text-muted-foreground">
-                              <strong className="font-medium text-foreground">{formatBytes(storage)}</strong>{" "}
-                              · {percent.toFixed(1)}%
-                            </span>
-                          </div>
-                          <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted">
-                            <span className="block h-full rounded-full bg-[var(--brand)] transition-[width] duration-500" style={{ width: `${percent}%` }} />
-                          </div>
-                        </div>
-                      );
-                    })
-                  )}
-                </CardContent>
-              </Card>
+              <StorageByBucket buckets={storageBuckets} connections={connections} />
             ) : null}
           </div>
 
@@ -729,8 +653,8 @@ export function OverviewPage({
             <Card className="overview-card flex flex-col justify-between">
               <CardHeader className="flex items-start justify-between gap-2 px-5 pb-2">
                 <div>
-                  <CardTitle className="text-sm font-semibold">{t("存储趋势")}</CardTitle>
-                  <CardDescription className="font-mono text-[11px]">30d</CardDescription>
+                  <CardTitle className="text-[14px] font-semibold tracking-[-0.01em]">{t("存储趋势")}</CardTitle>
+                  <CardDescription className="font-mono text-xs">30d</CardDescription>
                 </div>
                 {storageDelta !== null ? (
                   <span className="kpi-pill inline-flex items-baseline gap-1 rounded-full px-2.5 py-1 text-xs font-medium tabular-nums">
@@ -752,7 +676,7 @@ export function OverviewPage({
                     </div>
                   </>
                 ) : (
-                  <p className="flex h-24 items-center justify-center text-xs text-muted-foreground">
+                  <p className="flex min-h-[7.625rem] items-center justify-center text-xs text-muted-foreground">
                     {t("暂无趋势数据。")}
                   </p>
                 )}
@@ -762,8 +686,8 @@ export function OverviewPage({
             <Card className="overview-card flex flex-col justify-between">
               <CardHeader className="flex items-start justify-between gap-2 px-5 pb-2">
                 <div>
-                  <CardTitle className="text-sm font-semibold">{t("对象数趋势")}</CardTitle>
-                  <CardDescription className="font-mono text-[11px]">30d</CardDescription>
+                  <CardTitle className="text-[14px] font-semibold tracking-[-0.01em]">{t("对象数趋势")}</CardTitle>
+                  <CardDescription className="font-mono text-xs">30d</CardDescription>
                 </div>
                 {objectsDelta !== null ? (
                   <span className="kpi-pill rounded-full px-2.5 py-1 text-xs font-medium tabular-nums">
@@ -782,7 +706,7 @@ export function OverviewPage({
                     </div>
                   </>
                 ) : (
-                  <p className="flex h-24 items-center justify-center text-xs text-muted-foreground">
+                  <p className="flex min-h-[7.625rem] items-center justify-center text-xs text-muted-foreground">
                     {t("暂无趋势数据。")}
                   </p>
                 )}
@@ -795,16 +719,16 @@ export function OverviewPage({
               <CardHeader className="px-5 pb-2">
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <CardTitle className="text-sm font-semibold">{t("API Requests")}</CardTitle>
+                    <CardTitle className="text-[14px] font-semibold tracking-[-0.01em]">{t("API Requests")}</CardTitle>
                     <CardDescription className="text-xs">{t("Requests by operation · Last 30 days")}</CardDescription>
                   </div>
-                  <span className="kpi-pill rounded-full px-2.5 py-0.5 text-[11px] font-medium">{t("Top 5")}</span>
+                  <span className="kpi-pill rounded-full px-2.5 py-0.5 text-xs font-medium">{t("Top 5")}</span>
                 </div>
               </CardHeader>
               <CardContent className="flex flex-1 flex-col gap-3 px-5">
                 <div>
                   <p className="text-xs text-muted-foreground">{t("Total requests")}</p>
-                  <p className="mt-0.5 text-2xl font-semibold tracking-tight tabular-nums">{number.format(totalRequests)}</p>
+                  <KpiValue className="mt-0.5" value={number.format(totalRequests)} />
                 </div>
                 {(overview.actions ?? []).length === 0 ? (
                   <p className="py-4 text-center text-xs text-muted-foreground">{t("No operation data available.")}</p>
@@ -816,8 +740,8 @@ export function OverviewPage({
                       <div key={action.action}>
                         <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-baseline gap-2 text-xs">
                           <span className="truncate font-mono font-medium text-foreground">{action.action}</span>
-                          <span className="tabular-nums text-muted-foreground">{number.format(action.requests)}</span>
-                          <span className="w-10 text-right font-medium tabular-nums text-foreground/85">{percent.toFixed(0)}%</span>
+                          <span className="font-mono tabular-nums text-muted-foreground">{number.format(action.requests)}</span>
+                          <span className="w-10 text-right font-mono font-medium tabular-nums text-foreground/85">{percent.toFixed(0)}%</span>
                         </div>
                         <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted">
                           <span className="block h-full rounded-full bg-[var(--brand-muted)]" style={{ width: `${(action.requests / maxAction) * 100}%` }} />
@@ -831,8 +755,8 @@ export function OverviewPage({
                         <span className="truncate font-mono font-medium text-muted-foreground">
                           {t("其他操作 · {count}", { count: otherCount })}
                         </span>
-                        <span className="tabular-nums text-muted-foreground">{number.format(otherRequests)}</span>
-                        <span className="w-10 text-right font-medium tabular-nums text-muted-foreground">
+                        <span className="font-mono tabular-nums text-muted-foreground">{number.format(otherRequests)}</span>
+                        <span className="w-10 text-right font-mono font-medium tabular-nums text-muted-foreground">
                           {((otherRequests / totalRequests) * 100).toFixed(0)}%
                         </span>
                       </div>
@@ -857,7 +781,7 @@ export function OverviewPage({
               <CardHeader className="px-5 pb-3">
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <CardTitle className="text-sm font-semibold">{t("Recent Operations")}</CardTitle>
+                    <CardTitle className="text-[14px] font-semibold tracking-[-0.01em]">{t("Recent Operations")}</CardTitle>
                     <CardDescription className="text-xs">{t("Recorded by LinkR2")}</CardDescription>
                   </div>
                   {onViewAllActivity ? (
@@ -913,7 +837,7 @@ export function OverviewPage({
                                     <span
                                       data-optical-pill="compact"
                                       className={cn(
-                                        "inline-flex max-w-full items-center truncate rounded-md border px-2 py-0.5 text-[11px] font-medium leading-tight",
+                                        "inline-flex max-w-full items-center truncate rounded-md border px-2 py-0.5 text-xs font-medium leading-tight",
                                         tone.badgeClass,
                                       )}
                                     >
@@ -928,14 +852,14 @@ export function OverviewPage({
                                     {isFailed ? (
                                       <span
                                         data-optical-pill="compact"
-                                        className="inline-flex items-center rounded-[5px] border border-destructive/20 bg-destructive/10 px-1.5 py-0.5 text-[10.5px] font-medium leading-none text-destructive"
+                                        className="inline-flex items-center rounded-[5px] border border-destructive/20 bg-destructive/10 px-1.5 py-0.5 text-xs font-medium leading-none text-destructive"
                                       >
                                         {t("失败")}
                                       </span>
                                     ) : (
                                       <span
                                         
-                                        className="hidden max-w-24 truncate rounded-[5px] bg-muted/70 px-1.5 py-0.5 font-mono text-[11px] leading-tight text-muted-foreground sm:inline-flex"
+                                        className="hidden max-w-24 truncate rounded-[5px] bg-muted/70 px-1.5 py-0.5 font-mono text-xs leading-tight text-muted-foreground sm:inline-flex"
                                       >
                                         {bucketLabel}
                                       </span>
@@ -943,7 +867,7 @@ export function OverviewPage({
                                     <time
                                       dateTime={event.at}
                                       
-                                      className="min-w-[44px] text-right font-mono text-[11px] text-muted-foreground/75 tabular-nums"
+                                      className="min-w-[44px] text-right font-mono text-xs text-muted-foreground tabular-nums"
                                     >
                                       {formatCompactTime(event.at, locale, t)}
                                     </time>
@@ -980,6 +904,95 @@ export function OverviewPage({
   );
 }
 
+
+type StorageBucket = Overview["buckets"][number] & { storageBytes: number };
+const BUCKET_COLORS = [
+  "var(--brand)", "var(--brand-muted)", "var(--accent-read)",
+  "var(--accent-write)", "var(--chart-4)", "var(--chart-5)",
+];
+
+function StorageByBucket({ buckets, connections }: {
+  buckets: StorageBucket[];
+  connections: ConnectionInfo[];
+}) {
+  const { t } = useI18n();
+  const total = buckets.reduce((sum, bucket) => sum + bucket.storageBytes, 0);
+  const rows = buckets.slice(0, BUCKET_COLORS.length).map((bucket, index) => ({
+    key: `${bucket.connectionId}:${bucket.name}`,
+    name: bucketDisplayName(connections.find(item => item.id === bucket.connectionId), bucket.name),
+    bytes: bucket.storageBytes,
+    color: BUCKET_COLORS[index],
+  }));
+  // Include smaller buckets in both the ring and the legend so they add up to the same total.
+  if (buckets.length > rows.length) {
+    rows.push({
+      key: "other",
+      name: t("Other buckets"),
+      bytes: buckets.slice(rows.length).reduce((sum, bucket) => sum + bucket.storageBytes, 0),
+      color: "var(--muted-foreground)",
+    });
+  }
+  let offset = 0;
+  const segments = rows.map(row => {
+    const share = row.bytes / total * 100;
+    const start = offset;
+    offset += share;
+    return { ...row, share, start, gap: Math.min(0.7, share / 4) };
+  });
+  const compact = segments.length > 4;
+
+  return (
+    <Card className="overview-card flex flex-col">
+      <CardHeader className="px-5 pb-3">
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <CardTitle className="text-[14px] font-semibold tracking-[-0.01em]">{t("Storage by bucket")}</CardTitle>
+            <CardDescription className="text-xs">{t("Latest snapshot")}</CardDescription>
+          </div>
+          <span className="kpi-pill shrink-0 rounded-full px-2.5 py-1 text-xs font-medium tabular-nums">
+            {t("{count} buckets", { count: buckets.length })}
+          </span>
+        </div>
+      </CardHeader>
+      <CardContent className="@container flex flex-1 items-center px-5">
+        <div className="mx-auto flex w-full max-w-xl flex-col items-center gap-4 @[330px]:flex-row @[400px]:gap-7">
+          <div className="relative grid size-36 shrink-0 place-items-center @[400px]:size-40">
+            <svg className="absolute inset-0 size-full -rotate-90" viewBox="0 0 100 100" aria-hidden="true">
+              {segments.map(({ key, color, start, share, gap }) => (
+                <circle
+                  key={key} cx="50" cy="50" r="44" fill="none" stroke={color} strokeWidth="10"
+                  pathLength="100" strokeDasharray={`${share - gap} 100`} strokeDashoffset={-start - gap / 2}
+                />
+              ))}
+            </svg>
+            <div className="flex max-w-[74%] flex-col items-center gap-1">
+              <KpiValue className="text-[22px]" value={formatBytes(total)} />
+              <span className="text-xs text-muted-foreground">{t("Total storage")}</span>
+            </div>
+          </div>
+          <ul className="w-full min-w-0 divide-y divide-border/50 text-xs tabular-nums @[330px]:flex-1">
+            {segments.map(({ key, name, bytes, color, share }) => (
+              <li key={key} className={cn(
+                "grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2",
+                compact ? "h-[26px] grid-cols-[auto_minmax(0,1fr)_auto_2.75rem] gap-x-1.5" :
+                  segments.length === 4 ? "gap-y-0.5 py-1" : "gap-y-1 py-2.5",
+              )}>
+                <span aria-hidden="true" className="size-2 rounded-[2px]" style={{ backgroundColor: color }} />
+                <span className="truncate text-[13px] leading-4 font-medium">{name}</span>
+                <span className={cn("text-muted-foreground", !compact && "col-start-2 row-start-2")}>
+                  {formatBytes(bytes)}
+                </span>
+                <span className={cn("text-right font-medium", !compact && "col-start-3 row-span-2 row-start-1 text-[14px]")}>
+                  {share < 0.05 ? "<0.1" : share.toFixed(1)}%
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
 
 type ChartHover = {
   index: number;
@@ -1029,7 +1042,7 @@ function ChartTooltip({ hover, children }: { hover: ChartHover; children: ReactN
   return (
     <div
       role="tooltip"
-      className="pointer-events-none absolute z-20 rounded-md bg-foreground px-2 py-1 text-xs leading-none whitespace-nowrap text-background tabular-nums shadow-sm"
+      className="pointer-events-none absolute z-20 rounded-md bg-foreground px-2 py-1 font-mono text-xs leading-none whitespace-nowrap text-background tabular-nums shadow-sm"
       style={{
         left: `${hover.x}%`,
         top: `${hover.y}%`,

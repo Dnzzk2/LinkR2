@@ -1,6 +1,6 @@
 export function OverviewSkeleton() {
   return (
-    <div className="space-y-6" aria-hidden>
+    <div className="data-placeholder space-y-6" aria-hidden>
       <div className="bento-card grid grid-cols-2 divide-y divide-border/60 sm:grid-cols-4 sm:divide-x sm:divide-y-0">
         {Array.from({ length: 4 }, (_, index) => (
           <div key={index} className="px-6 py-5">
@@ -8,7 +8,7 @@ export function OverviewSkeleton() {
               <div className="size-6 shrink-0 animate-pulse rounded-[7px] bg-muted" />
               <div className="h-3 w-16 animate-pulse rounded-full bg-muted" />
             </div>
-            <div className="mt-3 h-[26px] w-20 animate-pulse rounded-md bg-muted" />
+            <div className="mt-3 h-[29px] w-20 animate-pulse rounded-md bg-muted" />
           </div>
         ))}
       </div>
@@ -17,7 +17,7 @@ export function OverviewSkeleton() {
         <div className="flex items-center justify-between gap-2 border-b border-border/60 px-5 py-3">
           <div className="flex items-center gap-2">
             <div className="h-4 w-14 animate-pulse rounded bg-muted" />
-            <div className="h-6 w-24 animate-pulse rounded-md bg-muted" />
+            <div className="h-7 w-24 animate-pulse rounded-md bg-muted" />
           </div>
           <div className="h-7 w-48 animate-pulse rounded-md bg-muted" />
         </div>

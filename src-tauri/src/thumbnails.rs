@@ -1,9 +1,9 @@
-//! Encrypted, bounded, zero-garbage local thumbnail cache for Grid view.
+//! Encrypted, bounded thumbnail cache for local and cloud previews.
 //!
 //! Each cached thumbnail is sealed with AES-256-GCM under the unlocked vault key
 //! so sensitive R2 previews never sit on disk in plaintext. Version changes,
 //! deletions, moves, expired entries, orphan `.tmp`/`.thumb` files, and LRU
-//! budgets are cleaned automatically so no stale garbage accumulates.
+//! budgets are handled without scanning the directory on every write.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -21,18 +21,18 @@ use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{watch, Semaphore};
 
-use crate::{s3, sigv4, usage, vault};
+use crate::{s3, sigv4, vault};
 
 const INDEX_VERSION: u32 = 1;
 const THUMB_MAX_DIM: u32 = 256;
 pub const MAX_SOURCE_BYTES: u64 = 25 * 1024 * 1024;
 const MAX_SVG_BYTES: usize = 512 * 1024;
-const MAX_PASSTHROUGH_BYTES: usize = 2 * 1024 * 1024;
 const MAX_ENTRIES: usize = 1000;
 const MAX_TOTAL_BYTES: u64 = 50 * 1024 * 1024;
 const MAX_AGE_SECS: u64 = 14 * 24 * 3600;
 const MAX_CONCURRENT_FETCHES: usize = 6;
 const ACCESS_TOUCH_INTERVAL_SECS: u64 = 300;
+const SWEEP_INTERVAL_SECS: u64 = 15 * 60;
 const NONCE_BYTES: usize = 12;
 const LOCAL_SPACE: &str = "local-space";
 
@@ -71,6 +71,8 @@ struct CacheEntry {
 struct CacheIndex {
     version: u32,
     entries: HashMap<String, CacheEntry>,
+    #[serde(skip)]
+    last_sweep: Option<u64>,
 }
 
 impl Default for CacheIndex {
@@ -78,6 +80,7 @@ impl Default for CacheIndex {
         Self {
             version: INDEX_VERSION,
             entries: HashMap::new(),
+            last_sweep: None,
         }
     }
 }
@@ -115,7 +118,9 @@ pub fn cache_dir() -> PathBuf {
     if let Ok(value) = std::env::var("THUMB_CACHE_DIR") {
         let trimmed = value.trim();
         if !trimmed.is_empty() {
-            return PathBuf::from(trimmed);
+            // The configured parent may already contain unrelated files,
+            // including an index.json. Keep LinkR2's files in their own folder.
+            return PathBuf::from(trimmed).join("linkr2-thumbnails");
         }
     }
 
@@ -189,28 +194,27 @@ fn open_bytes(key_bytes: &[u8; 32], aad: &[u8], blob: &[u8]) -> Option<Vec<u8>> 
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|cause| cause.to_string())?;
-    }
-    let tmp_name = format!(
-        "{}.{}.tmp",
-        path.file_name()
-            .and_then(|value| value.to_str())
-            .unwrap_or("cache"),
-        std::process::id()
-    );
-    let tmp = path.with_file_name(tmp_name);
-    fs::write(&tmp, bytes).map_err(|cause| cause.to_string())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
-    }
-    if let Err(cause) = fs::rename(&tmp, path) {
-        let _ = fs::remove_file(&tmp);
-        return Err(cause.to_string());
-    }
-    Ok(())
+    crate::private_fs::write_cache(path, bytes).map_err(|cause| cause.to_string())
+}
+
+fn is_blob_name(name: &str) -> bool {
+    name.strip_suffix(".thumb").is_some_and(|id| {
+        id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    })
+}
+
+fn is_legacy_temp(name: &str) -> bool {
+    // Before NamedTempFile, the only names were <blob>.<pid>.tmp and index.json.<pid>.tmp.
+    let Some((stem, pid)) = name.strip_suffix(".tmp").and_then(|s| s.rsplit_once('.')) else {
+        return false;
+    };
+    (is_blob_name(stem) || stem == "index.json")
+        && pid.bytes().all(|b| b.is_ascii_digit())
+        && pid.parse::<u32>().is_ok_and(|n| n > 0)
+}
+
+fn regular_file(path: &Path) -> bool {
+    path.symlink_metadata().is_ok_and(|meta| meta.is_file())
 }
 
 pub struct Store {
@@ -236,13 +240,30 @@ impl Store {
         self.dir.join(format!("{id}.thumb"))
     }
 
+    fn cache_dir_exists(&self) -> bool {
+        self.dir.symlink_metadata().is_ok_and(|m| m.is_dir())
+    }
+
     fn load_from_disk(&self) -> CacheIndex {
         let path = self.index_path();
+        if !self.cache_dir_exists() || !regular_file(&path) {
+            return CacheIndex::default();
+        }
         let Ok(raw) = fs::read_to_string(&path) else {
             return CacheIndex::default();
         };
         match serde_json::from_str::<CacheIndex>(&raw) {
-            Ok(index) if index.version == INDEX_VERSION => index,
+            Ok(mut index) if index.version == INDEX_VERSION => {
+                // Never use a path supplied by the on-disk index without
+                // checking it against the identity we would have generated.
+                index.entries.retain(|map_key, entry| {
+                    *map_key == entry_map_key(&entry.connection_id, &entry.bucket, &entry.key)
+                        && entry.id == entry_id(&entry.connection_id, &entry.bucket, &entry.key, &entry.version)
+                        && entry.bytes <= self.limits.max_total_bytes
+                        && matches!(entry.content_type.as_str(), "image/jpeg" | "image/png" | "image/webp" | "image/svg+xml")
+                });
+                index
+            }
             _ => CacheIndex::default(),
         }
     }
@@ -255,8 +276,13 @@ impl Store {
     }
 
     fn persist(&self, index: &CacheIndex) {
+        if !self.cache_dir_exists() {
+            return;
+        }
         if index.entries.is_empty() {
-            let _ = fs::remove_file(self.index_path());
+            if regular_file(&self.index_path()) {
+                let _ = fs::remove_file(self.index_path());
+            }
             let _ = fs::remove_dir(&self.dir);
             return;
         }
@@ -266,56 +292,57 @@ impl Store {
     }
 
     fn unlink_blob(&self, id: &str) {
-        let _ = fs::remove_file(self.blob_path(id));
+        let path = self.blob_path(id);
+        if self.cache_dir_exists() && regular_file(&path) {
+            let _ = fs::remove_file(path);
+        }
     }
 
-    /// Reconcile index against disk: drop expired/missing entries, delete any
-    /// unreferenced `.thumb` / `.tmp` files, and enforce LRU size & entry limits.
+    /// Remove only regular files with names produced by LinkR2. Unknown
+    /// files, directories and symbolic links are not cache entries.
+    fn remove_orphans(&self, live: &HashSet<&str>) -> ClearResult {
+        let mut result = ClearResult { removed_count: 0, freed_bytes: 0 };
+        if !self.cache_dir_exists() {
+            return result;
+        }
+        let Ok(files) = fs::read_dir(&self.dir) else { return result };
+        for item in files.flatten() {
+            let name = item.file_name();
+            let Some(name) = name.to_str() else { continue };
+            let blob = is_blob_name(name);
+            if blob {
+                if live.contains(name.trim_end_matches(".thumb")) {
+                    continue;
+                }
+            } else if !is_legacy_temp(name) {
+                continue;
+            }
+            let Ok(meta) = item.path().symlink_metadata() else { continue };
+            if meta.is_file() && fs::remove_file(item.path()).is_ok() && blob {
+                result.removed_count += 1;
+                result.freed_bytes = result.freed_bytes.saturating_add(meta.len());
+            }
+        }
+        result
+    }
+
+    /// Full reconciliation on unlock, explicit stats and periodic maintenance.
     fn sweep_locked(&self, index: &mut CacheIndex, now: u64) -> bool {
-        let mut changed = false;
-
-        // 1. Expire stale TTL entries or entries whose `.thumb` file vanished.
-        let mut stale_ids = Vec::new();
+        index.last_sweep = Some(now);
+        let count = index.entries.len();
+        let exists = self.cache_dir_exists();
         index.entries.retain(|_, entry| {
-            let expired = now.saturating_sub(entry.last_access) > self.limits.max_age_secs;
-            let exists = self.blob_path(&entry.id).is_file();
-            if expired || !exists {
-                stale_ids.push(entry.id.clone());
-                changed = true;
-                false
-            } else {
-                true
-            }
+            exists && now.saturating_sub(entry.last_access) <= self.limits.max_age_secs
+                && regular_file(&self.blob_path(&entry.id))
         });
-        for id in stale_ids {
-            self.unlink_blob(&id);
-        }
+        self.enforce_limits_locked(index);
+        let live = index.entries.values().map(|entry| entry.id.as_str()).collect();
+        self.remove_orphans(&live);
+        count != index.entries.len()
+    }
 
-        // 2. Delete any unreferenced `.thumb`, leftover `.tmp`, or stray file in cache dir.
-        let live_names: HashSet<String> = index
-            .entries
-            .values()
-            .map(|entry| format!("{}.thumb", entry.id))
-            .collect();
-        if let Ok(read_dir) = fs::read_dir(&self.dir) {
-            for item in read_dir.flatten() {
-                let name = item.file_name();
-                let name_str = name.to_string_lossy();
-                if name_str == "index.json" && !index.entries.is_empty() {
-                    continue;
-                }
-                if live_names.contains(name_str.as_ref()) {
-                    continue;
-                }
-                let path = item.path();
-                if path.is_file() {
-                    let _ = fs::remove_file(path);
-                }
-            }
-        }
-
-        // 3. Enforce max_entries and max_total_bytes using LRU order.
-        let mut total_bytes: u64 = index.entries.values().map(|entry| entry.bytes).sum();
+    fn enforce_limits_locked(&self, index: &mut CacheIndex) {
+        let mut total_bytes = index.entries.values().fold(0u64, |sum, entry| sum.saturating_add(entry.bytes));
         if index.entries.len() > self.limits.max_entries || total_bytes > self.limits.max_total_bytes
         {
             let mut ordered: Vec<(String, u64, String, u64)> = index
@@ -334,12 +361,9 @@ impl Store {
                 if index.entries.remove(&map_key).is_some() {
                     total_bytes = total_bytes.saturating_sub(size);
                     self.unlink_blob(&id);
-                    changed = true;
                 }
             }
         }
-
-        changed
     }
 
     pub fn get(
@@ -376,6 +400,11 @@ impl Store {
         }
 
         let blob_path = self.blob_path(&entry.id);
+        if !self.cache_dir_exists() || !regular_file(&blob_path) {
+            index.entries.remove(&map_key);
+            self.persist(index);
+            return None;
+        }
         let Ok(encrypted) = fs::read(&blob_path) else {
             index.entries.remove(&map_key);
             self.unlink_blob(&entry.id);
@@ -441,15 +470,16 @@ impl Store {
             return;
         };
         let blob_path = self.blob_path(&id);
+        // Publish the blob and the corresponding index entry under one lock.
+        // An overlapping sweep must never see a just-written blob as an orphan.
+        let Ok(mut guard) = self.index.lock() else { return; };
+        let index = self.ensure_loaded(&mut guard);
+        if self.dir.symlink_metadata().is_ok_and(|meta| !meta.is_dir()) {
+            return;
+        }
         if write_atomic(&blob_path, &sealed).is_err() {
             return;
         }
-
-        let Ok(mut guard) = self.index.lock() else {
-            let _ = fs::remove_file(&blob_path);
-            return;
-        };
-        let index = self.ensure_loaded(&mut guard);
         let map_key = entry_map_key(connection_id, bucket, key);
         if let Some(prev) = index.entries.get(&map_key) {
             if prev.id != id {
@@ -470,7 +500,11 @@ impl Store {
                 last_access: now,
             },
         );
-        self.sweep_locked(index, now);
+        if index.last_sweep.map_or(true, |last| now.saturating_sub(last) >= SWEEP_INTERVAL_SECS) {
+            self.sweep_locked(index, now);
+        } else {
+            self.enforce_limits_locked(index);
+        }
         self.persist(index);
     }
 
@@ -608,31 +642,10 @@ impl Store {
             };
         };
         let index = self.ensure_loaded(&mut guard);
-        let mut removed_count = index.entries.len();
-        let mut freed_bytes: u64 = index.entries.values().map(|entry| entry.bytes).sum();
-
-        if let Ok(read_dir) = fs::read_dir(&self.dir) {
-            for item in read_dir.flatten() {
-                let path = item.path();
-                if path.is_file() {
-                    let file_len = item.metadata().map(|m| m.len()).unwrap_or(0);
-                    let name = item.file_name();
-                    let name_str = name.to_string_lossy();
-                    if name_str.ends_with(".thumb") && index.entries.is_empty() {
-                        removed_count += 1;
-                        freed_bytes += file_len;
-                    }
-                    let _ = fs::remove_file(path);
-                }
-            }
-        }
-
+        let cleared = self.remove_orphans(&HashSet::new());
         index.entries.clear();
-        let _ = fs::remove_dir(&self.dir);
-        ClearResult {
-            removed_count,
-            freed_bytes,
-        }
+        self.persist(index);
+        cleared
     }
 }
 
@@ -673,6 +686,24 @@ fn ext_lower(key: &str) -> String {
         .unwrap_or_default()
 }
 
+/// Bound the decoded image as well as its compressed source. Both local
+/// and R2 previews must apply the camera orientation before resizing.
+pub(crate) fn decode_thumbnail<R: std::io::BufRead + std::io::Seek>(
+    reader: ImageReader<R>,
+) -> Option<image::DynamicImage> {
+    let mut decoder = reader.into_decoder().ok()?;
+    let (width, height) = decoder.dimensions();
+    if !crate::quick_upload::image_dimensions_supported(width, height) {
+        return None;
+    }
+    let orientation = decoder.orientation().ok();
+    let mut image = image::DynamicImage::from_decoder(decoder).ok()?;
+    if let Some(orientation) = orientation {
+        image.apply_orientation(orientation);
+    }
+    Some(image)
+}
+
 pub fn build_thumbnail(key: &str, raw: Vec<u8>) -> Result<(Vec<u8>, String), ThumbFetchError> {
     let ext = ext_lower(key);
     if ext == "svg" {
@@ -685,61 +716,31 @@ pub fn build_thumbnail(key: &str, raw: Vec<u8>) -> Result<(Vec<u8>, String), Thu
         });
     }
 
-    let reader = ImageReader::new(Cursor::new(&raw)).with_guessed_format();
-    if let Ok(reader) = reader {
-        if let Ok(mut decoder) = reader.into_decoder() {
-            let orientation = decoder.orientation().ok();
-            if let Ok(mut img) = image::DynamicImage::from_decoder(decoder) {
-                if let Some(orient) = orientation {
-                    img.apply_orientation(orient);
-                }
-                let thumb = img.thumbnail(THUMB_MAX_DIM, THUMB_MAX_DIM);
-                let has_alpha = thumb.color().has_alpha()
-                    && thumb.to_rgba8().pixels().any(|pixel| pixel.0[3] < 250);
-                let mut out = Vec::new();
-                if has_alpha {
-                    thumb
-                        .write_to(&mut Cursor::new(&mut out), ImageFormat::Png)
-                        .map_err(|cause| ThumbFetchError {
-                            status: StatusCode::INTERNAL_SERVER_ERROR,
-                            message: cause.to_string(),
-                        })?;
-                    return Ok((out, "image/png".to_string()));
-                } else {
-                    let rgb = thumb.to_rgb8();
-                    let mut encoder = JpegEncoder::new_with_quality(&mut out, 82);
-                    encoder
-                        .encode_image(&rgb)
-                        .map_err(|cause| ThumbFetchError {
-                            status: StatusCode::INTERNAL_SERVER_ERROR,
-                            message: cause.to_string(),
-                        })?;
-                    return Ok((out, "image/jpeg".to_string()));
-                }
-            }
-        }
+    let img = ImageReader::new(Cursor::new(&raw))
+        .with_guessed_format()
+        .ok()
+        .and_then(decode_thumbnail)
+        .ok_or_else(|| ThumbFetchError {
+            status: StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            message: "图片格式不支持或超过 3200 万像素缩略图上限。".to_string(),
+        })?;
+    let thumb = img.thumbnail(THUMB_MAX_DIM, THUMB_MAX_DIM);
+    let has_alpha = thumb.color().has_alpha()
+        && thumb.to_rgba8().pixels().any(|pixel| pixel.0[3] < 250);
+    let mut out = Vec::new();
+    let encode_error = |cause: image::ImageError| ThumbFetchError {
+        status: StatusCode::INTERNAL_SERVER_ERROR,
+        message: cause.to_string(),
+    };
+    if has_alpha {
+        thumb.write_to(&mut Cursor::new(&mut out), ImageFormat::Png).map_err(encode_error)?;
+        Ok((out, "image/png".to_string()))
+    } else {
+        JpegEncoder::new_with_quality(&mut out, 82)
+            .encode_image(&thumb.to_rgb8())
+            .map_err(encode_error)?;
+        Ok((out, "image/jpeg".to_string()))
     }
-
-    if raw.len() <= MAX_PASSTHROUGH_BYTES {
-        let passthrough = match ext.as_str() {
-            "avif" => Some("image/avif"),
-            "webp" => Some("image/webp"),
-            "png" => Some("image/png"),
-            "jpg" | "jpeg" => Some("image/jpeg"),
-            "gif" => Some("image/gif"),
-            "bmp" => Some("image/bmp"),
-            "ico" => Some("image/x-icon"),
-            _ => None,
-        };
-        if let Some(mime) = passthrough {
-            return Ok((raw, mime.to_string()));
-        }
-    }
-
-    Err(ThumbFetchError {
-        status: StatusCode::UNSUPPORTED_MEDIA_TYPE,
-        message: "不支持的图片缩略图格式。".to_string(),
-    })
 }
 
 pub async fn get_or_fetch(
@@ -810,32 +811,12 @@ pub async fn get_or_fetch(
                     });
                 }
 
-                if let Err(msg) =
-                    usage::assert_quota(Some(conn_id), bucket, usage::QuotaAction::Download, 0).await
-                {
-                    return Err(ThumbFetchError {
-                        status: StatusCode::FORBIDDEN,
-                        message: msg,
-                    });
-                }
-
                 let raw = s3::get_object_bytes_limited(target, bucket, key, MAX_SOURCE_BYTES)
                     .await
                     .map_err(|cause| {
-                        if cause == "FILE_TOO_LARGE" {
-                            ThumbFetchError {
-                                status: StatusCode::PAYLOAD_TOO_LARGE,
-                                message: "原图超过 25 MB 缩略图上限。".to_string(),
-                            }
-                        } else {
-                            ThumbFetchError {
-                                status: StatusCode::BAD_GATEWAY,
-                                message: cause,
-                            }
-                        }
+                        let (status, message) = cause.into_parts();
+                        ThumbFetchError { status, message }
                     })?;
-
-                usage::record_operation(Some(conn_id), 'B', 1);
 
                 let key_owned = key.to_string();
                 let (bytes, content_type) =
@@ -914,15 +895,15 @@ pub fn remove_local_space(space: &str) {
 pub fn local_thumbnail(
     space: &str, relative: &str, size: u32, version: &str,
     render: impl FnOnce() -> Result<Vec<u8>, String>,
-) -> Result<Vec<u8>, String> {
+) -> Result<ThumbOutcome, String> {
     let key = format!("{}/{size}", local_key(relative));
     let key_bytes = vault::active_key().ok_or("请先解锁 LinkR2。")?;
-    if let Some((bytes, _)) = store().get(&key_bytes, LOCAL_SPACE, space, &key, version) {
-        return Ok(bytes);
+    if let Some((bytes, content_type)) = store().get(&key_bytes, LOCAL_SPACE, space, &key, version) {
+        return Ok(ThumbOutcome { bytes, content_type, hit: true });
     }
     let bytes = render()?;
     store().put(&key_bytes, LOCAL_SPACE, space, &key, version, "image/webp", &bytes);
-    Ok(bytes)
+    Ok(ThumbOutcome { bytes, content_type: "image/webp".into(), hit: false })
 }
 
 fn clear_legacy_thumbnails(dir: &Path) -> ClearResult {
@@ -1159,13 +1140,17 @@ mod tests {
         assert!(store.get_at(&vault_key, "c1", "b1", "mid.png", "v1", now).is_some());
         assert!(store.get_at(&vault_key, "c1", "b1", "new.png", "v1", now).is_some());
 
-        // Drop orphan `.thumb` and stray `.tmp` files into dir.
-        fs::write(dir.join("orphan.thumb"), b"junk").unwrap();
-        fs::write(dir.join("partial.tmp"), b"junk").unwrap();
+        // Drop known orphaned blobs and legacy temp files into the cache.
+        let orphan = dir.join(format!("{}.thumb", "d".repeat(64)));
+        let temp = dir.join(format!("{}.thumb.781.tmp", "e".repeat(64)));
+        fs::write(&orphan, b"junk").unwrap();
+        fs::write(&temp, b"junk").unwrap();
+        fs::write(dir.join("index.json.42.tmp"), b"junk").unwrap();
         let stats = store.stats();
         assert_eq!(stats.count, 2);
-        assert!(!dir.join("orphan.thumb").exists());
-        assert!(!dir.join("partial.tmp").exists());
+        assert!(!orphan.exists());
+        assert!(!temp.exists());
+        assert!(!dir.join("index.json.42.tmp").exists());
 
         // Expired entry is also evicted automatically on sweep.
         store.put_at(&vault_key, "c1", "b1", "expired.png", "v1", "image/jpeg", &[4u8; 40], now - 300);
@@ -1176,6 +1161,62 @@ mod tests {
         assert_eq!(cleared.removed_count, 2);
         assert!(cleared.freed_bytes > 0);
         assert!(!dir.exists());
+    }
+
+    #[test]
+    fn writes_enforce_byte_budget_but_only_periodically_scan_the_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().to_owned(), CacheLimits {
+            max_total_bytes: 100,
+            ..CacheLimits::default()
+        });
+        let put = |name: &str, now| {
+            store.put_at(&[1; 32], "c", "b", name, "v", "image/png", &[0; 50], now);
+        };
+        let orphan = dir.path().join(format!("{}.thumb", "1".repeat(64)));
+        put("first", 1000);
+        fs::write(&orphan, b"orphan").unwrap();
+        put("second", 1001);
+        assert!(orphan.exists(), "normal writes must not scan the directory");
+        assert!(store.get_at(&[1; 32], "c", "b", "first", "v", 1002).is_none());
+        assert_eq!(count_thumb_files(dir.path()), 2);
+        put("third", 1000 + SWEEP_INTERVAL_SECS);
+        assert!(!orphan.exists());
+        assert_eq!(count_thumb_files(dir.path()), 1);
+    }
+
+    #[test]
+    fn clear_preserves_unrelated_files_and_rejects_untrusted_index_paths() {
+        let parent = tempfile::tempdir().unwrap();
+        let dir = parent.path().join("cache");
+        let outside = parent.path().join("unrelated.thumb");
+        fs::write(&outside, b"outside").unwrap();
+        let store = Store::new(dir.clone(), CacheLimits::default());
+        store.put(&[2; 32], "c", "b", "key", "v", "image/png", b"secret");
+        let unrelated = ["orphan.thumb", "partial.tmp", "project.thumb.42.tmp", "index.json.note.tmp", "notes.txt"];
+        for name in unrelated {
+            fs::write(dir.join(name), b"mine").unwrap();
+        }
+        #[cfg(unix)]
+        let link = dir.join(format!("{}.thumb", "a".repeat(64)));
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        let mut index = store.load_from_disk();
+        index.entries.values_mut().next().unwrap().id = "../unrelated".into();
+        store.persist(&index);
+        let reopened = Store::new(dir.clone(), CacheLimits::default());
+        assert!(reopened.load_from_disk().entries.is_empty());
+        assert_eq!(reopened.stats().count, 0);
+        reopened.put(&[2; 32], "c", "b", "other", "v", "image/png", b"cached");
+        let cleared = reopened.clear_all();
+        assert_eq!(cleared.removed_count, 1);
+        assert_eq!(cleared.freed_bytes, 6 + NONCE_BYTES as u64 + 16);
+        assert_eq!(fs::read(&outside).unwrap(), b"outside");
+        for name in unrelated {
+            assert_eq!(fs::read(dir.join(name)).unwrap(), b"mine");
+        }
+        #[cfg(unix)]
+        assert!(link.is_symlink());
     }
 
     #[test]

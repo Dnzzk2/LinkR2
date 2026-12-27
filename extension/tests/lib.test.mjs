@@ -20,11 +20,29 @@ import {
   buildOpticalFontVars,
   computeOpticalDropEm,
   fontDisplayName,
+  hasCustomFont,
   needsOpticalAlignment,
   normalizeFonts,
   resolveFontFamily,
 } from "../lib/fonts.js";
 import { addRecent, normalizeRecent } from "../lib/recent.js";
+import { captureHost, disabledHosts, siteEnabled } from "../lib/site-policy.js";
+
+test("site policy stores only canonical exact HTTP hosts, including international sites", () => {
+  const host = captureHost("https://EXAMPLE.test.:443/a?private=yes#url");
+  assert.equal(host, "example.test");
+  assert.equal(captureHost("https://例子.测试/"), "xn--fsqu00a.xn--0zwm56d");
+  const blocked = disabledHosts([host, host, "example.test/path", false, null, "", "[::1]"]);
+  assert.deepEqual([...blocked], [host, "[::1]"]);
+  assert.equal(siteEnabled("http://example.test:1234/abc", blocked), false);
+  assert.equal(siteEnabled("https://[::1]/hello", blocked), false);
+  assert.equal(siteEnabled("https://sub.example.test", blocked), true);
+  assert.equal(siteEnabled("https://anotherexample.test", blocked), true);
+  for (const bad of [undefined, "file:///photo.png", "chrome://settings", "data:text/plain,link", "invalid"]) {
+    assert.equal(captureHost(bad), "");
+    assert.equal(siteEnabled(bad, blocked), false);
+  }
+});
 
 const TOKEN = "a".repeat(64);
 const PAIRING = {
@@ -468,27 +486,58 @@ test("downloadBestImage upgrades to HD when available and falls back cleanly on 
 });
 
 test("font helper normalizes presets and local families safely", () => {
-  assert.deepEqual(normalizeFonts({ ui: "geist", mono: "jetbrains" }), {
-    ui: "geist",
-    mono: "jetbrains",
+  assert.deepEqual(normalizeFonts(null), { ui: "sf-pro", mono: "system" });
+  assert.deepEqual(normalizeFonts({ ui: "sf-pro", mono: "sf-pro" }), {
+    ui: "sf-pro",
+    mono: "system",
+  });
+  assert.deepEqual(normalizeFonts({ ui: "plex", mono: "plex" }), {
+    ui: "plex",
+    mono: "plex",
+  });
+  assert.deepEqual(normalizeFonts({ ui: "plex", mono: "system" }), {
+    ui: "plex",
+    mono: "system",
   });
   assert.deepEqual(normalizeFonts({ ui: "local:LXGW WenKai", mono: "local:Maple Mono" }), {
     ui: "local:LXGW WenKai",
     mono: "local:Maple Mono",
   });
-  // Rejects unknown or control-character strings
+  // Removed presets and unknown or control-character strings reset to defaults
   assert.deepEqual(normalizeFonts({ ui: "local:bad\nfont", mono: "unknown" }), {
-    ui: "system",
+    ui: "sf-pro",
     mono: "system",
   });
-  assert.match(resolveFontFamily("ui", "geist"), /^"LinkR2 Geist",/);
-  assert.match(
-    resolveFontFamily("ui", "local:LXGW WenKai"),
-    /^"LXGW WenKai",/,
+  assert.deepEqual(normalizeFonts({ ui: "geist", mono: "jetbrains" }), {
+    ui: "sf-pro",
+    mono: "system",
+  });
+  const sfPro = resolveFontFamily("ui", "sf-pro");
+  assert.match(sfPro, /^-apple-system, BlinkMacSystemFont, "SF Pro",/);
+  assert.match(sfPro, /"PingFang SC"/);
+  assert.equal(resolveFontFamily("ui", "missing"), sfPro);
+  const systemMono = resolveFontFamily("mono", "system");
+  assert.match(systemMono, /^ui-monospace, "SF Mono", Menlo,/);
+  assert.equal(resolveFontFamily("mono", "missing"), systemMono);
+  assert.match(resolveFontFamily("ui", "plex"), /^"LinkR2 IBM Plex Sans", "LinkR2 UI SC",/);
+  assert.match(resolveFontFamily("mono", "plex"), /^"LinkR2 IBM Plex Mono",/);
+  assert.doesNotMatch(
+    resolveFontFamily("ui", "plex"),
+    /Geom|Geist|Inter|JetBrains/,
   );
+  assert.equal(resolveFontFamily("ui", "local:LXGW WenKai"), `"LXGW WenKai", ${sfPro}`);
+  assert.equal(resolveFontFamily("mono", "local:Maple Mono"), `"Maple Mono", ${systemMono}`);
   assert.equal(fontDisplayName("ui", "local:霞鹜文楷"), "霞鹜文楷");
-  assert.equal(fontDisplayName("ui", "geist"), "Geist");
-  assert.equal(fontDisplayName("mono", "jetbrains"), "JetBrains Mono");
+  assert.equal(fontDisplayName("ui", "plex"), "IBM Plex Sans");
+  assert.equal(fontDisplayName("ui", "sf-pro"), "SF Pro");
+  assert.equal(fontDisplayName("ui", "geist"), "SF Pro");
+  assert.equal(fontDisplayName("mono", "plex"), "IBM Plex Mono");
+  assert.equal(fontDisplayName("mono", "jetbrains"), "系统默认");
+  assert.equal(hasCustomFont({ ui: "sf-pro", mono: "system" }), false);
+  assert.equal(hasCustomFont({ ui: "sf-pro", mono: "plex" }), true);
+  assert.equal(hasCustomFont({ ui: "plex", mono: "plex" }), true);
+  assert.equal(hasCustomFont({ ui: "plex", mono: "system" }), true);
+  assert.equal(hasCustomFont({ ui: "serif", mono: "plex" }), true);
 
   assert.equal(computeOpticalDropEm(96.8, 21.2, 70.5, 0, 100), 0);
   const zhuque = computeOpticalDropEm(115, 25, 63.7, 0, 100);
@@ -497,7 +546,8 @@ test("font helper normalizes presets and local families safely", () => {
   assert.equal(buildOpticalFontVars(zhuque).adjusted, true);
   assert.equal(buildOpticalFontVars(zhuque).iconY, `${zhuque}em`);
   assert.equal(needsOpticalAlignment("system"), false);
-  assert.equal(needsOpticalAlignment("geist"), false);
+  assert.equal(needsOpticalAlignment("sf-pro"), false);
+  assert.equal(needsOpticalAlignment("plex"), false);
   assert.equal(needsOpticalAlignment("local:Zhuque Fangsong"), true);
 });
 

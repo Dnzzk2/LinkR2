@@ -142,7 +142,7 @@ export function SegmentedControl<T extends string>({
       <span
         ref={pillRef}
         aria-hidden
-        className="pointer-events-none absolute top-0.5 left-0 h-[26px] rounded-[9px] bg-card shadow-[0_1px_3px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.95)] dark:bg-[#1e2027] dark:ring-1 dark:ring-white/[0.08] dark:shadow-[0_1px_4px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.1)]"
+        className="pointer-events-none absolute top-0.5 left-0 h-[26px] rounded-md bg-card shadow-[0_1px_3px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.95)] dark:bg-[#1e2027] dark:ring-1 dark:ring-white/[0.08] dark:shadow-[0_1px_4px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.1)]"
       />
       {options.map((option) => {
         const active = option.value === value;
@@ -155,7 +155,7 @@ export function SegmentedControl<T extends string>({
             aria-pressed={active}
             aria-label={option.iconOnly ? option.label : undefined}
             className={cn(
-              "relative inline-flex h-[26px] cursor-pointer items-center justify-center rounded-[9px] text-xs font-medium whitespace-nowrap transition-colors",
+              "relative inline-flex h-[26px] cursor-pointer items-center justify-center rounded-md text-xs font-medium whitespace-nowrap transition-colors",
               option.iconOnly ? "w-7 px-0" : "gap-1.5 px-3",
               active ? "text-foreground" : "text-muted-foreground hover:text-foreground",
             )}
@@ -168,7 +168,7 @@ export function SegmentedControl<T extends string>({
         return option.iconOnly ? (
           <Tooltip key={option.value}>
             <TooltipTrigger asChild>{button}</TooltipTrigger>
-            <TooltipContent>{option.label}</TooltipContent>
+            <TooltipContent className="z-[60]">{option.label}</TooltipContent>
           </Tooltip>
         ) : (
           button

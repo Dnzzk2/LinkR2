@@ -13,6 +13,13 @@
       rel="preload"
       as="font"
       type="font/woff2"
+      href="/fonts/instrument-sans-wordmark.woff2"
+      crossorigin
+    />
+    <link
+      rel="preload"
+      as="font"
+      type="font/woff2"
       href="/fonts/InstrumentSerif-Regular.woff2"
       crossorigin
     />
@@ -23,28 +30,20 @@
       href="/fonts/InstrumentSerif-Italic.woff2"
       crossorigin
     />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@600;700&text=LinkR2&display=swap"
-    />
-    <script>
-      try {
-        const saved = localStorage.getItem("linkr2:theme");
-        const dark =
-          saved === "dark" ||
-          (!saved && window.matchMedia("(prefers-color-scheme: dark)").matches);
-        document.documentElement.classList.toggle("dark", dark);
-        document.documentElement.style.colorScheme = dark ? "dark" : "light";
-      } catch {}
-    </script>
+    <script src="/boot-theme.js"></script>
     <link rel="icon" type="image/svg+xml" href="/linkr2-icon.svg" />
     <!-- Pre-React boot: the app renders almost immediately, but paint the same
          quiet brand mark instead of an empty document while the entry JS loads. -->
     <style>
       html { background-color: #f5f6f9; }
       html.dark { background-color: #08090a; }
+      @font-face {
+        font-family: "LinkR2 Instrument Sans";
+        src: url("/fonts/instrument-sans-wordmark.woff2") format("woff2");
+        font-weight: 400 700;
+        font-style: normal;
+        font-display: swap;
+      }
       .boot-splash {
         display: flex;
         min-height: 100dvh;
@@ -52,7 +51,7 @@
         justify-content: center;
         gap: 12px;
         color: #172033;
-        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", sans-serif;
+        font-family: "LinkR2 Instrument Sans", -apple-system, BlinkMacSystemFont, "SF Pro", "SF Pro Text", "SF Pro Display", system-ui, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
       }
       html.dark .boot-splash { color: #eef3ff; }
       .boot-splash img { width: 36px; height: 36px; border-radius: 10px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14); }

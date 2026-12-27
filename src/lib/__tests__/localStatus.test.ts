@@ -48,8 +48,10 @@ test("association errors take precedence and transient checks do not claim the c
     { status: "missing" },
   ];
   assert.equal(localMaterialStatus(file({ uploads: [receipt] }), checks), "association_error");
-  assert.equal(localMaterialStatus(file({ uploads: [receipt] }), [{ status: "error" }]), "uploaded");
-  assert.equal(localMaterialStatus(file({ uploads: [receipt] }), [{ status: "checking" }]), "uploaded");
+  assert.equal(localMaterialStatus(file({ uploads: [receipt] }), [{ status: "error" }]), "unverified");
+  assert.equal(localMaterialStatus(file({ uploads: [receipt] }), [{ status: "checking" }]), "unverified");
+  assert.equal(localMaterialStatus(file({ uploads: [receipt] }), [{status: "changed"}]), "cloud_changed");
+  assert.equal(localMaterialStatus(file({ uploads: [receipt] })), "unverified");
   assert.equal(isAssociationErrorMessage("对应的 R2 连接已不存在。"), true);
   assert.equal(isAssociationErrorMessage("无法更新云端回执。"), false);
 });
@@ -71,6 +73,8 @@ test("local status summaries include only nonzero categories in consistent order
       local_only: 2,
       uploaded: 1,
       locally_modified: 0,
+      cloud_changed: 0,
+      unverified: 0,
       cloud_missing: 3,
       association_error: 0,
     }),

@@ -1,5 +1,9 @@
+import { desktopFetch, desktopHeaders } from "./desktopAccess";
 import type { SystemFont } from "./fonts";
+import type { DownloadDestination } from "./downloadDestination";
+import type { DownloadOutcome } from "./operationResults";
 import { parseRetryAfter } from "./retry";
+import { normalizeBillingUsage } from "./usage";
 import type {
   AuthStatus,
   BatchTransferResult,
@@ -11,6 +15,7 @@ import type {
   ConnectionInfo,
   ConnectionInput,
   FileEntry,
+  LocalFileEntry,
   LocalFolderEntry,
   LocalListing,
   LocalReceiptMatch,
@@ -51,11 +56,6 @@ function quickUploadTargetQuery(target?: QuickUploadTarget): Record<string, stri
 
 let activeConnectionId = "";
 
-export function readDesktopSyncToken(): string | null {
-  const value = (window as Window & { __LINKR2_SYNC_TOKEN__?: unknown }).__LINKR2_SYNC_TOKEN__;
-  return typeof value === "string" && value.length > 0 ? value : null;
-}
-
 export function setActiveConnection(id: string) {
   activeConnectionId = id;
 }
@@ -86,7 +86,7 @@ async function request<T>(
 
   let response: Response;
   try {
-    response = await fetch(path, { credentials: "same-origin", ...init, headers });
+    response = await desktopFetch(path, { credentials: "same-origin", ...init, headers });
   } catch (cause) {
     // Callers rely on messageOf/errorCodeOf, so network failures must look like
     // API errors too instead of a bare TypeError from fetch.
@@ -222,7 +222,7 @@ export const api = {
     }),
 
   exportVaultBackup: async (): Promise<{ content: string; filename: string }> => {
-    const response = await fetch("/api/vault/backup", {
+    const response = await desktopFetch("/api/vault/backup", {
       credentials: "same-origin",
       headers: activeConnectionId ? { "x-r2-connection": activeConnectionId } : undefined,
     });
@@ -286,7 +286,7 @@ export const api = {
     const headers = new Headers();
     if (activeConnectionId) headers.set("x-r2-connection", activeConnectionId);
     headers.set("Content-Type", file.type || "application/octet-stream");
-    const response = await fetch(
+    const response = await desktopFetch(
       `/api/quick-upload/file${query({
         name: file.name || "drop-upload.bin",
         ...quickUploadTargetQuery(target),
@@ -340,13 +340,10 @@ export const api = {
       body: JSON.stringify({ action: "theme_sync", mode, theme }),
     }),
 
-  syncDesktopSession: (token: string) =>
+  syncDesktopSession: () =>
     request<{ ok: boolean; vault: VaultStatus; connections: ConnectionInfo[] }>(
       "/api/desktop/sync-session",
-      {
-        method: "POST",
-        body: JSON.stringify({ token }),
-      },
+      { method: "POST" },
     ),
 
   quickUploadHistory: () =>
@@ -453,7 +450,7 @@ export const api = {
   usage: (id: string, bucket: string, refresh = false) =>
     request<{ usage: Usage; quota: ConnectionInfo["quota"] }>(
       `/api/connections/${encodeURIComponent(id)}/usage${query({ bucket, refresh: refresh ? "1" : undefined })}`,
-    ),
+    ).then(result => ({ ...result, usage: normalizeBillingUsage(result.usage) })),
   /** Read-only quota preview; it never reserves bytes. */
   previewUpload: (
     connectionId: string,
@@ -597,14 +594,14 @@ export const api = {
       connectionId,
     ),
 
-  abortAllMultipartUploads: (bucket: string, connectionId?: string) =>
+  abortMultipartBatch: (bucket: string, uploads: IncompleteUpload[], connectionId?: string) =>
     request<{
       ok: true;
       aborted: number;
       failed: Array<{ key: string; uploadId: string; error: string }>;
     }>(
       `/api/buckets/${encodeURIComponent(bucket)}/multipart/abort-all`,
-      { method: "POST" },
+      { method: "POST", body: JSON.stringify(uploads.map(({key, uploadId}) => ({key, uploadId}))) },
       connectionId,
     ),
 
@@ -736,9 +733,36 @@ export const api = {
       options?.connectionId,
     ),
 
-  deleteObject: (bucket: string, key: string, connectionId?: string) =>
+  downloadToFolder: (
+    bucket: string,
+    items: Array<{ key: string; name: string }>,
+    destination: DownloadDestination,
+    connectionId?: string,
+  ) =>
+    request<DownloadOutcome>(
+      `/api/buckets/${encodeURIComponent(bucket)}/download-to-folder`,
+      {
+        method: "POST",
+        body: JSON.stringify(
+          destination.kind === "space"
+            ? {
+                items,
+                spaceId: destination.spaceId,
+                subpath: destination.subpath,
+              }
+            : { items, destinationDir: destination.path },
+        ),
+      },
+      connectionId,
+    ),
+
+  revealDownload: (id: string) => request<{ ok: boolean }>("/api/downloads/reveal", {
+    method: "POST", body: JSON.stringify({ id }),
+  }),
+
+  deleteObject: (bucket: string, key: string, connectionId?: string, etag?: string) =>
     request<{ deleted: boolean }>(
-      `/api/buckets/${encodeURIComponent(bucket)}/object${query({ key })}`,
+      `/api/buckets/${encodeURIComponent(bucket)}/object${query({ key, etag })}`,
       { method: "DELETE" },
       connectionId,
     ),
@@ -799,10 +823,10 @@ export const api = {
       connectionId,
     ),
 
-  deleteObjects: (bucket: string, keys: string[], connectionId?: string) =>
+  deleteObjects: (bucket: string, keys: string[], connectionId?: string, versions?: Record<string, string>) =>
     request<DeleteObjectsResult>(
       `/api/buckets/${encodeURIComponent(bucket)}/objects/delete`,
-      { method: "POST", body: JSON.stringify({ keys }) },
+      { method: "POST", body: JSON.stringify({ keys, versions }) },
       connectionId,
     ),
 
@@ -896,6 +920,12 @@ export const api = {
       method: "DELETE",
     }),
 
+  inspectLocal: (spaceId: string, files: { relativePath: string; version: string }[]) =>
+    request<{ files: LocalFileEntry[] }>("/api/local/inspect", {
+      method: "POST",
+      body: JSON.stringify({ spaceId, files }),
+    }),
+
   listLocal: (spaceId: string, subpath = "") =>
     request<LocalListing>(`/api/local/list${query({ spaceId, subpath })}`),
 
@@ -937,7 +967,7 @@ export const api = {
 
   importLocalFile: async (spaceId: string, subpath: string, file: File) => {
     const url = `/api/local/upload${query({ spaceId, subpath, name: file.name })}`;
-    const response = await fetch(url, {
+    const response = await desktopFetch(url, {
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": file.type || "application/octet-stream" },
@@ -958,30 +988,15 @@ export const api = {
 
   deleteLocalEntries: (
     spaceId: string,
-    relativePaths: string[],
-    alsoDeleteRemote?: Array<{ connectionId: string; bucket: string; key: string }>,
-    expectedFingerprints?: Record<string, string>,
-  ) =>
-    request<{
-      trashed: string[];
-      localErrors: Array<{ path: string; message: string }>;
-      remoteDeleted: number;
-      remoteErrors: Array<{ bucket: string; key: string; message: string }>;
-    }>("/api/local/delete", {
-      method: "POST",
-      body: JSON.stringify({
-        spaceId,
-        relativePaths,
-        ...(alsoDeleteRemote && alsoDeleteRemote.length > 0 ? { alsoDeleteRemote } : {}),
-        expectedFingerprints,
-      }),
-    }),
-
-  deleteLocalRemoteOnly: (connectionId: string, bucket: string, key: string) =>
-    request<{ ok: boolean }>("/api/local/remote-delete", {
-      method: "POST",
-      body: JSON.stringify({ connectionId, bucket, key }),
-    }),
+    items: Array<{ path: string; version: string; fingerprint?: string; intent: "local" }>,
+  ) => request<{
+    trashed: string[];
+    items: {path: string; code: string}[];
+    localErrors: {path: string; code: string; message: string}[];
+  }>("/api/local/delete", {
+    method: "POST",
+    body: JSON.stringify({ spaceId, items }),
+  }),
 
   revealLocalEntry: (spaceId: string, relativePath = "") =>
     request<{ ok: boolean }>("/api/local/reveal", {
@@ -994,9 +1009,12 @@ export const api = {
     relativePaths: string[];
     target?: QuickUploadTarget;
     trashLocalAfter?: boolean;
+    publishWebp?: boolean;
+    expectedVersions?: Record<string, string>;
     reuseExistingLink?: boolean;
     reusePaths?: string[];
     receiptKey?: string;
+    expectedUploadIds?: Record<string, string>;
     copyClipboard?: boolean;
   }) =>
     request<LocalPromoteResult>("/api/local/promote", {
@@ -1010,43 +1028,26 @@ export const api = {
       body: JSON.stringify({ connectionId, bucket, keys }),
     }),
 
-  verifyLocalReceipt: (connectionId: string, bucket: string, key: string) =>
-    request<{ status: "ok" | "missing" | "error"; etag?: string; size?: number; message?: string }>(
-      "/api/local/receipt/verify",
-      {
-        method: "POST",
-        body: JSON.stringify({ connectionId, bucket, key }),
-      },
-    ),
-
-  relocateLocalReceipt: (input: {
-    connectionId: string;
-    bucket: string;
-    key: string;
-    etag?: string;
-    fileSize?: number;
-  }) =>
+  verifyLocalReceipt: (spaceId: string, relativePath: string, receipt: UploadReceipt) =>
     request<{
-      found: boolean;
-      bucket?: string;
-      key?: string;
-      receipt?: UploadReceipt | null;
-    }>("/api/local/receipt/relocate", {
+      status: "ok" | "changed" | "unverified" | "missing" | "error";
+      code?: string; etag?: string; uploadEtag?: string; checkedAt?: string; message?: string;
+    }>("/api/local/receipt/verify", {
       method: "POST",
-      body: JSON.stringify(input),
+      body: JSON.stringify({ spaceId, relativePath, connectionId: receipt.connectionId, bucket: receipt.bucket, key: receipt.key, uploadId: receipt.uploadId }),
     }),
 
-  removeLocalReceipt: (connectionId: string, bucket: string, key: string) =>
+  removeLocalReceipt: (spaceId: string, relativePath: string, receipt: UploadReceipt) =>
     request<{ ok: boolean }>("/api/local/receipt/remove", {
       method: "POST",
-      body: JSON.stringify({ connectionId, bucket, key }),
+      body: JSON.stringify({ spaceId, relativePath, connectionId: receipt.connectionId, bucket: receipt.bucket, key: receipt.key, uploadId: receipt.uploadId }),
     }),
 
   localFileUrl: (spaceId: string, relativePath: string) =>
-    `/api/local/file${query({ spaceId, relativePath })}`,
+    `/preview-media/local/file${query({ spaceId, relativePath })}`,
 
   localThumbUrl: (spaceId: string, relativePath: string, size = 360) =>
-    `/api/local/thumb${query({ spaceId, relativePath, size: String(size) })}`,
+    `/preview-media/local/thumb${query({ spaceId, relativePath, size: String(size) })}`,
 };
 
 /**
@@ -1174,7 +1175,7 @@ export async function putFile(
         return await sendPut("/api/s3-put", blob, contentType, onProgress, {
           signal: options.signal,
           withCredentials: true,
-          extraHeaders: { "x-r2-target-url": url },
+          extraHeaders: Object.fromEntries(desktopHeaders({ "x-r2-target-url": url })),
         });
       } catch (proxyCause) {
         if (proxyCause instanceof Error && proxyCause.message === "NETWORK_CORS_ERROR") {

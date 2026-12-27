@@ -25,5 +25,5 @@ export function thumbnailUrl(
   });
   if (connectionId) params.set("connection", connectionId);
   if (cacheEpoch > 0) params.set("e", String(cacheEpoch));
-  return `/api/buckets/${encodeURIComponent(bucket)}/thumbnail?${params.toString()}`;
+  return `/preview-media/buckets/${encodeURIComponent(bucket)}/thumbnail?${params.toString()}`;
 }

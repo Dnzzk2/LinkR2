@@ -90,25 +90,11 @@ export function CodeBlock({
     return <CodeSkeleton lines={code.split("\n").length} />;
   }
 
-  if (!html) {
-    return (
-      <ScrollArea
-        axis={embedded ? "x" : "both"}
-        className={embedded ? "w-full" : "h-full"}
-        viewportClassName="preview-code-fallback p-4 pr-6 text-xs leading-relaxed animate-in fade-in-0 duration-200"
-      >
-        <pre className="m-0">{code}</pre>
-      </ScrollArea>
-    );
-  }
-
-  return (
-    <ScrollArea
-      axis={embedded ? "x" : "both"}
-      className={embedded ? "w-full" : "h-full"}
-      viewportClassName="preview-code animate-in fade-in-0 duration-200"
-    >
-      <div dangerouslySetInnerHTML={{ __html: html }} />
-    </ScrollArea>
+  const body = html ? (
+    <div className="preview-code" dangerouslySetInnerHTML={{ __html: html }} />
+  ) : (
+    <pre className="preview-code-fallback p-4">{code}</pre>
   );
+  if (embedded) return body;
+  return <ScrollArea className="h-full" viewportClassName="px-5 py-6 md:px-8">{body}</ScrollArea>;
 }

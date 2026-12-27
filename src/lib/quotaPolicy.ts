@@ -1,4 +1,10 @@
-import type { QuotaPolicy } from "@/types";
+import type { ConnectionQuota, QuotaPolicy } from "@/types";
+
+export const DEFAULT_ACCOUNT_QUOTA: ConnectionQuota = {
+  storageGB: 8,
+  classA: 800_000,
+  classB: 8_000_000,
+};
 
 export const DEFAULT_QUOTA_POLICY: QuotaPolicy = {
   blockUploads: true,
@@ -9,6 +15,6 @@ export const DEFAULT_QUOTA_POLICY: QuotaPolicy = {
   blockOnClassA: true,
   blockOnClassB: true,
   warningPercent: 80,
-  hardPercent: 100,
+  hardPercent: 90,
   unknownUsage: "allow",
 };

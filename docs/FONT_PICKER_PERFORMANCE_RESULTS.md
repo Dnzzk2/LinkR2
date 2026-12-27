@@ -68,9 +68,9 @@ response containing 1,000 families. The interface font picker then reported:
 
 ## Verification and limits
 
-- `pnpm run typecheck` passed.
-- `pnpm run test:web` passed with 120 tests.
-- `pnpm run desktop:test` passed with 89 Rust tests.
+- `npm run typecheck` passed.
+- `npm run test:web` passed with 120 tests.
+- `npm run desktop:test` passed with 89 Rust tests.
 - Not verified: VoiceOver announcements, real trackpad momentum scrolling, and
   pointer-driven hover accuracy were not exercised by this automated harness.
   The 1,000-font scenario verifies list scale only, not real font shaping.

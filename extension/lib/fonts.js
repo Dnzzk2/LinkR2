@@ -1,12 +1,21 @@
+export const SF_PRO_UI_FONT =
+  '-apple-system, BlinkMacSystemFont, "SF Pro", "SF Pro Text", "SF Pro Display", system-ui, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
 export const SYSTEM_UI_FONT =
   '-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
 export const SYSTEM_MONO_FONT =
-  'ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace';
+  'ui-monospace, "SF Mono", Menlo, Monaco, Consolas, "PingFang SC", monospace';
+const PLEX_LATIN_FONT = '"LinkR2 IBM Plex Sans"';
+// The extension bundles a UI-only subset of IBM Plex Sans SC. Its OFL Reserved
+// Font Name "Plex" requires renaming modified builds, so the subset is exposed
+// as "LinkR2 UI SC"; glyphs outside the subset fall back to the system CJK font.
+const PLEX_UI_SC_FONT = '"LinkR2 UI SC"';
+export const PLEX_UI_FONT = `${PLEX_LATIN_FONT}, ${PLEX_UI_SC_FONT}, ${SYSTEM_UI_FONT}`;
+export const PLEX_MONO_FONT = `"LinkR2 IBM Plex Mono", ${SYSTEM_MONO_FONT}`;
 
 export const UI_FONT_PRESETS = {
+  "sf-pro": { name: "SF Pro", family: SF_PRO_UI_FONT },
+  plex: { name: "IBM Plex Sans", family: PLEX_UI_FONT },
   system: { name: "系统默认", family: SYSTEM_UI_FONT },
-  geist: { name: "Geist", family: `"LinkR2 Geist", ${SYSTEM_UI_FONT}` },
-  inter: { name: "Inter", family: `"LinkR2 Inter", ${SYSTEM_UI_FONT}` },
   serif: {
     name: "宋体 / Georgia",
     family:
@@ -16,17 +25,10 @@ export const UI_FONT_PRESETS = {
 
 export const MONO_FONT_PRESETS = {
   system: { name: "系统默认", family: SYSTEM_MONO_FONT },
-  geist: {
-    name: "Geist Mono",
-    family: `"LinkR2 Geist Mono", ${SYSTEM_MONO_FONT}`,
-  },
-  jetbrains: {
-    name: "JetBrains Mono",
-    family: `"LinkR2 JetBrains Mono", ${SYSTEM_MONO_FONT}`,
-  },
+  plex: { name: "IBM Plex Mono", family: PLEX_MONO_FONT },
 };
 
-export const DEFAULT_FONTS = { ui: "system", mono: "system" };
+export const DEFAULT_FONTS = { ui: "sf-pro", mono: "system" };
 
 export function isLocalFontId(value) {
   return (
@@ -40,10 +42,11 @@ export function isLocalFontId(value) {
 
 export function normalizeFontId(role, value) {
   const table = role === "mono" ? MONO_FONT_PRESETS : UI_FONT_PRESETS;
-  if (typeof value !== "string") return "system";
+  const fallback = role === "mono" ? DEFAULT_FONTS.mono : DEFAULT_FONTS.ui;
+  if (typeof value !== "string") return fallback;
   const trimmed = value.trim();
   if (isLocalFontId(trimmed)) return `local:${trimmed.slice(6).trim()}`;
-  return Object.hasOwn(table, trimmed) ? trimmed : "system";
+  return Object.hasOwn(table, trimmed) ? trimmed : fallback;
 }
 
 export function normalizeFonts(raw) {
@@ -56,7 +59,9 @@ export function normalizeFonts(raw) {
 
 export function resolveFontFamily(role, id) {
   const table = role === "mono" ? MONO_FONT_PRESETS : UI_FONT_PRESETS;
-  const fallback = role === "mono" ? SYSTEM_MONO_FONT : SYSTEM_UI_FONT;
+  const fallback = role === "mono"
+    ? MONO_FONT_PRESETS[DEFAULT_FONTS.mono].family
+    : UI_FONT_PRESETS[DEFAULT_FONTS.ui].family;
   const safeId = normalizeFontId(role, id);
   if (isLocalFontId(safeId)) {
     return `${JSON.stringify(safeId.slice(6))}, ${fallback}`;
@@ -73,13 +78,13 @@ export function fontDisplayName(role, id) {
 
 export function hasCustomFont(fonts) {
   const norm = normalizeFonts(fonts);
-  return norm.ui !== "system" || norm.mono !== "system";
+  return norm.ui !== DEFAULT_FONTS.ui || norm.mono !== DEFAULT_FONTS.mono;
 }
 
-const BALANCED_PRESET_IDS = new Set(["system", "geist", "inter", "jetbrains"]);
+const BALANCED_PRESET_IDS = new Set(["sf-pro", "system", "plex"]);
 
 export function needsOpticalAlignment(fontId) {
-  const id = String(fontId || "system").trim();
+  const id = String(fontId || "").trim();
   return id.length > 0 && !BALANCED_PRESET_IDS.has(id);
 }
 

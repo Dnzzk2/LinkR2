@@ -79,11 +79,8 @@ pub fn save(window: &Window) {
         width: size.width,
         height: size.height,
     };
-    if let Some(parent) = path().parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    if let Ok(json) = serde_json::to_string_pretty(&state) {
-        let _ = fs::write(path(), json);
+    if let Ok(json) = serde_json::to_vec_pretty(&state) {
+        let _ = crate::private_fs::write_cache(&path(), &json);
     }
 }
 

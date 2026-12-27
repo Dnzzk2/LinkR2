@@ -1,5 +1,5 @@
 //! Cloudflare GraphQL usage for one connection, cached for five minutes.
-//! Only the monthly totals are computed here; the time series belongs to the
+//! Only current billing period totals are computed here; the time series belongs to the
 //! metrics endpoint.
 
 use std::collections::{HashMap, HashSet};
@@ -9,14 +9,14 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::{ledger, quota, s3, vault};
+use crate::{billing, ledger, quota, s3, vault};
 
 const ENDPOINT: &str = "https://api.cloudflare.com/client/v4/graphql";
 const TTL: Duration = Duration::from_secs(300);
 
 static CACHE: Mutex<Option<HashMap<String, (Instant, Value)>>> = Mutex::new(None);
 
-pub(crate) const CLASS_A: [&str; 17] = [
+pub(crate) const CLASS_A: [&str; 16] = [
     "ListBuckets",
     "ListObjects",
     "ListObjectsV2",
@@ -33,7 +33,6 @@ pub(crate) const CLASS_A: [&str; 17] = [
     "PutBucketEncryption",
     "PutBucketTagging",
     "PutObjectTagging",
-    "ListObjects",
 ];
 
 pub(crate) fn classify(action: &str) -> Option<char> {
@@ -119,14 +118,14 @@ struct StorageDimensions {
 }
 
 const QUERY: &str = r#"
-query R2Usage($accountTag: string!, $start: Time!, $end: Time!) {
+query R2Usage($accountTag: string!, $start: Time!, $storageStart: Time!, $end: Time!) {
   viewer {
     accounts(filter: { accountTag: $accountTag }) {
-      r2OperationsAdaptiveGroups(limit: 10000, filter: { datetime_geq: $start, datetime_leq: $end }) {
+      r2OperationsAdaptiveGroups(limit: 10000, filter: { datetime_geq: $start, datetime_lt: $end }) {
         sum { requests }
-        dimensions { actionType datetime }
+        dimensions { actionType }
       }
-      r2StorageAdaptiveGroups(limit: 10000, filter: { datetime_geq: $start, datetime_leq: $end }, orderBy: [datetime_DESC]) {
+      r2StorageAdaptiveGroups(limit: 10000, filter: { datetime_geq: $storageStart, datetime_lt: $end }, orderBy: [datetime_DESC]) {
         max { payloadSize metadataSize objectCount }
         dimensions { datetime bucketName }
       }
@@ -142,28 +141,10 @@ pub(crate) fn now_secs() -> u64 {
         .unwrap_or(0)
 }
 
-fn month_window() -> (String, String) {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let days = (now / 86_400) as i64;
-    let (year, month, _) = civil_from_days(days);
-    let start_days = days_from_civil(year, month, 1);
-    let start = format_iso(start_days as u64 * 86_400);
-    let end = format_iso(now);
-    (start, end)
-}
-
-fn current_hour_key() -> String {
-    let iso = format_iso(now_secs());
-    format!("{}:00:00.000Z", &iso[..13])
-}
-
 fn hour_key(value: &str) -> Option<String> {
     let trimmed = value.trim();
     let bytes = trimmed.as_bytes();
-    if bytes.len() >= 13 && bytes[10] == b'T' {
+    if bytes.len() >= 13 && bytes[10] == b'T' && bytes[..13].is_ascii() {
         return Some(format!("{}:00:00.000Z", &trimmed[..13]));
     }
     None
@@ -171,8 +152,7 @@ fn hour_key(value: &str) -> Option<String> {
 
 #[derive(Default)]
 struct StorageBucketSamples {
-    total_bytes: f64,
-    samples: f64,
+    daily_peaks: HashMap<String, f64>,
     latest_any: Option<(String, f64, f64)>,
     latest_complete: Option<(String, f64, f64)>,
 }
@@ -180,7 +160,8 @@ struct StorageBucketSamples {
 struct StorageUsageSummary {
     bucket_count: usize,
     storage_bytes: f64,
-    average_storage_bytes: f64,
+    byte_days: f64,
+    sample_days: usize,
     object_count: f64,
     buckets: Vec<Value>,
 }
@@ -192,6 +173,7 @@ struct StorageUsageSummary {
 fn aggregate_cloudflare_storage(
     groups: &[StorageGroup],
     current_hour: &str,
+    peak_cutoff: Option<u64>,
 ) -> StorageUsageSummary {
     let mut storage: HashMap<String, StorageBucketSamples> = HashMap::new();
     for group in groups {
@@ -207,13 +189,26 @@ fn aggregate_cloudflare_storage(
         let Some(hour) = hour_key(datetime) else {
             continue;
         };
-        let max = group.max.as_ref();
-        let bytes = max.and_then(|value| value.payload_size).unwrap_or(0.0)
-            + max.and_then(|value| value.metadata_size).unwrap_or(0.0);
-        let objects = max.and_then(|value| value.object_count).unwrap_or(0.0);
+        let Some(max) = group.max.as_ref() else {
+            continue;
+        };
+        let Some(payload_size) = max.payload_size else {
+            continue;
+        };
+        let bytes = payload_size + max.metadata_size.unwrap_or(0.0);
+        let objects = max.object_count.unwrap_or(0.0);
         let entry = storage.entry(bucket.clone()).or_default();
-        entry.total_bytes += bytes;
-        entry.samples += 1.0;
+        // Sum peaks per bucket and UTC day. Peaks in different buckets
+        // may not coincide, so this remains a conservative estimate.
+        // On renewal day the wider storage query also supplies the last
+        // completed hour. Only samples at or after renewal accrue to this bill.
+        if peak_cutoff.map_or(true, |start| {
+            time::OffsetDateTime::parse(datetime, &time::format_description::well_known::Rfc3339)
+                .is_ok_and(|sample| sample.unix_timestamp() >= start as i64)
+        }) {
+            let peak = entry.daily_peaks.entry(hour[..10].to_string()).or_default();
+            *peak = peak.max(bytes);
+        }
         if entry
             .latest_any
             .as_ref()
@@ -232,12 +227,14 @@ fn aggregate_cloudflare_storage(
     }
 
     let mut storage_bytes = 0f64;
-    let mut average_storage_bytes = 0f64;
+    let mut byte_days = 0f64;
+    let mut sample_days = HashSet::new();
     let mut object_count = 0f64;
     let mut buckets = Vec::new();
     for (name, entry) in &storage {
-        let average_bytes = entry.total_bytes / entry.samples.max(1.0);
-        average_storage_bytes += average_bytes;
+        let bucket_byte_days: f64 = entry.daily_peaks.values().sum();
+        byte_days += bucket_byte_days;
+        sample_days.extend(entry.daily_peaks.keys());
         let latest = entry.latest_complete.as_ref().or(entry.latest_any.as_ref());
         let (bytes, objects) = latest
             .map(|(_, bytes, objects)| (*bytes, *objects))
@@ -248,16 +245,22 @@ fn aggregate_cloudflare_storage(
             "name": name,
             "storageBytes": bytes,
             "objectCount": objects,
-            "averageStorageBytes": average_bytes,
+            "estimatedGBMonths": estimate_gb_months(bucket_byte_days, entry.daily_peaks.len()),
+            "sampleDays": entry.daily_peaks.len(),
         }));
     }
     StorageUsageSummary {
         bucket_count: storage.len(),
         storage_bytes,
-        average_storage_bytes,
+        byte_days,
+        sample_days: sample_days.len(),
         object_count,
         buckets,
     }
+}
+
+fn estimate_gb_months(byte_days: f64, samples: usize) -> Option<f64> {
+    (samples > 0).then_some(byte_days / 30.0 / 1_000_000_000.0)
 }
 
 pub(crate) fn civil_from_days(days: i64) -> (i64, u32, u32) {
@@ -350,15 +353,20 @@ pub fn record_operation(connection_id: Option<&str>, kind: char, count: u64) {
         return;
     };
     ledger::record_operation(&meta.account_key, kind, count);
-    let prefix = format!("local:{}:", meta.account_key);
+    increment_cached_ops(&meta.account_key, kind, count);
+}
+
+fn increment_cached_ops(account: &str, kind: char, count: u64) {
+    let prefix = format!("local:{account}:");
+    let analytics = format!("analytics:{account}");
     if let Ok(mut guard) = CACHE.lock() {
         if let Some(map) = guard.as_mut() {
             for (key, (_, payload)) in map.iter_mut() {
-                if !key.starts_with(&prefix) {
+                if key != &analytics && !key.starts_with(&prefix) {
                     continue;
                 }
                 if let Some(usage) = payload.get_mut("usage").and_then(Value::as_object_mut) {
-                    if usage.get("source").and_then(Value::as_str) != Some("local") {
+                    if usage.get("periodSource").and_then(Value::as_str) == Some("unknown") {
                         continue;
                     }
                     let field = if kind == 'A' { "classA" } else { "classB" };
@@ -370,6 +378,33 @@ pub fn record_operation(connection_id: Option<&str>, kind: char, count: u64) {
             }
         }
     }
+}
+
+fn apply_period(usage: &mut Value, period: billing::Period) {
+    usage["periodSource"] = json!(period.source);
+    usage["periodIssue"] = json!(period.issue);
+    usage["periodStart"] = json!(period.known().then(|| format_iso(period.start)));
+    usage["periodEnd"] = json!(period.known().then(|| format_iso(period.end)));
+    if !period.known() {
+        // Keep the current storage snapshot. Only cumulative values depend
+        // on the billing start, including per-bucket estimates.
+        for key in ["classA", "classB", "totalOps", "estimatedGBMonths", "sampleDays"] {
+            usage[key] = Value::Null;
+        }
+        usage["legacyOverlap"] = Value::Bool(false);
+        if let Some(buckets) = usage["buckets"].as_array_mut() {
+            for bucket in buckets {
+                bucket["estimatedGBMonths"] = Value::Null;
+                bucket["sampleDays"] = Value::Null;
+            }
+        }
+    }
+}
+
+fn matches_period(usage: &Value, period: billing::Period) -> bool {
+    usage["periodSource"] == period.source
+        && (!period.known() || (usage["periodStart"] == format_iso(period.start)
+            && usage["periodEnd"] == format_iso(period.end)))
 }
 
 pub async fn for_connection(
@@ -384,6 +419,8 @@ pub async fn for_connection(
         meta.bucket.clone().unwrap_or_default()
     };
     let analytics = vault::analytics_target(connection_id);
+    let now = now_secs();
+    let period = billing::resolve(&meta, analytics.as_ref(), now, refresh).await;
     let cache_key = if analytics.is_some() {
         format!("analytics:{}", meta.account_key)
     } else {
@@ -391,8 +428,14 @@ pub async fn for_connection(
     };
 
     if !refresh {
-        if let Some(cached) = read_cache(&cache_key) {
-            return Ok(cached);
+        if let Some(mut cached) = read_cache(&cache_key) {
+            let usage = &cached["usage"];
+            if matches_period(usage, period)
+                && usage["asOf"].as_str().and_then(|date| date.get(..10)) == format_iso(now).get(..10)
+            {
+                cached["usage"]["periodIssue"] = json!(period.issue);
+                return Ok(cached);
+            }
         }
     }
 
@@ -404,8 +447,10 @@ pub async fn for_connection(
     });
 
     if let Some((account_id, token)) = analytics {
-        let usage = fetch_cloudflare_usage(&account_id, &token).await?;
-        if let Some(storage) = usage.get("storageBytes").and_then(Value::as_f64) {
+        let mut usage = fetch_cloudflare_usage(&account_id, &token, period, now).await?;
+        apply_period(&mut usage, period);
+        if usage_storage_known(&usage) {
+            let storage = usage["storageBytes"].as_f64().unwrap_or_default();
             quota::book().observe(&cache_key, storage, Instant::now());
         }
         let payload = json!({ "usage": usage, "quota": quota_json });
@@ -413,8 +458,8 @@ pub async fn for_connection(
         return Ok(payload);
     }
 
-    // Local fallback: monthly operation ledger + optional current-bucket scan.
-    let mut snap = ledger::read_ledger(&meta.account_key);
+    // Local fallback: billing-period ledger + optional current-bucket scan.
+    let mut pages = 0;
     let mut storage_bytes = 0u64;
     let mut object_count = 0u64;
     let mut bucket_count = 0u64;
@@ -427,14 +472,17 @@ pub async fn for_connection(
             storage_bytes = scan.bytes;
             object_count = scan.objects;
             bucket_count = 1;
-            if scan.pages > 0 {
-                ledger::record_operation(&meta.account_key, 'A', scan.pages);
-                snap.class_a = snap.class_a.saturating_add(scan.pages);
-            }
+            pages = scan.pages;
         }
     }
 
-    let usage = json!({
+    let scanned = if bucket_count > 0 { &bucket[..] } else { "" };
+    let snap = ledger::observe(&meta.account_key, period, now, scanned, storage_bytes, pages)
+        .map_err(|_| UsageError::Upstream("无法读取或更新本地用量账本。".into()))?;
+    if pages > 0 {
+        increment_cached_ops(&meta.account_key, 'A', pages);
+    }
+    let mut usage = json!({
         "source": "local",
         "storageBytes": storage_bytes,
         "objectCount": object_count,
@@ -442,9 +490,12 @@ pub async fn for_connection(
         "classB": snap.class_b,
         "totalOps": snap.class_a.saturating_add(snap.class_b),
         "bucketCount": bucket_count,
-        "periodStart": snap.period_start,
-        "periodEnd": snap.period_end,
+        "estimatedGBMonths": estimate_gb_months(snap.byte_days, snap.sample_days as usize),
+        "sampleDays": snap.sample_days,
+        "legacyOverlap": snap.legacy_overlap,
+        "asOf": format_iso(now),
     });
+    apply_period(&mut usage, period);
     if !bucket.is_empty() {
         quota::book().observe(&cache_key, storage_bytes as f64, Instant::now());
     }
@@ -453,21 +504,117 @@ pub async fn for_connection(
     Ok(payload)
 }
 
-async fn fetch_cloudflare_usage(account_id: &str, token: &str) -> Result<Value, UsageError> {
+/// Storage persists across renewals. Ask for the last 24 hours in the
+/// first query even when the new period has no completed hour yet.
+fn usage_ranges(period: billing::Period, now: u64) -> impl Iterator<Item = (u64, u64, u64)> {
+    let yesterday = now.saturating_sub(86_400);
+    let start = if period.known() && period.start < now {
+        period.start
+    } else {
+        // GraphQL requires a non-empty range. Discard these operations below.
+        yesterday
+    };
+    analytics_ranges(start, now).map(move |(from, to)| {
+        let storage_from = if from == start { from.min(yesterday) } else { from };
+        (from, storage_from, to)
+    })
+}
+
+async fn fetch_cloudflare_usage(
+    account_id: &str,
+    token: &str,
+    period: billing::Period,
+    now: u64,
+) -> Result<Value, UsageError> {
     if account_id.len() != 32 || !account_id.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err(UsageError::Upstream(
             "连接缺少有效的 Cloudflare Account ID。".to_string(),
         ));
     }
 
-    let (start, end) = month_window();
-    let client = reqwest::Client::new();
+    let mut peak_cutoff = None;
+    let mut groups = Vec::new();
+    let mut operations = Vec::new();
+    let mut truncated = false;
+    for (from, storage_from, to) in usage_ranges(period, now) {
+        let account = fetch_usage_range(account_id, token, from, storage_from, to).await?;
+        if storage_from < period.start {
+            peak_cutoff = Some(period.start);
+        }
+        let storage = account.storage.ok_or_else(||
+            UsageError::Upstream("Cloudflare Analytics 没有返回存储数据。".to_string())
+        )?;
+        truncated |= storage.len() >= 10_000;
+        groups.extend(storage);
+        if period.known() && from >= period.start {
+            let ops = account.operations.ok_or_else(||
+                UsageError::Upstream("Cloudflare Analytics 没有返回操作数据。".to_string())
+            )?;
+            truncated |= ops.len() >= 10_000;
+            operations.extend(ops);
+        }
+    }
+    let current_hour = format_iso(now - now % 3600);
+    let storage = aggregate_cloudflare_storage(&groups, &current_hour, peak_cutoff);
+    let mut class_a = 0f64;
+    let mut class_b = 0f64;
+    for group in operations {
+        let requests = group.sum.and_then(|sum| sum.requests).unwrap_or(0.0);
+        match group
+            .dimensions
+            .and_then(|dimensions| dimensions.action_type)
+            .and_then(|action| classify(action.as_str()))
+        {
+            Some('A') => class_a += requests,
+            Some('B') => class_b += requests,
+            _ => {}
+        }
+    }
+
+    Ok(json!({
+        "source": "cloudflare",
+        "storageBytes": storage.storage_bytes,
+        "estimatedGBMonths": estimate_gb_months(storage.byte_days, storage.sample_days),
+        "sampleDays": storage.sample_days,
+        "truncated": truncated,
+        "objectCount": storage.object_count,
+        "classA": class_a,
+        "classB": class_b,
+        // Match the local fallback and the operations chart: Class A + B are
+        // the operations we can attribute to Cloudflare billing classes.
+        "totalOps": class_a + class_b,
+        "bucketCount": storage.bucket_count,
+        "buckets": storage.buckets,
+        "asOf": format_iso(now),
+    }))
+}
+
+/// Each GraphQL window is half-open and at most 30 days. The final day of
+/// a long billing month must neither drop the first day nor count the cut twice.
+pub(crate) fn analytics_ranges(start: u64, now: u64) -> impl Iterator<Item = (u64, u64)> {
+    const LIMIT: u64 = 30 * 86_400;
+    (start..now)
+        .step_by(LIMIT as usize)
+        .map(move |from| (from, (from + LIMIT).min(now)))
+}
+
+async fn fetch_usage_range(
+    account_id: &str,
+    token: &str,
+    start: u64,
+    storage_start: u64,
+    end: u64,
+) -> Result<Account, UsageError> {
+    let start = format_iso(start);
+    let storage_start = format_iso(storage_start);
+    let end = format_iso(end);
+    let client = crate::http_clients::metadata();
     let response = client
         .post(ENDPOINT)
         .bearer_auth(token)
         .json(&json!({
             "query": QUERY,
-            "variables": { "accountTag": account_id, "start": start, "end": end },
+            "variables": { "accountTag": account_id, "start": start, "storageStart": storage_start, "end": end },
         }))
         .timeout(Duration::from_secs(15))
         .send()
@@ -494,50 +641,14 @@ async fn fetch_cloudflare_usage(account_id: &str, token: &str) -> Result<Value, 
         )));
     }
 
-    let account = payload
+    payload
         .data
         .and_then(|data| data.viewer)
         .and_then(|viewer| viewer.accounts)
         .and_then(|accounts| accounts.into_iter().next())
         .ok_or_else(|| {
             UsageError::Upstream("Cloudflare Analytics 没有返回这个账户的数据。".to_string())
-        })?;
-
-    let storage = aggregate_cloudflare_storage(
-        account.storage.as_deref().unwrap_or(&[]),
-        &current_hour_key(),
-    );
-
-    let mut class_a = 0f64;
-    let mut class_b = 0f64;
-    for group in account.operations.unwrap_or_default() {
-        let requests = group.sum.and_then(|sum| sum.requests).unwrap_or(0.0);
-        match group
-            .dimensions
-            .and_then(|dimensions| dimensions.action_type)
-            .and_then(|action| classify(action.as_str()))
-        {
-            Some('A') => class_a += requests,
-            Some('B') => class_b += requests,
-            _ => {}
-        }
-    }
-
-    Ok(json!({
-        "source": "cloudflare",
-        "storageBytes": storage.storage_bytes,
-        "averageStorageBytes": storage.average_storage_bytes,
-        "objectCount": storage.object_count,
-        "classA": class_a,
-        "classB": class_b,
-        // Match the local fallback and the operations chart: Class A + B are
-        // the operations we can attribute to Cloudflare billing classes.
-        "totalOps": class_a + class_b,
-        "bucketCount": storage.bucket_count,
-        "buckets": storage.buckets,
-        "periodStart": start,
-        "periodEnd": end,
-    }))
+        })
 }
 
 pub fn evaluate_quota(
@@ -590,13 +701,16 @@ pub fn evaluate_quota(
     Ok(())
 }
 
+// A client limit is a guardrail, not a claim about the Cloudflare bill.
+// Keep both the current footprint and the already accrued estimate protected.
+fn guarded_bytes(usage: &Value) -> f64 {
+    let current = usage["storageBytes"].as_f64().unwrap_or_default();
+    let accrued = usage["estimatedGBMonths"].as_f64().unwrap_or_default() * 1_000_000_000.0;
+    current.max(accrued)
+}
+
 fn usage_storage_known(usage: &Value) -> bool {
-    usage.get("source").and_then(Value::as_str) == Some("cloudflare")
-        || usage
-            .get("bucketCount")
-            .and_then(Value::as_u64)
-            .unwrap_or(0)
-            > 0
+    usage["bucketCount"].as_u64().unwrap_or(0) > 0
 }
 
 fn usage_scope_key(meta: &vault::ConnectionMeta, bucket: &str) -> String {
@@ -616,8 +730,84 @@ fn unknown_usage_message(action: QuotaAction) -> String {
     format!("无法确认当前用量，已按偏好阻止{}。", action.label())
 }
 
+fn require_period(policy: &vault::QuotaPolicy, unknown: bool) -> Result<(), String> {
+    if unknown && policy.unknown_usage == "block"
+        && (policy.block_on_storage || policy.block_on_class_a || policy.block_on_class_b)
+    {
+        return Err("账期待确认，请同步 Cloudflare 账期或填写账单日。".into());
+    }
+    Ok(())
+}
+
 fn unknown_storage_message(action: QuotaAction) -> String {
     format!("无法确认当前存储用量，已按偏好阻止{}。", action.label())
+}
+
+pub(crate) const CHECK_PAUSED: &str = "额度保护已暂停校验";
+
+/// Serialize the policy decision and ledger increment with other Class B
+/// reads for this account. Never hold a network lane while checking usage:
+/// an uncached strict policy can itself need a bucket scan.
+pub(crate) async fn begin_download(id: &str, bucket: &str) -> Result<(), String> {
+    let Some(meta) = vault::connection_meta(Some(id)) else {
+        // Only the explicit loopback S3 test fixture runs without a vault.
+        #[cfg(test)]
+        if id == "test" {
+            return Ok(());
+        }
+        return Err("无法确认下载连接，请刷新后重试。".into());
+    };
+    let lane = format!("class-b-budget:{}", meta.account_key);
+    let _permit = crate::rate_limit::acquire_lane(&lane, 1).await;
+    assert_quota(Some(id), bucket, QuotaAction::Download, 0).await?;
+    record_operation(Some(id), 'B', 1);
+    Ok(())
+}
+
+/// Reserve a Class B attempt before each HEAD, including retries. Never issue
+/// an extra remote LIST merely to decide whether to check a local receipt.
+pub(crate) async fn begin_checked_head(id: &str, bucket: &str) -> Result<(), String> {
+    let meta = vault::connection_meta(Some(id)).ok_or(CHECK_PAUSED)?;
+    let lane = format!("class-b-budget:{}", meta.account_key);
+    let _permit = crate::rate_limit::acquire_lane(&lane, 1).await;
+    let policy = vault::quota_policy_typed();
+    let protected = policy.block_downloads || policy.block_uploads || policy.block_copies || policy.block_lists;
+    if protected {
+        let now = now_secs();
+        let analytics = vault::analytics_target(id);
+        let period = billing::resolve(&meta, analytics.as_ref(), now, false).await;
+        require_period(&policy, !period.known()).map_err(|_| CHECK_PAUSED.to_string())?;
+        let key = usage_scope_key(&meta, bucket);
+        let cached = read_cache(&key).filter(|value| matches_period(&value["usage"], period));
+        let data = if cached.is_some() || analytics.is_none() {
+            cached
+        } else {
+            for_connection(id, bucket, false).await.ok()
+        };
+        let usage = data.as_ref().and_then(|value| value.get("usage"));
+        if policy.unknown_usage == "block"
+            && (usage.is_some_and(|u| u["truncated"] == true)
+                || (analytics.is_some() && usage.is_none())
+                || (policy.block_on_storage && !usage.is_some_and(usage_storage_known)))
+        {
+            return Err(CHECK_PAUSED.into());
+        }
+        let local = if analytics.is_none() && period.known() {
+            Some(ledger::observe(&meta.account_key, period, now, "", 0, 0).map_err(|_| CHECK_PAUSED)?)
+        } else {
+            None
+        };
+        let class_a = local.as_ref().map(|s| s.class_a as f64).or_else(|| usage?.get("classA")?.as_f64());
+        let class_b = local.as_ref().map(|s| s.class_b as f64).or_else(|| usage?.get("classB")?.as_f64());
+        let (reserved, pending) = quota::book().overhead(&meta.account_key, Instant::now());
+        let storage = usage.map(guarded_bytes).unwrap_or_default() + reserved.saturating_add(pending) as f64;
+        // Automatic checks are optional even if interactive downloads are allowed.
+        let checks = vault::QuotaPolicy { block_downloads: true, ..policy };
+        evaluate_quota(&checks, &meta.quota, storage, class_a, class_b.map(|n| n+1.),
+            QuotaAction::Download, 0).map_err(|_| CHECK_PAUSED.to_string())?;
+    }
+    record_operation(Some(id), 'B', 1);
+    Ok(())
 }
 
 /// Enforce the user's quota policy before an S3 action without reserving. Storage
@@ -638,9 +828,8 @@ pub async fn assert_quota(
         return Ok(());
     }
 
-    if matches!(action, QuotaAction::Upload) {
-        // Upload checks use the same account-wide aggregation as routing
-        // previews. Other actions keep their existing per-connection scope.
+    if matches!(action, QuotaAction::Upload | QuotaAction::Copy) {
+        // Writes share the same account-wide aggregation as routing previews.
         let usage = combined_account_usage(&meta, bucket).await;
         match account_usage_decision(&policy, &usage, action) {
             Err(message) => return Err(message),
@@ -679,10 +868,14 @@ pub async fn assert_quota(
     let Some(usage) = payload.get("usage") else {
         return Ok(());
     };
+    require_period(&policy, usage["periodSource"] == "unknown")?;
     if !usage_storage_known(usage) && policy.block_on_storage && policy.unknown_usage == "block" {
         return Err(unknown_storage_message(action));
     }
-    let observed_storage = usage.get("storageBytes").and_then(Value::as_f64).unwrap_or(0.0);
+    if usage["truncated"] == true && policy.unknown_usage == "block" {
+        return Err(unknown_usage_message(action));
+    }
+    let observed_storage = guarded_bytes(usage);
     let (reserved, pending) = quota::book().overhead(&meta.account_key, Instant::now());
     let storage_bytes =
         observed_storage + (reserved.saturating_add(pending)) as f64;
@@ -694,7 +887,7 @@ pub async fn assert_quota(
         &meta.quota,
         storage_bytes,
         class_a,
-        class_b,
+        if matches!(action, QuotaAction::Download) { class_b.map(|n| n + 1.0) } else { class_b },
         action,
         expected_bytes,
     )
@@ -706,15 +899,16 @@ async fn reserve_bytes(
     key: quota::ReservationKey,
     bytes: u64,
     ttl: std::time::Duration,
+    action: QuotaAction,
 ) -> Result<quota::ReservationGrant, String> {
     let policy = vault::quota_policy_typed();
-    if !QuotaAction::Upload.blocked_by(&policy) {
+    if !action.blocked_by(&policy) {
         // The observe preset records usage but never reserves.
         return Ok(quota::ReservationGrant::skipped(key));
     }
 
     let usage = combined_account_usage(meta, bucket).await;
-    let enforce = match account_usage_decision(&policy, &usage, QuotaAction::Upload) {
+    let enforce = match account_usage_decision(&policy, &usage, action) {
         Err(message) => return Err(message),
         Ok(enforce) => enforce,
     };
@@ -725,6 +919,7 @@ async fn reserve_bytes(
     };
     let now = Instant::now();
     quota::book().reserve(quota::ReservationRequest {
+        action,
         key,
         bytes,
         ttl,
@@ -767,6 +962,7 @@ pub async fn reserve_part(
         reservation_key,
         size,
         quota::PART_RESERVATION_TTL,
+        QuotaAction::Upload,
     )
     .await
 }
@@ -796,8 +992,24 @@ pub async fn reserve_single(
         reservation_key,
         size,
         quota::SINGLE_RESERVATION_TTL,
+        QuotaAction::Upload,
     )
     .await
+}
+
+pub(crate) async fn reserve_copy(
+    id: &str,
+    bucket: &str,
+    key: &str,
+    growth: u64,
+) -> Result<(quota::ReservationGrant, String), String> {
+    let meta = vault::connection_meta(Some(id)).ok_or("对应的 R2 连接已不存在。")?;
+    let reservation = quota::ReservationKey::copy(&meta.account_key, id, bucket, key);
+    let scope = usage_scope_key(&meta, bucket);
+    let grant = reserve_bytes(
+        &meta, bucket, reservation, growth, quota::SINGLE_RESERVATION_TTL, QuotaAction::Copy,
+    ).await?;
+    Ok((grant, scope))
 }
 
 pub fn release_reservation(grant: &quota::ReservationGrant) {
@@ -874,6 +1086,7 @@ struct AccountUsage {
     class_b: Option<f64>,
     bucket_count: u64,
     storage_known: bool,
+    period_unknown: bool,
     fetch_failed: bool,
 }
 
@@ -885,23 +1098,22 @@ fn combine_local_usages(entries: &[(String, Value)]) -> AccountUsage {
         source: "local".to_string(),
         ..AccountUsage::default()
     };
-    let mut first = true;
     for (bucket, usage) in entries {
         if !seen.insert(bucket.as_str()) {
             continue;
         }
-        combined.storage_bytes += usage
-            .get("storageBytes")
-            .and_then(Value::as_f64)
-            .unwrap_or(0.0);
+        combined.storage_bytes += guarded_bytes(usage);
+        combined.period_unknown |= usage["periodSource"] == "unknown";
         combined.bucket_count += usage
             .get("bucketCount")
             .and_then(Value::as_u64)
             .unwrap_or(0);
-        if first {
-            combined.class_a = usage.get("classA").and_then(Value::as_f64);
-            combined.class_b = usage.get("classB").and_then(Value::as_f64);
-            first = false;
+        // Each scan increments the same account counters. Take the latest
+        // high-water marks rather than summing duplicates or freezing the first.
+        for (counter, name) in [(&mut combined.class_a, "classA"), (&mut combined.class_b, "classB")] {
+            if let Some(value) = usage[name].as_f64() {
+                *counter = Some(counter.unwrap_or_default().max(value));
+            }
         }
     }
     combined.storage_known = combined.bucket_count > 0;
@@ -934,18 +1146,16 @@ async fn combined_account_usage(
                     // Analytics is already account-wide and authoritative.
                     return AccountUsage {
                         source: "cloudflare".to_string(),
-                        storage_bytes: usage
-                            .get("storageBytes")
-                            .and_then(Value::as_f64)
-                            .unwrap_or(0.0),
+                        storage_bytes: guarded_bytes(usage),
                         class_a: usage.get("classA").and_then(Value::as_f64),
                         class_b: usage.get("classB").and_then(Value::as_f64),
                         bucket_count: usage
                             .get("bucketCount")
                             .and_then(Value::as_u64)
                             .unwrap_or(0),
-                        storage_known: true,
-                        fetch_failed: false,
+                        storage_known: usage_storage_known(usage),
+                        period_unknown: usage["periodSource"] == "unknown",
+                        fetch_failed: usage["truncated"] == true,
                     };
                 }
                 let key = if bucket.is_empty() {
@@ -996,6 +1206,7 @@ fn account_usage_decision(
     if !action.blocked_by(policy) {
         return Ok(false);
     }
+    require_period(policy, usage.period_unknown)?;
     if usage.fetch_failed {
         if policy.unknown_usage == "block" {
             return Err(unknown_usage_message(action));
@@ -1038,7 +1249,7 @@ fn evaluate_account_upload(
         .class_b
         .map(|value| percent(value, quota.class_b))
         .unwrap_or(0.0);
-    let usage_known = usage.storage_known && !usage.fetch_failed;
+    let usage_known = usage.storage_known && !usage.fetch_failed && !usage.period_unknown;
     let worst_percent = usage_known.then(|| {
         storage_percent
             .max(class_a_percent)
@@ -1172,11 +1383,123 @@ mod tests {
     use super::*;
 
     #[test]
+    fn long_month_splits_into_contiguous_half_open_requests() {
+        let day = 86_400;
+        let start = days_from_civil(2026, 12, 18) as u64 * day + 12_345;
+        let cut = start + 30 * day;
+        let end = start + 31 * day;
+        assert_eq!(analytics_ranges(start, start).count(), 0);
+        assert_eq!(analytics_ranges(start, cut).collect::<Vec<_>>(), [(start, cut)]);
+        let ranges = analytics_ranges(start, end).collect::<Vec<_>>();
+        assert_eq!(ranges, [(start, cut), (cut, end)]);
+        for (event, times) in [(start-1, 0), (start, 1), (cut, 1), (end-1, 1), (end, 0)] {
+            assert_eq!(ranges.iter().filter(|(a,b)| (*a..*b).contains(&event)).count(), times);
+        }
+        assert!(QUERY.contains("datetime_geq: $start, datetime_lt: $end"));
+        assert!(QUERY.contains("datetime_geq: $storageStart, datetime_lt: $end"));
+        let period = billing::Period { start, end, source: "subscription", issue: None };
+        assert_eq!(
+            usage_ranges(period, end - 1).collect::<Vec<_>>(),
+            [(start, start, cut), (cut, cut, end - 1)]
+        );
+    }
+
+    #[test]
+    fn renewal_keeps_current_storage_without_carrying_previous_usage() {
+        let start = days_from_civil(2027, 1, 18) as u64 * 86_400 + 600;
+        let period = billing::Period {
+            start,
+            end: start + 31 * 86_400,
+            source: "subscription",
+            issue: None,
+        };
+        let (from, storage_from, to) = usage_ranges(period, start).next().unwrap();
+        assert!(from < period.start); // No operations belong to this empty window.
+        assert_eq!((storage_from, to), (start - 86_400, start));
+        assert_eq!(
+            usage_ranges(period, start + 600).next(),
+            Some((start, start + 600 - 86_400, start + 600))
+        );
+        let groups: Vec<StorageGroup> = serde_json::from_value(json!([
+            {"max":{"payloadSize":90e9}, "dimensions":{"bucketName":"files","datetime":"2027-01-17T23:40:00Z"}},
+            {"max":{"payloadSize":50e9}, "dimensions":{"bucketName":"files","datetime":"2027-01-18T00:09:59Z"}},
+            {"max":{"payloadSize":3e9}, "dimensions":{"bucketName":"files","datetime":"2027-01-18T00:10:00Z"}}
+        ])).unwrap();
+        let hour = "2027-01-18T00:00:00.000Z";
+        let initial = aggregate_cloudflare_storage(&groups[..2], hour, Some(start));
+        assert_eq!(initial.storage_bytes, 90e9);
+        assert_eq!(initial.sample_days, 0);
+        assert!(initial.buckets[0]["estimatedGBMonths"].is_null());
+        let sampled = aggregate_cloudflare_storage(&groups, hour, Some(start));
+        assert_eq!(sampled.sample_days, 1);
+        assert_eq!(sampled.byte_days, 3e9);
+        assert_eq!(sampled.buckets[0]["estimatedGBMonths"], 0.1);
+        assert!(!usage_storage_known(&json!({"source":"cloudflare","bucketCount":0})));
+    }
+
+    #[test]
+    fn unconfirmed_dates_never_publish_calendar_totals_or_hide_current_storage() {
+        let now = days_from_civil(2027, 1, 1) as u64 * 86_400;
+        let mut usage = json!({
+            "storageBytes": 321, "classA": 5, "classB": 6, "totalOps": 11,
+            "estimatedGBMonths": 2, "sampleDays": 1,
+            "buckets": [{"name": "items", "storageBytes": 321, "estimatedGBMonths": 2}]
+        });
+        let unknown = billing::fallback(now, None);
+        apply_period(&mut usage, unknown);
+        assert_eq!(usage["storageBytes"], 321);
+        assert_eq!(usage["buckets"][0]["storageBytes"], 321);
+        assert!(usage["buckets"][0]["estimatedGBMonths"].is_null());
+        for key in ["periodStart", "periodEnd", "classA", "classB", "totalOps", "estimatedGBMonths", "sampleDays"] {
+            assert!(usage[key].is_null(), "{key}");
+        }
+        assert!(matches_period(&usage, unknown));
+        let confirmed = billing::fallback(now, Some(18));
+        assert!(!matches_period(&usage, confirmed));
+        apply_period(&mut usage, confirmed);
+        assert_eq!(usage["periodStart"], "2026-12-18T00:00:00.000Z");
+        assert_eq!(usage["periodEnd"], "2027-01-18T00:00:00.000Z");
+        assert!(!matches_period(&usage, unknown));
+    }
+
+    #[test]
+    fn missing_billing_day_respects_policy_and_current_storage_protection() {
+        let mut policy = vault::QuotaPolicy::default();
+        let quota = vault::Quota::default();
+        let usage = combine_local_usages(&[("items".into(), json!({
+            "periodSource": "unknown", "storageBytes": 1, "bucketCount": 1, "classA": null, "classB": null
+        }))]);
+        let check = |policy: &vault::QuotaPolicy, bytes| evaluate_account_upload(policy, &quota, &usage, 0, bytes);
+        assert!(check(&policy, 0).allowed);
+        assert!(!check(&policy, 0).usage_known);
+        assert!(!check(&policy, 10_000_000_000).allowed);
+        policy.unknown_usage = "block".into();
+        assert!(!check(&policy, 0).allowed);
+        assert!(check(&policy, 0).reason.unwrap().contains("账期"));
+    }
+
+    #[test]
     fn invalidate_snapshots_clears_cached_usage() {
         write_cache("invalidate-test", json!({ "usage": {} }));
         assert!(read_cache("invalidate-test").is_some());
         invalidate_snapshots();
         assert!(read_cache("invalidate-test").is_none());
+    }
+
+    #[test]
+    fn storage_uses_daily_peaks_not_hourly_averages_or_current_storage() {
+        let samples: Vec<StorageGroup> = serde_json::from_value(json!([
+            {"max":{"payloadSize": 15e9}, "dimensions":{"bucketName":"one", "datetime":"2026-12-17T09:00:00Z"}},
+            {"max":{"payloadSize": 2e9}, "dimensions":{"bucketName":"one", "datetime":"2026-12-17T10:00:00Z"}},
+            {"max":{"payloadSize": 0}, "dimensions":{"bucketName":"one", "datetime":"2026-12-18T10:00:00Z"}}
+        ])).unwrap();
+        let summary = aggregate_cloudflare_storage(&samples, "2026-12-18T11:00:00.000Z", None);
+        assert_eq!(summary.storage_bytes, 0.);
+        assert_eq!(summary.sample_days, 2);
+        assert_eq!(estimate_gb_months(summary.byte_days, summary.sample_days), Some(0.5));
+        assert_eq!(estimate_gb_months(0., 0), None);
+        assert_eq!(guarded_bytes(&json!({"estimatedGBMonths":0.5,"storageBytes":0})), 5e8);
+        assert_eq!(guarded_bytes(&json!({"estimatedGBMonths":0.5,"storageBytes":3e9})), 3e9);
     }
 
     #[test]
@@ -1201,6 +1524,7 @@ mod tests {
         let summary = aggregate_cloudflare_storage(
             account.storage.as_deref().unwrap_or(&[]),
             "2026-12-17T10:00:00.000Z",
+            None,
         );
         assert_eq!(summary.storage_bytes, 270.0);
         assert_eq!(summary.object_count, 6.0);
@@ -1221,6 +1545,7 @@ mod tests {
         let summary = aggregate_cloudflare_storage(
             account.storage.as_deref().unwrap_or(&[]),
             "2026-12-17T10:00:00.000Z",
+            None,
         );
         assert_eq!(summary.storage_bytes, 25.0);
         assert_eq!(summary.object_count, 4.0);
@@ -1242,6 +1567,7 @@ mod tests {
         let summary = aggregate_cloudflare_storage(
             account.storage.as_deref().unwrap_or(&[]),
             "2026-12-17T10:00:00.000Z",
+            None,
         );
         let snapshot = |name: &str| {
             summary
@@ -1263,7 +1589,7 @@ mod tests {
             class_a: 1000.0,
             class_b: 10_000.0,
         };
-        let balanced = vault::QuotaPolicy::default();
+        let balanced = vault::QuotaPolicy { hard_percent: 100, ..Default::default() };
 
         // Storage at 900 MB + 150 MB upload exceeds 1 GB (100% hard cap).
         assert!(evaluate_quota(
@@ -1334,6 +1660,7 @@ mod tests {
             class_b: Some(class_b),
             bucket_count: 1,
             storage_known: true,
+            period_unknown: false,
             fetch_failed: false,
         }
     }

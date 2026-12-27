@@ -6,13 +6,13 @@ import {
   CheckCircle2,
   Clock,
   Copy,
-  RefreshCw,
   RotateCcw,
   Search,
   X,
   XCircle,
 } from "lucide-react";
 
+import { RefreshIcon } from "@/components/RefreshIcon";
 import { MiddleTruncate } from "@/components/MiddleTruncate";
 import { PageHeader } from "@/components/PageHeader";
 import { SegmentedControl } from "@/components/SegmentedControl";
@@ -348,9 +348,10 @@ export function ActivityPage({
           size="sm"
           onClick={() => void load(true)}
           disabled={refreshing || loading}
-          className="btn-toolbar-secondary h-8 gap-1.5 rounded-lg px-3 text-xs font-medium"
+          aria-busy={refreshing || loading}
+          className="btn-toolbar-secondary h-8 gap-1.5 rounded-lg px-3 text-xs font-medium disabled:pointer-events-auto disabled:opacity-100"
         >
-          <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} />
+          <RefreshIcon busy={refreshing} />
           {t("刷新")}
         </Button>
       </PageHeader>
@@ -547,7 +548,7 @@ export function ActivityPage({
           {loading ? (
             <ActivityListSkeleton />
           ) : events.length === 0 ? (
-            <div className="flex min-h-[320px] flex-col items-center justify-center gap-2 px-6 py-12 text-center">
+            <div className="data-empty-in flex min-h-[320px] flex-col items-center justify-center gap-2 px-6 py-12 text-center">
               <span className="flex size-10 items-center justify-center rounded-xl bg-muted text-muted-foreground">
                 <Activity className="size-4" />
               </span>
@@ -557,7 +558,7 @@ export function ActivityPage({
               </p>
             </div>
           ) : filtered.length === 0 ? (
-            <div className="flex min-h-[320px] flex-col items-center justify-center gap-2.5 px-6 py-12 text-center">
+            <div className="data-empty-in flex min-h-[320px] flex-col items-center justify-center gap-2.5 px-6 py-12 text-center">
               <span className="flex size-10 items-center justify-center rounded-xl bg-muted text-muted-foreground">
                 <Search className="size-4" />
               </span>
@@ -573,7 +574,7 @@ export function ActivityPage({
               </Button>
             </div>
           ) : (
-            <div>
+            <div className="data-refresh-in">
               {grouped.map((group, groupIndex) => (
                 <div
                   key={group.key}
@@ -971,7 +972,7 @@ export function ActivityPage({
 
 function ActivityListSkeleton() {
   return (
-    <div className="divide-y divide-border/50" aria-hidden>
+    <div className="data-placeholder divide-y divide-border/50" aria-hidden>
       {Array.from({ length: 7 }, (_, index) => (
         <div key={index} className={cn(ROW_GRID, "px-5 py-3")}>
           <div className="size-3.5 animate-pulse rounded-full bg-muted" />

@@ -1,7 +1,8 @@
-import type { ReactNode } from "react";
+import { useSyncExternalStore, type ReactNode } from "react";
 import { Languages } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { prefersReducedMotion, subscribeMotion } from "@/lib/motion";
 import { useI18n } from "@/lib/i18n";
 import { ASCII_SETTINGS, ButterflyEffect } from "./ButterflyEffect";
 
@@ -28,32 +29,30 @@ export function GateSplitLayout({
   children: ReactNode;
 }) {
   const { locale, toggleLocale } = useI18n();
+  const reduced = useSyncExternalStore(subscribeMotion, prefersReducedMotion, () => true);
 
   return (
-    <div className="app-gate app-shell relative min-h-dvh p-2.5 sm:p-3">
-      {/* Thin outer-bezel drag strip above the glass sheet; keeps controls unobstructed */}
-      <div aria-hidden data-window-drag className="absolute inset-x-0 top-0 h-3" />
-      <div className="glass-stage relative grid min-h-[calc(100dvh-1.25rem-var(--gate-inset,0px))] overflow-hidden rounded-[20px] p-2.5 sm:min-h-[calc(100dvh-1.5rem-var(--gate-inset,0px))] md:grid-cols-[1.02fr_0.98fr] md:gap-4">
-        {/* In-sheet drag strip sitting in the same stacking context BELOW top-left (z-20) and top-right (z-30) controls */}
-        <div aria-hidden data-window-drag className="absolute inset-x-0 top-0 z-10 h-12" />
-        <div className="absolute top-4 right-4 z-30 flex items-center gap-1">
+    <div className="app-gate app-shell flex h-dvh md:p-2.5">
+      <div className="glass-stage relative flex min-w-0 flex-1 flex-col overflow-hidden md:rounded-2xl">
+        <header data-window-drag className="gate-header flex h-12 shrink-0 items-center justify-end gap-1 border-b border-border/60 bg-transparent px-4">
           {topRight}
           <Button
             type="button"
             variant="ghost"
             size="sm"
-            className="min-w-16 justify-center gap-1.5 rounded-full text-muted-foreground hover:text-foreground"
+            className="glass-pill h-8 min-w-16 justify-center gap-1.5 rounded-lg text-muted-foreground hover:text-foreground"
             onClick={toggleLocale}
             aria-label={locale === "zh" ? "Switch to English" : "切换到中文"}
           >
             <Languages />
             {locale === "zh" ? "EN" : "中文"}
           </Button>
-        </div>
-
-        {/* Desktop: this panel starts below the native macOS traffic lights
-            (see `html[data-tauri] .gate-media` in styles.css). */}
-        <div className="gate-media relative isolate z-20 h-64 overflow-hidden rounded-[14px] bg-black [clip-path:inset(0_round_14px)] md:h-auto">
+        </header>
+        <div className="app-scroll grid min-h-0 flex-1 overflow-y-auto p-2.5 md:grid-cols-[minmax(0,1.02fr)_minmax(0,0.98fr)] md:grid-rows-[minmax(0,1fr)] md:gap-4 md:overflow-hidden">
+        <div className="gate-media relative isolate h-64 overflow-hidden rounded-[14px] bg-muted [clip-path:inset(0_round_14px)] md:h-auto">
+          {reduced ? (
+            <img src={BUTTERFLY_POSTER} alt="" className="absolute inset-0 size-full object-cover" />
+          ) : (
           <ButterflyEffect
             src={BUTTERFLY_VIDEO}
             poster={BUTTERFLY_POSTER}
@@ -61,8 +60,8 @@ export function GateSplitLayout({
             playbackRate={0.6}
             className="absolute -inset-px"
           />
+          )}
           <div className="pointer-events-none absolute -inset-px bg-gradient-to-t from-black/80 via-black/20 to-black/25" />
-          <div aria-hidden data-window-drag className="absolute inset-x-0 top-0 z-10 h-12" />
 
           {heroTop ? (
             <div className="absolute inset-x-0 top-0 z-20 flex items-center justify-between p-5 text-white/80 md:p-8">
@@ -78,9 +77,10 @@ export function GateSplitLayout({
           </div>
         </div>
 
-        <main className="flex flex-col justify-center px-4 py-8 sm:px-6 md:px-10 lg:px-14">
-          <div className="mx-auto w-full max-w-md">{children}</div>
+        <main className="app-scroll flex min-w-0 flex-col px-4 py-6 sm:px-6 md:min-h-0 md:overflow-y-auto lg:px-12 [@media(max-height:720px)]:py-3">
+          <div className="m-auto w-full max-w-md shrink-0">{children}</div>
         </main>
+        </div>
       </div>
     </div>
   );

@@ -10,6 +10,7 @@
  */
 
 import { spawn, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import {
   chmodSync,
   closeSync,
@@ -32,7 +33,6 @@ const dataDir = join(localDir, "data");
 const logPath = join(localDir, "seaweedfs.log");
 
 const S3_PORT = 8333;
-const API_PORT = 8788;
 const BUCKET = "r2-lab";
 const ACCESS_KEY = "r2lab";
 const SECRET_KEY = "r2labsecret";
@@ -242,19 +242,35 @@ try {
   process.exit(1);
 }
 
-const appEnv = {
+// Detached children lose their controlling terminal. Generate the API code
+// here and send it only to the terminal and the API, never to Vite or logs.
+const apiEnv = {
   ...process.env,
+  R2LAB_DESKTOP_TOKEN: process.env.R2LAB_DESKTOP_TOKEN || randomBytes(32).toString("hex"),
+};
+if (!process.env.R2LAB_DESKTOP_TOKEN) {
+  try {
+    writeFileSync("/dev/tty", "LinkR2 本次运行的浏览器访问码（请勿分享） " + apiEnv.R2LAB_DESKTOP_TOKEN + "\n", { flag: "a" });
+  } catch {
+    console.error("没有可用终端。请为本次运行提供 R2LAB_DESKTOP_TOKEN。");
+    shutdown(1);
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    process.exit(1);
+  }
+}
+Object.assign(apiEnv, {
   R2_ENDPOINT: `http://127.0.0.1:${S3_PORT}`,
   R2_REGION: "us-east-1",
   R2_ACCESS_KEY_ID: ACCESS_KEY,
   R2_SECRET_ACCESS_KEY: SECRET_KEY,
   R2_BUCKET: BUCKET,
   R2_ACCOUNT_ID: "",
-  PORT: String(API_PORT),
-};
+});
+const webEnv = { ...process.env };
+delete webEnv.R2LAB_DESKTOP_TOKEN;
 
-track(spawn("npm", ["run", "dev:api"], { cwd: root, detached: true, stdio: "inherit", env: appEnv }), "api");
-track(spawn("npm", ["run", "dev:web"], { cwd: root, detached: true, stdio: "inherit", env: appEnv }), "web");
+track(spawn("npm", ["run", "dev:api"], { cwd: root, detached: true, stdio: "inherit", env: apiEnv }), "api");
+track(spawn("npm", ["run", "dev:web"], { cwd: root, detached: true, stdio: "inherit", env: webEnv }), "web");
 
 console.log(`
   r2-lab 本地模式

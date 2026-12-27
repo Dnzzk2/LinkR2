@@ -52,7 +52,7 @@ export function CsvPreview({
 
   if (loading) {
     return (
-      <div className="flex h-[65vh] items-center justify-center p-6">
+      <div className="flex h-full items-center justify-center p-6">
         <p className="text-sm text-muted-foreground">{t("解析表格…")}</p>
       </div>
     );
@@ -60,20 +60,22 @@ export function CsvPreview({
 
   if (rows.length === 0) {
     return (
-      <div className="flex h-[65vh] items-center justify-center p-6">
+      <div className="flex h-full items-center justify-center p-6">
         <p className="text-sm text-muted-foreground">{t("没有可展示的数据。")}</p>
       </div>
     );
   }
 
   const [header, ...body] = rows;
+  const columns = Array.from({ length: Math.max(...rows.map(row => row.length)) },
+    (_, index) => header[index] || String(index + 1));
 
   return (
-    <ScrollArea axis="both" className="h-full" viewportClassName="pb-4">
-      <table className="preview-table">
+    <ScrollArea axis="y" className="h-full" viewportClassName="pb-4">
+      <table className="preview-table text-data-table">
         <thead>
           <tr>
-            {header.map((cell, index) => (
+            {columns.map((cell, index) => (
               <th key={index}>{cell || " "}</th>
             ))}
           </tr>
@@ -81,8 +83,8 @@ export function CsvPreview({
         <tbody>
           {body.map((row, rowIndex) => (
             <tr key={rowIndex}>
-              {header.map((_, cellIndex) => (
-                <td key={cellIndex}>{row[cellIndex] ?? ""}</td>
+              {columns.map((_, cellIndex) => (
+                <td key={cellIndex} data-label={columns[cellIndex]}>{row[cellIndex] ?? ""}</td>
               ))}
             </tr>
           ))}

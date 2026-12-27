@@ -29,7 +29,7 @@ export function attachGridMarquee(
   scrollContainer: HTMLElement,
   deps: {
     latestSelectionRef: RefObject<MarqueeSelectionSnapshot>;
-    itemRefs: RefObject<Map<string, HTMLDivElement>>;
+    itemRefs: RefObject<ReadonlyMap<string, HTMLElement>>;
     anchorFileKey: RefObject<string | null>;
     suppressNextClickRef: RefObject<boolean>;
     cancelPendingClick: () => void;

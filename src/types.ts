@@ -34,14 +34,6 @@ export type ConnectionIssue = {
   message: string;
 };
 
-/** Progress of the streamed ZIP download shown in the corner notice. */
-export type ArchiveJob = {
-  count: number;
-  bytes: number;
-  status: "running" | "error";
-  error?: string;
-};
-
 export type AuthStatus = {
   required: boolean;
   authenticated: boolean;
@@ -77,6 +69,7 @@ export type ConnectionInfo = {
   region: string;
   bucket?: string;
   quota: ConnectionQuota;
+  manualAnchorDay?: number;
   hasAnalyticsToken: boolean;
   /** Public HTTP prefix used to build permanent links, e.g. https://cdn.example.com */
   publicBaseUrl?: string;
@@ -98,6 +91,7 @@ export type ConnectionInput = {
   deriveS3FromToken?: boolean;
   bucket?: string;
   quota?: Partial<ConnectionQuota>;
+  manualAnchorDay?: number | null;
   analyticsToken?: string;
   publicBaseUrl?: string;
   publicBaseUrls?: Record<string, string>;
@@ -116,20 +110,31 @@ export type Usage = {
   source: "cloudflare" | "local";
   series?: UsagePoint[];
   storageBytes: number;
-  averageStorageBytes?: number;
+  /** Observed UTC daily peaks / 30. Null means no storage observation. */
+  estimatedGBMonths?: number | null;
+  sampleDays?: number | null;
+  periodSource?: "subscription" | "billable" | "anchor" | "manual" | "unknown";
+  /** Only a safe reason code is returned. A transient error may retain confirmed dates. */
+  periodIssue?: "noToken" | "accessDenied" | "timeout" | "unavailable" | "noR2"
+    | "noCurrentPeriod" | "conflictingPeriods" | null;
+  asOf?: string;
+  legacyOverlap?: boolean;
+  truncated?: boolean;
   objectCount: number;
   classA: number | null;
   classB: number | null;
-  totalOps: number;
+  totalOps: number | null;
   bucketCount: number;
   /** Per-bucket storage snapshots when Cloudflare Analytics is the source. */
   buckets?: Array<{
     name: string;
     storageBytes: number;
     objectCount: number;
-    averageStorageBytes?: number;
+    estimatedGBMonths?: number | null;
+    sampleDays?: number | null;
   }>;
   periodStart: string | null;
+  /** Exclusive end of the billing window, independent of the sample time. */
   periodEnd: string | null;
 };
 
@@ -268,7 +273,7 @@ export type BatchTransferOrigin = {
 
 export type DeleteObjectsResult = {
   deleted: string[];
-  errors: Array<{ key?: string; code?: string; message?: string }>;
+  errors: Array<{ key?: string; code?: string; message?: string; retryable?: boolean }>;
 };
 
 export type FileKind =
@@ -476,6 +481,8 @@ export type LocalSpaceSummary = {
 };
 
 export type UploadReceipt = {
+  processed?: boolean;
+  uploadId?: string;
   connectionId: string;
   bucket: string;
   key: string;
@@ -488,11 +495,15 @@ export type UploadReceipt = {
 };
 
 export type LocalFolderEntry = {
+  version?: string;
   relativePath: string;
   name: string;
 };
 
 export type LocalFileEntry = {
+  metadataPending?: boolean;
+  version?: string;
+  fingerprint?: string;
   relativePath: string;
   name: string;
   size: number;

@@ -33,6 +33,15 @@ window.addEventListener("resize", () => {
   }, 160);
 });
 
+function trackSidebar(event: TransitionEvent) {
+  if (event.propertyName !== "margin-left" || !(event.target instanceof Element) ||
+      !event.target.classList.contains("app-main")) return;
+  document.documentElement.toggleAttribute("data-sidebar-transition", event.type === "transitionrun");
+}
+for (const name of ["transitionrun", "transitionend", "transitioncancel"] as const) {
+  document.addEventListener(name, trackSidebar);
+}
+
 const container = document.getElementById("root");
 
 if (!container) {
@@ -43,7 +52,7 @@ createRoot(container).render(
   <StrictMode>
     <I18nProvider>
       <FontProvider>
-        <TooltipProvider delayDuration={800} skipDelayDuration={0} disableHoverableContent>
+        <TooltipProvider delayDuration={400} skipDelayDuration={0} disableHoverableContent>
           {isPopover ? <TrayPopoverApp /> : <App />}
         </TooltipProvider>
       </FontProvider>

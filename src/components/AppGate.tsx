@@ -8,7 +8,8 @@ import { GateSplitLayout } from "@/components/GateSplitLayout";
 import { Onboarding } from "@/components/Onboarding";
 import { ONBOARDING_STEPS, type OnboardingStep } from "@/lib/onboardingSteps";
 import { VaultGate } from "@/components/VaultGate";
-import { WindowDragStrip } from "@/components/WindowDragStrip";
+import { Input } from "@/components/ui/input";
+import { setStandaloneToken } from "@/lib/desktopAccess";
 import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import type { UseVaultSessionApi } from "@/hooks/useVaultSession";
@@ -55,41 +56,59 @@ export function AppGate({
   } = session;
   const [onboardingStep, setOnboardingStep] = useState<OnboardingStep>("welcome");
 
-  const frame = (content: ReactNode) => (
-    <>
-      <WindowDragStrip />
-      {content}
-    </>
-  );
+  const [accessAttempted, setAccessAttempted] = useState(false);
 
-  if (booting) {
-    return frame(
-      <div className="app-gate flex min-h-dvh flex-col items-center justify-center gap-4 bg-background">
-        <Brand />
-        <span className="text-sm text-muted-foreground">{t("加载中…")}</span>
-      </div>,
-    );
-  }
-
-  if (bootError) {
-    return frame(
-      <div className="app-gate flex min-h-dvh items-center justify-center bg-muted p-6">
-        <div className="w-full max-w-sm rounded-xl border border-border bg-card p-6">
-          <h1 className="text-base font-medium">{t("连接失败")}</h1>
-          <p className="mt-2 text-sm text-muted-foreground">{bootError}</p>
-          <Button className="mt-4 w-full" onClick={() => void bootstrap()}>
-            {t("重试")}
-          </Button>
+  if (booting || bootError || !vault) {
+    const browserAccess = session.accessRequired && !("__TAURI_INTERNALS__" in window);
+    return (
+      <div className="app-gate app-shell flex min-h-dvh md:p-2.5">
+        <div className="glass-stage flex min-w-0 flex-1 flex-col overflow-hidden md:rounded-2xl">
+          <header data-window-drag className="gate-header flex h-12 shrink-0 items-center border-b border-border/60 bg-transparent px-4">
+            <Brand className="[&_img]:size-6" />
+          </header>
+          <main className="grid flex-1 place-items-center p-6">
+            {booting || !bootError ? (
+              <span role="status" className="text-sm text-muted-foreground">{t("加载中…")}</span>
+            ) : browserAccess ? (
+              <form
+                className="w-full max-w-sm space-y-4"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const input = event.currentTarget.elements.namedItem("access") as HTMLInputElement;
+                  setStandaloneToken(input.value);
+                  input.value = "";
+                  setAccessAttempted(true);
+                  void bootstrap();
+                }}
+              >
+                <h1 className="text-xl font-semibold tracking-tight">{t("连接本机 LinkR2")}</h1>
+                <p className="text-sm leading-relaxed text-muted-foreground" id="access-help">
+                  {t("请粘贴启动 LinkR2 的终端里显示的浏览器访问码。刷新页面后需要重新输入。")}
+                </p>
+                <label className="grid gap-2 text-sm font-medium">
+                  {t("浏览器访问码")}
+                  <Input
+                    name="access" type="password" required autoFocus autoComplete="off"
+                    spellCheck={false} aria-describedby="access-help" aria-invalid={accessAttempted}
+                  />
+                </label>
+                {accessAttempted ? (
+                  <p role="alert" className="text-sm text-destructive">{t("访问码不匹配，请使用本次启动时的访问码。")}</p>
+                ) : null}
+                <Button className="w-full" type="submit">{t("连接本机服务")}</Button>
+              </form>
+            ) : (
+              <div className="w-full max-w-sm">
+                <h1 className="text-base font-medium">{t("连接失败")}</h1>
+                <p role="alert" className="mt-2 text-sm text-muted-foreground">
+                  {session.accessRequired ? t("桌面会话已断开，请重启 LinkR2。") : bootError}
+                </p>
+                <Button className="mt-4 w-full" onClick={() => void bootstrap()}>{t("重试")}</Button>
+              </div>
+            )}
+          </main>
         </div>
-      </div>,
-    );
-  }
-
-  if (!vault) {
-    return frame(
-      <div className="app-gate flex min-h-dvh items-center justify-center bg-background text-sm text-muted-foreground">
-        {t("加载中…")}
-      </div>,
+      </div>
     );
   }
 
@@ -128,19 +147,19 @@ export function AppGate({
     ) : onboardingStep === "welcome" ? (
       <>
         <p className="font-display max-w-[460px] text-4xl leading-[0.94] tracking-tight md:text-6xl">
-          Your <span className="text-[#bfd5f4]">R2</span>,
+          Start <span className="text-[#bfd5f4]">local.</span>
           <br />
-          <em className="italic text-white/70">locally </em>
-          <em className="italic text-[#bfd5f4]">owned.</em>
+          <em className="italic text-white/70">Share </em>
+          <em className="italic text-[#bfd5f4]">when ready.</em>
         </p>
         <p className="mt-3 hidden text-sm text-white/70 md:block">
           {locale === "en" ? (
             <>
-              Zero cloud relay — <span className="text-[#bfd5f4]">AES-GCM</span> encrypted on this Mac
+              Connect <span className="text-[#bfd5f4]">Cloudflare R2</span> whenever you need it
             </>
           ) : (
             <>
-              零云端中转，<span className="text-[#bfd5f4]">AES-GCM</span> 加密仅存于本机
+              需要发布时，随时连接 <span className="text-[#bfd5f4]">Cloudflare R2</span>
             </>
           )}
         </p>
@@ -176,11 +195,11 @@ export function AppGate({
         <p className="mt-3 hidden text-sm text-white/70 md:block">
           {locale === "en" ? (
             <>
-              Stay effortlessly within <span className="text-[#bfd5f4]">Cloudflare&apos;s free tier</span>
+              Set limits on <span className="text-[#bfd5f4]">LinkR2</span> requests
             </>
           ) : (
             <>
-              轻松守住 <span className="text-[#bfd5f4]">Cloudflare 免费额度</span>边界
+              为 <span className="text-[#bfd5f4]">LinkR2</span> 发起的请求设置限额
             </>
           )}
         </p>
@@ -204,9 +223,10 @@ export function AppGate({
                 onClick={() => {
                   if (clickable) setOnboardingStep(id);
                 }}
-                aria-label={id}
+                aria-label={t(id === "welcome" ? "了解 LinkR2" : id === "connection" ? "连接 R2 账号" : "额度保护")}
+                aria-current={isActive ? "step" : undefined}
                 className={cn(
-                  "h-1.5 rounded-full transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]",
+                  "h-1.5 rounded-full transition-[width,background-color] duration-[var(--duration-sm)] ease-[var(--ease-out-strong)] motion-reduce:transition-none",
                   isActive
                     ? "w-9 bg-[#bfd5f4]"
                     : isDone
@@ -224,7 +244,7 @@ export function AppGate({
       </>
     );
 
-    const topRight = inVaultGate ? undefined : (
+    const topRight = inVaultGate || (onboardingStep === "welcome" && !connections.length) ? undefined : (
       <Button
         type="button"
         variant="ghost"

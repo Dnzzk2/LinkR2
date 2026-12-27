@@ -1,5 +1,16 @@
-(() => {
+(async () => {
   if (window.top !== window) return;
+
+  // On paused sites, leave the DOM and page listeners untouched.
+  const bootstrap = Symbol();
+  globalThis.__linkr2Bootstrap = bootstrap;
+  let initialState;
+  try {
+    initialState = await chrome.runtime.sendMessage({ type: "GET_CAPTURE_STATE" });
+  } catch {
+    return;
+  }
+  if (globalThis.__linkr2Bootstrap !== bootstrap || !initialState || initialState.disabled) return;
 
   // Tear down any previous instance in the same world AND supersede any orphaned
   // isolated world left behind after reloading the unpacked extension.
@@ -28,31 +39,74 @@
     "(prefers-reduced-motion: reduce)",
   );
 
+  // The content script runs without module imports. Keep these in sync with lib/fonts.js.
+  const DEFAULT_UI_FONT =
+    '-apple-system, BlinkMacSystemFont, "SF Pro", "SF Pro Text", "SF Pro Display", system-ui, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
+  const SYSTEM_UI_FONT =
+    '-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
+  const PLEX_UI_FONT = `"LinkR2 IBM Plex Sans", "LinkR2 UI SC", ${SYSTEM_UI_FONT}`;
+  const DEFAULT_MONO_FONT =
+    'ui-monospace, "SF Mono", Menlo, Monaco, Consolas, "PingFang SC", monospace';
+  const PLEX_MONO_FONT = `"LinkR2 IBM Plex Mono", ${DEFAULT_MONO_FONT}`;
+
   // Styling mirrors LinkR2's desktop Toast Island & Tray dropzone tokens
   // (src/styles.css: --ease-out-strong, --ease-spring, --tray-upload-ink/tint).
   const STYLE = `
+    @font-face {
+      font-family: "LinkR2 IBM Plex Sans";
+      src: url("${chrome.runtime.getURL("assets/fonts/ibm-plex-sans-latin-wght-normal.woff2")}") format("woff2");
+      font-weight: 100 700;
+      font-style: normal;
+      font-display: swap;
+      unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+    }
+    @font-face {
+      /* UI-only subset of IBM Plex Sans SC; other glyphs fall back to system CJK. */
+      font-family: "LinkR2 UI SC";
+      src: url("${chrome.runtime.getURL("assets/fonts/linkr2-ui-sc-400.woff2")}") format("woff2");
+      font-weight: 400;
+      font-style: normal;
+      font-display: swap;
+      line-gap-override: 0%;
+    }
+    @font-face {
+      font-family: "LinkR2 UI SC";
+      src: url("${chrome.runtime.getURL("assets/fonts/linkr2-ui-sc-500.woff2")}") format("woff2");
+      font-weight: 500;
+      font-style: normal;
+      font-display: swap;
+      line-gap-override: 0%;
+    }
+    @font-face {
+      font-family: "LinkR2 UI SC";
+      src: url("${chrome.runtime.getURL("assets/fonts/linkr2-ui-sc-600.woff2")}") format("woff2");
+      font-weight: 600;
+      font-style: normal;
+      font-display: swap;
+      line-gap-override: 0%;
+    }
+    @font-face {
+      font-family: "LinkR2 IBM Plex Mono";
+      src: url("${chrome.runtime.getURL("assets/fonts/ibm-plex-mono-latin-400-normal.woff2")}") format("woff2");
+      font-weight: 400;
+      font-style: normal;
+      font-display: swap;
+      unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+    }
+    @font-face {
+      font-family: "LinkR2 IBM Plex Mono";
+      src: url("${chrome.runtime.getURL("assets/fonts/ibm-plex-mono-latin-500-normal.woff2")}") format("woff2");
+      font-weight: 500;
+      font-style: normal;
+      font-display: swap;
+      unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+    }
     :host {
       all: initial;
       --l2-ease: cubic-bezier(0.22, 1, 0.36, 1);
       --l2-spring: linear(0, 0.32, 0.78, 1.04, 1.09, 1.06, 1.02, 1, 0.99, 0.99, 1);
-      --l2-font: var(
-        --l2-sync-ui-font,
-        -apple-system,
-        BlinkMacSystemFont,
-        "PingFang SC",
-        "Hiragino Sans GB",
-        "Microsoft YaHei",
-        sans-serif
-      );
-      --l2-mono: var(
-        --l2-sync-mono-font,
-        ui-monospace,
-        "SF Mono",
-        Menlo,
-        Monaco,
-        Consolas,
-        monospace
-      );
+      --l2-font: var(--l2-sync-ui-font, ${DEFAULT_UI_FONT});
+      --l2-mono: var(--l2-sync-mono-font, ${DEFAULT_MONO_FONT});
       --l2-ink: #16181d;
       --l2-muted: #646b78;
       --l2-tray-ink: #185ab7;
@@ -62,6 +116,16 @@
       --l2-tray-glow: rgba(37, 124, 245, 0.18);
       --l2-local-ink: #0f766e;
       --l2-r2-ring: #257cf5;
+      --l2-island-bg: rgba(10, 10, 13, 0.95);
+      --l2-island-text: #f5f5f7;
+      --l2-island-muted: rgba(235, 235, 245, 0.58);
+      --l2-island-line: rgba(255, 255, 255, 0.12);
+      --l2-island-highlight: rgba(255, 255, 255, 0.08);
+      --l2-island-chip: rgba(255, 255, 255, 0.07);
+      --l2-island-chip-hover: rgba(255, 255, 255, 0.15);
+      --l2-island-accent: #0a84ff;
+      --l2-island-success: #30d158;
+      --l2-island-danger: #ff453a;
       --l2-icon-optical-y: 0em;
       --l2-pill-pad-t: 0em;
       --l2-pill-pad-b: 0em;
@@ -140,15 +204,17 @@
       border-radius: 999px;
       pointer-events: none;
       user-select: none;
-      color: var(--l2-ink);
-      background: rgba(255, 255, 255, 0.93);
+      color: var(--l2-island-text);
+      background: var(--l2-island-bg);
       box-shadow:
-        0 4px 14px rgba(15, 23, 42, 0.14),
-        0 0 0 0.5px rgba(15, 23, 42, 0.08);
-      backdrop-filter: blur(16px) saturate(165%);
-      -webkit-backdrop-filter: blur(16px) saturate(165%);
-      font: 500 11px/1 var(--l2-font);
-      letter-spacing: -0.01em;
+        0 8px 24px rgba(0, 0, 0, 0.26),
+        inset 0 0 0 0.5px var(--l2-island-line),
+        inset 0 1px 0 var(--l2-island-highlight);
+      backdrop-filter: blur(22px) saturate(180%);
+      -webkit-backdrop-filter: blur(22px) saturate(180%);
+      font: 590 11px/1 var(--l2-font);
+      letter-spacing: -0.012em;
+      -webkit-font-smoothing: antialiased;
       white-space: nowrap;
       opacity: 0;
       visibility: hidden;
@@ -186,7 +252,7 @@
     }
     .l2-tag-sep {
       flex: none;
-      color: var(--l2-muted);
+      color: var(--l2-island-muted);
       opacity: 0.65;
     }
     .l2-tag-dest {
@@ -194,10 +260,10 @@
       overflow: hidden;
       text-overflow: ellipsis;
       font-weight: 600;
-      color: var(--l2-tray-ink);
+      color: #64a8ff;
     }
     .l2-cursor-tag[data-kind="local"] .l2-tag-dest {
-      color: var(--l2-local-ink);
+      color: var(--l2-island-success);
     }
 
     /* Crisp glass shutter glint & right-click ripple on Option + Right-Click capture */
@@ -265,21 +331,23 @@
       isolation: isolate;
       display: inline-flex;
       align-items: center;
-      max-width: min(440px, calc(100vw - 28px));
+      max-width: min(720px, calc(100vw - 28px));
       height: 40px;
       padding: var(--l2-pill-pad-t) 12px var(--l2-pill-pad-b) 10px;
       border: 0;
       border-radius: 999px;
-      color: var(--l2-ink);
-      background: rgba(255, 255, 255, 0.93);
+      color: var(--l2-island-text);
+      background: var(--l2-island-bg);
       box-shadow:
-        0 8px 28px rgba(15, 23, 42, 0.13),
-        0 1px 3px rgba(15, 23, 42, 0.06),
-        0 0 0 0.5px rgba(15, 23, 42, 0.08);
-      backdrop-filter: blur(22px) saturate(170%);
-      -webkit-backdrop-filter: blur(22px) saturate(170%);
-      font: 600 12.5px/1 var(--l2-font);
-      letter-spacing: -0.01em;
+        0 12px 34px rgba(0, 0, 0, 0.28),
+        0 1px 2px rgba(0, 0, 0, 0.18),
+        inset 0 0 0 0.5px var(--l2-island-line),
+        inset 0 1px 0 var(--l2-island-highlight);
+      backdrop-filter: blur(24px) saturate(180%);
+      -webkit-backdrop-filter: blur(24px) saturate(180%);
+      font: 590 12.5px/1 var(--l2-font);
+      letter-spacing: -0.015em;
+      -webkit-font-smoothing: antialiased;
       user-select: none;
       opacity: 0;
       visibility: hidden;
@@ -288,20 +356,20 @@
       scale: 0.93;
       transform-origin: center top;
       transition:
-        opacity 180ms ease,
-        background-color 180ms ease,
-        box-shadow 200ms ease,
-        visibility 180ms ease;
+        opacity 240ms ease,
+        background-color 240ms ease,
+        box-shadow 320ms ease,
+        visibility 240ms ease;
     }
     @media (prefers-reduced-motion: no-preference) {
       .l2-toast {
         transition:
-          opacity 180ms ease,
-          translate 320ms var(--l2-ease),
-          scale 340ms var(--l2-spring),
-          background-color 180ms ease,
-          box-shadow 200ms ease,
-          visibility 180ms ease;
+          opacity 240ms ease,
+          translate 460ms var(--l2-ease),
+          scale 540ms var(--l2-spring),
+          background-color 240ms ease,
+          box-shadow 320ms ease,
+          visibility 240ms ease;
       }
     }
     .l2-toast[data-show="true"] {
@@ -314,45 +382,49 @@
     .l2-toast[data-mode="drop"] {
       top: 14px;
       height: auto;
-      min-height: 54px;
-      max-width: min(640px, calc(100vw - 24px));
-      padding: 8px 10px;
+      min-height: 0;
+      max-width: min(800px, calc(100vw - 24px));
+      padding: 6px;
       border-radius: 20px;
-      background: rgba(255, 255, 255, 0.94);
+      background: rgba(24, 24, 27, 0.94);
       box-shadow:
-        0 16px 40px rgba(15, 23, 42, 0.16),
-        0 2px 6px rgba(15, 23, 42, 0.07),
-        0 0 0 0.5px rgba(15, 23, 42, 0.09);
+        0 0 0 0.5px rgba(0, 0, 0, 0.5),
+        inset 0 0 0 0.5px rgba(255, 255, 255, 0.09),
+        inset 0 0.5px 0 rgba(255, 255, 255, 0.14),
+        0 2px 6px rgba(0, 0, 0, 0.12),
+        0 22px 50px -10px rgba(0, 0, 0, 0.45);
     }
     .l2-toast[data-mode="drop"]::before {
       content: "";
       position: absolute;
-      inset: -14px -10px -8px -10px;
+      inset: -12px -8px -6px -8px;
       z-index: -1;
-      border-radius: 26px;
+      border-radius: 20px;
       pointer-events: auto;
     }
     .l2-toast[data-mode="drop"][data-armed="true"] {
       box-shadow:
-        0 18px 44px rgba(24, 90, 183, 0.2),
-        0 0 0 1.5px rgba(36, 119, 230, 0.45),
-        0 0 0 4px rgba(36, 119, 230, 0.1);
+        0 0 0 0.5px rgba(0, 0, 0, 0.5),
+        inset 0 0 0 0.5px rgba(255, 255, 255, 0.14),
+        inset 0 0.5px 0 rgba(255, 255, 255, 0.18),
+        0 2px 6px rgba(0, 0, 0, 0.14),
+        0 26px 56px -10px rgba(0, 0, 0, 0.5);
     }
     @media (prefers-reduced-motion: no-preference) {
       .l2-toast[data-show="true"][data-mode="drop"][data-armed="true"] {
-        scale: 1.022;
+        scale: 1.012;
       }
       .l2-toast.is-landed {
-        animation: l2-island-land 280ms var(--l2-spring);
+        animation: l2-island-land 420ms var(--l2-spring);
       }
       .l2-toast.is-caught::after {
         content: "";
         position: absolute;
         inset: -1px;
         border-radius: inherit;
-        border: 1.5px solid var(--l2-tray-ink);
+        border: 1.5px solid rgba(255, 255, 255, 0.34);
         pointer-events: none;
-        animation: l2-catch-ring 420ms var(--l2-ease) forwards;
+        animation: l2-catch-ring 600ms var(--l2-ease) forwards;
       }
     }
 
@@ -361,6 +433,27 @@
       align-items: center;
       gap: 9px;
       min-width: 0;
+    }
+    .l2-toast.is-resizing {
+      overflow: hidden;
+    }
+    .l2-toast.is-resizing .l2-toast-view {
+      min-width: max-content;
+    }
+    .l2-toast.is-resizing .l2-toast-text {
+      overflow: visible;
+      text-overflow: clip;
+    }
+    .l2-toast-outgoing {
+      position: absolute;
+      inset: 0;
+      z-index: 1;
+      display: flex;
+      align-items: center;
+      box-sizing: border-box;
+      padding: var(--l2-pill-pad-t) 12px var(--l2-pill-pad-b) 10px;
+      pointer-events: none;
+      white-space: nowrap;
     }
     .l2-toast-view[hidden],
     .l2-drop-view[hidden] {
@@ -373,7 +466,8 @@
       border-radius: 6px;
       object-fit: cover;
       flex: none;
-      border: 0.5px solid rgba(15, 23, 42, 0.1);
+      border: 0.5px solid rgba(255, 255, 255, 0.16);
+      background: rgba(255, 255, 255, 0.08);
       translate: 0 var(--l2-icon-optical-y);
     }
     .l2-toast-thumb[hidden] {
@@ -391,8 +485,8 @@
     .l2-toast-spin {
       width: 14px;
       height: 14px;
-      border: 1.8px solid rgba(37, 99, 235, 0.2);
-      border-top-color: #2563eb;
+      border: 1.8px solid rgba(255, 255, 255, 0.22);
+      border-top-color: var(--l2-island-text);
       border-radius: 50%;
       animation: l2-spin 720ms linear infinite;
     }
@@ -407,10 +501,10 @@
       display: block;
     }
     .l2-toast[data-tone="ok"] .l2-toast-icon {
-      color: #059669;
+      color: var(--l2-island-success);
     }
     .l2-toast[data-tone="error"] .l2-toast-icon {
-      color: #dc2626;
+      color: var(--l2-island-danger);
     }
 
     .l2-toast-text {
@@ -427,9 +521,9 @@
       margin-left: 2px;
       border: 0;
       border-radius: 999px;
-      color: #ffffff;
-      background: #16181d;
-      font: 600 11.5px/1 var(--l2-font);
+      color: var(--l2-island-text);
+      background: rgba(255, 255, 255, 0.16);
+      font: 590 11.5px/1 var(--l2-font);
       cursor: pointer;
       transition:
         background-color 150ms ease,
@@ -437,19 +531,21 @@
         opacity 150ms ease;
     }
     .l2-toast-copy:hover {
-      opacity: 0.88;
+      background: rgba(255, 255, 255, 0.24);
     }
     .l2-toast-copy[data-copied="true"] {
-      color: #ffffff;
-      background: #059669;
+      color: #08130b;
+      background: var(--l2-island-success);
     }
     .l2-toast-copy[hidden] {
       display: none;
     }
 
-    /* Drop Island interior */
+    /* Drop Island interior
+       Concentric geometry: shell radius 20 = padding 6 + inner radius 14. */
     .l2-drop-view {
-      display: inline-flex;
+      --l2-drop-r: 14px;
+      display: flex;
       align-items: center;
       gap: 10px;
       min-width: 0;
@@ -461,152 +557,165 @@
       height: 38px;
       flex: none;
       pointer-events: none;
-      transition: rotate 220ms var(--l2-ease), scale 260ms var(--l2-spring);
+      rotate: -3deg;
+      transition: rotate 300ms var(--l2-ease), scale 360ms var(--l2-spring);
     }
     @media (prefers-reduced-motion: no-preference) {
       .l2-toast[data-armed="true"] .l2-drag-preview {
-        rotate: -5deg;
-        scale: 1.07;
+        rotate: -6deg;
+        scale: 1.04;
       }
     }
     .l2-drag-thumb {
       display: block;
       width: 38px;
       height: 38px;
-      border-radius: 10px;
+      border-radius: var(--l2-drop-r);
       object-fit: cover;
-      background: rgba(15, 23, 42, 0.06);
-      border: 1.5px solid rgba(255, 255, 255, 0.94);
+      background: rgba(255, 255, 255, 0.08);
       box-shadow:
-        0 3px 10px rgba(15, 23, 42, 0.16),
-        0 0 0 0.5px rgba(15, 23, 42, 0.08);
+        0 6px 16px rgba(0, 0, 0, 0.36),
+        inset 0 0 0 1px rgba(255, 255, 255, 0.18);
+      outline: 1px solid rgba(255, 255, 255, 0.16);
+      outline-offset: -1px;
     }
     .l2-drag-brand {
       position: absolute;
       right: -3px;
       bottom: -3px;
-      width: 16px;
-      height: 16px;
+      width: 14px;
+      height: 14px;
       border-radius: 4.5px;
       box-shadow:
-        0 2px 5px rgba(15, 23, 42, 0.22),
-        0 0 0 1.5px #ffffff;
+        0 2px 6px rgba(0, 0, 0, 0.36),
+        0 0 0 2px rgb(24, 24, 27);
     }
 
     .l2-drop-body {
       display: flex;
-      flex-direction: column;
-      gap: 5px;
+      flex: 1;
+      align-items: center;
       min-width: 0;
     }
 
+    /* Hover hint stays for screen readers; the lit tile already says where it goes. */
     .l2-drop-eyebrow {
-      padding: 0 2px;
-      color: var(--l2-muted);
-      font: 500 10.5px/1.2 var(--l2-font);
-      white-space: nowrap;
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      margin: -1px;
       overflow: hidden;
-      text-overflow: ellipsis;
-      pointer-events: none;
-      transition: color 150ms ease;
-    }
-    .l2-drop-eyebrow[hidden] {
-      display: none;
-    }
-    .l2-toast[data-armed="true"] .l2-drop-eyebrow {
-      color: var(--l2-tray-ink);
-      font-weight: 600;
+      clip: rect(0 0 0 0);
+      white-space: nowrap;
     }
 
     .l2-drop-slots {
       display: flex;
       align-items: center;
-      gap: 6px;
+      gap: 5px;
       min-width: 0;
     }
 
     .l2-drop-slot {
       position: relative;
-      display: inline-flex;
+      display: flex;
+      flex: 0 1 auto;
+      flex-direction: row;
       align-items: center;
+      justify-content: flex-start;
       gap: 6px;
-      min-width: 82px;
-      max-width: 168px;
+      box-sizing: border-box;
+      min-width: 96px;
+      max-width: 300px;
       height: 34px;
-      padding: var(--l2-pill-pad-t) 11px var(--l2-pill-pad-b);
-      border: 1.5px dashed var(--l2-tray-border);
-      border-radius: 10px;
-      background: var(--l2-tray-tint);
-      color: var(--l2-ink);
-      font: 600 12px/1 var(--l2-font);
+      padding: 0 9px;
+      border-radius: var(--l2-drop-r);
+      background: rgba(255, 255, 255, 0.06);
+      box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.07);
+      color: var(--l2-island-text);
       cursor: copy;
       transition:
-        background-color 150ms ease,
-        border-color 150ms ease,
-        color 150ms ease,
-        opacity 150ms ease,
-        box-shadow 180ms ease;
-    }
-    .l2-drop-slot[data-single="true"] {
-      min-width: 210px;
-      max-width: 320px;
-      height: 38px;
-      padding: var(--l2-pill-pad-t) 13px var(--l2-pill-pad-b);
-      border-radius: 12px;
+        background-color 220ms ease,
+        color 220ms ease,
+        opacity 220ms ease,
+        box-shadow 260ms ease;
     }
     .l2-drop-slot > * {
       pointer-events: none;
     }
+    .l2-drop-slot[data-single="true"] {
+      flex: none;
+      flex-direction: row;
+      align-items: center;
+      justify-content: flex-start;
+      gap: 9px;
+      width: auto;
+      min-width: 208px;
+      max-width: 400px;
+      height: 38px;
+      padding: 0 11px;
+    }
     @media (prefers-reduced-motion: no-preference) {
       .l2-drop-slot {
         transition:
-          background-color 150ms ease,
-          border-color 150ms ease,
-          color 150ms ease,
-          opacity 150ms ease,
-          scale 260ms var(--l2-spring),
-          box-shadow 180ms ease;
+          background-color 220ms ease,
+          color 220ms ease,
+          opacity 220ms ease,
+          scale 340ms var(--l2-spring),
+          box-shadow 260ms ease;
       }
       .l2-toast[data-show="true"][data-mode="drop"] .l2-drop-slot {
-        animation: l2-slot-in 240ms var(--l2-ease) backwards;
-        animation-delay: calc(var(--slot-i, 0) * 26ms);
+        animation: l2-slot-in 360ms var(--l2-ease) backwards;
+        animation-delay: calc(var(--slot-i, 0) * 34ms);
       }
     }
 
-    .l2-drop-slots[data-has-over="true"] .l2-drop-slot:not([data-over="true"]) {
-      opacity: 0.48;
-      scale: 0.96;
-    }
-    .l2-drop-slot[data-over="true"] {
-      border-style: solid;
-      border-color: var(--l2-tray-ink);
-      background: var(--l2-tray-tint-active);
-      color: var(--l2-tray-ink);
-      box-shadow: 0 4px 14px var(--l2-tray-glow);
-    }
-    @media (prefers-reduced-motion: no-preference) {
-      .l2-drop-slot[data-over="true"] {
-        scale: 1.045;
-      }
-      .l2-drop-slot[data-over="true"] .l2-drop-slot-icon {
-        translate: 0 calc(var(--l2-icon-optical-y) - 1.5px);
-      }
+    .l2-drop-slot-top {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex: none;
     }
 
     .l2-drop-slot-icon {
       display: grid;
       place-items: center;
-      width: 15px;
-      height: 15px;
+      width: 20px;
+      height: 20px;
       flex: none;
-      color: var(--l2-tray-ink);
-      translate: 0 var(--l2-icon-optical-y);
-      transition: translate 220ms var(--l2-spring);
+      border-radius: 6px;
+      color: #4ea4ff;
+      background: rgba(10, 132, 255, 0.18);
+      transition:
+        translate 220ms var(--l2-spring),
+        background-color 150ms ease;
     }
     .l2-drop-slot-icon svg {
+      width: 12px;
+      height: 12px;
+      display: block;
+      stroke-width: 2.1;
+    }
+    .l2-drop-slot[data-single="true"] .l2-drop-slot-icon {
+      width: 28px;
+      height: 28px;
+      border-radius: 9px;
+    }
+    .l2-drop-slot[data-single="true"] .l2-drop-slot-icon svg {
       width: 15px;
       height: 15px;
-      display: block;
+      stroke-width: 2;
+    }
+
+    .l2-drop-slot-text {
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+      min-width: 0;
+    }
+    .l2-drop-slot[data-single="true"] .l2-drop-slot-text {
+      gap: 2px;
     }
 
     .l2-drop-slot-name {
@@ -614,60 +723,85 @@
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
+      font: 600 11.5px/13.5px var(--l2-font);
+      letter-spacing: -0.01em;
+    }
+    .l2-drop-slot[data-single="true"] .l2-drop-slot-name {
+      font-size: 12.5px;
+      line-height: 15px;
     }
 
     .l2-drop-slot-sub {
-      flex: none;
-      max-width: 82px;
+      min-width: 0;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
-      color: var(--l2-muted);
-      font-size: 11px;
-      font-weight: 500;
+      color: var(--l2-island-muted);
+      font: 500 9.5px/11.5px var(--l2-font);
+      transition: color 150ms ease;
     }
-    .l2-drop-slot[data-over="true"] .l2-drop-slot-sub {
-      color: var(--l2-tray-ink);
-      opacity: 0.85;
+    .l2-drop-slot[data-single="true"] .l2-drop-slot-sub {
+      font-size: 10.5px;
+      line-height: 12.5px;
     }
 
     .l2-drop-slot-dot {
+      position: absolute;
+      top: -2px;
+      right: -2px;
       width: 5px;
       height: 5px;
-      flex: none;
       border-radius: 50%;
-      background: var(--l2-tray-ink);
-      opacity: 0.65;
-      translate: 0 var(--l2-icon-optical-y);
+      background: rgba(255, 255, 255, 0.32);
     }
 
     .l2-drop-divider {
+      align-self: center;
       width: 1px;
-      height: 18px;
       flex: none;
-      margin: 0 2px;
-      background: rgba(15, 23, 42, 0.14);
+      height: 18px;
+      margin: 0 1px;
+      background: rgba(255, 255, 255, 0.1);
     }
 
-    .l2-drop-slot[data-kind="local"] {
-      border-color: rgba(15, 118, 110, 0.34);
-      background: rgba(15, 118, 110, 0.08);
-    }
     .l2-drop-slot[data-kind="local"] .l2-drop-slot-icon {
-      color: #0f766e;
+      color: var(--l2-island-success);
+      background: rgba(48, 209, 88, 0.16);
     }
-    .l2-drop-slot[data-kind="local"] .l2-drop-slot-dot {
-      background: #0f766e;
+
+    /* Hover: the target tile lights up, everything else steps back. */
+    .l2-drop-slots[data-has-over="true"] .l2-drop-slot:not([data-over="true"]) {
+      opacity: 0.42;
     }
-    .l2-drop-slot[data-kind="local"][data-over="true"] {
-      border-style: solid;
-      border-color: #0f766e;
-      background: rgba(15, 118, 110, 0.16);
-      color: #0f766e;
-      box-shadow: 0 4px 14px rgba(15, 118, 110, 0.22);
+    .l2-drop-slot[data-over="true"] {
+      color: #111113;
+      background: #f5f5f7;
+      box-shadow: 0 8px 22px rgba(0, 0, 0, 0.34);
     }
-    .l2-drop-slot[data-kind="local"][data-over="true"] .l2-drop-slot-sub {
-      color: #0f766e;
+    .l2-drop-slot[data-over="true"] .l2-drop-slot-sub {
+      color: rgba(17, 17, 19, 0.55);
+    }
+    .l2-drop-slot[data-over="true"] .l2-drop-slot-dot {
+      background: rgba(17, 17, 19, 0.28);
+    }
+    .l2-drop-slot[data-over="true"] .l2-drop-slot-icon {
+      color: #0a72e8;
+      background: rgba(10, 132, 255, 0.14);
+    }
+    .l2-drop-slot[data-kind="local"][data-over="true"] .l2-drop-slot-icon {
+      color: #1a9a3e;
+      background: rgba(48, 209, 88, 0.18);
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      .l2-drop-slots[data-has-over="true"] .l2-drop-slot:not([data-over="true"]) {
+        scale: 0.97;
+      }
+      .l2-drop-slot[data-over="true"] {
+        scale: 1.03;
+      }
+      .l2-drop-slot[data-over="true"] .l2-drop-slot-icon {
+        translate: 0 -1px;
+      }
     }
 
     /* Area screenshot overlay */
@@ -868,56 +1002,6 @@
       .l2-reticle[data-kind="local"] {
         background: rgba(45, 212, 191, 0.05);
       }
-      .l2-cursor-tag {
-        color: #f7f8f8;
-        background: rgba(22, 24, 29, 0.93);
-        box-shadow:
-          0 6px 18px rgba(0, 0, 0, 0.44),
-          0 0 0 0.5px rgba(255, 255, 255, 0.12);
-      }
-      .l2-toast-spin {
-        border-color: rgba(96, 165, 250, 0.24);
-        border-top-color: #60a5fa;
-      }
-      .l2-toast[data-tone="ok"] .l2-toast-icon {
-        color: #34d399;
-      }
-      .l2-toast[data-tone="error"] .l2-toast-icon {
-        color: #f87171;
-      }
-      .l2-toast {
-        background: rgba(22, 24, 29, 0.94);
-        box-shadow:
-          0 12px 34px rgba(0, 0, 0, 0.45),
-          0 0 0 0.5px rgba(255, 255, 255, 0.11);
-      }
-      .l2-toast[data-mode="drop"] {
-        background: rgba(22, 24, 29, 0.95);
-        box-shadow:
-          0 18px 46px rgba(0, 0, 0, 0.56),
-          0 0 0 0.5px rgba(255, 255, 255, 0.11);
-      }
-      .l2-toast[data-mode="drop"][data-armed="true"] {
-        box-shadow:
-          0 20px 48px rgba(0, 0, 0, 0.6),
-          0 0 0 1.5px rgba(154, 197, 255, 0.55),
-          0 0 0 4px rgba(105, 168, 255, 0.16);
-      }
-      .l2-drag-thumb {
-        border-color: rgba(255, 255, 255, 0.2);
-      }
-      .l2-drag-brand {
-        box-shadow:
-          0 2px 6px rgba(0, 0, 0, 0.4),
-          0 0 0 1.5px #141519;
-      }
-      .l2-toast-copy {
-        color: #111318;
-        background: #f2f3f5;
-      }
-      .l2-toast-copy:hover {
-        background: #ffffff;
-      }
       .l2-shot-hint,
       .l2-shot-bar {
         color: #f7f8f8;
@@ -940,28 +1024,10 @@
       .l2-shot-pill[data-primary="true"]:hover {
         background: #ffffff;
       }
-      .l2-drop-divider,
       .l2-shot-divider {
         background: rgba(255, 255, 255, 0.16);
       }
-      .l2-drop-slot[data-kind="local"] {
-        border-color: rgba(94, 234, 212, 0.32);
-        background: rgba(45, 212, 191, 0.12);
-      }
-      .l2-drop-slot[data-kind="local"] .l2-drop-slot-icon,
       .l2-shot-pill[data-kind="local"]:not([data-primary="true"]) svg {
-        color: #5eead4;
-      }
-      .l2-drop-slot[data-kind="local"] .l2-drop-slot-dot {
-        background: #5eead4;
-      }
-      .l2-drop-slot[data-kind="local"][data-over="true"] {
-        border-color: #5eead4;
-        background: rgba(45, 212, 191, 0.22);
-        color: #5eead4;
-        box-shadow: 0 4px 16px rgba(45, 212, 191, 0.24);
-      }
-      .l2-drop-slot[data-kind="local"][data-over="true"] .l2-drop-slot-sub {
         color: #5eead4;
       }
     }
@@ -1014,7 +1080,7 @@
       hostClass: "bpx-player-ctrl-btn",
       width: "36px",
       height: "100%",
-      iconSize: 20,
+      iconSize: 17,
       marginRight: "4px",
     },
     {
@@ -1027,7 +1093,7 @@
       hostClass: "ytp-button",
       width: "44px",
       height: "100%",
-      iconSize: 20,
+      iconSize: 17,
     },
     {
       name: "x",
@@ -1036,7 +1102,7 @@
       videoSelector: "video",
       width: "36px",
       height: "36px",
-      iconSize: 18,
+      iconSize: 16,
       resolveMount(player) {
         const pr = player.getBoundingClientRect();
         if (pr.width < 120 || pr.height < 90) return null;
@@ -1095,7 +1161,7 @@
       videoSelector: "video",
       width: "32px",
       height: "28px",
-      iconSize: 17,
+      iconSize: 15,
     },
     {
       name: "xiaohongshu",
@@ -1106,7 +1172,7 @@
       videoSelector: "video",
       width: "32px",
       height: "28px",
-      iconSize: 17,
+      iconSize: 15,
     },
     {
       name: "tencent",
@@ -1117,7 +1183,7 @@
       videoSelector: "video",
       width: "36px",
       height: "36px",
-      iconSize: 18,
+      iconSize: 16,
     },
     {
       name: "iqiyi",
@@ -1128,7 +1194,7 @@
       videoSelector: "video",
       width: "36px",
       height: "32px",
-      iconSize: 18,
+      iconSize: 16,
     },
     {
       name: "youku",
@@ -1139,7 +1205,7 @@
       videoSelector: "video",
       width: "36px",
       height: "32px",
-      iconSize: 18,
+      iconSize: 16,
     },
     {
       name: "weibo",
@@ -1150,7 +1216,7 @@
       videoSelector: "video",
       width: "34px",
       height: "32px",
-      iconSize: 17,
+      iconSize: 15,
     },
     {
       name: "twitch",
@@ -1161,7 +1227,7 @@
       videoSelector: "video",
       width: "32px",
       height: "30px",
-      iconSize: 18,
+      iconSize: 16,
     },
     {
       name: "vimeo",
@@ -1173,7 +1239,7 @@
       videoSelector: "video",
       width: "32px",
       height: "28px",
-      iconSize: 17,
+      iconSize: 15,
     },
     {
       name: "tiktok",
@@ -1184,7 +1250,7 @@
       videoSelector: "video",
       width: "34px",
       height: "30px",
-      iconSize: 18,
+      iconSize: 16,
     },
     {
       name: "kuaishou",
@@ -1195,7 +1261,7 @@
       videoSelector: "video",
       width: "34px",
       height: "28px",
-      iconSize: 17,
+      iconSize: 15,
     },
   ];
 
@@ -1211,7 +1277,7 @@
       hostClass: "vjs-control vjs-button",
       width: "34px",
       height: "100%",
-      iconSize: 17,
+      iconSize: 15,
     },
     {
       name: "artplayer",
@@ -1222,7 +1288,7 @@
       hostClass: "art-control",
       width: "34px",
       height: "100%",
-      iconSize: 17,
+      iconSize: 15,
     },
     {
       name: "dplayer",
@@ -1233,7 +1299,7 @@
       hostClass: "dplayer-icon",
       width: "34px",
       height: "100%",
-      iconSize: 17,
+      iconSize: 15,
     },
     {
       name: "plyr",
@@ -1244,7 +1310,7 @@
       hostClass: "plyr__control",
       width: "32px",
       height: "32px",
-      iconSize: 17,
+      iconSize: 15,
     },
     {
       name: "xgplayer",
@@ -1254,7 +1320,7 @@
       videoSelector: "video",
       width: "34px",
       height: "30px",
-      iconSize: 17,
+      iconSize: 15,
     },
     {
       name: "jwplayer",
@@ -1264,7 +1330,7 @@
       videoSelector: "video",
       width: "34px",
       height: "32px",
-      iconSize: 17,
+      iconSize: 15,
     },
     {
       name: "shaka",
@@ -1274,7 +1340,7 @@
       videoSelector: "video",
       width: "34px",
       height: "32px",
-      iconSize: 17,
+      iconSize: 15,
     },
   ];
 
@@ -1293,6 +1359,8 @@
   let reticleSnapRaf = 0;
   const videoBarMap = new WeakMap(); // video -> mounted bar button element
   let toastTimer = null;
+  let toastSettleTimer = 0;
+  let toastLoadingSince = 0;
   let hoveringToast = false;
   let toastLink = "";
   let pointerRaf = 0;
@@ -1312,7 +1380,6 @@
 
   // Synced desktop fonts state
   let syncedUiFontFamily = "";
-  let syncedFontFacesLoaded = false;
 
   /* -------------------------------------------------------------------------
    * 3. Shadow DOM Host & UI Construction
@@ -1476,16 +1543,32 @@
 
   shotLayer.append(shotHint, shotBox, shotBar);
 
-  root.append(reticle, cursorTag, toast, shotLayer);
+  /* 1×1 transparent drag image so the browser's native image ghost stays out of the way. */
+  const nativeDragImage = document.createElement("canvas");
+  nativeDragImage.width = 1;
+  nativeDragImage.height = 1;
+  nativeDragImage.setAttribute("aria-hidden", "true");
+  nativeDragImage.style.cssText =
+    "position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0;pointer-events:none;";
+
+  root.append(reticle, cursorTag, toast, shotLayer, nativeDragImage);
   document.documentElement.append(host);
 
   function teardown() {
     if (tornDown) return;
     tornDown = true;
+    if (chrome.runtime?.id) chrome.runtime.onMessage.removeListener(onCaptureMessage);
+    if (document.documentElement.dataset.linkr2Instance === INSTANCE_ID) {
+      delete document.documentElement.dataset.linkr2Instance;
+    }
     life.abort();
     if (toastTimer) {
       clearTimeout(toastTimer);
       toastTimer = null;
+    }
+    if (toastSettleTimer) {
+      clearTimeout(toastSettleTimer);
+      toastSettleTimer = 0;
     }
     if (pointerRaf) {
       cancelAnimationFrame(pointerRaf);
@@ -1597,10 +1680,74 @@
     }, ms);
   }
 
-  function showToast(
+  function revealToastContent(delay = 60) {
+    if (REDUCED_MOTION_QUERY.matches) return;
+    toastView.animate(
+      [
+        { opacity: 0, filter: "blur(4px)", transform: "translateY(3px) scale(0.97)" },
+        { opacity: 1, filter: "blur(0px)", transform: "translateY(0) scale(1)" },
+      ],
+      {
+        duration: 380,
+        delay,
+        easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+        fill: "backwards",
+      },
+    );
+  }
+
+  function snapshotToastContent() {
+    const clone = toastView.cloneNode(true);
+    clone.removeAttribute("hidden");
+    const layer = document.createElement("div");
+    layer.className = "l2-toast-outgoing";
+    layer.setAttribute("aria-hidden", "true");
+    layer.append(clone);
+    return layer;
+  }
+
+  function animateToastSwap(beforeRect, afterRect, outgoing) {
+    if (REDUCED_MOTION_QUERY.matches || !beforeRect || !afterRect) return;
+    if (Math.abs(beforeRect.width - afterRect.width) > 1) {
+      toast.classList.add("is-resizing");
+      const animation = toast.animate(
+        [{ width: `${beforeRect.width}px` }, { width: `${afterRect.width}px` }],
+        { duration: 420, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+      );
+      const cleanup = () => toast.classList.remove("is-resizing");
+      animation.onfinish = cleanup;
+      animation.oncancel = cleanup;
+    }
+    if (outgoing) {
+      const fade = outgoing.animate(
+        [
+          { opacity: 1, filter: "blur(0px)", transform: "translateY(0) scale(1)" },
+          { opacity: 0, filter: "blur(3px)", transform: "translateY(-2px) scale(0.98)" },
+        ],
+        {
+          duration: 300,
+          easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+          fill: "forwards",
+        },
+      );
+      const remove = () => outgoing.remove();
+      fade.onfinish = remove;
+      fade.oncancel = remove;
+    }
+    revealToastContent(60);
+  }
+
+  function applyToast(
     text,
     { link = "", tone = "ok", thumbUrl = "", autoHideMs = 4500 } = {},
   ) {
+    const wasVisible =
+      toast.dataset.mode === "toast" && toast.dataset.show === "true";
+    const beforeRect = wasVisible ? toast.getBoundingClientRect() : null;
+    const outgoing =
+      wasVisible && !REDUCED_MOTION_QUERY.matches
+        ? snapshotToastContent()
+        : null;
     toast.dataset.mode = "toast";
     toast.dataset.armed = "false";
     dropView.hidden = true;
@@ -1619,7 +1766,43 @@
     copyButton.dataset.copied = "false";
     copyButton.textContent = "复制链接";
     toast.dataset.show = "true";
+    if (!REDUCED_MOTION_QUERY.matches) {
+      if (wasVisible && beforeRect) {
+        const afterRect = toast.getBoundingClientRect();
+        if (outgoing) toast.append(outgoing);
+        animateToastSwap(beforeRect, afterRect, outgoing);
+      } else {
+        revealToastContent(80);
+      }
+    }
     scheduleToastHide(autoHideMs);
+  }
+
+  function showToast(text, options = {}) {
+    const tone = options.tone || "ok";
+    if (toastSettleTimer) {
+      clearTimeout(toastSettleTimer);
+      toastSettleTimer = 0;
+    }
+    const isLoadingToResult =
+      toast.dataset.mode === "toast" &&
+      toast.dataset.show === "true" &&
+      toast.dataset.tone === "loading" &&
+      tone !== "loading";
+    if (isLoadingToResult && !REDUCED_MOTION_QUERY.matches) {
+      const elapsed = performance.now() - toastLoadingSince;
+      const minimum = 680;
+      if (elapsed < minimum) {
+        toastSettleTimer = window.setTimeout(() => {
+          toastSettleTimer = 0;
+          if (!isAlive()) return;
+          applyToast(text, options);
+        }, minimum - elapsed);
+        return;
+      }
+    }
+    applyToast(text, options);
+    if (tone === "loading") toastLoadingSince = performance.now();
   }
 
   function isLocalSlot(slot) {
@@ -1730,6 +1913,7 @@
       el.dataset.default = slot.isDefault ? "true" : "false";
       el.dataset.single = isSingle ? "true" : "false";
       el.dataset.over = "false";
+      el.setAttribute("aria-label", formatSlotDisplay(slot) + (slot.isDefault ? " · 默认" : ""));
       el.style.setProperty("--slot-i", String(index));
 
       const slotIcon = document.createElement("span");
@@ -1772,31 +1956,41 @@
           ? "拖到此处存入本地"
           : "拖到此处采集"
         : slot.label || slot.spaceName || slot.bucket;
-      el.append(slotIcon, name);
 
       const cleanDir = String(slot.directory || "").replace(/^\/+|\/+$/g, "");
+      const sub = document.createElement("span");
+      sub.className = "l2-drop-slot-sub";
       if (isSingle) {
-        const sub = document.createElement("span");
-        sub.className = "l2-drop-slot-sub";
         sub.textContent = hasSlotTarget(slot)
           ? cleanDir
-            ? `${slot.label || slot.spaceName || slot.bucket}/${cleanDir}`
+            ? `${slot.label || slot.spaceName || slot.bucket} / ${cleanDir}`
             : slot.label || slot.spaceName || slot.bucket
           : "LinkR2";
-        el.append(sub);
       } else {
-        if (cleanDir) {
-          const sub = document.createElement("span");
-          sub.className = "l2-drop-slot-sub";
-          sub.textContent = `/${cleanDir}`;
-          el.append(sub);
-        }
+        sub.textContent = cleanDir
+          ? `/${cleanDir}`
+          : local
+            ? "本地"
+            : "根目录";
+      }
+
+      const text = document.createElement("span");
+      text.className = "l2-drop-slot-text";
+      text.append(name, sub);
+
+      if (isSingle) {
+        el.append(slotIcon, text);
+      } else {
+        const top = document.createElement("span");
+        top.className = "l2-drop-slot-top";
+        top.append(slotIcon);
         if (slot.isDefault) {
           const dot = document.createElement("span");
           dot.className = "l2-drop-slot-dot";
           dot.setAttribute("aria-hidden", "true");
-          el.append(dot);
+          top.append(dot);
         }
+        el.append(top, text);
       }
       nodes.push(el);
     });
@@ -1901,6 +2095,16 @@
     toast.dataset.show = "true";
   }
 
+  function hideNativeDragImage(event) {
+    const dataTransfer = event.dataTransfer;
+    if (!dataTransfer || typeof dataTransfer.setDragImage !== "function") return;
+    try {
+      dataTransfer.setDragImage(nativeDragImage, 0, 0);
+    } catch {
+      // Ignore browsers that reject offscreen drag images.
+    }
+  }
+
   function closeDropIsland() {
     dragContext = null;
     setHoveredSlot(null);
@@ -1926,11 +2130,11 @@
     toast.animate(
       [
         { transform: `translate3d(0, ${dy}px, 0) scale(${scaleX}, ${scaleY})` },
-        { transform: "translate3d(0, 2px, 0) scale(0.955, 0.94)", offset: 0.56 },
-        { transform: "translate3d(0, -1px, 0) scale(1.022, 1.03)", offset: 0.8 },
+        { transform: "translate3d(0, 3px, 0) scale(0.95, 0.93)", offset: 0.46 },
+        { transform: "translate3d(0, -2px, 0) scale(1.028, 1.04)", offset: 0.78 },
         { transform: "translate3d(0, 0, 0) scale(1, 1)" },
       ],
-      { duration: 380, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+      { duration: 560, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
     );
 
     if (!toastThumb.hidden) {
@@ -1940,7 +2144,7 @@
           { transform: "scale(1.12) rotate(2deg)", opacity: 1, offset: 0.65 },
           { transform: "scale(1) rotate(0deg)", opacity: 1 },
         ],
-        { duration: 320, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+        { duration: 460, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
       );
     }
     toast.classList.remove("is-caught");
@@ -1970,10 +2174,10 @@
     const anim = droplet.animate(
       [
         { transform: `translate3d(${startX}px, ${startY}px, 0) scale(1.12)`, opacity: 0.96 },
-        { transform: `translate3d(${midX}px, ${midY}px, 0) scale(0.92)`, opacity: 0.92, offset: 0.55 },
-        { transform: `translate3d(${endX}px, ${endY}px, 0) scale(0.68)`, opacity: 0 },
+        { transform: `translate3d(${midX}px, ${midY}px, 0) scale(0.92)`, opacity: 0.9, offset: 0.5 },
+        { transform: `translate3d(${endX}px, ${endY}px, 0) scale(0.66)`, opacity: 0 },
       ],
-      { duration: 420, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "forwards" },
+      { duration: 580, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "forwards" },
     );
     anim.onfinish = () => {
       droplet.remove();
@@ -2253,9 +2457,9 @@
           );
         }
         btn.append(document.createTextNode(slot.label || slot.spaceName || slot.bucket));
-        btn.title = local
+        btn.setAttribute("aria-label", local
           ? `保存截图到本地 · ${formatSlotDisplay(slot)}`
-          : `上传截图到 ${formatSlotDisplay(slot)}`;
+          : `上传截图到 ${formatSlotDisplay(slot)}`);
         btn.addEventListener("click", (e) => {
           e.stopPropagation();
           commitShotCapture(slot);
@@ -2267,7 +2471,6 @@
     const resetBtn = document.createElement("button");
     resetBtn.type = "button";
     resetBtn.className = "l2-shot-icon-btn";
-    resetBtn.title = "重新框选";
     resetBtn.setAttribute("aria-label", "重新框选");
     resetBtn.append(
       makeSvg("0 0 24 24", [
@@ -2286,7 +2489,7 @@
     const cancelBtn = document.createElement("button");
     cancelBtn.type = "button";
     cancelBtn.className = "l2-shot-icon-btn";
-    cancelBtn.title = "取消 (Esc)";
+    cancelBtn.setAttribute("aria-keyshortcuts", "Escape");
     cancelBtn.setAttribute("aria-label", "取消截图");
     cancelBtn.append(
       makeSvg("0 0 24 24", [
@@ -3530,7 +3733,7 @@
     :host {
       box-sizing: border-box;
       position: relative;
-      font-family: var(--l2-bar-font, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif);
+      font-family: var(--l2-bar-font, ${DEFAULT_UI_FONT});
     }
     .l2-bar-btn {
       all: unset;
@@ -3578,9 +3781,9 @@
     }
     .l2-bar-spin {
       position: absolute;
-      width: 15px;
-      height: 15px;
-      border: 1.8px solid rgba(255, 255, 255, 0.28);
+      width: 13px;
+      height: 13px;
+      border: 1.6px solid rgba(255, 255, 255, 0.28);
       border-top-color: #60a5fa;
       border-radius: 50%;
       opacity: 0;
@@ -3659,7 +3862,7 @@
     btn.dataset.state = "idle";
     btn.setAttribute("aria-label", "采集当前画面到 LinkR2");
 
-    const szNum = spec.iconSize || 18;
+    const szNum = spec.iconSize || 16;
     const sz = String(szNum);
     const logoImg = document.createElement("img");
     logoImg.className = "l2-bar-logo";
@@ -4001,7 +4204,7 @@
       insertBarButton(
         heuristic.bar,
         heuristic.before,
-        { name: "heuristic", width: "32px", height: "28px", iconSize: 17 },
+        { name: "heuristic", width: "32px", height: "28px", iconSize: 15 },
         playerRoot,
         video,
       );
@@ -4161,6 +4364,7 @@
       if (!isAlive() || shotActive) return;
       const media = resolveDraggedMedia(event);
       if (!media || !media.url) return;
+      hideNativeDragImage(event);
       const thumb =
         media.el instanceof HTMLImageElement
           ? media.el.currentSrc || media.el.src || media.url
@@ -4427,11 +4631,6 @@
   /* -------------------------------------------------------------------------
    * 11. Desktop Font Sync & Extension State Wiring
    * ------------------------------------------------------------------------- */
-  const DEFAULT_UI_FONT =
-    '-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
-  const DEFAULT_MONO_FONT =
-    'ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace';
-
   function resolveSyncedFontFamily(role, id) {
     if (typeof id !== "string" || !id.trim()) {
       return role === "mono" ? DEFAULT_MONO_FONT : DEFAULT_UI_FONT;
@@ -4447,59 +4646,14 @@
       return `${JSON.stringify(trimmed.slice(6).trim())}, ${base}`;
     }
     if (role === "mono") {
-      if (trimmed === "geist") return `"LinkR2 Geist Mono", ${DEFAULT_MONO_FONT}`;
-      if (trimmed === "jetbrains") {
-        return `"LinkR2 JetBrains Mono", ${DEFAULT_MONO_FONT}`;
-      }
-      return DEFAULT_MONO_FONT;
+      return trimmed === "plex" ? PLEX_MONO_FONT : DEFAULT_MONO_FONT;
     }
-    if (trimmed === "geist") return `"LinkR2 Geist", ${DEFAULT_UI_FONT}`;
-    if (trimmed === "inter") return `"LinkR2 Inter", ${DEFAULT_UI_FONT}`;
+    if (trimmed === "system") return SYSTEM_UI_FONT;
+    if (trimmed === "plex") return PLEX_UI_FONT;
     if (trimmed === "serif") {
       return 'Georgia, "Songti SC", "STSong", "Noto Serif CJK SC", SimSun, serif';
     }
     return DEFAULT_UI_FONT;
-  }
-
-  function ensureBundledFontFacesLoaded() {
-    if (syncedFontFacesLoaded || document.getElementById("linkr2-font-faces")) {
-      syncedFontFacesLoaded = true;
-      return;
-    }
-    syncedFontFacesLoaded = true;
-    const style = document.createElement("style");
-    style.id = "linkr2-font-faces";
-    style.textContent = `
-      @font-face {
-        font-family: "LinkR2 Geist";
-        src: url("${chrome.runtime.getURL("assets/fonts/geist-latin-wght-normal.woff2")}") format("woff2");
-        font-weight: 100 900;
-        font-style: normal;
-        font-display: swap;
-      }
-      @font-face {
-        font-family: "LinkR2 Inter";
-        src: url("${chrome.runtime.getURL("assets/fonts/inter-latin-wght-normal.woff2")}") format("woff2");
-        font-weight: 100 900;
-        font-style: normal;
-        font-display: swap;
-      }
-      @font-face {
-        font-family: "LinkR2 Geist Mono";
-        src: url("${chrome.runtime.getURL("assets/fonts/geist-mono-latin-wght-normal.woff2")}") format("woff2");
-        font-weight: 100 900;
-        font-style: normal;
-        font-display: swap;
-      }
-      @font-face {
-        font-family: "LinkR2 JetBrains Mono";
-        src: url("${chrome.runtime.getURL("assets/fonts/jetbrains-mono-latin-wght-normal.woff2")}") format("woff2");
-        font-weight: 100 900;
-        font-style: normal;
-        font-display: swap;
-      }
-    `;
-    (document.head || document.documentElement).append(style);
   }
 
   let opticalFontSeq = 0;
@@ -4575,20 +4729,10 @@
       }
       return;
     }
-    const uiId = String(fonts.ui || "system");
-    const monoId = String(fonts.mono || "system");
-    if (
-      uiId === "geist" ||
-      uiId === "inter" ||
-      monoId === "geist" ||
-      monoId === "jetbrains"
-    ) {
-      ensureBundledFontFacesLoaded();
-    }
-    const uiFamily = resolveSyncedFontFamily("ui", uiId);
-    const monoFamily = resolveSyncedFontFamily("mono", monoId);
+    const uiFamily = resolveSyncedFontFamily("ui", fonts.ui);
+    const monoFamily = resolveSyncedFontFamily("mono", fonts.mono);
     const shouldAlignOverlay =
-      uiId !== "system" && uiId !== "geist" && uiId !== "inter";
+      uiFamily !== DEFAULT_UI_FONT && uiFamily !== SYSTEM_UI_FONT && uiFamily !== PLEX_UI_FONT;
     syncedUiFontFamily = uiFamily;
     host.style.setProperty("--l2-sync-ui-font", uiFamily);
     host.style.setProperty("--l2-sync-mono-font", monoFamily);
@@ -4606,7 +4750,13 @@
     }
   }
 
+  let locked = false;
   function applyCaptureState(state) {
+    if (state?.disabled) {
+      teardown();
+      return;
+    }
+    locked = Boolean(state?.locked);
     paired = Boolean(state?.paired);
     if ("fonts" in (state || {})) {
       applySyncedFonts(paired ? state.fonts : null);
@@ -4631,10 +4781,40 @@
     }
   }
 
-  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  let lastStateRefreshAt = 0;
+
+  function refreshCaptureState(force = false) {
+    if (!isAlive()) return;
+    void chrome.runtime
+      .sendMessage({ type: "GET_CAPTURE_STATE", force })
+      .then((state) => {
+        if (isAlive() && state) applyCaptureState(state);
+      })
+      .catch(() => undefined);
+  }
+
+  function refreshCaptureStateOnFocus() {
+    if (!isAlive() || document.visibilityState !== "visible") return;
+    const now = Date.now();
+    if (!locked && now - lastStateRefreshAt < 15_000) return;
+    lastStateRefreshAt = now;
+    refreshCaptureState(locked);
+  }
+
+  window.addEventListener("focus", refreshCaptureStateOnFocus, { signal: sig });
+  document.addEventListener(
+    "visibilitychange",
+    () => {
+      if (document.visibilityState === "visible") refreshCaptureStateOnFocus();
+    },
+    { signal: sig },
+  );
+
+  function onCaptureMessage(message, _sender, sendResponse) {
     if (!isAlive()) return false;
     if (message?.type === "CAPTURE_STATE") {
       applyCaptureState(message);
+      sendResponse({ ok: true });
       return false;
     }
     if (message?.type === "PREPARE_CAPTURE") {
@@ -4694,16 +4874,8 @@
       }
     }
     return false;
-  });
-
-  void (async () => {
-    try {
-      const response = await chrome.runtime.sendMessage({
-        type: "GET_CAPTURE_STATE",
-      });
-      if (isAlive()) applyCaptureState(response);
-    } catch {
-      paired = false;
-    }
-  })();
+  }
+  chrome.runtime.onMessage.addListener(onCaptureMessage);
+  applyCaptureState(initialState);
+  lastStateRefreshAt = Date.now();
 })();

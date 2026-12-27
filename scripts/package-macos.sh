@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Package LinkR2 as a standalone macOS .app and .dmg (pure Rust, zero Node sidecar).
+# Package LinkR2 as a standalone macOS .app and .dmg.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -7,6 +7,9 @@ VERSION=$(node -p "require('./package.json').version")
 ARCH=$(uname -m)
 APP_NAME="LinkR2"
 BUNDLE_DIR="src-tauri/target/release/bundle"
+if [ "${LINKR2_SEPARATE_BUILD:-0}" = 1 ]; then
+  BUNDLE_DIR="${BUNDLE_DIR}/${VERSION}"
+fi
 APP_PATH="${BUNDLE_DIR}/macos/${APP_NAME}.app"
 DMG_STAGING="${BUNDLE_DIR}/dmg-staging"
 DMG_PATH="${BUNDLE_DIR}/dmg/${APP_NAME}_${VERSION}_${ARCH}.dmg"
@@ -79,14 +82,82 @@ cat > "${APP_PATH}/Contents/Info.plist" <<EOF
 EOF
 
 # Ad-hoc sign so macOS Gatekeeper / local launch runs smoothly.
-codesign --force --deep --sign - "${APP_PATH}" 2>/dev/null || true
+codesign --force --deep --sign - "${APP_PATH}"
+codesign --verify --deep --strict "${APP_PATH}"
 
 ARTIFACT_PATH="${DMG_PATH}"
 echo "==> 4/4 Creating ${DMG_PATH}..."
+DMG_BG_TIFF="src-tauri/icons/dmg-background.tiff"
+if [ ! -f "$DMG_BG_TIFF" ] && [ -f "scripts/generate-dmg-bg.mjs" ]; then
+  # Reuse the bundled background without overwriting local design assets.
+  node scripts/generate-dmg-bg.mjs >/dev/null 2>&1 || true
+fi
+
 mkdir -p "${DMG_STAGING}"
 cp -R "${APP_PATH}" "${DMG_STAGING}/"
 ln -s /Applications "${DMG_STAGING}/Applications"
-if ! hdiutil create -volname "${APP_NAME}" -srcfolder "${DMG_STAGING}" -ov -format UDZO "${DMG_PATH}" >/dev/null; then
+
+if [ -f "${DMG_BG_TIFF}" ]; then
+  mkdir -p "${DMG_STAGING}/.background"
+  cp "${DMG_BG_TIFF}" "${DMG_STAGING}/.background/background.tiff"
+fi
+if [ -f "src-tauri/icons/icon.icns" ]; then
+  cp "src-tauri/icons/icon.icns" "${DMG_STAGING}/.VolumeIcon.icns"
+fi
+
+DMG_RW_PATH="${BUNDLE_DIR}/dmg/${APP_NAME}_${VERSION}_${ARCH}.rw.dmg"
+rm -f "${DMG_RW_PATH}" "${DMG_PATH}"
+STAGING_KB=$(du -sk "${DMG_STAGING}" | awk '{print $1}')
+DMG_SIZE_MB=$(( (STAGING_KB / 1024) + 32 ))
+
+create_styled_dmg() {
+  local attach_out device mount_dir
+  hdiutil create \
+    -volname "${APP_NAME}" \
+    -srcfolder "${DMG_STAGING}" \
+    -size "${DMG_SIZE_MB}m" \
+    -ov -format UDRW -fs HFS+ \
+    "${DMG_RW_PATH}" >/dev/null || return 1
+
+  attach_out=$(hdiutil attach -readwrite -noverify -noautoopen "${DMG_RW_PATH}") || return 1
+  device=$(echo "${attach_out}" | awk '/^\/dev\// { print $1; exit }')
+  mount_dir=$(echo "${attach_out}" | awk -F'\t' '/\/Volumes\// { print $NF; exit }')
+
+  if [ -z "${device}" ] || [ -z "${mount_dir}" ]; then
+    rm -f "${DMG_RW_PATH}"
+    return 1
+  fi
+
+  # Write Finder `.DS_Store` (window bounds, Retina background alias, and icon coordinates)
+  # directly without Finder AppleScript/TCC prompts.
+  if [ -f "${mount_dir}/.background/background.tiff" ] && [ -f "scripts/write-dmg-dsstore.mjs" ]; then
+    node scripts/write-dmg-dsstore.mjs \
+      --mount "${mount_dir}" \
+      --volname "${APP_NAME}" \
+      --app "${APP_NAME}.app" \
+      --background ".background/background.tiff" >/dev/null
+  fi
+
+  # Apply custom volume icon & hide .background folder when SetFile is present.
+  if command -v SetFile >/dev/null 2>&1; then
+    if [ -f "${mount_dir}/.VolumeIcon.icns" ]; then
+      SetFile -c icnC "${mount_dir}/.VolumeIcon.icns" 2>/dev/null || true
+      SetFile -a C "${mount_dir}" 2>/dev/null || true
+    fi
+    if [ -d "${mount_dir}/.background" ]; then
+      SetFile -a V "${mount_dir}/.background" 2>/dev/null || true
+    fi
+  fi
+
+  chmod -Rf go-w "${mount_dir}" 2>/dev/null || true
+  sync
+  sleep 1
+  hdiutil detach "${device}" >/dev/null 2>&1 || hdiutil detach -force "${device}" >/dev/null
+  hdiutil convert "${DMG_RW_PATH}" -format UDZO -imagekey zlib-level=9 -ov -o "${DMG_PATH}" >/dev/null || return 1
+  rm -f "${DMG_RW_PATH}"
+}
+
+if ! create_styled_dmg; then
   # Some macOS/sandbox environments deny hdiutil's privileges to create a new
   # filesystem on a loopback device. The HFS/UDF fallback images either add
   # FinderInfo to the app (breaking its signature) or expose an unresolvable
@@ -94,7 +165,7 @@ if ! hdiutil create -volname "${APP_NAME}" -srcfolder "${DMG_STAGING}" -ov -form
   # unzips it and drags LinkR2.app to Applications.
   echo "    hdiutil create unavailable; falling back to ZIP distribution..."
   ZIP_PATH="${BUNDLE_DIR}/${APP_NAME}_${VERSION}_${ARCH}.zip"
-  rm -f "${DMG_PATH}" "${ZIP_PATH}"
+  rm -f "${DMG_RW_PATH}" "${DMG_PATH}" "${ZIP_PATH}"
   ditto -c -k --sequesterRsrc --keepParent "${APP_PATH}" "${ZIP_PATH}" >/dev/null
   ARTIFACT_PATH="${ZIP_PATH}"
 fi

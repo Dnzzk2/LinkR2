@@ -8,8 +8,17 @@ import {
   PairingExpiredError,
   pairingTargetLabel,
   uploadImage,
+  VaultLockedError,
 } from "../lib/api.js";
 import { normalizeFonts } from "../lib/fonts.js";
+import {
+  DISABLED_SITES, LOCKED, readDisabledHosts, requireEnabledSite,
+  setCaptureLocked, siteEnabled,
+} from "../lib/site-policy.js";
+
+// The webpage overlay gets display data through messages. Only the popup
+// and worker should ever have access to the persisted pairing grant.
+void chrome.storage.local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
 
 const MENU_IMAGE_ID = "linkr2-capture-image";
 const MENU_AREA_ID = "linkr2-capture-area";
@@ -29,6 +38,33 @@ function messageOf(cause) {
 
 function isCapturableUrl(url) {
   return /^https?:\/\//i.test(String(url || ""));
+}
+
+async function requireCapture(url) {
+  await requireEnabledSite(url);
+  if ((await chrome.storage.session.get(LOCKED))[LOCKED]) {
+    throw new VaultLockedError("LinkR2 已锁定，请先解锁桌面应用。");
+  }
+}
+
+async function captureSource(sender) {
+  if (isCapturableUrl(sender.tab?.url)) return sender.tab.url;
+  // A user action from the extension popup refers to the active webpage.
+  if (sender.url?.startsWith(chrome.runtime.getURL("popup/"))) {
+    return (await getActiveCapturableTab()).url;
+  }
+  throw new Error("当前页面不支持采集。");
+}
+
+async function recordPairingError(cause, pairing) {
+  if (!(cause instanceof PairingExpiredError || cause instanceof VaultLockedError)) return;
+  if ((await readPairing())?.token !== pairing.token) return;
+  if (cause instanceof VaultLockedError) {
+    await setCaptureLocked(true);
+  } else {
+    await chrome.storage.local.remove([PAIRING_KEY, TARGET_KEY, TARGETS_CACHE_KEY]);
+    await setCaptureLocked(false);
+  }
 }
 
 async function readPairing() {
@@ -110,6 +146,8 @@ async function refreshTargetsCache(pairing, { force = false } = {}) {
       const data = await listTargets(pairing, {
         signal: AbortSignal.timeout(5_000),
       });
+      if ((await readPairing())?.token !== pairing.token) return null;
+      await setCaptureLocked(false);
       const snapshot = {
         updatedAt: Date.now(),
         defaultTarget: data.defaultTarget,
@@ -122,7 +160,8 @@ async function refreshTargetsCache(pairing, { force = false } = {}) {
       }
       await chrome.storage.local.set(updates);
       return snapshot;
-    } catch {
+    } catch (cause) {
+      await recordPairingError(cause, pairing);
       return null;
     } finally {
       refreshTargetsPromise = null;
@@ -146,10 +185,22 @@ async function readSyncedFonts() {
   }
 }
 
-async function buildCaptureState({ triggerRefresh = false } = {}) {
+async function buildCaptureState({
+  triggerRefresh = false,
+  forceRefresh = false,
+} = {}) {
   const pairing = await readPairing();
   if (!pairing) {
     return { paired: false, dropSlots: [], fonts: null };
+  }
+  if (triggerRefresh && forceRefresh) {
+    await refreshTargetsCache(pairing, { force: true });
+    if ((await readPairing())?.token !== pairing.token) {
+      return { paired: false, dropSlots: [], fonts: null };
+    }
+  }
+  if ((await chrome.storage.session.get(LOCKED))[LOCKED]) {
+    return { paired: false, locked: true, dropSlots: [], fonts: null };
   }
   const [selectedTarget, cached, fonts] = await Promise.all([
     readSelectedTarget(),
@@ -180,6 +231,7 @@ async function buildCaptureState({ triggerRefresh = false } = {}) {
   );
   if (
     triggerRefresh &&
+    !forceRefresh &&
     (!cached || Date.now() - Number(cached.updatedAt || 0) >= TARGETS_TTL_MS)
   ) {
     void refreshTargetsCache(pairing);
@@ -248,31 +300,26 @@ async function ensureContentScript(tabId, state) {
 }
 
 async function broadcastState({ triggerRefresh = true } = {}) {
-  const state = await buildCaptureState({ triggerRefresh });
+  const [state, blocked, tabs] = await Promise.all([
+    buildCaptureState({ triggerRefresh }), readDisabledHosts(), chrome.tabs.query({}),
+  ]);
   updateMenu(state.paired);
-  if (!state.paired) {
-    const tabs = await chrome.tabs.query({});
-    await Promise.all(
-      tabs.map(async (tab) => {
-        if (tab.id == null) return;
-        try {
-          await chrome.tabs.sendMessage(tab.id, {
-            type: "CAPTURE_STATE",
-            paired: false,
-            dropSlots: [],
-            fonts: null,
-          });
-        } catch {
-          // The tab has no content script; nothing needs to be hidden.
-        }
-      }),
-    );
-    return;
-  }
-  const tabs = await chrome.tabs.query({});
   await Promise.all(
     tabs.map(async (tab) => {
-      if (tab.id != null) await ensureContentScript(tab.id, state);
+      if (tab.id == null || !isCapturableUrl(tab.url)) return;
+      const disabled = !siteEnabled(tab.url, blocked);
+      if (!disabled && state.paired) {
+        await ensureContentScript(tab.id, state);
+        return;
+      }
+      try {
+        await chrome.tabs.sendMessage(tab.id, {
+          type: "CAPTURE_STATE", paired: false, dropSlots: [], fonts: null,
+          disabled, locked: Boolean(state.locked),
+        });
+      } catch {
+        // Paused and restricted pages have no overlay.
+      }
     }),
   );
 }
@@ -331,7 +378,8 @@ function describeCaptureTarget(result, effectiveTarget) {
   return { targetDisplay, targetLabel };
 }
 
-async function captureImage(payload) {
+async function captureImage(payload, pageUrl) {
+  await requireCapture(pageUrl);
   const pairing = await readPairing();
   if (!pairing) throw new Error("请先打开 LinkR2 插件完成配对。");
   const url = String(payload?.url || "");
@@ -346,6 +394,7 @@ async function captureImage(payload) {
     candidates,
     signal: AbortSignal.timeout(IMAGE_TIMEOUT_MS),
   });
+  await requireCapture(pageUrl);
   const filename = fileNameFor(
     { url: downloaded.resolvedUrl, alt },
     0,
@@ -357,18 +406,12 @@ async function captureImage(payload) {
   try {
     result = await uploadImage(pairing, filename, downloaded.blob, {
       target: selectedTarget || undefined,
-      pageUrl: payload?.pageUrl || "",
+      pageUrl,
       pageTitle: payload?.pageTitle || "",
       signal: AbortSignal.timeout(IMAGE_TIMEOUT_MS),
     });
   } catch (cause) {
-    if (cause instanceof PairingExpiredError) {
-      await chrome.storage.local.remove([
-        PAIRING_KEY,
-        TARGET_KEY,
-        TARGETS_CACHE_KEY,
-      ]);
-    }
+    await recordPairingError(cause, pairing);
     throw cause;
   }
   const effectiveTarget = selectedTarget || pairing;
@@ -415,7 +458,8 @@ function videoFrameFileName(currentTime, mime) {
   return `frame-${date}-${time}.${ext}`;
 }
 
-async function captureVideoFrame(payload) {
+async function captureVideoFrame(payload, pageUrl) {
+  await requireCapture(pageUrl);
   const pairing = await readPairing();
   if (!pairing) throw new Error("请先打开 LinkR2 插件完成配对。");
   const dataUrl = String(payload?.dataUrl || "");
@@ -431,18 +475,12 @@ async function captureVideoFrame(payload) {
   try {
     result = await uploadImage(pairing, filename, blob, {
       target: selectedTarget || undefined,
-      pageUrl: payload?.pageUrl || "",
+      pageUrl,
       pageTitle: payload?.pageTitle || "",
       signal: AbortSignal.timeout(IMAGE_TIMEOUT_MS),
     });
   } catch (cause) {
-    if (cause instanceof PairingExpiredError) {
-      await chrome.storage.local.remove([
-        PAIRING_KEY,
-        TARGET_KEY,
-        TARGETS_CACHE_KEY,
-      ]);
-    }
+    await recordPairingError(cause, pairing);
     throw cause;
   }
   const effectiveTarget = selectedTarget || pairing;
@@ -538,6 +576,7 @@ async function getActiveCapturableTab() {
 }
 
 async function startAreaCaptureOnTab(tab) {
+  await requireCapture(tab?.url);
   const state = await buildCaptureState({ triggerRefresh: true });
   if (!state.paired) throw new Error("请先打开 LinkR2 插件完成配对。");
   if (!tab || tab.id == null || !isCapturableUrl(tab.url)) {
@@ -575,12 +614,21 @@ async function captureScreenshotOnTab({
   const isLocal = isLocalTarget(effectiveTarget);
   const { targetDisplay } = describeCaptureTarget(null, effectiveTarget);
 
+  // captureVisibleTab reads the *current* tab in a window. If focus moves,
+  // discard the capture rather than uploading a different page.
+  const checkActive = async () => {
+    const [active] = await chrome.tabs.query({ active: true, windowId: tab.windowId });
+    if (active?.id !== tab.id || active.url !== tab.url) throw new Error("当前页面已切换，请重新截图。");
+    await requireCapture(active.url);
+  };
+  await checkActive();
   const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, {
     format: "png",
   });
   const rawResponse = await fetch(dataUrl);
   const rawBlob = await rawResponse.blob();
   const { blob, thumbDataUrl } = await cropAndThumbPng(rawBlob, rect, viewport);
+  await checkActive();
 
   try {
     await chrome.tabs.sendMessage(tab.id, {
@@ -605,13 +653,7 @@ async function captureScreenshotOnTab({
       signal: AbortSignal.timeout(IMAGE_TIMEOUT_MS),
     });
   } catch (cause) {
-    if (cause instanceof PairingExpiredError) {
-      await chrome.storage.local.remove([
-        PAIRING_KEY,
-        TARGET_KEY,
-        TARGETS_CACHE_KEY,
-      ]);
-    }
+    await recordPairingError(cause, pairing);
     throw cause;
   }
 
@@ -670,9 +712,8 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
       const result = await captureImage({
         url: info.srcUrl || "",
         alt: "",
-        pageUrl: info.pageUrl || tab.url || "",
         pageTitle: tab.title || "",
-      });
+      }, tab.url || info.pageUrl);
       await sendResult(tab.id, { ok: true, result });
     } catch (cause) {
       await sendResult(tab.id, { ok: false, error: messageOf(cause) });
@@ -684,7 +725,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === "GET_CAPTURE_STATE") {
     (async () => {
       try {
-        sendResponse(await buildCaptureState({ triggerRefresh: true }));
+        if (sender.tab && !siteEnabled(sender.tab.url, await readDisabledHosts())) {
+          sendResponse({ paired: false, disabled: true, dropSlots: [], fonts: null });
+          return;
+        }
+        sendResponse(
+          await buildCaptureState({
+            triggerRefresh: true,
+            forceRefresh: Boolean(message.force),
+          }),
+        );
       } catch (cause) {
         sendResponse({ paired: false, dropSlots: [], error: messageOf(cause) });
       }
@@ -708,7 +758,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === "CAPTURE_IMAGE") {
     (async () => {
       try {
-        const result = await captureImage(message);
+        const result = await captureImage(message, await captureSource(sender));
         sendResponse({ ok: true, result });
       } catch (cause) {
         sendResponse({ ok: false, error: messageOf(cause) });
@@ -719,7 +769,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === "CAPTURE_VIDEO_FRAME") {
     (async () => {
       try {
-        const result = await captureVideoFrame(message);
+        const result = await captureVideoFrame(message, await captureSource(sender));
         sendResponse({ ok: true, result });
       } catch (cause) {
         sendResponse({ ok: false, error: messageOf(cause) });
@@ -744,6 +794,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       let tab;
       try {
         tab = sender.tab || (await getActiveCapturableTab());
+        await requireCapture(tab.url);
         const state = await buildCaptureState({ triggerRefresh: false });
         if (state.paired) {
           await ensureContentScript(tab.id, state);
@@ -804,6 +855,8 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
     (changes[PAIRING_KEY] ||
       changes[TARGET_KEY] ||
       changes[TARGETS_CACHE_KEY] ||
+      changes[DISABLED_SITES] ||
+      changes[LOCKED] ||
       changes[FONT_CONSENT_KEY] ||
       changes[DESKTOP_FONTS_KEY])
   ) {

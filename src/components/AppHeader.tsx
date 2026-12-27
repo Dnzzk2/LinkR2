@@ -1,9 +1,11 @@
 import {
   Activity,
   ArrowLeft,
+  ChevronLeft,
   ArrowUpRight,
   ChevronRight,
   CircleHelp,
+  ListChecks,
   FolderOpen,
   Gauge,
   Languages,
@@ -12,11 +14,11 @@ import {
   MoreHorizontal,
   PanelLeft,
   PanelRight,
-  RefreshCw,
   Search,
   Settings2,
 } from "lucide-react";
 
+import { RefreshIcon } from "@/components/RefreshIcon";
 import { Brand } from "@/components/Brand";
 import { ThemeModeItems } from "@/components/ThemeModeMenu";
 import { BucketIcon } from "@/components/Icons";
@@ -28,6 +30,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { HEADER_BAR, HEADER_ICON_PILL, HEADER_PILL_BASE, HEADER_TITLE_PILL } from "@/components/ui/header";
 import {
   Select,
   SelectContent,
@@ -50,14 +53,13 @@ import type {
   ConnectionIssue,
 } from "@/types";
 
-const HEADER_PILL_BASE =
-  "glass-pill inline-flex h-8 min-w-0 max-w-full items-center rounded-lg text-xs font-medium text-foreground";
-const HEADER_ICON_PILL =
-  "glass-pill inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60";
 const HEADER_ACTION_PILL =
   "glass-pill hidden h-8 shrink-0 cursor-pointer items-center rounded-lg px-3 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 md:inline-flex";
 
 type AppHeaderProps = {
+  onShowResults?: () => void;
+  onBack?: () => void;
+  onForward?: () => void;
   themeMode: ThemeMode;
   setThemeMode: (mode: ThemeMode) => void;
   view: AppView;
@@ -98,6 +100,9 @@ type AppHeaderProps = {
 
 /** Unified top bar: page title/breadcrumb pills, command trigger, status pill, and mobile controls. */
 export function AppHeader({
+  onShowResults,
+  onBack,
+  onForward,
   themeMode,
   setThemeMode,
   view,
@@ -162,7 +167,7 @@ export function AppHeader({
           data-window-drag
           data-app-header="true"
           data-full-bleed={fullBleed ? "true" : undefined}
-          className="relative h-12 shrink-0 select-none border-b border-border/60 bg-transparent"
+          className={HEADER_BAR}
         >
           <div
             className={cn(
@@ -193,6 +198,35 @@ export function AppHeader({
           <div className="flex items-center gap-2 md:hidden">
             <Brand iconOnly />
           </div>
+
+          {view === "local" || view === "objects" ? (
+            <div
+              data-optical-font="system"
+              className="glass-pill hidden h-8 shrink-0 items-stretch rounded-lg @[530px]/header:flex"
+            >
+              {([
+                { label: t("后退"), key: "[", Icon: ChevronLeft, action: onBack },
+                { label: t("前进"), key: "]", Icon: ChevronRight, action: onForward },
+              ] as const).map(({ label, key, Icon, action }) => (
+                <Tooltip key={key}>
+                  <TooltipTrigger asChild>
+                    <button
+                      type="button"
+                      aria-label={label}
+                      disabled={!action}
+                      onClick={action}
+                      className="grid h-full w-8 shrink-0 cursor-pointer appearance-none place-items-center rounded-lg p-0 leading-none text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 disabled:pointer-events-none disabled:opacity-35"
+                    >
+                      <Icon aria-hidden="true" className="block size-4" />
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent className="z-[60]">
+                    {label} <kbd className="rounded-[5px] bg-black/[0.06] px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground dark:bg-white/10">{COMMAND_KEYS[0]}{key}</kbd>
+                  </TooltipContent>
+                </Tooltip>
+              ))}
+            </div>
+          ) : null}
 
           <div className="hidden h-full min-w-0 flex-1 items-center gap-2 md:flex">
             {isLocalView ? (
@@ -244,7 +278,7 @@ export function AppHeader({
                     <TooltipTrigger asChild>
                       <button
                         type="button"
-                        aria-label="在 Finder 中打开当前文件夹"
+                        aria-label={t("在 Finder 中打开当前文件夹")}
                         onClick={onRevealLocalFolder}
                         className={HEADER_ICON_PILL}
                       >
@@ -253,7 +287,7 @@ export function AppHeader({
                     </TooltipTrigger>
                     <TooltipContent>
                       <span className="font-mono text-[11px]">{localFullPath || localSpaceName}</span>
-                      <span className="ml-1.5 opacity-75">在访达中打开</span>
+                      <span className="ml-1.5 opacity-75">{t("在访达中打开")}</span>
                     </TooltipContent>
                   </Tooltip>
                 ) : null}
@@ -335,7 +369,7 @@ export function AppHeader({
               </div>
             ) : (
               <div className="flex min-w-0 max-w-full items-center gap-1.5">
-                <h1 className={cn(HEADER_PILL_BASE, "gap-1.5 px-3")}>
+                <h1 className={HEADER_TITLE_PILL}>
                   <pageTitleMeta.Icon className="size-3.5 shrink-0 text-muted-foreground" />
                   <span className="truncate">{pageTitleMeta.label}</span>
                 </h1>
@@ -361,7 +395,7 @@ export function AppHeader({
           <button
             type="button"
             onClick={() => setCommandOpen(true)}
-            aria-label={t("搜索连接、存储桶或页面")}
+            aria-label={t("执行命令或跳转")}
             
             className={cn(
               HEADER_ACTION_PILL,
@@ -369,7 +403,7 @@ export function AppHeader({
             )}
           >
             <Search className="size-3.5 shrink-0" />
-            <span className="min-w-0 truncate text-left">{t("搜索")}</span>
+            <span className="hidden min-w-0 truncate text-left @[700px]/header:inline">{t("快速跳转")}</span>
             <span className="ml-1 hidden shrink-0 items-center gap-1 @[450px]/header:flex">
               {COMMAND_KEYS.map((key) => (
                 <kbd
@@ -381,6 +415,17 @@ export function AppHeader({
               ))}
             </span>
           </button>
+
+          {onShowResults ? (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button type="button" onClick={onShowResults} aria-label={t("操作结果")} className={HEADER_ICON_PILL}>
+                  <ListChecks className="size-4" />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent className="z-[60]">{t("操作结果")}</TooltipContent>
+            </Tooltip>
+          ) : null}
 
           {connections.length > 0 ? (
             <button
@@ -436,14 +481,14 @@ export function AppHeader({
                 </button>
               </TooltipTrigger>
               <TooltipContent>
-                {inspectorOpen ? "收起详情栏 (⌘I)" : "展开详情栏 (⌘I)"}
+                {t(inspectorOpen ? "收起详情栏 (⌘I)" : "展开详情栏 (⌘I)")}
               </TooltipContent>
             </Tooltip>
           ) : null}
 
           {!isBucketView ? (
             <div className="flex min-w-0 items-center gap-1.5 md:hidden">
-              <span className={cn(HEADER_PILL_BASE, "gap-1.5 px-3")}>
+              <span className={HEADER_TITLE_PILL}>
                 <pageTitleMeta.Icon className="size-3.5 shrink-0 text-muted-foreground" />
                 <span className="truncate">{pageTitleMeta.label}</span>
               </span>
@@ -468,7 +513,7 @@ export function AppHeader({
               >
                 <ArrowLeft className="size-3.5" />
               </button>
-              <span className={cn(HEADER_PILL_BASE, "gap-1.5 px-3")}>
+              <span className={HEADER_TITLE_PILL}>
                 <span className="truncate">{t("桶内用量")}</span>
               </span>
             </div>
@@ -528,7 +573,7 @@ export function AppHeader({
               aria-label={t("刷新文件")}
               aria-busy={loading}
             >
-              <RefreshCw className={loading ? "animate-spin" : undefined} />
+              <RefreshIcon busy={loading} className="size-4" />
             </Button>
           ) : null}
 
@@ -546,7 +591,7 @@ export function AppHeader({
             </DropdownMenuTrigger>
             <DropdownMenuContent
               align="end"
-              className="w-44"
+              className="w-max min-w-44 whitespace-nowrap"
               onCloseAutoFocus={(event) => {
                 // Keep a mouse-picked theme from leaving a focus ring behind.
                 if (lastInputWasPointer.current) event.preventDefault();

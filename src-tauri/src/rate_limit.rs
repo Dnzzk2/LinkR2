@@ -193,6 +193,7 @@ pub fn backoff_delay(attempt: u32, base_ms: u64, random: f64) -> Duration {
 pub fn retry_delay(attempt: u32, retry_after: Option<&str>) -> Duration {
     retry_after
         .and_then(parse_retry_after)
+        .map(|delay| delay.min(Duration::from_secs(10)))
         .unwrap_or_else(|| backoff_delay(attempt, BASE_RETRY_DELAY_MS, rand::random::<f64>()))
 }
 

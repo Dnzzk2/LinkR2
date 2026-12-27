@@ -19,6 +19,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { useAnimatedHeight } from "@/hooks/useAnimatedHeight";
+import { DEFAULT_ACCOUNT_QUOTA, DEFAULT_QUOTA_POLICY } from "@/lib/quotaPolicy";
 import { api } from "@/lib/api";
 import { messageOf } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
@@ -42,11 +43,11 @@ export function Onboarding({
 }) {
   const { locale, t } = useI18n();
   const [direction, setDirection] = useState<1 | -1>(1);
-  const [storageGB, setStorageGB] = useState("10");
-  const [classAWan, setClassAWan] = useState("100");
-  const [classBWan, setClassBWan] = useState("1000");
-  const [earlyBlock, setEarlyBlock] = useState(false);
-  const [hardPercent, setHardPercent] = useState("90");
+  const [storageGB, setStorageGB] = useState(String(connections[0]?.quota.storageGB ?? DEFAULT_ACCOUNT_QUOTA.storageGB));
+  const [classAWan, setClassAWan] = useState(String((connections[0]?.quota.classA ?? DEFAULT_ACCOUNT_QUOTA.classA) / 10_000));
+  const [classBWan, setClassBWan] = useState(String((connections[0]?.quota.classB ?? DEFAULT_ACCOUNT_QUOTA.classB) / 10_000));
+  const [earlyBlock, setEarlyBlock] = useState(DEFAULT_QUOTA_POLICY.hardPercent < 100);
+  const [hardPercent, setHardPercent] = useState(String(DEFAULT_QUOTA_POLICY.hardPercent));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -169,12 +170,12 @@ export function Onboarding({
   return (
     <div className="onboarding-step-forward">
       {/* Anchored header: Brand + shared-element sliding step pill */}
-      <div className="mb-9 flex items-center justify-between gap-4">
-        <Brand />
+      <div className="mb-7 flex flex-wrap items-center justify-between gap-3 [@media(max-height:720px)]:mb-4">
+        <Brand className="max-lg:[&>span]:hidden" />
         <nav
           ref={navRef}
           aria-label={t("设置步骤")}
-          className="relative flex items-center gap-0.5 text-xs"
+          className="relative flex max-w-full items-center gap-0.5 text-xs"
         >
           {pill ? (
             <span
@@ -199,12 +200,13 @@ export function Onboarding({
                   tabRefs.current[item.id] = el;
                 }}
                 type="button"
+                aria-current={isActive ? "step" : undefined}
                 disabled={!clickable}
                 onClick={() => {
                   if (clickable) goToStep(item.id);
                 }}
                 className={cn(
-                  "relative z-10 inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-medium transition-colors duration-200",
+                    "relative z-10 inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-medium transition-colors duration-200 max-lg:px-1.5",
                   isActive
                     ? "text-foreground"
                     : isDone
@@ -215,7 +217,7 @@ export function Onboarding({
               >
                 <Check
                   className={cn(
-                    "size-3 shrink-0 transition-opacity duration-200",
+                    "size-3 shrink-0 transition-opacity duration-200 max-lg:hidden",
                     isDone ? "opacity-100" : "opacity-0",
                   )}
                   aria-hidden={!isDone}
@@ -228,38 +230,38 @@ export function Onboarding({
       </div>
 
       {/* Smoothly height-interpolated stage with consistent min-height so footer never jumps */}
-      <div ref={stageRef} className="min-h-[348px]">
+      <div ref={stageRef} className="min-h-[348px] [@media(max-height:720px)]:min-h-0">
         <div key={step} className={stepAnimClass}>
           {step === "welcome" ? (
             <div>
               <h1 className={headingClass}>{t("欢迎使用 LinkR2")}</h1>
               <p className="mt-2.5 text-sm leading-relaxed text-muted-foreground">
                 {t(
-                  "本地优先的 Cloudflare R2 控制台。你的密钥和主密码只保存在这台设备。",
+                  "从本地文件夹开始，或连接 R2 管理云端文件。之后随时可以添加连接。",
                 )}
               </p>
 
-              <ul className="mt-8 divide-y divide-border/60 border-y border-border/60">
+              <ul className="mt-8 divide-y divide-border/60 border-y border-border/60 [@media(max-height:720px)]:mt-4">
                 {[
                   {
-                    Icon: LockKeyhole,
-                    title: t("本地加密"),
-                    body: t("主密码和密钥不离开本机。"),
+                    Icon: HardDrive,
+                    title: t("整理本地素材"),
+                    body: t("新建或关联文件夹，直接预览和筛选文件。关联不会自动上传。"),
                   },
                   {
                     Icon: Database,
-                    title: t("按账号管理"),
-                    body: t("多个连接可以共享同一个 Cloudflare 账号额度。"),
+                    title: t("按需发布到 R2"),
+                    body: t("选择要上传的文件，可保留原件或发布 WebP。云端更改不会自动写回本地。"),
                   },
                   {
-                    Icon: HardDrive,
-                    title: t("用量保护"),
-                    body: t("预警线、额度上限和提前阻止都在本地设置。"),
+                    Icon: LockKeyhole,
+                    title: t("凭据保护"),
+                    body: t("连接凭据在本机加密。本地文件、采集来源和上传记录不受主密码加密保护。"),
                   },
                 ].map(({ Icon, title, body }, idx) => (
                   <li
                     key={title}
-                    className="onboarding-stagger flex items-start gap-3.5 py-4"
+                    className="onboarding-stagger flex items-start gap-3.5 py-4 [@media(max-height:720px)]:py-2.5"
                     style={{ animationDelay: `${idx * 45}ms` }}
                   >
                     <Icon className="mt-0.5 size-4 shrink-0 text-foreground/70" />
@@ -310,7 +312,7 @@ export function Onboarding({
                       </div>
                       <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
                         {t(
-                          "只需一个勾选 Workers R2 Storage: Edit 与 Account Analytics: Read 的 API 令牌，LinkR2 会自动派生 S3 密钥，同时解锁文件管理、用量趋势与公开域名。",
+                          "选择目标账号。模板已预选 Workers R2 Storage Edit、Account Analytics Read 和 Billing Read，用于管理文件、查看用量和同步账期。",
                         )}
                       </p>
                     </div>
@@ -370,7 +372,7 @@ export function Onboarding({
               <h1 className={headingClass}>{t("设置额度保护")}</h1>
               <p className="mt-2.5 text-sm leading-relaxed text-muted-foreground">
                 {t(
-                  "默认使用 Cloudflare 免费额度。额度规则只保护本应用发起的请求。",
+                  "为其他客户端预留余量。以下限额只保护 LinkR2 发起的请求。",
                 )}
               </p>
 
@@ -380,7 +382,7 @@ export function Onboarding({
               >
                 <Field>
                   <FieldLabel htmlFor="onboarding-storage">
-                    {t("存储额度")}
+                    {t("当前存储上限")}
                   </FieldLabel>
                   <div className="relative">
                     <Input
@@ -525,60 +527,75 @@ export function Onboarding({
       </div>
 
       {/* Anchored footer — spatially stable across all steps */}
-      <div className="mt-8 flex items-center justify-between gap-4">
-        <Button
-          type="button"
-          variant="ghost"
-          onClick={handleBack}
-          disabled={step === "welcome"}
-          aria-hidden={step === "welcome"}
-          tabIndex={step === "welcome" ? -1 : 0}
-          className={cn(
-            "h-11 px-3 text-muted-foreground transition-[opacity,transform,color] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] hover:text-foreground",
-            step === "welcome"
-              ? "pointer-events-none -translate-x-2 opacity-0"
-              : "translate-x-0 opacity-100",
-          )}
-        >
-          <ArrowLeft className="size-4" />
-          {t("上一步")}
-        </Button>
+      <div className="mt-7 flex flex-wrap items-center justify-between gap-3 [@media(max-height:720px)]:mt-4">
+        {step === "welcome" && connections.length === 0 ? (
+          <>
+            <Button type="button" className="h-11 flex-1 px-4" onClick={onComplete}>
+              <HardDrive className="size-4" />
+              {t("从本地开始")}
+            </Button>
+            <Button type="button" variant="outline" className="h-11 flex-1 px-4" onClick={handlePrimary}>
+              {t("连接 R2 账号")}
+              <ArrowRight className="size-4" />
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={handleBack}
+              disabled={step === "welcome"}
+              aria-hidden={step === "welcome"}
+              tabIndex={step === "welcome" ? -1 : 0}
+              className={cn(
+                "h-11 px-3 text-muted-foreground transition-[opacity,transform,color] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] hover:text-foreground",
+                step === "welcome"
+                  ? "pointer-events-none -translate-x-2 opacity-0"
+                  : "translate-x-0 opacity-100",
+              )}
+            >
+              <ArrowLeft className="size-4" />
+              {t("上一步")}
+            </Button>
 
-        <AsyncButton
-          type="button"
-          className="h-11 min-w-[144px] px-6 transition-transform duration-150 active:scale-[0.98]"
-          busy={saving}
-          onClick={handlePrimary}
-        >
-          <span
-            key={primaryCtaKey}
-            className="onboarding-cta-swap inline-flex items-center gap-2"
-          >
-            {step === "welcome" ? (
-              <>
-                {t("开始设置")}
-                <ArrowRight className="size-4" />
-              </>
-            ) : step === "connection" ? (
-              connections.length === 0 ? (
-                <>
-                  <Plus className="size-4" />
-                  {t("添加连接")}
-                </>
-              ) : (
-                <>
-                  {t("继续")}
-                  <ArrowRight className="size-4" />
-                </>
-              )
-            ) : (
-              <>
-                <Check className="size-4" />
-                {t("完成设置")}
-              </>
-            )}
-          </span>
-        </AsyncButton>
+            <AsyncButton
+              type="button"
+              className="h-11 min-w-[144px] px-6 transition-transform duration-150 active:scale-[0.98]"
+              busy={saving}
+              onClick={handlePrimary}
+            >
+              <span
+                key={primaryCtaKey}
+                className="onboarding-cta-swap inline-flex items-center gap-2"
+              >
+                {step === "welcome" ? (
+                  <>
+                    {t("开始设置")}
+                    <ArrowRight className="size-4" />
+                  </>
+                ) : step === "connection" ? (
+                  connections.length === 0 ? (
+                    <>
+                      <Plus className="size-4" />
+                      {t("添加连接")}
+                    </>
+                  ) : (
+                    <>
+                      {t("继续")}
+                      <ArrowRight className="size-4" />
+                    </>
+                  )
+                ) : (
+                  <>
+                    <Check className="size-4" />
+                    {t("完成设置")}
+                  </>
+                )}
+              </span>
+            </AsyncButton>
+          </>
+        )}
       </div>
     </div>
   );

@@ -83,6 +83,7 @@ export type JustifiedRowItem<T> = {
   /** Index inside the original sorted list (keeps preview & Shift-select order intact). */
   index: number;
   ratio: number;
+  left: number;
   width: number;
   height: number;
 };
@@ -118,14 +119,15 @@ function finalizeRow<T>(
     } else {
       width = Math.max(40, Math.min(containerWidth, width));
     }
-    usedWidth += width;
     items.push({
       item: entry.item,
       index: entry.index,
       ratio: entry.ratio,
+      left: usedWidth + i * gap,
       width,
       height: safeHeight,
     });
+    usedWidth += width;
   }
 
   return { height: safeHeight, justified, items };

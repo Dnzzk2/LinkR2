@@ -15,7 +15,7 @@ export function BucketEmptyState({
 }) {
   const { t } = useI18n();
   return (
-    <div className="flex min-h-[320px] flex-1 flex-col items-center justify-center gap-2.5 px-6 py-12 text-center">
+    <div className="data-empty-in flex min-h-[320px] flex-1 flex-col items-center justify-center gap-2.5 px-6 py-12 text-center">
       <span className="flex size-10 items-center justify-center rounded-xl bg-muted text-muted-foreground">
         <FolderIcon size={18} aria-hidden="true" />
       </span>

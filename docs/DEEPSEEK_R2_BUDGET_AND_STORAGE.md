@@ -47,7 +47,7 @@
 
 ## 每次交付
 
-先增加回归测试，再修改实现。同步中英文。运行 `pnpm run typecheck`、`pnpm run test:web`、`pnpm run build`，在 `src-tauri` 下运行 `cargo test --locked --offline`。汇报修改文件、实际验证结果和剩余边界。保留未提交工作，不打包替换本机 App。
+先增加回归测试，再修改实现。同步中英文。运行 `npm run typecheck`、`npm run test:web`、`npm run build`，在 `src-tauri` 下运行 `cargo test --locked --offline`。汇报修改文件、实际验证结果和剩余边界。保留未提交工作，不打包替换本机 App。
 
 ## 官方依据
 

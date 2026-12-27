@@ -170,6 +170,7 @@ mod ffi {
         pub fn linkr2_reveal_in_finder(path_utf8: *const c_char) -> i32;
         pub fn linkr2_trash_item(
             path_utf8: *const c_char,
+            dev: u64, ino: u64, ctime: i64, nanos: i64,
             err_buf: *mut c_char,
             err_cap: usize,
         ) -> i32;
@@ -298,17 +299,19 @@ pub fn activate_app() {
     }
 }
 
-pub fn style_popover_window(
-    ns_window: *mut std::ffi::c_void,
+#[cfg(target_os = "macos")]
+pub(crate) fn style_popover_window(
+    window: &tauri::WebviewWindow,
     corner_radius: f64,
     theme_mode: i32,
 ) {
-    #[cfg(target_os = "macos")]
-    unsafe {
-        ffi::linkr2_style_popover_window(ns_window, corner_radius, theme_mode);
+    if let Ok(ns_window) = window.ns_window() {
+        // SAFETY: Tauri supplies the native NSWindow for the borrowed
+        // popover. The Objective-C helper captures it in the UI update block.
+        unsafe {
+            ffi::linkr2_style_popover_window(ns_window, corner_radius, theme_mode);
+        }
     }
-    #[cfg(not(target_os = "macos"))]
-    let _ = (ns_window, corner_radius, theme_mode);
 }
 
 #[cfg(target_os = "macos")]
@@ -553,9 +556,10 @@ pub fn reveal_in_finder(path: &std::path::Path) -> Result<(), String> {
     }
 }
 
-pub fn trash_item(path: &std::path::Path) -> Result<(), String> {
-    if !path.exists() {
-        return Ok(());
+pub fn trash_item(path: &std::path::Path, expected: &std::fs::Metadata) -> Result<(), String> {
+    let current = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+    if crate::local_spaces::entry_version(&current) != crate::local_spaces::entry_version(expected) {
+        return Err("文件已变更，已保留。".into());
     }
     // In headless tests (or if explicitly requested), avoid polluting the user's real Trash.
     if cfg!(test) || (cfg!(debug_assertions) && std::env::var("R2LAB_TEST_DIRECT_DELETE").as_deref() == Ok("1")) {
@@ -573,7 +577,11 @@ pub fn trash_item(path: &std::path::Path) -> Result<(), String> {
         let path_c = c_str(path_str)?;
         let mut err_buf = vec![0u8; 512];
         let ok = unsafe {
-            ffi::linkr2_trash_item(path_c.as_ptr(), err_buf.as_mut_ptr().cast(), err_buf.len())
+            {
+                use std::os::unix::fs::MetadataExt;
+                ffi::linkr2_trash_item(path_c.as_ptr(), expected.dev(), expected.ino(),
+                    expected.ctime(), expected.ctime_nsec(), err_buf.as_mut_ptr().cast(), err_buf.len())
+            }
         };
         if ok == 1 {
             Ok(())

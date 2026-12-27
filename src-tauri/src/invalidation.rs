@@ -14,6 +14,7 @@ pub fn content_changed() {
 /// Invalidate overview, metrics, and usage snapshots after a structural change.
 /// Does not touch quota reservations.
 pub fn structural_changed() {
+    crate::billing::invalidate();
     crate::overview::invalidate();
     crate::metrics::invalidate();
     crate::usage::invalidate_snapshots();
@@ -21,6 +22,9 @@ pub fn structural_changed() {
 
 /// Clear data caches and quota reservations when the vault session resets.
 pub fn session_reset() {
+    crate::api::downloads::clear();
+    crate::local_spaces::clear_observations();
+    crate::billing::invalidate();
     crate::overview::invalidate();
     crate::metrics::invalidate();
     crate::usage::clear_cache();

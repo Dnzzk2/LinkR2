@@ -1,7 +1,16 @@
 export const UI_FONTS = {
+  "sf-pro": {
+    name: "SF Pro",
+    // WebKit and Chromium expose the native macOS font through system aliases.
+    family:
+      '-apple-system, BlinkMacSystemFont, "SF Pro", "SF Pro Text", "SF Pro Display", system-ui, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif',
+  },
+  plex: {
+    name: "IBM Plex Sans",
+    family:
+      '"LinkR2 IBM Plex Sans", "LinkR2 IBM Plex Sans SC", var(--system-ui-font)',
+  },
   system: { name: "系统默认", family: "var(--system-ui-font)" },
-  geist: { name: "Geist", family: '"LinkR2 Geist", var(--system-ui-font)' },
-  inter: { name: "Inter", family: '"LinkR2 Inter", var(--system-ui-font)' },
   serif: {
     name: "宋体 / Georgia",
     family: 'Georgia, "Songti SC", "STSong", "Noto Serif CJK SC", SimSun, serif',
@@ -10,8 +19,10 @@ export const UI_FONTS = {
 
 export const MONO_FONTS = {
   system: { name: "系统默认", family: "var(--system-mono-font)" },
-  geist: { name: "Geist Mono", family: '"LinkR2 Geist Mono", var(--system-mono-font)' },
-  jetbrains: { name: "JetBrains Mono", family: '"LinkR2 JetBrains Mono", var(--system-mono-font)' },
+  plex: {
+    name: "IBM Plex Mono",
+    family: '"LinkR2 IBM Plex Mono", var(--system-mono-font)',
+  },
 };
 
 export type SystemFont = { family: string; label: string; mono: boolean };
@@ -22,7 +33,7 @@ export type FontPreferences = {
   mono: keyof typeof MONO_FONTS | LocalFontId;
 };
 
-export const DEFAULT_FONTS: FontPreferences = { ui: "system", mono: "system" };
+export const DEFAULT_FONTS = { ui: "sf-pro", mono: "system" } as const satisfies FontPreferences;
 
 export function isLocalFont(value: unknown): value is LocalFontId {
   return typeof value === "string" && value.startsWith("local:") &&
@@ -35,11 +46,15 @@ function isPreset<T extends object>(options: T, value: unknown): value is keyof 
 
 export function fontFamily(role: FontRole, id: string): string {
   const options = role === "ui" ? UI_FONTS : MONO_FONTS;
+  const fallback = role === "ui"
+    ? UI_FONTS[DEFAULT_FONTS.ui].family
+    : MONO_FONTS[DEFAULT_FONTS.mono].family;
   if (isLocalFont(id)) {
     // Keep commas, quotes and backslashes inside a single CSS family name.
-    return `${JSON.stringify(id.slice(6))}, ${options.system.family}`;
+    return `${JSON.stringify(id.slice(6))}, ${fallback}`;
   }
-  return isPreset(options, id) ? options[id].family : options.system.family;
+  if (isPreset(options, id)) return options[id].family;
+  return fallback;
 }
 
 export function parseFonts(raw: string | null): FontPreferences {

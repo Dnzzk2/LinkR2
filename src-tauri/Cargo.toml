@@ -1,6 +1,6 @@
 [package]
 name = "r2-lab-desktop"
-version = "0.1.0"
+version = "0.1.1"
 description = "LinkR2 desktop shell"
 edition = "2021"
 rust-version = "1.77"
@@ -26,7 +26,11 @@ tauri = { version = "2", features = ["tray-icon", "image-png"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 axum = "0.8"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "fs", "io-util"] }
+futures-util = "0.3"
+time = { version = "0.3", features = ["parsing"] }
+subtle = "2.6"
+zeroize = "1"
 tower-http = { version = "0.6", features = ["fs", "trace"] }
 aes-gcm = "0.10"
 scrypt = "0.11"
@@ -41,3 +45,9 @@ tempfile = "3"
 crc32fast = "1"
 flate2 = "1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "ico"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }

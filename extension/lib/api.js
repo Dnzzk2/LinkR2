@@ -265,7 +265,7 @@ async function readPayload(response) {
 async function requestJson(fetchImpl, url, init, networkMessage) {
   let response;
   try {
-    response = await fetchImpl(url, init);
+    response = await fetchImpl(url, { ...init, credentials: "omit", redirect: "error" });
   } catch (cause) {
     if (cause?.name === "AbortError") throw cause;
     throw new Error(networkMessage, { cause });

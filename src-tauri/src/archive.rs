@@ -1,185 +1,240 @@
-//! Minimal, dependency-light ZIP (PKZIP 2.0 / Deflate / UTF-8) builder for
-//! `GET /api/buckets/{bucket}/archive`. Uses `flate2` and `crc32fast` which are
-//! already in the dependency tree.
-
+//! Seekable ZIP32 writer. Stream object chunks through Deflate into a private
+//! temporary file, then return that file only after writing a valid directory.
+//! Keep room for the ZIP64 sentinel and reject wider fields before casting.
 use std::collections::HashSet;
-use std::io::Write;
+use std::io::{self, Seek, SeekFrom, Write};
 
 use flate2::write::DeflateEncoder;
 use flate2::Compression;
 
+pub(crate) const ZIP_LIMIT: u64 = u32::MAX as u64 - 1;
+pub(crate) const TOO_LARGE: &str = "ZIP 打包总量必须小于 4 GiB，请分批下载。";
+const DEFLATE: u16 = 8;
+const UTF8: u16 = 0x0800;
+const DOS_EPOCH: u16 = 0x21;
+
+fn size_error() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, TOO_LARGE)
+}
+
+fn zip_size(value: u64) -> io::Result<u32> {
+    if value > ZIP_LIMIT {
+        return Err(size_error());
+    }
+    Ok(value as u32)
+}
+
 struct CentralEntry {
-    name: Vec<u8>,
+    name: String,
     crc32: u32,
     compressed_size: u32,
     uncompressed_size: u32,
     local_header_offset: u32,
-    method: u16,
 }
 
-pub struct ZipBuilder {
-    buf: Vec<u8>,
+impl CentralEntry {
+    fn header(&self, central: bool) -> io::Result<Vec<u8>> {
+        let length = u16::try_from(self.name.len()).map_err(|_| size_error())?;
+        let mut buf = Vec::with_capacity(46 + self.name.len());
+        if central {
+            buf.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+            buf.extend_from_slice(&20u16.to_le_bytes()); // made by
+        } else {
+            buf.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+        }
+        for field in [20u16, UTF8, DEFLATE, 0, DOS_EPOCH] {
+            buf.extend_from_slice(&field.to_le_bytes());
+        }
+        for field in [self.crc32, self.compressed_size, self.uncompressed_size] {
+            buf.extend_from_slice(&field.to_le_bytes());
+        }
+        buf.extend_from_slice(&length.to_le_bytes());
+        buf.extend_from_slice(&0u16.to_le_bytes()); // extra length
+        if central {
+            buf.extend_from_slice(&[0u8; 10]); // comment, disk, internal + external attributes
+            buf.extend_from_slice(&self.local_header_offset.to_le_bytes());
+        }
+        buf.extend_from_slice(self.name.as_bytes());
+        Ok(buf)
+    }
+}
+
+pub(crate) struct ZipBuilder<W> {
+    out: W,
     entries: Vec<CentralEntry>,
+    input_bytes: u64,
 }
 
-impl ZipBuilder {
-    pub fn new() -> Self {
+impl<W: Write + Seek> ZipBuilder<W> {
+    pub(crate) fn new(out: W) -> Self {
         Self {
-            buf: Vec::new(),
+            out,
             entries: Vec::new(),
+            input_bytes: 0,
         }
     }
 
-    pub fn add_file(&mut self, name: &str, data: &[u8]) {
-        let name_bytes = name.as_bytes().to_vec();
-        let crc = crc32fast::hash(data);
-        let uncompressed_size = data.len() as u32;
+    pub(crate) fn remaining(&self) -> u64 {
+        ZIP_LIMIT - self.input_bytes
+    }
 
-        // Deflate at level 6 (matching Node's fflate ZipDeflate level 6).
-        // If deflate doesn't shrink (e.g. empty or already compressed), store raw
-        // if smaller, or keep deflate; storing when >= uncompressed saves CPU/bytes.
-        let mut encoder = DeflateEncoder::new(Vec::new(), Compression::new(6));
-        let _ = encoder.write_all(data);
-        let deflated = encoder.finish().unwrap_or_default();
-
-        let (method, payload): (u16, &[u8]) = if !data.is_empty() && deflated.len() < data.len() {
-            (8u16, &deflated) // Deflate
-        } else {
-            (0u16, data) // Store
+    pub(crate) fn add_file<B: AsRef<[u8]>>(
+        &mut self,
+        name: String,
+        chunks: impl IntoIterator<Item = B>,
+    ) -> io::Result<()> {
+        let offset = self.out.stream_position()?;
+        let mut entry = CentralEntry {
+            name,
+            crc32: 0,
+            compressed_size: 0,
+            uncompressed_size: 0,
+            local_header_offset: zip_size(offset)?,
         };
-        let compressed_size = payload.len() as u32;
-        let local_header_offset = self.buf.len() as u32;
-
-        // Local file header (30 bytes + filename)
-        self.buf.extend_from_slice(&0x0403_4b50u32.to_le_bytes()); // signature
-        self.buf.extend_from_slice(&20u16.to_le_bytes()); // version needed (2.0)
-        self.buf.extend_from_slice(&0x0800u16.to_le_bytes()); // flags: UTF-8 filename
-        self.buf.extend_from_slice(&method.to_le_bytes()); // compression method
-        self.buf.extend_from_slice(&0u16.to_le_bytes()); // mod time
-        self.buf.extend_from_slice(&0u16.to_le_bytes()); // mod date
-        self.buf.extend_from_slice(&crc.to_le_bytes());
-        self.buf.extend_from_slice(&compressed_size.to_le_bytes());
-        self.buf.extend_from_slice(&uncompressed_size.to_le_bytes());
-        self.buf
-            .extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
-        self.buf.extend_from_slice(&0u16.to_le_bytes()); // extra len
-        self.buf.extend_from_slice(&name_bytes);
-        self.buf.extend_from_slice(payload);
-
-        self.entries.push(CentralEntry {
-            name: name_bytes,
-            crc32: crc,
-            compressed_size,
-            uncompressed_size,
-            local_header_offset,
-            method,
-        });
-    }
-
-    pub fn finish(mut self) -> Vec<u8> {
-        let central_start = self.buf.len() as u32;
-
-        for entry in &self.entries {
-            // Central directory file header (46 bytes + filename)
-            self.buf.extend_from_slice(&0x0201_4b50u32.to_le_bytes()); // signature
-            self.buf.extend_from_slice(&20u16.to_le_bytes()); // version made by
-            self.buf.extend_from_slice(&20u16.to_le_bytes()); // version needed
-            self.buf.extend_from_slice(&0x0800u16.to_le_bytes()); // flags: UTF-8
-            self.buf.extend_from_slice(&entry.method.to_le_bytes());
-            self.buf.extend_from_slice(&0u16.to_le_bytes()); // mod time
-            self.buf.extend_from_slice(&0u16.to_le_bytes()); // mod date
-            self.buf.extend_from_slice(&entry.crc32.to_le_bytes());
-            self.buf
-                .extend_from_slice(&entry.compressed_size.to_le_bytes());
-            self.buf
-                .extend_from_slice(&entry.uncompressed_size.to_le_bytes());
-            self.buf
-                .extend_from_slice(&(entry.name.len() as u16).to_le_bytes());
-            self.buf.extend_from_slice(&0u16.to_le_bytes()); // extra len
-            self.buf.extend_from_slice(&0u16.to_le_bytes()); // comment len
-            self.buf.extend_from_slice(&0u16.to_le_bytes()); // disk number
-            self.buf.extend_from_slice(&0u16.to_le_bytes()); // internal attrs
-            self.buf.extend_from_slice(&0u32.to_le_bytes()); // external attrs
-            self.buf
-                .extend_from_slice(&entry.local_header_offset.to_le_bytes());
-            self.buf.extend_from_slice(&entry.name);
+        self.out.write_all(&entry.header(false)?)?;
+        let payload = self.out.stream_position()?;
+        let mut crc = crc32fast::Hasher::new();
+        let mut encoder = DeflateEncoder::new(&mut self.out, Compression::fast());
+        let mut received = 0u64;
+        for chunk in chunks {
+            let bytes = chunk.as_ref();
+            let count = bytes.len() as u64;
+            if count > ZIP_LIMIT - self.input_bytes {
+                return Err(size_error());
+            }
+            received += count;
+            self.input_bytes += count;
+            crc.update(bytes);
+            encoder.write_all(bytes)?;
+            zip_size(payload + encoder.total_out())?;
         }
+        let end = encoder.finish()?.stream_position()?;
+        zip_size(end)?;
+        entry.compressed_size = zip_size(end - payload)?;
+        entry.uncompressed_size = zip_size(received)?;
+        entry.crc32 = crc.finalize();
+        self.out.seek(SeekFrom::Start(offset))?;
+        self.out.write_all(&entry.header(false)?)?;
+        self.out.seek(SeekFrom::Start(end))?;
+        self.entries.push(entry);
+        Ok(())
+    }
 
-        let central_size = (self.buf.len() as u32) - central_start;
-        let count = self.entries.len() as u16;
-
-        // End of central directory record (22 bytes)
-        self.buf.extend_from_slice(&0x0605_4b50u32.to_le_bytes()); // signature
-        self.buf.extend_from_slice(&0u16.to_le_bytes()); // disk number
-        self.buf.extend_from_slice(&0u16.to_le_bytes()); // central dir disk
-        self.buf.extend_from_slice(&count.to_le_bytes()); // entries on disk
-        self.buf.extend_from_slice(&count.to_le_bytes()); // total entries
-        self.buf.extend_from_slice(&central_size.to_le_bytes());
-        self.buf.extend_from_slice(&central_start.to_le_bytes());
-        self.buf.extend_from_slice(&0u16.to_le_bytes()); // comment len
-
-        self.buf
+    pub(crate) fn finish(mut self) -> io::Result<(W, u64)> {
+        let count = u16::try_from(self.entries.len()).map_err(|_| size_error())?;
+        if count == u16::MAX {
+            return Err(size_error());
+        }
+        let start = zip_size(self.out.stream_position()?)?;
+        for entry in self.entries {
+            self.out.write_all(&entry.header(true)?)?;
+        }
+        let end = self.out.stream_position()?;
+        let size = zip_size(end - u64::from(start))?;
+        zip_size(end.checked_add(22).ok_or_else(size_error)?)?;
+        self.out.write_all(&0x0605_4b50u32.to_le_bytes())?;
+        for field in [0, 0, count, count] {
+            self.out.write_all(&field.to_le_bytes())?;
+        }
+        self.out.write_all(&size.to_le_bytes())?;
+        self.out.write_all(&start.to_le_bytes())?;
+        self.out.write_all(&0u16.to_le_bytes())?;
+        self.out.flush()?;
+        self.out.rewind()?;
+        Ok((self.out, end + 22))
     }
 }
 
-/// Drop a Windows drive prefix (`C:`) from one segment, so a key such as
-/// `C:/evil.txt` cannot address a path outside the extraction directory.
-fn strip_drive(part: &str) -> &str {
-    let bytes = part.as_bytes();
-    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
-        // Both leading bytes are ASCII, so index 2 is a char boundary.
-        &part[2..]
-    } else {
-        part
+pub(crate) fn clean_component(raw: &str) -> Option<String> {
+    let mut part = raw;
+    while part.len() >= 2 && part.as_bytes()[0].is_ascii_alphabetic() && part.as_bytes()[1] == b':'
+    {
+        part = &part[2..];
     }
+    let cleaned = part.replace(|c: char| c.is_control() || r#":*?"<>|/\"#.contains(c), "_");
+    let part = cleaned.trim_end_matches([' ', '.']);
+    if part.is_empty() {
+        return None;
+    }
+    let stem = part
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end()
+        .to_ascii_uppercase();
+    let device = matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || ["COM", "LPT"].iter().any(|prefix| {
+        stem.strip_prefix(prefix).is_some_and(|n| {
+            matches!(
+                n,
+                "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+            )
+        })
+    });
+    Some(if device {
+        format!("_{part}")
+    } else {
+        part.to_owned()
+    })
 }
 
-/// Sanitize and deduplicate a relative path inside the ZIP archive, matching
-/// the Node sidecar's naming behavior.
-pub fn deduplicate_name(key: &str, prefix: &str, seen: &mut HashSet<String>) -> String {
-    let relative = if !prefix.is_empty() {
-        key.strip_prefix(prefix).unwrap_or(key)
+fn unique_component(part: &str, dir: &str, file: bool, seen: &mut HashSet<String>) -> String {
+    let suffix = if file {
+        part.rfind('.').filter(|idx| *idx > 0)
     } else {
-        key
+        None
     };
-    let source = if relative.is_empty() { key } else { relative };
-    // S3 keys are '/'-separated, but a key copied from a Windows path can carry
-    // '\' — normalizing first stops `..\..\evil.txt` from surviving as one
-    // opaque segment that Windows extractors split back into a traversal.
-    let normalized = source.replace('\\', "/");
-    let cleaned = normalized
-        .split('/')
-        .map(strip_drive)
-        .filter(|part| !part.is_empty() && *part != "." && *part != "..")
-        .collect::<Vec<_>>()
-        .join("/");
-    let base = if cleaned.is_empty() {
-        "file".to_string()
-    } else {
-        cleaned
-    };
-
-    let mut name = base.clone();
-    let mut index = 1usize;
-    while seen.contains(&name) {
-        if let Some(dot) = base.rfind('.').filter(|&pos| pos > 0) {
-            name = format!("{} ({}){}", &base[..dot], index, &base[dot..]);
+    let (stem, ext) = part.split_at(suffix.unwrap_or(part.len()));
+    let mut index = 0;
+    loop {
+        let candidate = if index == 0 {
+            format!("{dir}{part}")
         } else {
-            name = format!("{base} ({index})");
+            format!("{dir}{stem} ({index}){ext}")
+        };
+        let key = candidate.to_lowercase();
+        if !seen.contains(&key) && (!file || !seen.contains(&format!("{key}/"))) {
+            // A real file and a directory cannot share a name on extraction.
+            if file {
+                seen.insert(key);
+                return candidate;
+            }
+            seen.insert(format!("{key}/"));
+            return format!("{candidate}/");
         }
         index += 1;
     }
-    seen.insert(name.clone());
-    name
+}
+
+pub fn deduplicate_name(key: &str, prefix: &str, seen: &mut HashSet<String>) -> String {
+    let relative = key
+        .strip_prefix(prefix)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(key);
+    let mut parts: Vec<_> = relative
+        .split(['/', '\\'])
+        .filter_map(clean_component)
+        .collect();
+    let leaf = parts.pop().unwrap_or_else(|| "file".to_string());
+    let mut dir = String::new();
+    for folder in parts {
+        dir = unique_component(&folder, &dir, false, seen);
+    }
+    unique_component(&leaf, &dir, true, seen)
 }
 
 pub fn archive_filename(bucket: &str, prefix: &str) -> String {
-    let trimmed = prefix.trim_end_matches('/');
-    if trimmed.is_empty() {
-        format!("{bucket}.zip")
-    } else {
-        let leaf = trimmed.rsplit('/').next().unwrap_or(trimmed);
-        format!("{bucket}-{leaf}.zip")
+    let bucket = clean_component(bucket).unwrap_or_else(|| "archive".into());
+    match prefix
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .and_then(clean_component)
+    {
+        Some(leaf) => format!("{bucket}-{leaf}.zip"),
+        None => format!("{bucket}.zip"),
     }
 }
 
@@ -191,11 +246,14 @@ mod tests {
 
     #[test]
     fn builds_valid_zip_with_deflate_and_utf8() {
-        let mut zip = ZipBuilder::new();
+        let mut zip = ZipBuilder::new(std::io::Cursor::new(Vec::new()));
         let repeated = "hello LinkR2! ".repeat(50);
-        zip.add_file("docs/说明.txt", repeated.as_bytes());
-        zip.add_file("empty.txt", b"");
-        let bytes = zip.finish();
+        zip.add_file("docs/说明.txt".into(), repeated.as_bytes().chunks(17))
+            .unwrap();
+        zip.add_file("empty.txt".into(), [b""]).unwrap();
+        let (result, size) = zip.finish().unwrap();
+        let bytes = result.into_inner();
+        assert_eq!(bytes.len() as u64, size);
 
         // Starts with local file header signature
         assert_eq!(&bytes[0..4], b"PK\x03\x04");
@@ -218,12 +276,54 @@ mod tests {
     }
 
     #[test]
+    fn refuses_narrowing_or_zip64_sentinels() {
+        assert_eq!(zip_size(ZIP_LIMIT).unwrap(), u32::MAX - 1);
+        assert!(zip_size(u32::MAX as u64).is_err());
+        assert!(zip_size(u64::MAX).is_err());
+        let mut zip = ZipBuilder::new(std::io::Cursor::new(Vec::new()));
+        zip.input_bytes = ZIP_LIMIT - 1;
+        assert!(zip.add_file("too-large".into(), [b"a", b"b"]).is_err());
+        let mut zip = ZipBuilder::new(std::io::Cursor::new(Vec::new()));
+        assert!(zip.add_file("a".repeat(65536), [b""]).is_err());
+    }
+
+    #[test]
+    fn handles_stream_names_device_files_and_case_collisions() {
+        let mut seen = HashSet::new();
+        assert_eq!(
+            deduplicate_name("C:D:../dir/aux.TXT", "", &mut seen),
+            "dir/_aux.TXT"
+        );
+        assert_eq!(
+            deduplicate_name("dir/notes.txt:private", "", &mut seen),
+            "dir/notes.txt_private"
+        );
+        assert_eq!(
+            deduplicate_name("dir/NOTES.TXT:private", "", &mut seen),
+            "dir/NOTES (1).TXT_private"
+        );
+        assert_eq!(deduplicate_name("DIR", "", &mut seen), "DIR (1)");
+        assert_eq!(
+            deduplicate_name("dir/_aux.TXT/child", "", &mut seen),
+            "dir/_aux.TXT (1)/child"
+        );
+        assert_eq!(deduplicate_name("a.b/file", "", &mut seen), "a.b/file");
+        assert_eq!(deduplicate_name("a.b/file", "", &mut seen), "a.b/file (1)");
+    }
+
+    #[test]
     fn deduplicates_and_sanitizes_paths() {
         let mut seen = HashSet::new();
         assert_eq!(deduplicate_name("a/b.txt", "a/", &mut seen), "b.txt");
         assert_eq!(deduplicate_name("a/b.txt", "a/", &mut seen), "b (1).txt");
-        assert_eq!(deduplicate_name("../etc/passwd", "", &mut seen), "etc/passwd");
-        assert_eq!(archive_filename("media", "2026/photos/"), "media-photos.zip");
+        assert_eq!(
+            deduplicate_name("../etc/passwd", "", &mut seen),
+            "etc/passwd"
+        );
+        assert_eq!(
+            archive_filename("media", "2026/photos/"),
+            "media-photos.zip"
+        );
         assert_eq!(archive_filename("media", ""), "media.zip");
     }
 
@@ -231,11 +331,23 @@ mod tests {
     fn neutralizes_windows_separators_and_drive_prefixes() {
         let mut seen = HashSet::new();
         // Backslash traversal must not survive as a single opaque segment.
-        assert_eq!(deduplicate_name("..\\..\\evil.txt", "", &mut seen), "evil.txt");
-        assert_eq!(deduplicate_name("dir\\sub\\file.txt", "", &mut seen), "dir/sub/file.txt");
+        assert_eq!(
+            deduplicate_name("..\\..\\evil.txt", "", &mut seen),
+            "evil.txt"
+        );
+        assert_eq!(
+            deduplicate_name("dir\\sub\\file.txt", "", &mut seen),
+            "dir/sub/file.txt"
+        );
         // Drive letters and UNC prefixes must not produce an absolute path.
-        assert_eq!(deduplicate_name("C:/Windows/evil.dll", "", &mut seen), "Windows/evil.dll");
-        assert_eq!(deduplicate_name("\\\\server\\share\\x.txt", "", &mut seen), "server/share/x.txt");
+        assert_eq!(
+            deduplicate_name("C:/Windows/evil.dll", "", &mut seen),
+            "Windows/evil.dll"
+        );
+        assert_eq!(
+            deduplicate_name("\\\\server\\share\\x.txt", "", &mut seen),
+            "server/share/x.txt"
+        );
         assert_eq!(deduplicate_name("/etc/passwd", "", &mut seen), "etc/passwd");
         // Nothing usable left: still yields a bounded relative name.
         assert_eq!(deduplicate_name("..\\..", "", &mut seen), "file");

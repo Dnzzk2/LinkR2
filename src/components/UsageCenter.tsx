@@ -1,16 +1,15 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  Activity,
   ArrowDownLeft,
   ArrowUpRight,
   Copy,
   HardDrive,
   Info,
   Pencil,
-  RefreshCw,
   SlidersHorizontal,
 } from "lucide-react";
 
+import { RefreshIcon } from "@/components/RefreshIcon";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { ErrorBanner } from "@/components/ui/error-state";
@@ -23,7 +22,7 @@ import {
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
-import { formatBytes, maskAccount } from "@/lib/format";
+import { maskAccount } from "@/lib/format";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { notify } from "@/lib/notify";
 import { requestNightMeteor } from "@/lib/nightSky";
@@ -32,7 +31,9 @@ import { useAnimatedHeight } from "@/hooks/useAnimatedHeight";
 import { useI18n } from "@/lib/i18n";
 import { StickyHorizontalScroll } from "@/components/ui/scroll-area";
 import { Dialog } from "./Dialog";
-import { combineAccountUsage, storageIsKnown } from "@/lib/usage";
+import { KpiValue } from "./KpiValue";
+import { BillingPeriod, UsageMeta } from "./BillingPeriod";
+import { combineAccountUsage, formatStorage, guardedStorage, normalizeBillingUsage, storageIsKnown } from "@/lib/usage";
 import { UsageMetricsPanel } from "./UsageMetricsPanel";
 import { PageHeader } from "./PageHeader";
 import type { ConnectionInfo, Usage } from "@/types";
@@ -43,7 +44,6 @@ type AccountGroup = {
   usage?: Usage;
   error?: string;
   quota: ConnectionInfo["quota"];
-  active: boolean;
 };
 
 type UsageCenterProps = {
@@ -74,9 +74,10 @@ function resolveTone(
   warningPercent: number,
   hardPercent: number,
 ): AccountTone {
-  if (!usage || !storageKnown) return "pending";
+  if (!usage || !storageKnown || usage.truncated) return "pending";
   if (worst >= hardPercent) return "hard";
   if (worst >= warningPercent) return "warning";
+  if (!usage.periodStart) return "pending";
   return "ok";
 }
 
@@ -159,7 +160,7 @@ function groupRatio(group: AccountGroup): number {
   const { usage, quota } = group;
   if (!usage) return 0;
   return Math.max(
-    ratio(usage.storageBytes, quota.storageGB * 1_000_000_000),
+    ratio(guardedStorage(usage), quota.storageGB * 1_000_000_000),
     usage.classA === null ? 0 : ratio(usage.classA, quota.classA),
     usage.classB === null ? 0 : ratio(usage.classB, quota.classB),
   );
@@ -172,9 +173,7 @@ function accountTitle(
   const first = group.connections[0];
   const label = first.accountLabel?.trim();
   if (label) return label;
-  return group.connections.length === 1
-    ? first.name
-    : t("{count} 个连接", { count: group.connections.length });
+  return first.name || t("{count} 个连接", { count: group.connections.length });
 }
 
 function collectAccountBuckets(
@@ -197,11 +196,12 @@ function collectAccountBuckets(
 const BOARD_GRID_SINGLE =
   "grid grid-cols-[minmax(200px,1.55fr)_minmax(125px,1fr)_minmax(110px,1fr)_minmax(110px,1fr)_104px_64px] items-center gap-x-6";
 const BOARD_GRID_MULTI =
-  "grid grid-cols-[minmax(200px,1.55fr)_minmax(125px,1fr)_minmax(110px,1fr)_minmax(110px,1fr)_104px_124px] items-center gap-x-6";
+  "grid grid-cols-[minmax(168px,1.4fr)_146px_minmax(116px,1fr)_minmax(96px,1fr)_minmax(96px,1fr)_86px_124px] items-center gap-x-3";
 
 function SummaryKpiCard({
   icon,
   label,
+  caption,
   used,
   limit,
   percent,
@@ -210,6 +210,7 @@ function SummaryKpiCard({
 }: {
   icon: ReactNode;
   label: string;
+  caption?: ReactNode;
   used: string;
   limit: string;
   percent: number;
@@ -239,7 +240,7 @@ function SummaryKpiCard({
             <span className="flex size-6 shrink-0 items-center justify-center rounded-[7px] bg-foreground/[0.05] text-foreground/75 dark:bg-white/[0.06]">
               {icon}
             </span>
-            <span className="truncate text-xs font-medium text-muted-foreground">
+            <span className="truncate text-xs font-normal text-muted-foreground">
               {label}
             </span>
           </div>
@@ -248,7 +249,7 @@ function SummaryKpiCard({
           ) : showStatus ? (
             <span
               className={cn(
-                "inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums",
+                "inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium tabular-nums",
                 alertPillClass,
               )}
             >
@@ -256,20 +257,18 @@ function SummaryKpiCard({
               <span>{formatUsagePercent(percent)}%</span>
             </span>
           ) : (
-            <span className="shrink-0 text-xs font-medium text-muted-foreground tabular-nums">
-              {formatUsagePercent(percent)}%
+            <span className="shrink-0 text-xs font-normal text-muted-foreground tabular-nums">
+              {used === "—" ? "—" : `${formatUsagePercent(percent)}%`}
             </span>
           )}
         </div>
 
-        <div className="mt-4 flex items-baseline gap-1.5 tabular-nums">
+        <div className={cn("mt-4 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 tabular-nums", !loading && used !== "—" && "data-refresh-in")}>
           {loading ? (
             <Skeleton className="h-7 w-28" />
           ) : (
             <>
-              <span className="font-heading text-[22px] font-semibold leading-[1.2] tracking-[-0.025em] text-foreground">
-                {used}
-              </span>
+              <KpiValue value={used} />
               <span className="text-xs text-muted-foreground">/ {limit}</span>
             </>
           )}
@@ -278,12 +277,13 @@ function SummaryKpiCard({
         <div className="relative mt-3.5 h-1.5 w-full overflow-hidden rounded-full bg-black/[0.06] dark:bg-white/[0.07]">
           <span
             className={cn(
-              "absolute inset-y-0 left-0 rounded-full transition-[width] duration-700 ease-[cubic-bezier(0.65,0,0.2,1)]",
+              "absolute inset-0 rounded-full origin-left transition-transform duration-300 ease-out motion-reduce:transition-none",
               fillClass,
             )}
-            style={{ width: `${loading ? 0 : Math.min(100, filled)}%` }}
+            style={{ transform: `scaleX(${loading ? 0 : Math.min(100, filled) / 100})` }}
           />
         </div>
+        {caption && <div className="mt-2.5 text-xs text-muted-foreground">{caption}</div>}
       </CardContent>
     </Card>
   );
@@ -314,23 +314,23 @@ function MeterCell({
         : "bg-foreground/70";
   return (
     <div className="min-w-0">
-      <div className="flex h-5 items-baseline gap-1 text-[13px] tabular-nums">
+      <div className={cn("flex h-5 items-baseline gap-1 text-[13px] tabular-nums", !loading && used !== "—" && "data-refresh-in")}>
         {loading ? (
           <Skeleton className="h-4 w-24 self-center" />
         ) : (
           <>
             <span className="truncate font-medium text-foreground">{used}</span>
-            <span className="truncate text-[11px] text-muted-foreground">/ {limit}</span>
+            <span className="truncate text-xs text-muted-foreground">/ {limit}</span>
           </>
         )}
       </div>
       <div className="relative mt-2 h-1 overflow-hidden rounded-full bg-foreground/[0.06]">
         <span
           className={cn(
-            "absolute inset-y-0 left-0 rounded-full transition-[width] duration-700 ease-[cubic-bezier(0.65,0,0.2,1)]",
+            "absolute inset-0 rounded-full origin-left transition-transform duration-300 ease-out motion-reduce:transition-none",
             fillClass,
           )}
-          style={{ width: `${loading ? 0 : Math.min(100, filled)}%` }}
+          style={{ transform: `scaleX(${loading ? 0 : Math.min(100, filled) / 100})` }}
         />
       </div>
     </div>
@@ -341,6 +341,7 @@ function AccountRow({
   group,
   bucketCount,
   totalAccounts,
+  onInspect,
   activeConnectionId,
   loading,
   warningPercent,
@@ -352,6 +353,7 @@ function AccountRow({
   group: AccountGroup;
   bucketCount: number;
   totalAccounts: number;
+  onInspect: () => void;
   activeConnectionId: string;
   loading: boolean;
   warningPercent: number;
@@ -371,13 +373,15 @@ function AccountRow({
     (connection) => connection.id === activeConnectionId,
   );
   const storageKnown = storageIsKnown(usage);
-  const storageUsed = usage && storageKnown ? formatBytes(usage.storageBytes) : "—";
+  const storageUsed = usage && storageKnown ? formatStorage(usage.storageBytes) : "—";
   const classAUsed = usage?.classA != null ? formatCount(usage.classA) : "—";
   const classBUsed = usage?.classB != null ? formatCount(usage.classB) : "—";
   const usageNote = usage
     ? storageKnown
       ? null
-      : t("选一个桶，或配置 Analytics Token 后同步用量。")
+      : usage.source === "cloudflare"
+        ? t("暂无存储样本")
+        : t("选一个桶，或配置 Analytics Token 后同步用量。")
     : (group.error ?? null);
   const storagePercent = usage ? ratio(usage.storageBytes, storageLimit) : 0;
   const classAPercent =
@@ -410,20 +414,24 @@ function AccountRow({
     >
       <div className={cn(boardGrid, "px-5 py-3.5")}>
         <div className="min-w-0">
-          <div className="flex items-center gap-1.5">
-            <span
-              
-              className="min-w-0 truncate text-[13px] font-medium tracking-tight text-foreground"
-            >
-              {accountTitle(group, t)}
-            </span>
+          <div className="flex items-center gap-1.5 text-[13px] leading-5 font-medium text-foreground">
+            {totalAccounts > 1 ? (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button type="button" onClick={onInspect} className="cursor-pointer truncate rounded-sm text-left hover:text-[var(--brand)] focus-visible:ring-2 focus-visible:ring-ring">
+                    {accountTitle(group, t)}
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent>{t("选择账号查看用量趋势")}</TooltipContent>
+              </Tooltip>
+            ) : <span className="truncate">{accountTitle(group, t)}</span>}
           </div>
-          <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
+          <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
             <span className="shrink-0 tabular-nums">
               {t(bucketCount === 1 ? "{count} bucket" : "{count} buckets", { count: bucketCount })}
             </span>
             <span aria-hidden="true" className="shrink-0">·</span>
-            <span className="truncate font-mono text-[10.5px] opacity-80">
+            <span className="truncate font-mono text-xs">
               {maskAccount(group.key)}
             </span>
             {totalAccounts > 1 && activeConnection ? (
@@ -443,6 +451,12 @@ function AccountRow({
             </button>
           </div>
         </div>
+
+        {totalAccounts > 1 && (usage ? (
+          <BillingPeriod usage={usage} placement="table" onSettings={() => onSettings(settingsTarget)} />
+        ) : (
+          <span className="text-xs text-muted-foreground">{t("待同步")}</span>
+        ))}
 
         <MeterCell
           used={storageUsed}
@@ -471,7 +485,11 @@ function AccountRow({
 
         <div className={cn("flex items-center gap-1.5 text-xs font-medium", badge.textClass)}>
           <span data-slot="status-dot" className={cn("size-1.5 shrink-0 rounded-full", badge.dotClass)} />
-          <span className="truncate">{badge.label}</span>
+          <span className="truncate">
+            {tone === "pending" && usage?.periodSource === "unknown"
+              ? t(totalAccounts > 1 ? "部分数据" : "未确认")
+              : badge.label}
+          </span>
         </div>
 
         <div className="flex items-center justify-end gap-0.5">
@@ -500,7 +518,7 @@ function AccountRow({
                   <Pencil className="size-3.5" />
                 </Button>
               </TooltipTrigger>
-              <TooltipContent>{t("编辑连接")}</TooltipContent>
+              <TooltipContent className="z-[60]">{t("编辑连接")}</TooltipContent>
             </Tooltip>
           ) : null}
           <Tooltip>
@@ -516,7 +534,7 @@ function AccountRow({
                 <SlidersHorizontal className="size-3.5" />
               </Button>
             </TooltipTrigger>
-            <TooltipContent>{t("额度与 Analytics 设置")}</TooltipContent>
+            <TooltipContent className="z-[60]">{t("额度与 Analytics 设置")}</TooltipContent>
           </Tooltip>
         </div>
       </div>
@@ -539,7 +557,14 @@ function AccountRow({
 
 const EMPTY_BUCKETS_BY_CONNECTION: Record<string, string[]> = {};
 
-export function UsageCenter({
+export function UsageCenter(props: UsageCenterProps) {
+  const [accountFilter, setAccountFilter] = useState("all");
+  return <UsageCenterView {...props} accountFilter={accountFilter} setAccountFilter={setAccountFilter} />;
+}
+
+export function UsageCenterView({
+  accountFilter,
+  setAccountFilter,
   connections,
   activeConnectionId,
   activeBucket,
@@ -556,17 +581,18 @@ export function UsageCenter({
   refreshRevision = 0,
   helpOpen: controlledHelpOpen,
   onHelpOpenChange,
-}: UsageCenterProps) {
+}: UsageCenterProps & {
+  accountFilter: string;
+  setAccountFilter: (value: string) => void;
+}) {
   const { t } = useI18n();
   const [internalHelpOpen, setInternalHelpOpen] = useState(false);
   const helpOpen = controlledHelpOpen ?? internalHelpOpen;
   const setHelpOpen = onHelpOpenChange ?? setInternalHelpOpen;
-  const [metricsAccountKey, setMetricsAccountKey] = useState<string>("");
   const [syncRevision, setSyncRevision] = useState(0);
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(() =>
     Object.keys(usages).length > 0 ? Date.now() : null,
   );
-  const [kpiRevealEpoch, setKpiRevealEpoch] = useState(0);
   const [now, setNow] = useState(() => Date.now());
   const wasLoading = useRef(loading);
   /** Set only by the "sync all" button so an automatic sync stays quiet. */
@@ -577,7 +603,6 @@ export function UsageCenter({
     if (wasLoading.current && !loading) {
       setLastSyncedAt(Date.now());
       setNow(Date.now());
-      setKpiRevealEpoch((epoch) => epoch + 1);
       if (manualSync.current) {
         manualSync.current = false;
         if (Object.keys(errors).length === 0) requestNightMeteor();
@@ -594,23 +619,38 @@ export function UsageCenter({
     return () => window.clearInterval(id);
   }, [lastSyncedAt]);
 
-  const groups = useMemo<AccountGroup[]>(() => {
+  const accounts = useMemo<AccountGroup[]>(() => {
     const map = new Map<string, ConnectionInfo[]>();
     for (const connection of connections) {
-      const group = map.get(connection.accountKey) ?? [];
+      const key = connection.accountKey || connection.accountId || connection.id;
+      const group = map.get(key) ?? [];
       group.push(connection);
-      map.set(connection.accountKey, group);
+      map.set(key, group);
     }
 
-    return [...map.entries()].map(([key, items]) => ({
-      key,
-      connections: items,
-      usage: combineAccountUsage(items, usages, activeConnectionId, activeBucket),
-      error: items.map((connection) => errors[connection.id]).find(Boolean),
-      quota: items[0].quota,
-      active: items.some((connection) => connection.id === activeConnectionId),
-    }));
+    return [...map.entries()].map(([key, items]) => {
+      const usage = combineAccountUsage(items, usages, activeConnectionId, activeBucket);
+      return {
+        key,
+        connections: items,
+        usage: usage && normalizeBillingUsage(usage),
+        error: items.map((connection) => errors[connection.id]).find(Boolean),
+        quota: items[0].quota,
+      };
+    });
   }, [connections, usages, errors, activeConnectionId, activeBucket]);
+
+  // Filtering usage never changes the workspace connection or upload destination.
+  const selected = accounts.length > 1
+    ? accounts.find((group) => `account:${group.key}` === accountFilter)
+    : undefined;
+  useEffect(() => {
+    if (!selected && accountFilter !== "all") setAccountFilter("all");
+  }, [selected, accountFilter, setAccountFilter]);
+  const groups = useMemo(() => selected ? [selected] : accounts, [selected, accounts]);
+  const aggregate = groups.length > 1;
+  const metricsGroup = groups.length === 1 ? groups[0] : null;
+  const connectionCount = groups.reduce((sum, group) => sum + group.connections.length, 0);
 
   const bucketListByGroup = useMemo(() => {
     const map = new Map<string, string[]>();
@@ -631,12 +671,18 @@ export function UsageCenter({
 
   const totalBuckets = [...bucketCountByGroup.values()].reduce((sum, count) => sum + count, 0);
   const usageGroups = groups.filter((group) => group.usage);
+  // A settled unknown value (e.g. no billing permission) stays as “—” during refresh.
+  const initialLoad = loading && groups.every((group) => !group.usage && !group.error);
   const storageKnownGroups = groups.filter((group) => storageIsKnown(group.usage));
   const totalStorage = storageKnownGroups.reduce(
     (sum, group) => sum + (group.usage?.storageBytes ?? 0),
     0,
   );
-  const totalStorageGB = groups.reduce((sum, group) => sum + group.quota.storageGB, 0);
+  // A missing measurement does not erase the configured limit. For partial
+  // totals keep the numerator and denominator scoped to the same accounts.
+  const totalLimit = (known: AccountGroup[], field: keyof ConnectionInfo["quota"]) =>
+    (known.length ? known : groups).reduce((sum, group) => sum + group.quota[field], 0);
+  const totalStorageGB = totalLimit(storageKnownGroups, "storageGB");
   const totalStorageLimit = totalStorageGB * 1_000_000_000;
   const storageKnown = storageKnownGroups.length > 0;
   const totalStoragePercent = storageKnown ? ratio(totalStorage, totalStorageLimit) : 0;
@@ -653,7 +699,7 @@ export function UsageCenter({
     (sum, group) => sum + (group.usage?.classA ?? 0),
     0,
   );
-  const totalClassALimit = groups.reduce((sum, group) => sum + group.quota.classA, 0);
+  const totalClassALimit = totalLimit(classAKnownGroups, "classA");
   const classAKnown = classAKnownGroups.length > 0;
   const totalClassAPercent = classAKnown ? ratio(totalClassA, totalClassALimit) : 0;
   const classATone: AccountTone = !classAKnown
@@ -669,7 +715,7 @@ export function UsageCenter({
     (sum, group) => sum + (group.usage?.classB ?? 0),
     0,
   );
-  const totalClassBLimit = groups.reduce((sum, group) => sum + group.quota.classB, 0);
+  const totalClassBLimit = totalLimit(classBKnownGroups, "classB");
   const classBKnown = classBKnownGroups.length > 0;
   const totalClassBPercent = classBKnown ? ratio(totalClassB, totalClassBLimit) : 0;
   const classBTone: AccountTone = !classBKnown
@@ -691,12 +737,8 @@ export function UsageCenter({
           ? t("来源：本地扫描 + 账本")
           : t("未同步");
 
-  const syncedAgo = formatSyncedAgo(lastSyncedAt, now, t);
+  const syncedAgo = usageGroups.length ? formatSyncedAgo(lastSyncedAt, now, t) : null;
 
-  const metricsGroup =
-    groups.find((group) => group.key === metricsAccountKey) ??
-    groups.find((group) => group.active) ??
-    groups[0];
   const metricsConnection = metricsGroup
     ? (metricsGroup.connections.find((c) => c.hasAnalyticsToken) ??
       metricsGroup.connections.find((c) => c.id === activeConnectionId) ??
@@ -712,48 +754,96 @@ export function UsageCenter({
     setSyncRevision((n) => n + 1);
   }
 
+  const status = [
+    !selected && t(groups.length === 1 ? "{count} account" : "{count} accounts", { count: groups.length }),
+    totalBuckets > 0
+      ? t(totalBuckets === 1 ? "{count} bucket" : "{count} buckets", { count: totalBuckets })
+      : t(connectionCount === 1 ? "{count} connection" : "{count} connections", { count: connectionCount }),
+    syncedAgo,
+  ].filter(Boolean).join(" · ");
+  const included = (known: AccountGroup[]) =>
+    t("已计入 {count}/{total} 个账号", { count: known.length, total: groups.length });
+  const periodScope = (known: AccountGroup[]) => aggregate && (
+    <span className="flex flex-wrap items-center justify-between gap-x-1.5">
+      <span>{t("各账号当前账期")}</span>
+      <span className="tabular-nums">
+        <span className="sr-only">{included(known)}</span>
+        <span aria-hidden>{known.length}/{groups.length}</span>
+      </span>
+    </span>
+  );
+
   return (
     <div className="space-y-5">
       <PageHeader
-        metaIcon={<Activity className="size-3.5" />}
-        meta={`${t(
-          groups.length === 1 ? "{count} account" : "{count} accounts",
-          { count: groups.length },
-        )} · ${
-          totalBuckets > 0
-            ? t(totalBuckets === 1 ? "{count} bucket" : "{count} buckets", { count: totalBuckets })
-            : t(
-                connections.length === 1 ? "{count} connection" : "{count} connections",
-                { count: connections.length },
-              )
-        }${syncedAgo ? ` · ${syncedAgo}` : ""}`}
+        left={
+          <>
+            {accounts.length > 1 && (
+              <Select value={selected ? accountFilter : "all"} onValueChange={setAccountFilter}>
+                <SelectTrigger
+                  size="sm"
+                  aria-label={t("账号")}
+                  className="glass-pill w-32 max-w-[48%] shrink-0 rounded-lg px-2.5 py-0 text-xs font-medium @[660px]/toolbar:w-40"
+                >
+                  <SelectValue>
+                    <span className="truncate">{selected ? accountTitle(selected, t) : t("全部账号")}</span>
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent position="popper" align="start" className="max-w-[min(320px,90vw)]">
+                  <SelectItem value="all">{t("全部账号")}</SelectItem>
+                  {accounts.map((group) => (
+                    <SelectItem key={group.key} value={`account:${group.key}`} textValue={accountTitle(group, t)}>
+                      <span className="block min-w-0 max-w-56">
+                        <span className="block truncate">{accountTitle(group, t)}</span>
+                        <span className="block truncate font-mono text-xs text-muted-foreground">{maskAccount(group.key)}</span>
+                      </span>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
+            <UsageMeta status={status}>
+              {metricsGroup?.usage && (
+                <BillingPeriod
+                  key={metricsGroup.key}
+                  usage={metricsGroup.usage}
+                  placement="account"
+                  now={now}
+                  onSettings={metricsConnection ? () => onSettings(metricsConnection) : undefined}
+                />
+              )}
+            </UsageMeta>
+          </>
+        }
       >
+        {metricsConnection ? (
+          <Button
+            type="button"
+            variant="ghost"
+            aria-label={t("额度与 Analytics 设置")}
+            className="glass-pill h-8 rounded-lg px-2.5 text-xs"
+            onClick={() => onSettings(metricsConnection)}
+          >
+            <SlidersHorizontal className="size-3.5" />
+            <span className={accounts.length > 1 ? "hidden @[880px]/toolbar:inline" : "hidden @[730px]/toolbar:inline"}>
+              {t("额度与 Analytics 设置")}
+            </span>
+          </Button>
+        ) : null}
         <button
           type="button"
           onClick={handleSyncAll}
           disabled={loading}
           aria-busy={loading}
           aria-label={t(loading ? "同步中…" : "全部同步")}
-          className="btn-toolbar-primary relative inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors disabled:opacity-50"
+          className="btn-toolbar-primary inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors"
         >
-          <span
-            className={cn(
-              "inline-flex items-center gap-1.5 transition-opacity duration-[var(--duration-xs)]",
-              loading && "opacity-0",
-            )}
-          >
-            <RefreshCw className="size-3.5" />
-            <span>{t("全部同步")}</span>
-          </span>
-          {loading ? (
-            <span className="pointer-events-none absolute inset-0 flex items-center justify-center">
-              <RefreshCw className="size-3.5 animate-spin" />
-            </span>
-          ) : null}
+          <RefreshIcon busy={loading} />
+          <span className="hidden @[380px]/toolbar:inline">{t("全部同步")}</span>
         </button>
       </PageHeader>
 
-      <div ref={alertHeightRef}>
+      <div ref={alertHeightRef} className="empty:mb-0">
       {(() => {
         const errorGroups = groups.filter((group) => Boolean(group.error));
         if (errorGroups.length === 0) return null;
@@ -787,96 +877,76 @@ export function UsageCenter({
       })()}
       </div>
 
-      <div
-        key={kpiRevealEpoch > 0 ? `kpi-${kpiRevealEpoch}` : "kpi-initial"}
-        className={cn("grid gap-5 md:grid-cols-3", kpiRevealEpoch > 0 && "data-refresh-in")}
-      >
+      <div className="grid gap-5 md:grid-cols-3">
         <SummaryKpiCard
           icon={<HardDrive className="size-3.5" />}
-          label={`${t("本月")} · ${t("存储")}`}
-          used={storageKnown ? formatBytes(totalStorage) : "—"}
+          label={t("当前存储")}
+          caption={aggregate && included(storageKnownGroups)}
+          used={storageKnown ? formatStorage(totalStorage) : "—"}
           limit={`${totalStorageGB} GB`}
           percent={totalStoragePercent}
           tone={storageTone}
-          loading={Boolean(loading && !storageKnown)}
+          loading={initialLoad}
         />
         <SummaryKpiCard
           icon={<ArrowUpRight className="size-3.5" />}
-          label={`${t("本月")} · ${t("Class A · 写入")}`}
+          label={aggregate ? t("Class A · 写入") : `${t("本周期")} · ${t("Class A · 写入")}`}
+          caption={periodScope(classAKnownGroups)}
           used={classAKnown ? formatCount(totalClassA) : "—"}
           limit={formatCompactLimit(totalClassALimit)}
           percent={totalClassAPercent}
           tone={classATone}
-          loading={Boolean(loading && !classAKnown)}
+          loading={initialLoad}
         />
         <SummaryKpiCard
           icon={<ArrowDownLeft className="size-3.5" />}
-          label={`${t("本月")} · ${t("Class B · 读取")}`}
+          label={aggregate ? t("Class B · 读取") : `${t("本周期")} · ${t("Class B · 读取")}`}
+          caption={periodScope(classBKnownGroups)}
           used={classBKnown ? formatCount(totalClassB) : "—"}
           limit={formatCompactLimit(totalClassBLimit)}
           percent={totalClassBPercent}
           tone={classBTone}
-          loading={Boolean(loading && !classBKnown)}
+          loading={initialLoad}
         />
       </div>
 
       {metricsGroup && metricsConnection ? (
         <UsageMetricsPanel
+          key={metricsGroup.key}
           connectionId={metricsConnection.id}
+          billingStart={metricsGroup.usage?.periodStart ?? null}
           buckets={metricsBuckets}
           quotaStorage={metricsGroup.quota.storageGB * 1_000_000_000}
           refreshRevision={refreshRevision + syncRevision}
           onConfigure={() => onSettings(metricsConnection)}
-          accountSelector={
-            groups.length > 1 ? (
-              <Select
-                value={metricsGroup.key}
-                onValueChange={setMetricsAccountKey}
-              >
-                <SelectTrigger
-                  size="sm"
-                  className="h-7 w-36 py-0 text-xs"
-                  aria-label={t("账号")}
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {groups.map((group) => (
-                    <SelectItem key={group.key} value={group.key}>
-                      {accountTitle(group, t)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            ) : undefined
-          }
         />
       ) : null}
 
       <section className="overview-card overflow-clip">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 px-5 py-3.5">
           <div className="flex items-center gap-2">
-            <h2 className="text-[13px] font-semibold text-foreground">{t("账号详情")}</h2>
-            <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground tabular-nums">
+            <h2 className="text-[14px] font-semibold tracking-[-0.01em] text-foreground">{t("账号详情")}</h2>
+            <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground tabular-nums">
               {groups.length}
             </span>
           </div>
           {hasCloudflareSource || hasLocalSource ? (
-            <span className="text-[11px] text-muted-foreground">{sourceSummary}</span>
+            <span className="text-xs text-muted-foreground">{sourceSummary}</span>
           ) : null}
         </div>
 
         <div>
           <StickyHorizontalScroll>
-            <div className="min-w-[740px]">
+            <div className={aggregate ? "min-w-[948px]" : "min-w-[740px]"}>
               <div
                 className={cn(
                   groups.length > 1 ? BOARD_GRID_MULTI : BOARD_GRID_SINGLE,
-                  "border-b border-border/60 bg-muted/20 px-5 py-2 text-[11px] font-medium text-muted-foreground",
+                  "border-b border-border/60 bg-muted/20 px-5 py-2 text-xs font-normal text-muted-foreground",
                 )}
               >
                 <span>{t("名称")}</span>
-                <span>{t("存储")}</span>
+                {aggregate && <span>{t("账期")}</span>}
+                <span>{t("当前存储")}</span>
                 <span>Class A</span>
                 <span>Class B</span>
                 <span>{t("状态")}</span>
@@ -889,8 +959,9 @@ export function UsageCenter({
                     group={group}
                     bucketCount={bucketCountByGroup.get(group.key) ?? 0}
                     totalAccounts={groups.length}
+                    onInspect={() => setAccountFilter(`account:${group.key}`)}
                     activeConnectionId={activeConnectionId}
-                    loading={loading}
+                    loading={initialLoad}
                     warningPercent={warningPercent}
                     hardPercent={hardPercent}
                     onSettings={onSettings}
@@ -903,11 +974,11 @@ export function UsageCenter({
           </StickyHorizontalScroll>
         </div>
 
-        <div className="flex items-center gap-2 border-t border-border/50 bg-muted/15 px-5 py-2.5 text-[11px] text-muted-foreground">
+        <div className="flex items-center gap-2 border-t border-border/50 bg-muted/15 px-5 py-2.5 text-xs text-muted-foreground">
           <Info className="size-3.5 shrink-0 opacity-75" />
           <span>
             {t(
-              "达到免费额度的 {percent}% 时触发预警。点击每个账号右侧的设置图标可自定义额度。",
+              "达到应用限额的 {percent}% 时预警。存储保护取当前用量和周期累计估算中较高的比例。",
               { percent: warningPercent },
             )}
           </span>
@@ -936,7 +1007,14 @@ export function UsageCenter({
           <div className="space-y-1">
             <h3 className="font-medium">{t("额度")}</h3>
             <p className="text-muted-foreground">
-              {t("同一个 Cloudflare 账号下的所有存储桶共享月度免费额度（10 GB 存储、100 万 Class A、1000 万 Class B）；警告线与硬上限在“偏好设置”里配置。")}
+              {t("进度条显示应用限额的使用比例。")}{" "}
+              {t("每个账号每个计费周期的 Standard 免费额度为 10 GB-month、100 万 Class A 和 1000 万 Class B。低频访问存储不适用。")}
+            </p>
+          </div>
+          <div className="space-y-1">
+            <h3 className="font-medium">{t("周期累计估算")}</h3>
+            <p className="text-muted-foreground">
+              {t("每个桶每天采样到的最高存储量相加，再除以 30。未采样的天数不补零，未区分存储类型。实际费用以 Cloudflare 账单为准。")}
             </p>
           </div>
           <div className="space-y-1">

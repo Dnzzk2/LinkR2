@@ -91,3 +91,21 @@ test("computeJustifiedRows packs full rows flush and scales trailing rows steple
   assert.equal(h125, 125);
   assert.equal(h180, 180);
 });
+
+test("sibling tiles keep their order and exact horizontal gaps across inspector reflow", () => {
+  const ratios = [1.5, 1, 1.78, .6, 1.3, .8, 1, 1.3, 1.78, 1.5, .7];
+  const files = Array.from({ length: 40 }, (_, i) => ({ id: i, ratio: ratios[i % ratios.length] }));
+  for (const width of [992, 704, 480, 923.375]) {
+    const rows = computeJustifiedRows(files, width, 180, 10, file => file.ratio);
+    assert.deepEqual(rows.flatMap(row => row.items.map(tile => tile.item.id)), files.map(f => f.id));
+    for (const row of rows) {
+      let expected = 0;
+      for (const tile of row.items) {
+        assert.ok(Math.abs(tile.left - expected) < 1e-8);
+        assert.equal(tile.height, row.height);
+        expected += tile.width + 10;
+      }
+      if (row.justified) assert.ok(Math.abs(expected - 10 - width) < 1e-8);
+    }
+  }
+});

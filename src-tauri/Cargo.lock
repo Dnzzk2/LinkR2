@@ -3056,7 +3056,7 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
 name = "r2-lab-desktop"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aes-gcm",
  "axum",
@@ -3064,21 +3064,27 @@ dependencies = [
  "cc",
  "crc32fast",
  "flate2",
+ "futures-util",
  "hmac",
  "image",
  "quick-xml 0.37.5",
  "rand",
  "reqwest 0.12.28",
+ "rustix",
  "scrypt",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "subtle",
  "tauri",
  "tauri-build",
  "tempfile",
+ "time",
  "tokio",
+ "tower",
  "tower-http",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]

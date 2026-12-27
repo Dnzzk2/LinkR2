@@ -55,9 +55,8 @@ test("buildOpticalFontVars computes balanced pill padding & shift tokens", () =>
   assert.equal(up.pillShiftY, "-0.0473em");
 
   assert.equal(needsOpticalAlignment("system"), false);
-  assert.equal(needsOpticalAlignment("geist"), false);
-  assert.equal(needsOpticalAlignment("inter"), false);
-  assert.equal(needsOpticalAlignment("jetbrains"), false);
+  assert.equal(needsOpticalAlignment("sf-pro"), false);
+  assert.equal(needsOpticalAlignment("plex"), false);
   assert.equal(needsOpticalAlignment("serif"), true);
   assert.equal(needsOpticalAlignment("local:Zhuque Fangsong"), true);
 });

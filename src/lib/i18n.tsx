@@ -15,6 +15,383 @@ export type Locale = "zh" | "en";
 const STORAGE_KEY = "linkr2:locale";
 
 const EN: Record<string, string> = {
+  "总大小": "Total size",
+  "批量复制链接": "Copy links",
+  "上传并批量复制链接": "Upload and copy links",
+  "新建子文件夹": "New subfolder",
+  "新名称": "New name",
+  "显示名称（不修改磁盘目录名）": "Display name (keeps the folder name on disk)",
+  "文件详情检查器": "File inspector",
+  "收起详情栏": "Close inspector",
+  "未选中文件": "No file selected",
+  "选择文件查看详情，双击或按空格键预览。": "Select a file for details. Double-click or press Space to preview it.",
+  "批量分享": "Share selected files",
+  "删除云端对象": "Delete cloud objects",
+  "移动 {count} 个本地项目": "Move {count} local items",
+  "移动到本地文件夹": "Move to a local folder",
+  "移动到此处": "Move here",
+  "仅在本地空间「{name}」内移动，R2 对象保持不变。": "Move within “{name}” on this device. R2 objects stay in place.",
+  "{name}（根目录）": "{name} (root)",
+  "松手即可保存到「{name}」": "Drop to save in “{name}”",
+  "文件只保存在本地，上传由你决定。": "Files stay on this device until you upload them.",
+  "已创建本地副本「{name}」": "Created local copy “{name}”",
+  "已导入 1 个文件到「{name}」": "Imported 1 file into “{name}”",
+  "已导入 {count} 个文件到「{name}」": "Imported {count} files into “{name}”",
+  "已移动 1 项到「{name}」": "Moved 1 item to “{name}”",
+  "已移动 {count} 项到「{name}」": "Moved {count} items to “{name}”",
+  "已移至「{name}」之前，共 {count} 项": "Moved before “{name}” ({count})",
+  "已移至「{name}」之后，共 {count} 项": "Moved after “{name}” ({count})",
+  "已切换为手动排序并保存顺序": "Switched to manual sorting and saved the order",
+  "无法确认下载连接，请刷新后重试。": "Could not verify the download connection. Refresh and try again.",
+  "原图超过缩略图大小上限。": "The source image exceeds the thumbnail size limit.",
+  "图片格式不支持或超过 3200 万像素缩略图上限。": "Unsupported image format or image over the 32-megapixel thumbnail limit.",
+  "文件已变化，请刷新后重试。": "The file changed. Refresh and try again.",
+  "无法生成此文件的缩略图。": "Could not generate a thumbnail for this file.",
+  "选择要关联的本地文件夹": "Choose a folder to link",
+  "选择存放灵感文件夹的目录": "Choose a location for the new folder",
+  "请输入灵感文件夹名称。": "Enter a folder name.",
+  "请先选择一个本地文件夹。": "Choose a local folder first.",
+  "关联本地文件夹": "Link a local folder",
+  "创建并打开": "Create and open",
+  "关联并打开": "Link and open",
+  "文件夹名称": "Folder name",
+  "例如：UI 灵感、配色参考、动效": "e.g. UI inspiration, color palettes, motion",
+  "保存位置": "Location",
+  "更改位置…": "Change location…",
+  "将在这里新建一个本地文件夹，可在 Finder 中打开。文件不会自动上传。": "This creates a local folder you can open in Finder. Files stay local until you upload them.",
+  "本地目录路径": "Local folder path",
+  "选择文件夹…": "Choose folder…",
+  "显示名称（可选）": "Display name (optional)",
+  "默认使用文件夹原名": "Use the folder's name",
+  "关联后，移动、重命名和删除会直接作用于磁盘文件。关联不会自动上传，取消关联会保留文件。": "Moving, renaming or deleting files changes them on disk. Linking does not upload files. Unlinking keeps them in place.",
+  "已打开本地文件夹「{name}」": "Opened local folder “{name}”",
+  "主密码用于解锁工作区和保护连接凭据。设置后即可整理本地文件，无需 R2 账号。": "Your master password unlocks this workspace and protects connection credentials. You can organize local files without an R2 account.",
+  "主密码不会保存，遗忘后无法找回。": "Your master password is never stored and cannot be recovered.",
+  "从本地文件夹开始，或连接 R2 管理云端文件。之后随时可以添加连接。": "Start with a local folder or connect R2 to manage cloud files. You can add connections at any time.",
+  "整理本地素材": "Organize local files",
+  "新建或关联文件夹，直接预览和筛选文件。关联不会自动上传。": "Create or link a folder to preview and filter files. Linking keeps files on your device.",
+  "按需发布到 R2": "Publish to R2 when ready",
+  "选择要上传的文件，可保留原件或发布 WebP。云端更改不会自动写回本地。": "Choose originals or WebP copies. Changes in R2 never sync back automatically.",
+  "凭据保护": "Protect your credentials",
+  "连接凭据在本机加密。本地文件、采集来源和上传记录不受主密码加密保护。": "Credentials are encrypted on this device. Local files, capture sources and upload records are outside the encrypted vault.",
+  "从本地开始": "Start locally",
+  "备份包含加密的连接凭据和配置。连接名称、本地文件夹路径等信息为明文，请妥善保管。": "The backup contains encrypted credentials and settings. Connection names and local folder paths are plain text. Keep the file private.",
+  "不含本地文件、采集来源、上传记录、自定义排序或扩展配对。请另行备份素材和本地索引。": "Local files, capture sources, upload records, custom sorting and extension pairing are excluded. Back up your files and local index separately.",
+  "云端更改不会自动写回本地。删除云端副本请前往存储桶。": "Cloud changes never sync back automatically. Open the bucket to delete a cloud copy.",
+  "本地索引来自新版 LinkR2，已保留原文件。": "The local index requires a newer version of LinkR2. The original has been preserved.",
+  "本地索引损坏，已保留原文件。": "The local index is damaged. The original has been preserved.",
+  "复制公网链接": "Copy public link",
+  "已复制公网链接": "Public link copied",
+  "生成分享链接": "Create share link",
+  "对象 Key": "Object key",
+  "关联本地来源": "Local sources",
+  "元数据与响应头": "Metadata and headers",
+  "删除元数据": "Remove metadata",
+  "查看结果": "View results",
+  "操作结果": "Operation results",
+  "最近操作结果": "Recent results",
+  "已下载 {name}": "Downloaded {name}",
+  "请核对目标文件夹。": "Check the destination folder.",
+  "下载结果未确认": "Download unconfirmed",
+  "已重命名": "Renamed",
+  "{count} 项完成": "{count} completed",
+  "{count} 项待核对": "{count} unconfirmed",
+  "仅看异常": "Issues only",
+  "显示全部项目": "Show all items",
+  "已复制错误信息": "Error details copied",
+  "结果未确认，请核对目标位置后再操作。": "Check the destination before repeating any unconfirmed operation.",
+  "原对象 {key}": "Original object · {key}",
+  "仅重试 {count} 个失败项": "Retry failed downloads ({count})",
+  "重新确认删除 {count} 项": "Review deletion ({count})",
+  "请返回原连接和文件夹，核对后重试。": "Return to the original connection and folder to review and retry.",
+  "云端删除": "Cloud deletion",
+  "移入废纸篓": "Move to Trash",
+  "定位已过期，请复制文件路径。": "The Finder link has expired. Copy the file path instead.",
+  "文件已移动或更改，请核对路径。": "The file was moved or changed. Check its path.",
+  "未收到完整文件，已停止下载。": "The download stopped because the file was incomplete.",
+  "ZIP 打包总量必须小于 4 GiB，请分批下载。": "ZIP archives must be under 4 GiB. Download in smaller batches.",
+  "无法创建 ZIP，请检查临时磁盘空间。": "Cannot create the ZIP. Check available disk space.",
+  "ZIP 打包中断，请重试。": "ZIP creation was interrupted. Try again.",
+  "未收到完整文件，已停止打包。": "Stopped creating the ZIP because a file was incomplete.",
+  "仅对已加载项排序": "Sort loaded items only",
+  "已加载 {count} 项，仅对已加载项排序": "{count} items loaded · Sorting applies to loaded items only",
+  "筛选当前文件夹…": "Filter this folder…",
+  "筛选当前文件夹或搜索整桶": "Filter this folder or search the bucket",
+  "后退": "Back",
+  "前进": "Forward",
+  "最近位置": "Recent locations",
+  "快速跳转": "Quick jump",
+  "无法访问原文件夹，已返回空间根目录。": "The folder is unavailable. Returned to the space root.",
+  "已上传 {count} 项": "Uploaded {count}",
+  "{count} 项原件已移入废纸篓": "Moved {count} originals to Trash",
+  "已复制 {count} 条链接": "Copied {count} links",
+  "未能写入剪贴板": "Could not copy to clipboard",
+  "{count} 项失败": "{count} failed",
+  "{count} 项需检查": "{count} to review",
+  "另有 {count} 项需检查": "{count} more to review",
+  "处理版": "Processed",
+  "上传原件": "Upload original",
+  "归档原件": "Archive original",
+  "发布 WebP": "Publish WebP",
+  "归档并移入废纸篓": "Archive and move to Trash",
+  "获取云端链接": "Get cloud links",
+  "上传方式": "Upload method",
+  "每次最多 {count} 项，单个文件 ≤ 50 MiB": "Up to {count} files, 50 MiB each",
+  "将上传 {count} 项原件并复制链接。原件可能含有 EXIF 和 GPS 信息，本地文件会保留。": "Upload {count} originals and copy links. Originals may include EXIF and GPS data. Local files stay here.",
+  "另有 {count} 项已有上传记录。将逐项核对本地和云端版本，只复制核对成功的链接。": "For {count} previous uploads, only links with matching local and cloud versions will be copied.",
+  "上传含元数据的原件。云端版本和本地内容核对成功后，原件将移入废纸篓。": "Upload originals with metadata. Move each original to Trash only after verifying both the cloud version and the local content.",
+  "仅限 PNG 和 JPEG，最多 3200 万像素。宽度缩至 1920 像素以内，不放大。无损 WebP 编码，移除 EXIF 和 GPS 信息，保留本地原件。": "PNG and JPEG up to 32 MP. Resize to at most 1920 px wide without upscaling. Encode as lossless WebP, remove EXIF and GPS data, and keep originals on this Mac.",
+  "保留原始内容和本地文件，包括可能存在的 EXIF 和 GPS 信息。同名文件会自动重命名。": "Upload unchanged, including any EXIF and GPS data. Keep local files and automatically rename duplicates.",
+  "文件已变更，请刷新后重新选择。": "This file changed. Refresh and select it again.",
+  "处理版仅支持可解码的 PNG 和 JPEG 图片。": "Only decodable PNG and JPEG images can be published as WebP.",
+  "文件超过 50 MiB 上限。": "File exceeds the 50 MiB limit.",
+  "单次请选择 1 到 20 个本地文件。": "Select 1 to 20 local files at a time.",
+  "请先选择目标连接与存储桶。": "Select a connection and bucket first.",
+  "请选择目标连接与存储桶。": "Select a connection and bucket.",
+  "无法确认本地文件版本。": "Cannot verify the local file version.",
+  "无法确认云端版本，已保留本地原图。": "Could not verify the cloud version. The original was kept.",
+  "保存回执失败，请检查本地文件。": "Could not save the upload receipt. Check the local file.",
+  "没有可用的存储桶。": "No buckets available.",
+  "公开访问域名为 {domain}": "Public access via {domain}",
+  "未配置公网域名。生成的签名链接有效期为 1 小时。": "No public domain configured. Signed links expire after 1 hour.",
+  "留空上传到根目录": "Leave blank to upload to the root folder",
+  "图片尺寸无效或超过 3200 万像素。": "Invalid image dimensions or more than 32 megapixels.",
+  "WebP 编码失败，未上传原件。": "WebP encoding failed. The original was not uploaded.",
+  "图片处理失败，未上传原件。": "Image processing failed. The original was not uploaded.",
+  "处理后文件为空或超过 50 MiB 上限。": "The processed file is empty or exceeds 50 MiB.",
+  "文件正在修改，请稍后重试。": "The file is changing. Try again later.",
+  "只能上传普通文件。": "Only regular files can be uploaded.",
+  "发布处理版必须保留本地原件，不能复用旧链接。": "Publishing a processed copy requires keeping the original and creating a new link.",
+  "归档必须上传原始文件，不能复用已有链接。": "Archiving requires a new upload of the original.",
+  "归档前请刷新目录并重新选择原件。": "Refresh the folder and select the originals again before archiving.",
+  "读取文件失败。": "Could not read the file.",
+  "{path} · {reason}": "{path} · {reason}",
+  "加载本地素材…": "Loading local files…",
+  "创建副本": "Duplicate",
+  "打开来源网页": "Open source page",
+  "上传 / 归档到 R2 桶…": "Upload or archive to R2…",
+  "上传并获取云端链接…": "Upload and get a cloud link…",
+  "将 {count} 项移到废纸篓": "Move {count} items to Trash",
+  "上传 {count} 项到 R2 桶…": "Upload {count} items to R2…",
+  "获取 {count} 项云端链接…": "Get {count} cloud links…",
+  "复制 {count} 条云端链接": "Copy {count} cloud links",
+  "采集来源": "Source",
+  "本地路径": "Local path",
+  "体积": "Size",
+  "分辨率": "Resolution",
+  "副本": "Duplicate",
+  "访达": "Finder",
+  "传到桶": "Upload",
+  "大图预览": "Full preview",
+  "按{field}": "By {field}",
+  "手动排序（拖拽）": "Manual order (drag)",
+  "排序": "Sort",
+  "瀑布流": "Gallery",
+  "列表视图": "List",
+  "图标网格": "Icon grid",
+  "视图": "View",
+  "导入文件…": "Import files…",
+  "导入文件": "Import files",
+  "点击复制云端链接。": "Click to copy the cloud link.",
+  "拖入文件、按 ⌘V 粘贴，或用浏览器插件 Option+右键采集到此本地目录。": "Drop files here, paste with ⌘V, or Option-right-click in the browser extension to save to this folder.",
+  "换个关键词或重置筛选范围试试。": "Try another keyword or clear the filters.",
+  "这里还是空的": "This folder is empty",
+  "没有匹配的项目": "No matching items",
+  "文件夹可能已在 Finder 中被移动或删除，你可以从侧边栏右键取消关联。": "The folder may have moved or been deleted. Right-click its name in the sidebar to unlink it.",
+  "本地文件夹路径不存在": "Local folder not found",
+  "展开详情栏 (⌘I)": "Show inspector (⌘I)",
+  "收起详情栏 (⌘I)": "Hide inspector (⌘I)",
+  "切换详情栏": "Toggle inspector",
+  "在访达中打开": "Open in Finder",
+  "在 Finder 中打开当前文件夹": "Open this folder in Finder",
+  "音频": "Audio",
+  "视频": "Video",
+  "文本": "Text",
+  "长图": "Tall image",
+  "图片": "Image",
+  "类型": "Type",
+  "部分数据": "Partial",
+  "全选当前文件": "Select all files",
+  "素材状态": "Asset status",
+  "重命名文件夹": "Rename folder",
+  "重命名文件": "Rename file",
+  "上传并复制链接": "Upload and copy link",
+  "上传到 R2 桶": "Upload to an R2 bucket",
+  "移动到文件夹…": "Move to folder…",
+  "创建本地副本": "Duplicate locally",
+  "在 Finder 中显示": "Show in Finder",
+  "文件已变更，请刷新后再复制。": "This file changed. Refresh before copying.",
+  "本地文件已修改或记录失效，请刷新后重新选择上传。": "The file changed or its receipt expired. Refresh and upload it again.",
+  "未找到匹配的上传记录，请刷新后重试。": "No matching upload receipt. Refresh and try again.",
+  "上传记录已变化，请刷新后再复制。": "The upload receipt changed. Refresh before copying.",
+  "旧记录缺少版本信息，请重新上传后复制链接。": "This older receipt has no version information. Upload again before copying the link.",
+  "云端对象已不存在，请重新上传后复制链接。": "The cloud object no longer exists. Upload again before copying the link.",
+  "额度保护已暂停校验，请检查账号额度后重试。": "Checks paused. Review the account limits and try again.",
+  "无法确认云端版本，请检查连接后重试。": "Cannot verify the cloud version. Check your connection and try again.",
+  "云端版本已变化，请检查对象后重新上传。": "The cloud object changed. Check it before uploading again.",
+  "无法生成链接，请检查原连接。": "Cannot generate the link. Check the original connection.",
+  "上传期间本地文件已变更，未移除文件或关联旧版本。": "The local file changed during upload. It was kept and no older version was linked.",
+  "额度保护已暂停校验": "Checks paused by quota policy",
+  "正在核对本地文件版本…": "Checking local file version…",
+  "一次最多校验 32 个文件。": "Check up to 32 files at a time.",
+  "账期": "Billing period",
+  "剩 1 天": "1 day left",
+  "剩 {days} 天": "{days} days left",
+  "账期已结束，请同步": "Period ended. Sync to refresh.",
+  "R2 订阅": "R2 subscription",
+  "R2 账单": "R2 billing",
+  "账号账单日": "Account cycle",
+  "手动账单日": "Manual cycle",
+  "上次同步": "Last synced",
+  "账期待确认": "Billing period unconfirmed",
+  "账期设置": "Billing settings",
+  "按 Cloudflare 账号的订阅账单日逐月推算。": "Calculated monthly from the account’s Cloudflare billing anchor.",
+  "请填写备用账单日或同步具有 Billing Read 权限的 Token。": "Set a fallback billing day or sync with a token that has Billing Read.",
+  "账期待确认，请同步 Cloudflare 账期或填写账单日。": "Billing period unknown. Sync with Cloudflare or set the billing day.",
+  "累计约 {amount}": "Est. {amount} to date",
+  "下次续期": "Next renewal",
+  "没有可用的 Cloudflare API Token。": "No Cloudflare API token is available.",
+  "Cloudflare 拒绝了账期查询，请检查该账号的 Billing Read 权限。": "Cloudflare denied access. Check Billing Read for this account.",
+  "订阅查询超时，请重新同步。": "The subscription lookup timed out. Sync again.",
+  "暂时无法读取 Cloudflare 订阅，请重新同步。": "Cloudflare subscriptions are unavailable. Sync again.",
+  "该账号返回的订阅中未找到 R2。": "No R2 subscription was identified for this account.",
+  "R2 订阅未提供有效的当前账期。": "The R2 subscription has no valid current period.",
+  "该账号有多个不同的 R2 账期，无法确定当前账期。": "This account returned conflicting R2 billing periods.",
+  "账期读取被拒绝": "Billing access denied",
+  "账期同步超时": "Billing sync timed out",
+  "暂时无法同步账期": "Billing sync unavailable",
+  "未找到 R2 订阅": "No R2 subscription found",
+  "未获取到当前账期": "Current period unavailable",
+  "账期信息冲突": "Conflicting billing periods",
+  "配置 Billing Read": "Set up Billing Read",
+  "填写账单日": "Set billing day",
+  "或": "or",
+  "同步": "Sync",
+  "撤销清除": "Undo removal",
+  "请为现有 Token 添加 Account → Billing → Read，或创建新 Token。": "Add Account → Billing → Read to the saved token or create a new token.",
+  "暂无存储样本": "No storage samples",
+  "周期累计估算": "Estimated usage to date",
+  "已采样 1 天": "1 day sampled",
+  "已采样 {days} 天": "{days} days sampled",
+  "旧账本只有整月总数，跨账期的操作数可能偏高。": "Older monthly totals may overcount operations across billing periods.",
+  "Analytics 已达查询上限，数据可能不全。": "Analytics reached its query limit. Data may be incomplete.",
+  "全部账号": "All accounts",
+  "各账号当前账期": "Each account’s current period",
+  "已计入 {count}/{total} 个账号": "{count}/{total} accounts included",
+  "选择账号查看用量趋势": "Select an account to view trends",
+  "进度条显示应用限额的使用比例。": "Meters show usage against app limits.",
+  "本周期": "This period",
+  "本周期 Class A": "Class A this period",
+  "本周期 Class B": "Class B this period",
+  "周期估算 {amount}": "Estimated {amount}",
+  "达到应用限额的 {percent}% 时预警。存储保护取当前用量和周期累计估算中较高的比例。": "Warnings start at {percent}% of app limits. Storage checks use the higher of the current and accrued percentages.",
+  "每个账号每个计费周期的 Standard 免费额度为 10 GB-month、100 万 Class A 和 1000 万 Class B。低频访问存储不适用。": "Standard includes 10 GB-month, 1M Class A and 10M Class B operations per account per billing period. Infrequent Access is excluded.",
+  "每个桶每天采样到的最高存储量相加，再除以 30。未采样的天数不补零，未区分存储类型。实际费用以 Cloudflare 账单为准。": "The estimate sums observed daily peaks per bucket and divides by 30. It covers sampled days and combines all storage classes. Check Cloudflare for final charges.",
+  "账单日应为 1 至 31 的整数。": "Enter a whole day from 1 to 31.",
+  "无法读取或更新本地用量账本。": "The local usage ledger could not be read or updated.",
+  "Cloudflare Analytics 没有返回存储数据。": "Cloudflare Analytics returned no storage data.",
+  "Cloudflare Analytics 没有返回操作数据。": "Cloudflare Analytics returned no operations data.",
+  "应用上限为 10 GB 当前存储、100 万 Class A 和 1000 万 Class B。": "App limits allow up to 10 GB of current storage, 1M Class A and 10M Class B operations.",
+  "请填写有效的非负额度。": "Enter valid, non-negative limits.",
+  "本地账本只记录 LinkR2 观察到的用量，其他客户端及部分失败请求可能未计入。": "Local usage may miss activity from other clients and some failed requests.",
+  "账号内共享应用限额。在偏好设置中调整拦截规则。": "App limits apply across the account. Adjust blocking rules in Preferences.",
+  "存储上限（GB）": "Storage limit (GB)",
+  "备用账单日（UTC）": "Fallback billing day (UTC)",
+  "自动获取，或填 1–31": "Automatic or 1–31",
+  "仅在无法同步时使用备用账单日，短月取月末。": "The fallback applies if sync fails. Shorter months use the last day.",
+  "当前存储上限": "Current storage limit",
+  "为其他客户端预留余量。以下限额只保护 LinkR2 发起的请求。": "Leave room for other clients. Limits apply only to requests from LinkR2.",
+  "在 R2 用量页设置每个账号的应用限额和账单日。": "Set each account’s limits and billing day in R2 Usage.",
+  "新用户默认在应用限额的 90% 时阻止。关闭后在 100% 时阻止。": "New accounts stop at 90% of the app limit by default. Turn this off to stop at 100%.",
+  "区间峰值": "Range peak",
+  "区间均值": "Range average",
+  "连接本机 LinkR2": "Connect to LinkR2 on this device",
+  "请粘贴启动 LinkR2 的终端里显示的浏览器访问码。刷新页面后需要重新输入。": "Paste the browser access code from the terminal where you started LinkR2. You’ll need it again if you reload.",
+  "浏览器访问码": "Browser access code",
+  "访问码不匹配，请使用本次启动时的访问码。": "That code didn’t match. Use the code from the current run.",
+  "连接本机服务": "Connect to LinkR2",
+  "桌面会话已断开，请重启 LinkR2。": "Desktop session disconnected. Restart LinkR2.",
+  "Touch ID 验证正在进行或请求过于频繁，请稍后再试。": "Touch ID is busy or has been requested too often. Try again shortly.",
+  "调整瀑布流图片尺寸": "Adjust gallery image size",
+  "空文件夹": "Empty folder",
+  "匹配 {count} / {total} 项": "{count} of {total} items",
+  "取消选择": "Clear selection",
+  "移到废纸篓": "Move to Trash",
+  "上传到桶": "Upload to bucket",
+  "获取链接": "Get link",
+  "列表视图（表头排序）": "List (click headers to sort)",
+  "瀑布流（图片画廊）": "Gallery",
+  "图标网格（文件模式）": "Icon grid",
+  "切换视图": "Switch view",
+  "导入中": "Importing",
+  "刷新目录": "Refresh folder",
+  "全部本地项目": "All local items",
+  "显示范围": "Show",
+  "降序 ↓": "Descending ↓",
+  "升序 ↑": "Ascending ↑",
+  "拖拽排序": "Drag to reorder",
+  "手动排序": "Manual",
+  "排序方式": "Sort by",
+  "筛选本地文件": "Filter local files",
+  "筛选当前目录的文件或来源": "Filter files or sources in this folder",
+  "按最近核对结果筛选": "Filter by last check",
+  "仅核对当前可见项": "Check visible items only",
+  "筛选文件或来源…": "Filter files or sources…",
+  "排序：{field}": "Sort by {field}",
+  "无法确认文件版本，已保留。": "Could not verify the file version. The file was kept.",
+  "此连接不支持按版本删除，已停止操作。": "This connection rejected version-specific deletion. Operation stopped.",
+  "云端拒绝删除，请检查连接权限。": "Deletion denied. Check your connection permissions.",
+  "存储服务可能忽略版本条件，请避免在其他客户端同时写入。": "This service may ignore version checks. Avoid concurrent writes from other clients.",
+  "本地文件已修改或旧版本无法确认，原有云端副本保持不变。": "The local file changed or its previous version could not be verified. Cloud copies stay unchanged.",
+  "当前版本尚未上传到 R2。": "This version has not been uploaded to R2.",
+  "对应的 R2 连接已不存在。": "The R2 connection no longer exists.",
+  "已移除失效云端记录（本机文件不受影响）": "Removed the missing object’s receipt. Local files are unchanged.",
+  "临时签名": "Signed link",
+  "该对象在原路径已不存在（可能在云端被移动、改名或删除）。": "The object was moved, renamed or deleted at the original path.",
+  "仅存本地": "Local only",
+  "校验状态": "Refresh status",
+  "云端投递记录": "Cloud receipts",
+  "将 {count} 项移入废纸篓": "Move {count} items to Trash",
+  "仅移除本地": "Move local items to Trash",
+  "仅将本地项目移入 macOS 废纸篓，云端副本保持不变。": "Only local items move to Trash. Cloud copies stay intact.",
+  "云端副本不受影响 · {count} 条关联": "Cloud copies retained \u00b7 {count} associations",
+  "此连接无法确认删除版本，请在存储桶中单独处理。": "This connection cannot guarantee version-specific deletion. Review the object in its bucket.",
+  "已移入废纸篓 {count} 项，保留 {kept} 项": "Moved {count} to Trash, kept {kept}",
+  "文件已变更，已保留。": "The file changed and was kept.",
+  "未移入废纸篓，请刷新核对。": "Could not move to Trash. Refresh to check.",
+  "已移入废纸篓": "Moved to Trash",
+  "仅删除云端对象，本地文件保持不变。": "Only cloud objects will be deleted. Local files stay intact.",
+  "查看完整路径": "Show full paths",
+  "云端已修改": "Cloud version changed",
+  "暂未验证": "Unverified",
+  "云端版本与上传记录不一致。": "The current cloud version differs from the upload receipt.",
+  "尚未确认云端版本，请稍后刷新。": "Cloud version unverified. Refresh to check again.",
+  "在存储桶中查看": "View in bucket",
+  "云端失效": "Missing in cloud",
+  "关联异常": "Association error",
+  "仅本地": "Local only",
+  "本地已修改": "Modified locally",
+  "已上传": "Uploaded",
+  "路径已失效": "Missing",
+  "校验中…": "Checking\u2026",
+  "连接不可用": "Connection unavailable",
+  "有效": "Verified",
+  "移除记录": "Remove receipt",
+  "公网外链": "Public link",
+  "无法保证源文件版本一致，请使用复制，核对后单独删除源文件。": "The source version cannot be locked. Copy the object, verify the copy and delete the source separately.",
+  "已删除 {count} 个，{failed} 个待核对。": "Deleted {count} · To review {failed}",
+  "这批结果已过期，请核对目标位置。": "These results have expired. Check the destination.",
+  "云端对象已更新，请刷新后重新确认。": "The cloud object changed. Refresh and confirm again.",
+  "云端对象已不存在，请刷新。": "Object no longer exists. Refresh the listing.",
+  "无法确认当前版本，请刷新后重试。": "Version unverified. Refresh and try again.",
+  "缺少版本信息，请刷新后重新确认。": "Missing version. Refresh and confirm again.",
+  "暂时无法确认云端结果，请刷新核对。": "Cloud result unknown. Refresh to check.",
+  "目录已变化，请刷新。": "Directory changed. Refresh to continue.",
+  "当前版本仅保存在本地，尚未建立云端回执。": "This version has no upload receipt.",
+  "当前本地版本与上传回执匹配，尚未检测到云端失效。": "This version matches the upload receipt and cloud check.",
+  "本地内容已改变，云端回执仍指向旧版本。": "Local changes are newer than the upload receipt.",
+  "至少一条云端回执指向的对象在原路径已不存在。": "At least one cloud object is missing from its original path.",
+  "云端回执缺少有效关联，或对应连接已不可用。": "The receipt or its connection is unavailable.",
   "欢迎回来": "Welcome back",
   "设置主密码": "Set master password",
   "设置一个主密码，密钥只保存在本地。": "Set a master password. Your key stays on this device.",
@@ -129,9 +506,13 @@ const EN: Record<string, string> = {
 };
 
 function initialLocale(): Locale {
-  const saved = localStorage.getItem(STORAGE_KEY);
-  if (saved === "zh" || saved === "en") return saved;
-  return navigator.language.toLowerCase().startsWith("zh") ? "zh" : "en";
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (saved === "zh" || saved === "en") return saved;
+  } catch {
+    // A restricted WebView can still use the system locale.
+  }
+  return globalThis.navigator?.language?.toLowerCase().startsWith("zh") ? "zh" : "en";
 }
 
 function fill(template: string, vars?: Record<string, string | number>) {
@@ -150,6 +531,10 @@ type DynamicMessage = {
 };
 
 const DYNAMIC_MESSAGES: DynamicMessage[] = [
+  {
+    re: /^(.+)：(文件已变更，已保留。|文件超过 50 MiB 上限。|处理版仅支持可解码的 PNG 和 JPEG 图片。|图片尺寸无效或超过 3200 万像素。)$/u,
+    build: (match, translate) => ["{path} · {reason}", { path: match[1], reason: translate(match[2]) }],
+  },
   {
     re: /^这个连接只允许访问桶：(.*)$/,
     build: (match) => ["这个连接只允许访问桶：{bucket}", { bucket: match[1] }],
@@ -263,6 +648,7 @@ const ZH: Record<string, string> = {
   "More": "多",
   "No activity data for this period.": "这个时间范围内没有活动数据。",
   "Storage by bucket": "存储分布",
+  "Other buckets": "其他存储桶",
   "No storage data available.": "暂无可用的存储数据。",
   "No operation data available.": "暂无可用的操作数据。",
   "Failed": "失败",
@@ -306,7 +692,11 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   setErrorTranslator((message) => translateMessage(message, locale));
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, locale);
+    try {
+      localStorage.setItem(STORAGE_KEY, locale);
+    } catch {
+      // Keep the current session usable when storage is disabled.
+    }
     document.documentElement.lang = locale === "zh" ? "zh-CN" : "en";
   }, [locale]);
 
@@ -357,7 +747,7 @@ Object.assign(EN, {
   "账号名称": "Account name",
   "例如 name@example.com": "For example name@example.com",
   "页面": "Pages",
-  "搜索连接、存储桶或页面": "Search connections, buckets, pages",
+  "执行命令或跳转": "Run a command or jump to…",
   "没有匹配结果": "No matches",
   "↑↓ 选择 · ↵ 打开 · Esc 关闭": "↑↓ to navigate · ↵ to open · Esc to close",
   "添加连接": "Add connection",
@@ -486,7 +876,6 @@ Object.assign(EN, {
   "目标路径与源文件相同。": "The target path matches the source file.",
   "认证失败：检查这个连接的 Access Key / Secret。": "Authentication failed. Check this connection's Access Key and Secret.",
   "连接缺少 Endpoint、Access Key 或 Secret。": "The connection is missing an endpoint, Access Key, or Secret.",
-  "额度不能超过 Cloudflare 免费额度：10 GB / 100 万 Class A / 1000 万 Class B。": "Quota cannot exceed the Cloudflare free tier: 10 GB / 1M Class A / 10M Class B.",
   "这个连接没有创建存储桶的权限。": "This connection cannot create buckets.",
   "这个连接没有删除存储桶的权限。": "This connection cannot delete buckets.",
   "连接不存在。": "Connection not found.",
@@ -512,27 +901,19 @@ Object.assign(EN, {
   "桶名需为 3-63 位小写字母、数字或连字符，且不能以连字符开头或结尾。": "Bucket names need 3-63 lowercase letters, numbers, or hyphens, and cannot start or end with a hyphen.",
 
   "目标目录已有 {count} 个同名文件。选择处理方式后开始上传。": "{count} files with the same names already exist. Choose how to handle them before uploading.",
-  "本地账本只统计本应用发起的操作；配置 Analytics Token 可获得账号级准确数据。": "The local ledger only counts operations from this app. Add an Analytics token for account-level accuracy.",
-  "不超过 Cloudflare 免费额度：10 GB / 100 万 Class A / 1000 万 Class B。": "Stay within the Cloudflare free tier: 10 GB / 1M Class A / 10M Class B.",
   "先选一个预设，再按需微调。预设只影响“达到阈值时”的行为，不会改变账号额度。": "Start from a preset, then fine-tune. Presets only change what happens at a threshold; they do not change the account quota.",
   "达到这个比例后在用量中心显示注意；基于账号额度，例如 10 GB 的 80% 是 8 GB。": "Warnings appear in Usage once this share is reached, based on the account quota (80% of 10 GB is 8 GB).",
-  "默认关闭：达到额度 100% 才阻止。开启后可提前止损。": "Off by default: block only at 100%. Turn on to stop earlier.",
   "Analytics 不可用、本地扫描失败时使用。均衡预设默认允许，严格预设默认阻止。": "Used when Analytics is unavailable or a local scan fails. Balanced allows it by default; strict blocks it.",
   "Cloudflare 不提供 R2 硬性 spend cap；这些规则只约束本应用发起的请求。": "Cloudflare does not offer a hard R2 spend cap; these rules only constrain requests from this app.",
-  "R2 免费额度按 Cloudflare 账号统计：10 GB 存储、100 万 Class A、1000 万 Class B / 月。": "The R2 free tier is per Cloudflare account: 10 GB storage, 1M Class A, 10M Class B per month.",
   "下载会产生 Class B；删除和恢复数据优先，不参与阻止规则。": "Downloads cost Class B; deletes and recovery take priority and are never blocked.",
   "其他 S3 客户端、Cloudflare 控制台和已签发的 presigned URL 不受这些偏好约束。": "Other S3 clients, the Cloudflare dashboard, and already-issued presigned URLs ignore these preferences.",
-  "额度规则已更新：默认使用 Cloudflare 免费额度，并支持提前阻止。": "Quota rules updated: the Cloudflare free tier is the default and early blocking is supported.",
   "账号额度在“设置”里配置；警告线和硬上限在“偏好设置”里按额度百分比配置。": "Account quotas live in Settings; warning and hard limits are configured as percentages in Preferences.",
   "添加第一个连接": "Add your first connection",
   "本地优先的 Cloudflare R2 控制台。你的密钥和主密码只保存在这台设备。": "A local-first Cloudflare R2 console. Your keys and master password stay on this device.",
   "连接你的 R2 账号，之后可以继续添加更多连接。": "Connect your R2 account; you can add more connections later.",
-  "默认使用 Cloudflare 免费额度。额度规则只保护本应用发起的请求。": "The Cloudflare free tier is the default. Quota rules only protect requests from this app.",
   "多个连接可以共享同一个 Cloudflare 账号额度。": "Several connections can share one Cloudflare account quota.",
   "预警线、额度上限和提前阻止都在本地设置。": "Warnings, quota limits, and early blocking are configured locally.",
   "需要 Account ID、Access Key 和 Secret。Bucket 可以稍后设置。": "You need the Account ID, Access Key, and Secret. The bucket can be set later.",
-  "默认使用 Cloudflare 免费额度：10 GB、100 万 Class A、1000 万 Class B。": "Cloudflare free tier by default: 10 GB, 1M Class A, 10M Class B.",
-  "额度用完前停止可能产生费用的操作。默认关闭，100% 才阻止。": "Stop costly operations before the quota runs out. Off by default; only 100% blocks.",
   "这些规则只作用于 LinkR2 发起的请求，不会阻止 Cloudflare 计费或其他客户端。": "These rules only apply to requests from LinkR2; they do not stop Cloudflare billing or other clients.",
   "仅列出部分条目，单文件超过 5 MB 的不展开。": "Only part of the archive is listed; entries over 5 MB are not expanded.",
 
@@ -619,8 +1000,6 @@ Object.assign(EN, {
   "存储额度（GB）": "Storage quota (GB)",
   "Class A（万次）": "Class A (×10k)",
   "Class B（万次）": "Class B (×10k)",
-  "本地账本只统计本应用发起的操作；配置 Analytics Token 可获得账号级准确数据。":
-    "The local ledger only counts operations from this app. Add an Analytics token for exact account-wide data.",
   "读取用量…": "Reading usage…",
   "已保存，留空保持": "Saved — leave blank to keep",
   "可选，Account Analytics Read": "Optional, Account Analytics Read",
@@ -660,15 +1039,13 @@ Object.assign(EN, {
     "Apply the blocking rules at this percentage; set 90% for an earlier stop.",
   "无法确认用量时": "When usage is unknown",
   "允许操作，只提示": "Allow with a warning",
-  "阻止可能产生费用的操作": "Block operations that may cost money",
+  "阻止可能产生费用的操作": "Block billable actions",
   "Analytics 不可用、本地扫描失败时使用。均衡预设默认允许，严格预设默认阻止。":
     "Used when Analytics is unavailable or the local scan fails. Balanced allows; Strict blocks.",
   "Cloudflare 不提供 R2 硬性 spend cap；这些规则只约束本应用发起的请求。":
     "Cloudflare has no hard R2 spend cap; these rules only constrain requests from this app.",
   "恢复均衡默认": "Restore balanced defaults",
   "Cloudflare 侧边界": "Cloudflare boundary",
-  "R2 免费额度按 Cloudflare 账号统计：10 GB 存储、100 万 Class A、1000 万 Class B / 月。":
-    "R2 free tier is per Cloudflare account: 10 GB storage, 1M Class A, 10M Class B per month.",
   "下载会产生 Class B；删除和恢复数据优先，不参与阻止规则。":
     "Downloads generate Class B; deletes and data recovery take priority and are never blocked.",
   "其他 S3 客户端、Cloudflare 控制台和已签发的 presigned URL 不受这些偏好约束。":
@@ -805,6 +1182,22 @@ Object.assign(EN, {
   "复制内容失败": "Couldn't copy content",
   "富预览": "Rich preview",
   "原格式": "Source",
+  "编辑源码": "Edit source",
+  "富文本": "Rich text",
+  "文本格式": "Text formatting",
+  "图片宽度": "Image width",
+  "原始尺寸": "Original size",
+  "撤销": "Undo",
+  "重做": "Redo",
+  "正文": "Paragraph",
+  "一级标题": "Heading 1",
+  "二级标题": "Heading 2",
+  "加粗": "Bold",
+  "斜体": "Italic",
+  "删除线": "Strikethrough",
+  "引用": "Quote",
+  "无序列表": "Bulleted list",
+  "有序列表": "Numbered list",
 });
 
 Object.assign(EN, {
@@ -851,7 +1244,6 @@ Object.assign(EN, {
   "7d": "7d",
   "14d": "14d",
   "30d": "30d",
-  "本月": "This month",
   "其他操作 · {count}": "Other · {count}",
   "Bucket": "Bucket",
   "全部桶": "All buckets",
@@ -873,8 +1265,6 @@ Object.assign(EN, {
     "A local-first Cloudflare R2 console. Your keys and master password stay on this device.",
   "连接你的 R2 账号，之后可以继续添加更多连接。":
     "Connect your R2 account. You can add more connections later.",
-  "默认使用 Cloudflare 免费额度。额度规则只保护本应用发起的请求。":
-    "Uses Cloudflare's free tier by default. Quota rules only protect requests made by this app.",
   "本地加密": "Local encryption",
   "主密码和密钥不离开本机。": "Your master password and keys never leave this machine.",
   "按账号管理": "Account based",
@@ -889,14 +1279,10 @@ Object.assign(EN, {
   "需要 Account ID、Access Key 和 Secret。Bucket 可以稍后设置。":
     "Account ID, Access Key, and Secret are required. You can set a bucket later.",
   "连接已添加，继续设置额度。": "Connection added. Continue to quota setup.",
-  "默认使用 Cloudflare 免费额度：10 GB、100 万 Class A、1000 万 Class B。":
-    "Defaults match Cloudflare's free tier: 10 GB storage, 1M Class A, 10M Class B.",
   "保护规则": "Guardrails",
   "80% 时显示预警": "Warning at 80%",
   "100% 时阻止新请求": "Block new requests at 100%",
   "提前阻止": "Early blocking",
-  "额度用完前停止可能产生费用的操作。默认关闭，100% 才阻止。":
-    "Stop potentially billable operations before the quota is exhausted. Off by default; blocking starts at 100%.",
   "阻止于": "Block at",
   "这些规则只作用于 LinkR2 发起的请求，不会阻止 Cloudflare 计费或其他客户端。":
     "These rules only apply to requests made by LinkR2. They do not stop Cloudflare billing or other clients.",
@@ -943,15 +1329,11 @@ Object.assign(EN, {
 });
 
 Object.assign(EN, {
-  "默认关闭：达到额度 100% 才阻止。开启后可提前止损。":
-    "Off by default: block only at 100% of quota. Turn on for an earlier stop.",
   "达到这个比例后在用量中心显示注意；基于账号额度，例如 10 GB 的 80% 是 8 GB。":
     "Show a warning in Usage at this percentage; based on account quota, e.g. 80% of 10 GB is 8 GB.",
 });
 
 Object.assign(EN, {
-  "额度规则已更新：默认使用 Cloudflare 免费额度，并支持提前阻止。":
-    "Quota rules updated: Cloudflare free-tier defaults are now used, with optional early blocking.",
   "查看设置": "Review settings",
 });
 
@@ -964,8 +1346,6 @@ Object.assign(EN, {
 });
 
 Object.assign(EN, {
-  "不超过 Cloudflare 免费额度：10 GB / 100 万 Class A / 1000 万 Class B。":
-    "Capped at Cloudflare's free tier: 10 GB / 1M Class A / 10M Class B.",
 });
 
 Object.assign(EN, {
@@ -1157,7 +1537,6 @@ Object.assign(EN, {
     "Configure a Cloudflare API Token with R2:Read on the connection.",
   "清除": "Clear",
   "当前存储": "Current storage",
-  "本月计费均值 {avg}": "Monthly billing avg {avg}",
   "已开启 r2.dev": "r2.dev enabled",
   "已关闭 r2.dev": "r2.dev disabled",
   "当前直链": "Active",
@@ -1245,7 +1624,7 @@ Object.assign(EN, {
   "对象路径模板": "Object path template",
   "示例：{path}": "Example: {path}",
   "图片输出格式": "Image output format",
-  "保持原格式（仍可去 EXIF）": "Original format (still strips EXIF)",
+  "保持原格式": "Original format",
   "无损 WebP": "Lossless WebP",
   "JPEG 压缩": "JPEG compressed",
   "复制链接格式": "Copied link format",
@@ -1315,8 +1694,8 @@ Object.assign(EN, {
   "语言": "Language",
   "默认文件视图": "Default view",
   "关于 LinkR2": "About LinkR2",
-  "本地优先的 Cloudflare R2 桌面控制台 · 版本 v0.1.0 · 单 Rust 后端":
-    "Local-first Cloudflare R2 desktop console · v0.1.0 · Single Rust backend",
+  "本地优先的 Cloudflare R2 桌面控制台 · 版本 v0.1.1 · 单 Rust 后端":
+    "Local-first Cloudflare R2 desktop console · v0.1.1 · Single Rust backend",
   "桶内用量": "Bucket usage",
   "返回文件": "Back to files",
   "存储桶视图": "Bucket view",
@@ -1332,8 +1711,6 @@ Object.assign(EN, {
   "配额 {limit} GB（{pct}%）": "Quota {limit} GB ({pct}%)",
   "对象数量": "Objects",
   "当前桶内对象总数": "Total objects in bucket",
-  "本月 Class A": "Class A (this month)",
-  "本月 Class B": "Class B (this month)",
   "账号限额 {limit}": "Account limit {limit}",
   "快捷图床设置": "Quick upload settings",
   "主窗口": "Main window",
@@ -1367,8 +1744,6 @@ Object.assign(EN, {
   "{count} 个桶": "{count} buckets",
   "统计周期：{period}": "Period: {period}",
   "账号下连接": "Connections in this account",
-  "同一 Cloudflare 账号下的连接共享月度免费额度与用量指标。":
-    "Connections under the same Cloudflare account share monthly free-tier quotas and metrics.",
   "已配置 Analytics": "Analytics connected",
   "仅本地统计": "Local stats only",
   "固定桶：{bucket}": "Pinned bucket: {bucket}",
@@ -1386,13 +1761,9 @@ Object.assign(EN, {
   "上传流量": "Upload traffic",
   "下载流量": "Download traffic",
   "总流量": "Total traffic",
-  "同一 Cloudflare 账号下的所有存储桶共享月度免费额度与用量指标。":
-    "All buckets under the same Cloudflare account share monthly free-tier quotas and usage metrics.",
   "默认桶": "Pinned",
   "尚未发现存储桶，或可在连接设置中指定默认桶。":
     "No buckets discovered yet, or pin a default bucket in connection settings.",
-  "同一个 Cloudflare 账号下的所有存储桶共享月度免费额度（10 GB 存储、100 万 Class A、1000 万 Class B）；警告线与硬上限在“偏好设置”里配置。":
-    "All buckets under the same Cloudflare account share the monthly free tier (10 GB storage, 1M Class A, 10M Class B). Warning and hard limits are configured in Preferences.",
   "刚刚同步": "Synced just now",
   "{min} 分钟前同步": "Last synced {min} min ago",
   "{hr} 小时前同步": "Last synced {hr} hr ago",
@@ -1444,8 +1815,8 @@ Object.assign(EN, {
   "敏感安全操作": "Sensitive security actions",
   "以下操作涉及主密码重加密或覆盖本机加密凭据，请谨慎执行并提前做好备份。":
     "These actions re-encrypt or overwrite local credentials. Proceed carefully and keep a backup.",
-  "允许通过菜单栏弹窗或剪贴板一键上传图片与文件。":
-    "Allow one-click clipboard or menu-bar uploads for images and files.",
+  "控制菜单栏、快捷键和插件的快捷上传。关闭后仍可在本地空间手动上传、发布和归档。":
+    "Control quick uploads from the menu bar, shortcut and extension. Manual uploads, publishing and archiving remain available in local spaces.",
   "自动剥离拍摄设备、时间与地理位置等敏感元数据。":
     "Automatically remove camera, timestamp, and GPS metadata before uploading.",
   "在任意应用中按下快捷键即可直接上传当前剪贴板内容。":
@@ -1463,8 +1834,6 @@ Object.assign(EN, {
   "筛选或搜索…": "Filter or search…",
   "按前缀搜索 “{q}”": "Prefix search “{q}”",
   "全桶递归搜索 “{q}”": "Search whole bucket for “{q}”",
-  "达到免费额度的 {percent}% 时触发预警。点击每个账号右侧的设置图标可自定义额度。":
-    "Alerts trigger at {percent}% of the free quota. Set custom thresholds from the settings icon on each account.",
   "前往 Cloudflare 创建": "Create in Cloudflare",
   "检测到 {count} 个连接异常，部分数据未能加载":
     "{count} connection error(s) detected; some data could not be loaded",
@@ -1508,16 +1877,16 @@ Object.assign(EN, {
     "Paste Cloudflare API Token (Account or User token)",
   "保存时会自动验证并派生 R2 S3 密钥，一个令牌同时覆盖文件管理、用量趋势与公开域名。所需权限：Workers R2 Storage: Edit（必需）、Account Analytics: Read（推荐）。":
     "Automatically verifies the token and derives R2 S3 keys on save, covering files, usage trends, and public domains with one token. Permissions: Workers R2 Storage: Edit (required), Account Analytics: Read (recommended).",
-  "配置包含 Account Analytics: Read 与 Workers R2 Storage 权限的 Token，解锁用量统计、公开域名与 CORS。":
-    "Add a token with Account Analytics: Read and Workers R2 Storage to unlock usage analytics, public domains, and CORS.",
+  "用量需要 Account Analytics Read，账期需要 Billing Read，域名与 CORS 需要 Workers R2 Storage 权限。":
+    "Use Account Analytics Read for usage, Billing Read for billing dates and Workers R2 Storage for domains and CORS.",
   "单 Token 模式（推荐）": "Single Token mode (Recommended)",
-  "前往 Cloudflare → 账户 API 令牌（或用户 API 令牌）创建自定义令牌，勾选 Workers R2 Storage: Edit 与 Account Analytics: Read，LinkR2 会自动派生 S3 凭据。":
-    "Create a custom Account or User API Token in Cloudflare with Workers R2 Storage: Edit and Account Analytics: Read. LinkR2 derives S3 keys automatically.",
+  "为目标账号选择 Workers R2 Storage Edit、Account Analytics Read 和 Billing Read。":
+    "Select Workers R2 Storage Edit, Account Analytics Read and Billing Read for the target account.",
   "如需独立 S3 密钥，前往 R2 → Manage R2 API Tokens 创建并复制 Access Key ID 与 Secret。":
     "If you prefer separate S3 keys, create them under R2 → Manage R2 API Tokens and copy Access Key ID and Secret.",
   "Account ID 与单个 Cloudflare API Token": "Account ID & single Cloudflare API Token",
-  "只需一个勾选 Workers R2 Storage: Edit 与 Account Analytics: Read 的 API 令牌，LinkR2 会自动派生 S3 密钥，同时解锁文件管理、用量趋势与公开域名。":
-    "Use a single API token with Workers R2 Storage: Edit and Account Analytics: Read. LinkR2 automatically derives S3 keys and unlocks files, usage trends, and public domains.",
+  "选择目标账号。模板已预选 Workers R2 Storage Edit、Account Analytics Read 和 Billing Read，用于管理文件、查看用量和同步账期。":
+    "Select the target account. The template includes Workers R2 Storage Edit, Account Analytics Read and Billing Read for files, usage and billing dates.",
   "兼容传统 R2 S3 密钥": "Legacy R2 S3 keys supported",
   "如果已有独立的 Access Key ID 与 Secret，添加连接时也可随时切换到「手动 S3 密钥」模式。":
     "If you already have separate Access Key ID and Secret keys, you can switch to Manual S3 Keys mode anytime.",
@@ -1529,7 +1898,10 @@ Object.assign(EN, {
   "上传中断产生的残留分片不会显示在文件列表里，但仍会占用存储额度。":
     "Aborted or interrupted multipart uploads are hidden from normal listings but still count toward storage.",
   "重新扫描": "Rescan",
-  "一键清理全部（{count}）": "Abort all ({count})",
+  "清理列表中的 {count} 项": "Clear {count} listed uploads",
+  "确认中止这 {count} 项上传": "Confirm aborting {count} uploads",
+  "分片列表不完整，请重新扫描。": "Incomplete multipart listing. Scan again.",
+  "分片列表分页标记无效，请重新扫描。": "Invalid multipart cursor. Scan again.",
   "没有残留的未完成分片": "No incomplete multipart uploads",
   "也可以在「生命周期规则」中添加 7 天自动清理未完成分片的规则。":
     "You can also add a 7-day auto-abort rule under Lifecycle Rules.",
@@ -1569,19 +1941,19 @@ Object.assign(EN, {
   "元数据值": "Metadata value",
   "通过 S3 原地 CopyObject (REPLACE) 更新响应头，无需重新上传文件内容。":
     "Updates headers in-place via S3 CopyObject (REPLACE) without re-uploading file contents.",
-  "已为你预选全部所需权限，打开后直接生成即可。":
-    "All required permissions are pre-selected—just open and create the token.",
-  "点击上方链接已预选好全部权限（R2 Storage、Analytics、Zone、DNS），直接点击生成即可。保存时自动派生 S3 凭据，单 Token 覆盖全部功能。":
-    "The link above pre-selects all permissions (R2 Storage, Analytics, Zone, DNS)—just create the token. S3 keys are derived automatically on save.",
+  "已预选 Billing Read，用于同步账期。":
+    "Billing Read is preselected to sync billing dates.",
+  "已预选 R2、Analytics、Billing Read、Zone 和 DNS 权限。保存后自动生成 S3 密钥。":
+    "R2, Analytics, Billing Read, Zone and DNS are preselected. S3 keys are derived on save.",
   "单 Token 自动派生 S3 密钥": "Auto-derive S3 keys from one token",
-  "点击下方按钮前往 Cloudflare，所有必需权限已为你预选好。":
-    "Click below to open Cloudflare with all required permissions pre-selected.",
+  "打开 Cloudflare，确认目标账号和预选权限（含 Billing Read）。":
+    "Open Cloudflare and check the target account and preselected permissions, including Billing Read.",
   "直接点击 Continue to summary → Create Token 生成并复制令牌。":
     "Click Continue to summary → Create Token, then copy the generated token.",
   "回到连接设置粘贴该 API Token，LinkR2 会自动派生并更新 S3 密钥。":
     "Paste the API Token in connection settings; LinkR2 derives and updates S3 keys automatically.",
-  "只需要一个 Cloudflare API Token 即可同时覆盖文件管理、用量趋势与生命周期规则。":
-    "A single Cloudflare API Token covers file browsing, usage trends, and lifecycle rules.",
+  "Billing Read 仅用于读取账期，文件操作无需此权限。":
+    "LinkR2 uses Billing Read only for billing dates. File operations work without it.",
   "修复连接": "Fix connection",
   "操作记录": "Activity",
   "查看全部": "View all",
@@ -1658,8 +2030,6 @@ Object.assign(EN, {
   "主密码与重加密": "Master Password & Re-encryption",
   "修改主密码将使用新密钥原子重加密本机全部 R2 凭据与 API Token，操作前建议先导出备份。":
     "Changing the master password atomically re-encrypts all stored R2 keys and API tokens. Export a backup first.",
-  "每个账号的具体免费额度与告警线可在用量中心单独配置。":
-    "Customize per-account free quotas and thresholds in Usage.",
   "拦截范围与触发指标": "Blocked Actions & Metrics",
   "决定触发硬上限后要拦截的操作类型，以及纳入统计的用量维度。":
     "Choose which operations are blocked at the hard cap and which usage metrics trigger it.",
@@ -1786,8 +2156,8 @@ Object.assign(EN, {
     "Set as default; changes the global shortcut's upload target",
   "设为默认": "Set as default",
   "Chrome 图片采集插件": "Chrome image capture extension",
-  "仅上传到已保存的目标。配对有效 8 小时，锁定、重新配对或保存设置后失效。":
-    "Uploads only to the saved destination. Pairing expires after 8 hours, on lock, re-pairing or saving these settings.",
+  "锁定时暂停采集，解锁后自动恢复。保存设置保留配对。重新配对、撤销、更改主密码或恢复备份后，旧配对码失效。":
+    "Capture pauses while locked and resumes on unlock. Saving settings keeps the pairing. Re-pairing, revoking, changing the master password or restoring a backup invalidates the old code.",
   "复制新配对码": "Copy new pairing code",
   "撤销配对": "Revoke pairing",
   "已撤销插件配对": "Extension pairing revoked",
@@ -1876,8 +2246,8 @@ Object.assign(EN, {
 });
 
 Object.assign(EN, {
-  "可选：Account Analytics:Read + Workers R2 Storage:Edit（查自定义域名加 Zone:Read；冲突预检另加 Zone DNS:Read + Workers Routes:Read）":
-    "Optional: Account Analytics:Read + Workers R2 Storage:Edit (add Zone:Read for custom domains; add Zone DNS:Read + Workers Routes:Read for conflict preflight)",
+  "用量需 Account Analytics Read，账期需 Billing Read":
+    "Account Analytics Read for usage, Billing Read for dates",
 });
 
 Object.assign(EN, {
@@ -1984,4 +2354,64 @@ Object.assign(EN, {
   "加入 {count} 个文件": "Added {count} file(s)",
   "执行计划 · 移动": "Plan · Move",
   "执行计划 · 复制": "Plan · Copy",
+});
+
+Object.assign(EN, {
+  "选择下载保存的文件夹": "Choose a folder to save downloads",
+  "一次最多下载 100 个文件。": "You can download up to 100 files at a time.",
+  "正在下载，请稍候。": "A download is already in progress. Please wait.",
+  "正在下载到文件夹…": "Downloading to folder…",
+  "下载失败": "Download failed",
+  "没有文件被下载。": "No files were downloaded.",
+  "已下载 {count} 个文件，{failed} 个失败": "Downloaded {count} · Failed {failed}",
+  "已下载 {count} 个文件到文件夹": "Downloaded {count} files to the folder",
+  "下载到文件夹…": "Download to folder…",
+  "下载到文件夹": "Download to folder",
+  "下载到此处": "Download here",
+  "选择已有的本地素材目录，或保存到其他文件夹。":
+    "Choose an existing local material folder, or save to another folder.",
+  "本地素材目录": "Local material folders",
+  "还没有本地素材目录，请先在侧边栏新建或关联文件夹。":
+    "No local material folders yet. Create or link one from the sidebar first.",
+  "读取文件夹列表…": "Loading folders…",
+  "（根目录）": " (root)",
+  "其他文件夹": "Other folder",
+  "选择中…": "Selecting…",
+  "选择其他文件夹…": "Choose another folder…",
+});
+
+Object.assign(EN, {
+  "删除后不可恢复，相关公开链接也会失效。":
+    "Deletion is permanent, and any public links to these files will stop working.",
+});
+
+Object.assign(EN, {
+  "图片信息": "Image info",
+  "文件信息": "File info",
+  "收起信息栏": "Hide info",
+  "展开信息栏": "Show info",
+  "点击复制 {label}": "Click to copy {label}",
+  "已复制 {label}": "{label} copied",
+  "信息": "Info",
+  "无法加载图片": "Could not load image",
+  "图片加载失败，可能文件已损坏或格式不受支持。":
+    "The image failed to load. The file may be damaged or use an unsupported format.",
+  "元数据": "Metadata",
+  "尺寸": "Dimensions",
+  "格式": "Format",
+  "公开链接": "Public URL",
+  "缩小": "Zoom out",
+  "放大": "Zoom in",
+  "缩放比例": "Zoom level",
+  "适应": "Fit",
+  "适应窗口": "Fit to window",
+  "实际大小": "Actual size",
+  "键盘": "Keyboard",
+  "快捷键": "Shortcuts",
+  "复制路径": "Copy path",
+  "切换图片": "Switch image",
+  "缩放": "Zoom",
+  "复制云端链接": "Copy cloud link",
+  "获取云端链接…": "Get cloud link…",
+  "丢到桶…": "Send to bucket…",
 });

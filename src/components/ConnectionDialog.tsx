@@ -29,7 +29,7 @@ import {
 import { messageOf } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 import {
-  CF_API_TOKEN_TEMPLATE_URL,
+  cfApiTokenTemplateUrl,
   CF_R2_S3_TOKEN_URL,
   openExternalUrl,
 } from "@/lib/platform";
@@ -543,10 +543,10 @@ export function ConnectionDialog({
                         message={fieldErrors.analyticsToken}
                       />
                       <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                        <span>{t("已为你预选全部所需权限，打开后直接生成即可。")}</span>
+                        <span>{t("已预选 Billing Read，用于同步账期。")}</span>
                         <button
                           type="button"
-                          onClick={() => void openExternalUrl(CF_API_TOKEN_TEMPLATE_URL)}
+                          onClick={() => void openExternalUrl(cfApiTokenTemplateUrl(endpoint))}
                           className="inline-flex shrink-0 cursor-pointer items-center gap-1 font-medium text-[var(--brand)] hover:underline"
                         >
                           {t("一键前往 Cloudflare 生成")}
@@ -605,7 +605,7 @@ export function ConnectionDialog({
                         </FieldLabel>
                         <button
                           type="button"
-                          onClick={() => void openExternalUrl(CF_API_TOKEN_TEMPLATE_URL)}
+                          onClick={() => void openExternalUrl(cfApiTokenTemplateUrl(endpoint))}
                           className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-medium text-[var(--brand)] hover:underline"
                         >
                           {t("一键前往 Cloudflare 生成")}
@@ -633,7 +633,7 @@ export function ConnectionDialog({
                       />
                       <p className="text-[11px] leading-relaxed text-muted-foreground text-pretty">
                         {t(
-                          "点击上方链接已预选好全部权限（R2 Storage、Analytics、Zone、DNS），直接点击生成即可。保存时自动派生 S3 凭据，单 Token 覆盖全部功能。",
+                          "已预选 R2、Analytics、Billing Read、Zone 和 DNS 权限。保存后自动生成 S3 密钥。",
                         )}
                       </p>
                     </Field>
@@ -700,7 +700,7 @@ export function ConnectionDialog({
                           </FieldLabel>
                           <button
                             type="button"
-                            onClick={() => void openExternalUrl(CF_API_TOKEN_TEMPLATE_URL)}
+                            onClick={() => void openExternalUrl(cfApiTokenTemplateUrl(endpoint))}
                             className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-medium text-[var(--brand)] hover:underline"
                           >
                             {t("前往 Cloudflare 创建")}
@@ -728,7 +728,7 @@ export function ConnectionDialog({
                         />
                         <p className="text-[11px] leading-relaxed text-muted-foreground text-pretty">
                           {t(
-                            "配置包含 Account Analytics: Read 与 Workers R2 Storage 权限的 Token，解锁用量统计、公开域名与 CORS。",
+                            "用量需要 Account Analytics Read，账期需要 Billing Read，域名与 CORS 需要 Workers R2 Storage 权限。",
                           )}
                         </p>
                       </Field>
@@ -768,7 +768,7 @@ export function ConnectionDialog({
                   <ol className="mt-2.5 list-decimal space-y-1.5 pl-4 text-[11px] leading-relaxed text-muted-foreground">
                     <li>
                       <span className="font-medium text-foreground/85">{t("单 Token 模式（推荐）")}：</span>
-                      {t("前往 Cloudflare → 账户 API 令牌（或用户 API 令牌）创建自定义令牌，勾选 Workers R2 Storage: Edit 与 Account Analytics: Read，LinkR2 会自动派生 S3 凭据。")}
+                      {t("为目标账号选择 Workers R2 Storage Edit、Account Analytics Read 和 Billing Read。")}
                     </li>
                     <li>
                       <span className="font-medium text-foreground/85">{t("手动 S3 密钥")}：</span>

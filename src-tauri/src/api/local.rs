@@ -1,7 +1,7 @@
 //! Desktop HTTP routes for decoupled local inspiration spaces & Upload Receipts.
 
 use std::collections::HashMap;
-use std::fs;
+use tower_http::services::ServeFile;
 
 use axum::body::Bytes;
 use axum::extract::{Path, Query};
@@ -143,6 +143,27 @@ pub(super) async fn delete_space(Path(id): Path<String>, headers: HeaderMap) -> 
     }
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct InspectEntries {
+    space_id: String,
+    files: Vec<local_spaces::RequestedFile>,
+}
+
+pub(super) async fn inspect_entries(headers: HeaderMap, Json(body): Json<InspectEntries>) -> Response {
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "请先解锁 LinkR2。");
+    }
+    let Some(space) = vault::find_local_space(&body.space_id) else {
+        return error(StatusCode::NOT_FOUND, "本地空间不存在。");
+    };
+    match tokio::task::spawn_blocking(move || local_spaces::inspect_visible(&space, body.files)).await {
+        Ok(Ok(files)) => Json(json!({ "files": files })).into_response(),
+        Ok(Err(message)) => error(StatusCode::BAD_REQUEST, &message),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "读取目录失败。"),
+    }
+}
+
 pub(super) async fn list_entries(
     headers: HeaderMap,
     Query(query): Query<HashMap<String, String>>,
@@ -157,8 +178,13 @@ pub(super) async fn list_entries(
         return error(StatusCode::NOT_FOUND, "本地空间不存在。");
     };
     let subpath = query.get("subpath").cloned().unwrap_or_default();
+    let at_root = subpath.is_empty();
     match tokio::task::spawn_blocking(move || local_spaces::list_directory(&space, &subpath)).await {
         Ok(Ok(listing)) => Json(listing).into_response(),
+        Ok(Err(message)) if !at_root => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "code": "LOCAL_FOLDER_UNAVAILABLE", "error": message })),
+        ).into_response(),
         Ok(Err(message)) => error(StatusCode::BAD_REQUEST, &message),
         Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "读取目录失败。"),
     }
@@ -329,152 +355,8 @@ pub(super) async fn import_file(
     }
 }
 
-#[derive(Debug, Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub(super) struct RemoteRef {
-    connection_id: String,
-    bucket: String,
-    key: String,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub(super) struct DeleteEntriesBody {
-    space_id: String,
-    relative_paths: Vec<String>,
-    also_delete_remote: Vec<RemoteRef>,
-    expected_fingerprints: Option<HashMap<String, String>>,
-}
-
-pub(super) async fn delete_entries(
-    headers: HeaderMap,
-    Json(body): Json<DeleteEntriesBody>,
-) -> Response {
-    if !authorized(&headers) {
-        return error(StatusCode::UNAUTHORIZED, "请先解锁 LinkR2。");
-    }
-    let Some(space) = vault::find_local_space(&body.space_id) else {
-        return error(StatusCode::NOT_FOUND, "本地空间不存在。");
-    };
-    if body.relative_paths.is_empty() {
-        return error(StatusCode::BAD_REQUEST, "请先选择要删除的项目。");
-    }
-
-    let mut blocked = std::collections::HashSet::new();
-    let mut expected = body.expected_fingerprints;
-    let mut remote_deleted = 0usize;
-    let mut remote_errors = Vec::new();
-    for remote in &body.also_delete_remote {
-        let matches = local_spaces::find_local_sources_for_remote(
-            &remote.connection_id, &remote.bucket, std::slice::from_ref(&remote.key),
-        );
-        let paths: Vec<_> = matches.into_iter().filter(|m| m.space_id == space.id
-            && body.relative_paths.contains(&m.relative_path)).collect();
-        if paths.is_empty() || remote.connection_id.is_empty() || remote.bucket.is_empty() || remote.key.is_empty() {
-            remote_errors.push(json!({"bucket":remote.bucket,"key":remote.key,"message":"无法确认云端与本地文件的关联，已跳过删除。"}));
-            continue;
-        }
-        let versions = expected.get_or_insert_with(HashMap::new);
-        for source in &paths {
-            versions.entry(source.relative_path.clone()).or_insert_with(|| source.fingerprint.clone());
-        }
-        let Some(target) = vault::target(Some(&remote.connection_id)) else {
-            blocked.extend(paths.iter().map(|m| m.relative_path.clone()));
-            remote_errors.push(json!({
-                "bucket": remote.bucket,
-                "key": remote.key,
-                "message": "找不到对应的 R2 连接。"
-            }));
-            continue;
-        };
-        match s3::delete_object(&target, &remote.bucket, &remote.key).await {
-            Ok(()) => {
-                thumbnails::remove_key(&target.connection_id, &remote.bucket, &remote.key);
-                local_spaces::remove_remote_receipt(&target.connection_id, &remote.bucket, &remote.key);
-                remote_deleted += 1;
-            }
-            Err(cause) => {
-                if cause == "S3 404" || cause.contains("NoSuchKey") {
-                    local_spaces::remove_remote_receipt(&target.connection_id, &remote.bucket, &remote.key);
-                    remote_deleted += 1;
-                } else {
-                    blocked.extend(paths.iter().map(|m| m.relative_path.clone()));
-                    remote_errors.push(json!({
-                        "bucket": remote.bucket,
-                        "key": remote.key,
-                        "message": cause,
-                    }));
-                }
-            }
-        }
-    }
-
-    if remote_deleted > 0 {
-        crate::invalidation::content_changed();
-    }
-
-    let mut trashed = Vec::new();
-    let mut local_errors = Vec::new();
-    for rel in &body.relative_paths {
-        let fp = expected.as_ref().and_then(|m| m.get(rel)).map(String::as_str);
-        let outcome = if blocked.contains(rel) {
-            Err("云端未确认删除，已保留本地文件。".to_string())
-        } else {
-            local_spaces::trash_entry_checked(&space, rel, fp)
-        };
-        match outcome {
-            Ok(()) => trashed.push(rel.clone()),
-            Err(message) => local_errors.push(json!({ "path": rel, "message": message })),
-        }
-    }
-
-    Json(json!({
-        "trashed": trashed,
-        "localErrors": local_errors,
-        "remoteDeleted": remote_deleted,
-        "remoteErrors": remote_errors,
-    }))
-    .into_response()
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub(super) struct DeleteRemoteOnlyBody {
-    connection_id: String,
-    bucket: String,
-    key: String,
-}
-
-pub(super) async fn delete_remote_only(
-    headers: HeaderMap,
-    Json(body): Json<DeleteRemoteOnlyBody>,
-) -> Response {
-    if !authorized(&headers) {
-        return error(StatusCode::UNAUTHORIZED, "请先解锁 LinkR2。");
-    }
-    if body.bucket.trim().is_empty() || body.key.trim().is_empty() {
-        return error(StatusCode::BAD_REQUEST, "缺少云端对象信息。");
-    }
-    let conn_opt = (!body.connection_id.trim().is_empty()).then_some(body.connection_id.as_str());
-    let Some(target) = vault::target(conn_opt) else {
-        return error(StatusCode::NOT_FOUND, "找不到对应的 R2 连接。");
-    };
-    match s3::delete_object(&target, &body.bucket, &body.key).await {
-        Ok(()) => {
-            thumbnails::remove_key(&target.connection_id, &body.bucket, &body.key);
-            local_spaces::remove_remote_receipt(&target.connection_id, &body.bucket, &body.key);
-            crate::invalidation::content_changed();
-            Json(json!({ "ok": true })).into_response()
-        }
-        Err(cause) => {
-            if cause.contains("404") || cause.contains("NoSuchKey") {
-                local_spaces::remove_remote_receipt(&target.connection_id, &body.bucket, &body.key);
-                return Json(json!({ "ok": true })).into_response();
-            }
-            error(StatusCode::BAD_GATEWAY, &cause)
-        }
-    }
-}
+mod deletion;
+pub(super) use deletion::{delete_entries, delete_remote_only};
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -504,10 +386,10 @@ pub(super) async fn reveal_entry(
 }
 
 pub(super) async fn read_file(
-    headers: HeaderMap,
     Query(query): Query<HashMap<String, String>>,
+    request: axum::extract::Request,
 ) -> Response {
-    if !authorized(&headers) {
+    if !authorized(request.headers()) {
         return error(StatusCode::UNAUTHORIZED, "请先解锁 LinkR2。");
     }
     let Some(space_id) = query.get("spaceId").filter(|s| !s.trim().is_empty()) else {
@@ -516,26 +398,25 @@ pub(super) async fn read_file(
     let Some(space) = vault::find_local_space(space_id) else {
         return error(StatusCode::NOT_FOUND, "本地空间不存在。");
     };
-    let rel = query.get("relativePath").map(String::as_str).unwrap_or("");
-    let (full, _) = match local_spaces::resolve_safe_path(&space, rel) {
-        Ok(res) => res,
-        Err(message) => return error(StatusCode::BAD_REQUEST, &message),
+    let resolved = tokio::task::spawn_blocking(move || {
+        let rel = query.get("relativePath").map(String::as_str).unwrap_or("");
+        local_spaces::resolve_safe_path(&space, rel).map(|(full, _)| full.is_file().then_some(full))
+    }).await;
+    let full = match resolved {
+        Ok(Ok(Some(full))) => full,
+        Ok(Ok(None)) => return error(StatusCode::NOT_FOUND, "文件不存在。"),
+        Ok(Err(message)) => return error(StatusCode::BAD_REQUEST, &message),
+        Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "读取文件失败。"),
     };
-    if !full.is_file() {
-        return error(StatusCode::NOT_FOUND, "文件不存在。");
+    // ServeFile streams bounded chunks and handles HEAD, single Range and 416.
+    match ServeFile::new(&full).try_call(request).await {
+        Ok(response) => {
+            let mut response = response.into_response();
+            response.headers_mut().insert(header::CONTENT_TYPE, super::media::content_type(&full));
+            response
+        }
+        Err(_) => error(StatusCode::NOT_FOUND, "文件读取失败。"),
     }
-    let Ok(bytes) = fs::read(&full) else {
-        return error(StatusCode::INTERNAL_SERVER_ERROR, "读取文件失败。");
-    };
-    let content_type = local_spaces::guess_content_type(&full);
-    (
-        [
-            (header::CONTENT_TYPE, content_type),
-            (header::CACHE_CONTROL, "private, no-store"),
-        ],
-        bytes,
-    )
-        .into_response()
 }
 
 pub(super) async fn read_thumb(
@@ -548,15 +429,28 @@ pub(super) async fn read_thumb(
     let Some(space_id) = query.get("spaceId").filter(|s| !s.trim().is_empty()) else {
         return error(StatusCode::BAD_REQUEST, "缺少 spaceId。");
     };
-    let Some(space) = vault::find_local_space(space_id) else {
-        return error(StatusCode::NOT_FOUND, "本地空间不存在。");
-    };
     let rel = query.get("relativePath").map(String::as_str).unwrap_or("");
     let size = query
         .get("size")
         .and_then(|s| s.parse::<u32>().ok())
-        .unwrap_or(360);
-    let (full, _) = match local_spaces::resolve_safe_path(&space, rel) {
+        .unwrap_or(360)
+        .clamp(64, 960);
+    let relative = match local_spaces::normalize_rel_path(rel) {
+        Ok(relative) => relative,
+        Err(message) => return error(StatusCode::BAD_REQUEST, &message),
+    };
+    // Only one render per file and requested size. Waiters recheck the
+    // encrypted cache after the producer has committed its entry.
+    let key = format!("local-thumbnail:{space_id}\0{relative}\0{size}");
+    let single = crate::rate_limit::lock_write_key(&key).await;
+    let permit = crate::rate_limit::acquire_lane("thumbnail:local-render", 3).await;
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "请先解锁 LinkR2。");
+    }
+    let Some(space) = vault::find_local_space(space_id) else {
+        return error(StatusCode::NOT_FOUND, "本地空间不存在。");
+    };
+    let (full, _) = match local_spaces::resolve_safe_path(&space, &relative) {
         Ok(res) => res,
         Err(message) => return error(StatusCode::BAD_REQUEST, &message),
     };
@@ -564,22 +458,24 @@ pub(super) async fn read_thumb(
         return error(StatusCode::NOT_FOUND, "文件不存在。");
     }
 
-    let relative = rel.to_owned();
     let rendered = tokio::task::spawn_blocking(move || {
+        // Do not release these early if the WebView cancels the request.
+        let _guards = (single, permit);
         local_spaces::render_local_thumbnail(&space.id, &relative, &full, size)
     })
     .await;
 
     match rendered {
-        Ok(Ok(bytes)) => (
+        Ok(Ok(outcome)) => (
             [
                 (header::CONTENT_TYPE, "image/webp"),
                 (header::CACHE_CONTROL, "private, no-store"),
+                (header::HeaderName::from_static("x-thumb-cache"), if outcome.hit { "hit" } else { "miss" }),
             ],
-            bytes,
+            outcome.bytes,
         )
             .into_response(),
-        _ => read_file(headers, Query(query)).await,
+        _ => error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "无法生成此文件的缩略图。"),
     }
 }
 
@@ -636,167 +532,58 @@ pub(super) async fn receipts_by_remote(
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(super) struct ReceiptVerifyBody {
+    space_id: String,
+    relative_path: String,
     connection_id: String,
     bucket: String,
     key: String,
+    upload_id: Option<String>,
 }
 
-pub(super) async fn verify_receipt(
-    headers: HeaderMap,
-    Json(body): Json<ReceiptVerifyBody>,
-) -> Response {
-    if !authorized(&headers) {
-        return error(StatusCode::UNAUTHORIZED, "请先解锁 LinkR2。");
+impl ReceiptVerifyBody {
+    fn receipt(&self) -> Option<local_spaces::UploadReceipt> {
+        let space = vault::find_local_space(&self.space_id)?;
+        local_spaces::receipt_snapshot(&space,&self.relative_path,&self.connection_id,&self.bucket,&self.key)
     }
-    if body.bucket.trim().is_empty() || body.key.trim().is_empty() {
-        return error(StatusCode::BAD_REQUEST, "缺少云端对象信息。");
-    }
-    let conn_opt = (!body.connection_id.trim().is_empty()).then_some(body.connection_id.as_str());
-    let Some(target) = vault::target(conn_opt) else {
-        return Json(json!({
-            "status": "error",
-            "message": "对应的 R2 连接已不存在。",
-        }))
-        .into_response();
+}
+
+pub(super) async fn verify_receipt(headers: HeaderMap, Json(body): Json<ReceiptVerifyBody>) -> Response {
+    if !authorized(&headers) { return error(StatusCode::UNAUTHORIZED, "请先解锁 LinkR2。"); }
+    let Some(receipt) = body.receipt() else {
+        return Json(json!({"status":"unverified"})).into_response();
     };
-    match s3::head_object(&target, &body.bucket, &body.key).await {
+    if body.upload_id != receipt.upload_id {
+        return Json(json!({"status":"unverified","code":"receipt_changed"})).into_response();
+    }
+    let Some(target) = vault::target(Some(&body.connection_id)) else {
+        return Json(json!({"status":"error","code":"association_error","message":"对应的 R2 连接已不存在。"})).into_response();
+    };
+    let baseline = receipt.upload_id.as_deref().filter(|id| !id.is_empty())
+        .and(receipt.etag.as_deref()).and_then(s3::strong_tag);
+    let result = s3::checked_head(&target,&body.bucket,&body.key).await;
+    let checked_at = crate::sigv4::now_iso();
+    if body.receipt().as_ref() != Some(&receipt) {
+        return Json(json!({"status":"unverified","code":"receipt_changed","checkedAt":checked_at})).into_response();
+    }
+    match result {
         Ok(meta) => {
-            let etag = meta
-                .get("etag")
-                .and_then(|v| v.as_str())
-                .map(|s| s.trim_matches('"').to_string())
-                .filter(|s| !s.is_empty());
-            if let Some(ref tag) = etag {
-                local_spaces::update_receipt_etag(&target.connection_id, &body.bucket, &body.key, tag);
-            }
-            Json(json!({
-                "status": "ok",
-                "etag": etag,
-                "size": meta.get("size").and_then(|v| v.as_u64()),
-            }))
-            .into_response()
+            let observed = meta["etag"].as_str().and_then(s3::strong_tag);
+            let status = s3::compare_versions(baseline,observed);
+            Json(json!({"status":status,"etag":observed,"uploadEtag":baseline,"checkedAt":checked_at,
+                "size":meta["size"],"conditionalDelete":s3::supports_conditional_delete(&target)})).into_response()
         }
-        Err(cause)
-            if cause == "S3 404" || cause.contains("404") || cause.contains("NoSuchKey") =>
-        {
-            Json(json!({ "status": "missing" })).into_response()
-        }
-        Err(cause) => Json(json!({
-            "status": "error",
-            "message": cause,
-        }))
-        .into_response(),
+        Err(cause) if cause == crate::usage::CHECK_PAUSED =>
+            Json(json!({"status":"unverified","code":"quota_paused","message":cause})).into_response(),
+        Err(cause) if cause.starts_with("S3 404") =>
+            Json(json!({"status":"missing","checkedAt":checked_at})).into_response(),
+        Err(_) => Json(json!({"status":"error","code":"unverified","checkedAt":checked_at})).into_response(),
     }
 }
 
-#[derive(Debug, Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub(super) struct ReceiptRelocateBody {
-    connection_id: String,
-    bucket: String,
-    key: String,
-    etag: Option<String>,
-    file_size: Option<u64>,
-}
-
-pub(super) async fn relocate_receipt(
-    headers: HeaderMap,
-    Json(body): Json<ReceiptRelocateBody>,
-) -> Response {
-    if !authorized(&headers) {
-        return error(StatusCode::UNAUTHORIZED, "请先解锁 LinkR2。");
-    }
-    if body.bucket.trim().is_empty() || body.key.trim().is_empty() {
-        return error(StatusCode::BAD_REQUEST, "缺少云端对象信息。");
-    }
-    let conn_opt = (!body.connection_id.trim().is_empty()).then_some(body.connection_id.as_str());
-    let Some(target) = vault::target(conn_opt) else {
-        return error(StatusCode::NOT_FOUND, "找不到对应的 R2 连接。");
-    };
-
-    let wanted_etag = body
-        .etag
-        .as_deref()
-        .map(|s| s.trim().trim_matches('"').to_lowercase())
-        .filter(|s| !s.is_empty());
-    let wanted_name = body
-        .key
-        .rsplit('/')
-        .next()
-        .unwrap_or(&body.key)
-        .to_lowercase();
-
-    // Check original bucket first, then sibling buckets in the same connection (if allowed).
-    let mut candidate_buckets = vec![body.bucket.clone()];
-    if target.bucket.is_none() {
-        if let Ok(buckets) = s3::list_buckets(&target).await {
-            for b in buckets {
-                if !candidate_buckets.iter().any(|existing| existing == &b.name) {
-                    candidate_buckets.push(b.name);
-                }
-            }
-        }
-    }
-
-    let mut etag_match: Option<(String, String, Option<String>)> = None;
-    let mut name_match: Option<(String, String, Option<String>)> = None;
-
-    'buckets: for cand_bucket in candidate_buckets {
-        let mut token: Option<String> = None;
-        for _page in 0..5 {
-            let Ok(page) = s3::search_objects(&target, &cand_bucket, "", token.as_deref(), None).await else {
-                break;
-            };
-            for obj in page.files {
-                if cand_bucket == body.bucket && obj.key == body.key {
-                    continue;
-                }
-                let obj_etag = obj
-                    .etag
-                    .as_deref()
-                    .map(|s| s.trim().trim_matches('"').to_lowercase())
-                    .filter(|s| !s.is_empty());
-                if let (Some(ref want), Some(ref got)) = (&wanted_etag, &obj_etag) {
-                    if want == got {
-                        etag_match = Some((cand_bucket.clone(), obj.key.clone(), obj.etag.clone()));
-                        break 'buckets;
-                    }
-                }
-                if name_match.is_none() {
-                    let obj_name = obj.key.rsplit('/').next().unwrap_or(&obj.key).to_lowercase();
-                    let size_ok = body.file_size.map(|sz| sz == obj.size).unwrap_or(true);
-                    if obj_name == wanted_name && size_ok {
-                        name_match = Some((cand_bucket.clone(), obj.key.clone(), obj.etag.clone()));
-                    }
-                }
-            }
-            if page.next_token.is_none() {
-                break;
-            }
-            token = page.next_token;
-        }
-    }
-
-    if let Some((found_bucket, found_key, found_etag)) = etag_match.or(name_match) {
-        let receipt = local_spaces::relocate_remote_receipt(
-            &target.connection_id,
-            &body.bucket,
-            &body.key,
-            &target.connection_id,
-            &found_bucket,
-            &found_key,
-            found_etag.as_deref(),
-        );
-        return Json(json!({
-            "found": true,
-            "bucket": found_bucket,
-            "key": found_key,
-            "receipt": receipt,
-        }))
-        .into_response();
-    }
-
-    Json(json!({ "found": false })).into_response()
+// Automatic rebinding by name/size, or by the first matching ETag, is ambiguous.
+pub(super) async fn relocate_receipt(headers: HeaderMap) -> Response {
+    if !authorized(&headers) { return error(StatusCode::UNAUTHORIZED, "请先解锁 LinkR2。"); }
+    error(StatusCode::CONFLICT,"无法唯一确认对象，请在存储桶中手动定位。")
 }
 
 pub(super) async fn remove_receipt(
@@ -809,6 +596,12 @@ pub(super) async fn remove_receipt(
     if body.bucket.trim().is_empty() || body.key.trim().is_empty() {
         return error(StatusCode::BAD_REQUEST, "缺少云端对象信息。");
     }
-    local_spaces::remove_remote_receipt(&body.connection_id, &body.bucket, &body.key);
+    let Some(receipt) = body.receipt() else {
+        return error(StatusCode::CONFLICT, "关联已变化。");
+    };
+    if receipt.upload_id != body.upload_id || body.upload_id.is_none()
+        || local_spaces::forget_receipt(&body.space_id,&body.relative_path,&receipt).is_err() {
+        return error(StatusCode::CONFLICT,"关联已变化，请刷新后重试。");
+    }
     Json(json!({ "ok": true })).into_response()
 }

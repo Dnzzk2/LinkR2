@@ -2,8 +2,6 @@ import { extensionOf, fileKind } from "@/lib/format";
 import { localMaterialStatus, type LocalMaterialStatus } from "@/lib/localStatus";
 import type { LocalFileEntry, LocalFolderEntry } from "@/types";
 
-export const LOCAL_DRAG_MIME = "application/x-linkr2-local-paths";
-
 export function compactLocalPath(full: string): string {
   return full.replace(/^\/Users\/[^/]+/, "~");
 }
@@ -24,8 +22,8 @@ export type LocalDirectoryStats = {
   totalBytes: number;
   statusCounts: Record<LocalMaterialStatus, number>;
   viewMode?: LocalViewMode;
-  /** Optional match count label shown in the footer while search/filter is active. */
-  filteredLabel?: string;
+  /** Optional match count shown in the footer while search/filter is active. */
+  filteredCount?: number;
 };
 
 const VIEW_MODE_KEY = "linkr2:local-view-mode";
@@ -99,21 +97,24 @@ export function writeStoredLocalSort(state: LocalSortState): void {
   }
 }
 
-export function localFileTypeLabel(file: Pick<LocalFileEntry, "name" | "contentType">): string {
+export function localFileTypeLabel(
+  file: Pick<LocalFileEntry, "name" | "contentType">,
+  t: (label: string) => string = (label) => label,
+): string {
   const ext = extensionOf(file.name).toUpperCase();
   const kind = fileKind(file.name);
   if (kind === "image" || file.contentType.startsWith("image/")) {
-    return ext ? `图片 · ${ext}` : "图片";
+    return ext ? `${t("图片")} · ${ext}` : t("图片");
   }
   if (kind === "video" || file.contentType.startsWith("video/")) {
-    return ext ? `视频 · ${ext}` : "视频";
+    return ext ? `${t("视频")} · ${ext}` : t("视频");
   }
   if (kind === "audio" || file.contentType.startsWith("audio/")) {
-    return ext ? `音频 · ${ext}` : "音频";
+    return ext ? `${t("音频")} · ${ext}` : t("音频");
   }
   if (kind === "pdf") return "PDF";
-  if (kind === "code" || kind === "text") return ext ? `文本 · ${ext}` : "文本";
-  return ext || "文件";
+  if (kind === "code" || kind === "text") return ext ? `${t("文本")} · ${ext}` : t("文本");
+  return ext || t("文件");
 }
 
 function typeRank(file: Pick<LocalFileEntry, "name" | "contentType">): string {
@@ -258,6 +259,8 @@ export function summarizeLocalDirectory(
     local_only: 0,
     uploaded: 0,
     locally_modified: 0,
+    cloud_changed: 0,
+    unverified: 0,
     cloud_missing: 0,
     association_error: 0,
   };

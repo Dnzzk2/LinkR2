@@ -6,6 +6,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <Security/Security.h>
 #include <stdint.h>
+#include <sys/stat.h>
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
@@ -542,7 +543,7 @@ int linkr2_reveal_in_finder(const char *path_utf8) {
 
 // Safely move a file or folder to the macOS Trash.
 // Returns: 1 = moved to trash, 0 = failed (err_buf populated).
-int linkr2_trash_item(const char *path_utf8, char *err_buf, size_t err_cap) {
+int linkr2_trash_item(const char *path_utf8, uint64_t dev, uint64_t ino, int64_t ctime_sec, int64_t nanos, char *err_buf, size_t err_cap) {
     if (err_buf && err_cap > 0) err_buf[0] = '\0';
     if (!path_utf8 || path_utf8[0] == '\0') return 0;
     @autoreleasepool {
@@ -550,7 +551,16 @@ int linkr2_trash_item(const char *path_utf8, char *err_buf, size_t err_cap) {
         if (!path) return 0;
         NSURL *url = [NSURL fileURLWithPath:path];
         NSError *error = nil;
-        BOOL ok = [[NSFileManager defaultManager] trashItemAtURL:url resultingItemURL:nil error:&error];
+        // Bind to the filesystem object, not a path that a concurrent rename can reuse.
+        NSURL *reference = [url fileReferenceURL];
+        struct stat st;
+        if (!reference || lstat(path_utf8, &st) != 0 || S_ISLNK(st.st_mode) ||
+            (uint64_t)st.st_dev != dev || st.st_ino != ino ||
+            st.st_ctimespec.tv_sec != ctime_sec || st.st_ctimespec.tv_nsec != nanos) {
+            copy_nsstring_utf8(@"文件已变更，已保留。", err_buf, err_cap);
+            return 0;
+        }
+        BOOL ok = [[NSFileManager defaultManager] trashItemAtURL:reference resultingItemURL:nil error:&error];
         if (!ok && error && err_buf && err_cap > 0) {
             const char *msg = [[error localizedDescription] UTF8String];
             if (msg) strlcpy(err_buf, msg, err_cap);

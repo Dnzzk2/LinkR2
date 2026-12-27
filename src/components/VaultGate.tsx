@@ -155,9 +155,9 @@ export function VaultGate({ status, onUnlocked }: VaultGateProps) {
   }
 
   return (
-    <div className="onboarding-step-forward mx-auto w-full max-w-[380px] md:-mt-6">
-      <Brand className="mb-8" />
-      <div className="mb-7">
+    <div className="onboarding-step-forward mx-auto w-full max-w-[380px]">
+      <Brand className="mb-8 [@media(max-height:720px)]:mb-4" />
+      <div className="mb-7 [@media(max-height:720px)]:mb-4">
         <h1
           className={cn(
             "text-3xl font-medium tracking-tight",
@@ -171,7 +171,7 @@ export function VaultGate({ status, onUnlocked }: VaultGateProps) {
             setup
               ? restoreMode
                 ? "导入之前导出的加密备份文件，并输入原主密码。"
-                : "设置一个主密码，密钥只保存在本地。"
+                : "主密码用于解锁工作区和保护连接凭据。设置后即可整理本地文件，无需 R2 账号。"
               : canBiometrics
                 ? "输入主密码或使用 Touch ID 解锁。"
                 : "输入主密码解锁。",
@@ -180,7 +180,7 @@ export function VaultGate({ status, onUnlocked }: VaultGateProps) {
       </div>
 
       <form ref={formHeightRef} onSubmit={handleSubmit}>
-        <FieldGroup className="gap-4">
+        <FieldGroup className="gap-4 [@media(max-height:720px)]:gap-3 [@media(max-height:720px)]:[&_[data-slot=field]]:gap-2">
           {setup && restoreMode ? (
             <Field>
               <FieldLabel>{t("备份文件")}</FieldLabel>
@@ -232,8 +232,8 @@ export function VaultGate({ status, onUnlocked }: VaultGateProps) {
                 {showPassword ? <EyeOff /> : <Eye />}
               </Button>
             </div>
-            {setup && !restoreMode ? <FieldDescription>{t("至少 8 位。")}</FieldDescription> : null}
-            <FieldError reserveSpace>{error}</FieldError>
+            {setup && !restoreMode && !error ? <FieldDescription>{t("至少 8 位。")}</FieldDescription> : null}
+            <FieldError reserveSpace={!setup || restoreMode}>{error}</FieldError>
           </Field>
 
           {setup && !restoreMode ? (
@@ -290,9 +290,9 @@ export function VaultGate({ status, onUnlocked }: VaultGateProps) {
         </FieldGroup>
       </form>
 
-      <p className="mt-6 flex items-center justify-center gap-1.5 text-xs text-muted-foreground">
-        <LockKeyhole className="size-3" />
-        {t("主密码只保存在本机")}
+      <p className="mt-6 flex items-center justify-center gap-1.5 text-xs text-muted-foreground [@media(max-height:720px)]:mt-3">
+        <LockKeyhole className="size-3 shrink-0" />
+        {t("主密码不会保存，遗忘后无法找回。")}
       </p>
     </div>
   );

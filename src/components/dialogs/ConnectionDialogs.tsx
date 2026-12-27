@@ -14,8 +14,6 @@ import type { ConnectionInfo, QuotaPolicy } from "@/types";
 type ConnectionDialogsProps = {
   connections: UseConnectionsApi;
   usage: UseUsageApi;
-  bucket: string;
-  activeConnectionId: string;
   preferences: QuotaPolicy;
   usageSettings: ConnectionInfo | null;
   setUsageSettings: Dispatch<SetStateAction<ConnectionInfo | null>>;
@@ -25,8 +23,6 @@ type ConnectionDialogsProps = {
 export function ConnectionDialogs({
   connections,
   usage,
-  bucket,
-  activeConnectionId,
   preferences,
   usageSettings,
   setUsageSettings,
@@ -94,10 +90,8 @@ export function ConnectionDialogs({
   <UsageDialog
     open={usageSettings !== null}
     connection={usageSettings}
-    bucket={
-      usageSettings?.bucket ||
-      (usageSettings?.id === activeConnectionId ? bucket : "")
-    }
+    usage={usageSettings ? usage.usageByConnection[usageSettings.id] : undefined}
+    onSync={usage.syncSettingsUsage}
     warningPercent={preferences.warningPercent}
     hardPercent={preferences.hardPercent}
     onClose={() => setUsageSettings(null)}

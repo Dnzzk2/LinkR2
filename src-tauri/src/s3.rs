@@ -1,8 +1,8 @@
-//! Minimal S3 client: signed GET/POST/DELETE plus presigned part URLs.
-//! Only the calls the file browser needs; responses are reshaped to the same
-//! JSON the Node sidecar returns.
+//! Minimal S3 client: signed GET/POST/DELETE plus presigned part URLs, with
+//! responses reshaped into the JSON the UI expects.
 
-use std::sync::OnceLock;
+use tokio::io::AsyncWriteExt;
+use crate::http_clients;
 
 use quick_xml::events::Event;
 use quick_xml::Reader;
@@ -12,11 +12,6 @@ use serde_json::{json, Value};
 use crate::rate_limit;
 use crate::sigv4;
 use crate::vault::Target;
-
-fn http_client() -> &'static reqwest::Client {
-    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT.get_or_init(reqwest::Client::new)
-}
 
 pub struct BucketInfo {
     pub name: String,
@@ -102,7 +97,8 @@ async fn send_once(
     body: Option<&Vec<u8>>,
     is_write_body: bool,
 ) -> Result<RawS3Response, String> {
-    let mut request = http_client().request(method.clone(), url);
+    let client = if body.is_some() { http_clients::transfer() } else { http_clients::metadata() };
+    let mut request = client.request(method.clone(), url);
     for (name, value) in headers {
         request = request.header(name, value);
     }
@@ -124,7 +120,8 @@ async fn send_once(
         .headers()
         .get("etag")
         .and_then(|value| value.to_str().ok())
-        .map(|value| value.trim().trim_matches('"').to_string());
+        .and_then(strong_tag)
+        .map(str::to_owned);
     let body = response.text().await.map_err(|cause| cause.to_string())?;
     Ok(RawS3Response {
         status,
@@ -146,17 +143,6 @@ async fn send_response(
     let query = query_string(params);
     let payload_hash = sigv4::sha256_hex(body.as_deref().unwrap_or(b""));
     let extra = extra_headers.to_vec();
-    let headers = sigv4::signed_headers(
-        method,
-        &host,
-        path,
-        &query,
-        &target.region,
-        &target.access_key_id,
-        &target.secret_access_key,
-        &payload_hash,
-        &extra,
-    );
 
     let scheme = sigv4::scheme_of(&target.endpoint);
     let url = if query.is_empty() {
@@ -167,7 +153,7 @@ async fn send_response(
 
     let method = reqwest::Method::from_bytes(method.as_bytes()).map_err(|_| "方法无效。".to_string())?;
     let is_write_body = matches!(method, reqwest::Method::PUT | reqwest::Method::POST);
-    let is_read = method == reqwest::Method::GET;
+    let is_read = matches!(method, reqwest::Method::GET | reqwest::Method::HEAD);
     let is_write = matches!(
         method,
         reqwest::Method::PUT | reqwest::Method::POST | reqwest::Method::DELETE
@@ -198,6 +184,17 @@ async fn send_response(
         } else {
             None
         };
+        let headers = sigv4::signed_headers(
+            method.as_str(),
+            &host,
+            path,
+            &query,
+            &target.region,
+            &target.access_key_id,
+            &target.secret_access_key,
+            &payload_hash,
+            &extra,
+        );
         let result = send_once(&method, &url, &headers, body.as_ref(), is_write_body).await;
         drop(write_guard);
         drop(permit);
@@ -623,12 +620,12 @@ pub fn parse_complete_etag(xml: &str) -> Option<String> {
 }
 
 pub async fn list_buckets(target: &Target) -> Result<Vec<BucketInfo>, String> {
-    // A bucket-scoped token cannot call ListBuckets. With a pinned bucket the
-    // sidecar HEADs it first; if Cloudflare rejects HeadBucket (e.g. 401/403 on
+    // A bucket-scoped token cannot call ListBuckets. With a pinned bucket,
+    // LinkR2 HEADs it first; if Cloudflare rejects HeadBucket (e.g. 401/403 on
     // object-only tokens), fall back to a 1-key ListObjectsV2 which also yields
     // a descriptive XML error body if the credentials themselves are invalid.
     if let Some(bucket) = target.bucket.clone() {
-        if let Err(head_err) = head_headers(target, &format!("/{bucket}"), &[]).await {
+        if let Err(head_err) = head_headers(target, &format!("/{bucket}"), &[], None).await {
             if head_err.contains("401") || head_err.contains("403") {
                 let probe_params = vec![
                     ("list-type".to_string(), "2".to_string()),
@@ -680,7 +677,7 @@ pub async fn prefix_has_objects(target: &Target, bucket: &str, prefix: &str) -> 
 }
 
 /// One recursive page of a global search: ListObjectsV2 without a delimiter,
-/// then filter keys that contain the query. Mirrors the Node sidecar.
+/// then filter keys that contain the query.
 pub async fn search_objects(
     target: &Target,
     bucket: &str,
@@ -772,49 +769,85 @@ pub async fn bucket_usage(target: &Target, bucket: &str) -> Result<BucketScan, S
     })
 }
 
-/// Download raw object bytes via signed GET (used by ZIP archive downloads).
-pub async fn get_object_bytes(target: &Target, bucket: &str, key: &str) -> Result<Vec<u8>, String> {
-    get_object_bytes_inner(target, bucket, key, None).await
+#[derive(Debug)]
+pub(crate) enum ObjectReadError {
+    Quota(String),
+    TooLarge,
+    Failed(String),
+}
+
+impl From<String> for ObjectReadError {
+    fn from(message: String) -> Self {
+        Self::Failed(message)
+    }
+}
+
+impl ObjectReadError {
+    pub(crate) fn into_parts(self) -> (reqwest::StatusCode, String) {
+        match self {
+            Self::Quota(message) => (reqwest::StatusCode::FORBIDDEN, message),
+            Self::TooLarge => (reqwest::StatusCode::PAYLOAD_TOO_LARGE, "原图超过缩略图大小上限。".into()),
+            Self::Failed(message) => (reqwest::StatusCode::BAD_GATEWAY, message),
+        }
+    }
 }
 
 /// Download raw object bytes up to `max_bytes`, failing before buffering oversized objects.
-pub async fn get_object_bytes_limited(
+pub(crate) async fn get_object_bytes_limited(
     target: &Target,
     bucket: &str,
     key: &str,
     max_bytes: u64,
-) -> Result<Vec<u8>, String> {
-    get_object_bytes_inner(target, bucket, key, Some(max_bytes)).await
+) -> Result<Vec<u8>, ObjectReadError> {
+    let (mut response, _permit) = send_object_get(target, bucket, key, None).await?;
+    let limit = max_bytes;
+    if response.content_length().is_some_and(|len| len > limit) {
+        return Err(ObjectReadError::TooLarge);
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|cause| cause.to_string())? {
+        if (bytes.len() as u64).saturating_add(chunk.len() as u64) > limit {
+            return Err(ObjectReadError::TooLarge);
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
 }
 
-async fn get_object_bytes_inner(
+/// Send a signed GET and retry only the request while the response status is
+/// retryable. The caller keeps the returned permit while consuming the body.
+pub(crate) async fn send_object_get(
     target: &Target,
     bucket: &str,
     key: &str,
-    max_bytes: Option<u64>,
-) -> Result<Vec<u8>, String> {
+    range: Option<&str>,
+) -> Result<(reqwest::Response, tokio::sync::OwnedSemaphorePermit), ObjectReadError> {
     let host = host_of(&target.endpoint).ok_or_else(|| "Endpoint 无效。".to_string())?;
     let path = object_path(bucket, key);
     let payload_hash = sigv4::sha256_hex(b"");
-    let headers = sigv4::signed_headers(
-        "GET",
-        &host,
-        &path,
-        "",
-        &target.region,
-        &target.access_key_id,
-        &target.secret_access_key,
-        &payload_hash,
-        &[],
-    );
+    let extra = range.map(|value| vec![("range".to_owned(), value.to_owned())]).unwrap_or_default();
     let scheme = sigv4::scheme_of(&target.endpoint);
     let url = format!("{scheme}://{host}{path}");
     let account = rate_limit::account_key_for_connection(&target.connection_id);
     let lane = format!("{account}:r2-object-read");
     for attempt in 0..rate_limit::MAX_ATTEMPTS {
+        crate::usage::begin_download(&target.connection_id, bucket)
+            .await
+            .map_err(ObjectReadError::Quota)?;
         let permit =
             rate_limit::acquire_lane(&lane, rate_limit::R2_READ_CONCURRENCY).await;
-        let mut request = http_client().get(&url);
+        let headers = sigv4::signed_headers(
+            "GET",
+            &host,
+            &path,
+            "",
+            &target.region,
+            &target.access_key_id,
+            &target.secret_access_key,
+            &payload_hash,
+            &extra,
+        );
+        let mut request = http_clients::transfer().get(&url);
         for (name, value) in &headers {
             request = request.header(name, value);
         }
@@ -826,6 +859,9 @@ async fn get_object_bytes_inner(
                     .get(reqwest::header::RETRY_AFTER)
                     .and_then(|value| value.to_str().ok())
                     .map(str::to_string);
+                if status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE && range.is_some() {
+                    return Ok((response, permit));
+                }
                 if !status.is_success() {
                     let text = response.text().await.unwrap_or_default();
                     if rate_limit::retryable_status(status.as_u16())
@@ -843,36 +879,9 @@ async fn get_object_bytes_inner(
                     if let Some(value) = retry_after {
                         message.push_str(&format!("（Retry-After: {value}）"));
                     }
-                    return Err(message);
+                    return Err(ObjectReadError::Failed(message));
                 }
-                if let Some(limit) = max_bytes {
-                    if response.content_length().is_some_and(|len| len > limit) {
-                        return Err("FILE_TOO_LARGE".to_string());
-                    }
-                }
-                match response.bytes().await {
-                    Ok(bytes) => {
-                        if let Some(limit) = max_bytes {
-                            if (bytes.len() as u64) > limit {
-                                return Err("FILE_TOO_LARGE".to_string());
-                            }
-                        }
-                        return Ok(bytes.to_vec());
-                    }
-                    Err(cause) => {
-                        if attempt + 1 < rate_limit::MAX_ATTEMPTS {
-                            let wait = rate_limit::backoff_delay(
-                                attempt as u32,
-                                rate_limit::BASE_RETRY_DELAY_MS,
-                                rand::random::<f64>(),
-                            );
-                            drop(permit);
-                            tokio::time::sleep(wait).await;
-                            continue;
-                        }
-                        return Err(cause.to_string());
-                    }
-                }
+                return Ok((response, permit));
             }
             Err(cause) => {
                 if attempt + 1 < rate_limit::MAX_ATTEMPTS {
@@ -885,11 +894,48 @@ async fn get_object_bytes_inner(
                     tokio::time::sleep(wait).await;
                     continue;
                 }
-                return Err(cause.to_string());
+                return Err(ObjectReadError::Failed(cause.to_string()));
             }
         }
     }
-    Err("S3 GET 读取失败。".to_string())
+    Err(ObjectReadError::Failed("S3 GET 读取失败。".into()))
+}
+
+/// Stream a signed GET directly into a local file instead of buffering the
+/// whole object in memory. The caller owns the temp-file lifecycle.
+pub(crate) async fn download_object_to_file(
+    target: &Target,
+    bucket: &str,
+    key: &str,
+    file: &std::fs::File,
+) -> Result<u64, ObjectReadError> {
+    let mut file = tokio::fs::File::from_std(file.try_clone().map_err(|e| e.to_string())?);
+    let (mut response, _permit) = send_object_get(target, bucket, key, None).await?;
+    if response.status() != reqwest::StatusCode::OK {
+        return Err(ObjectReadError::Failed("未收到完整文件，已停止下载。".into()));
+    }
+    let expected = response.content_length();
+    let mut total = 0u64;
+    loop {
+        match response.chunk().await {
+            Ok(Some(chunk)) => {
+                file.write_all(&chunk)
+                    .await
+                    .map_err(|cause| format!("写入本地文件失败：{cause}"))?;
+                total += chunk.len() as u64;
+            }
+            Ok(None) => break,
+            Err(cause) => return Err(ObjectReadError::Failed(format!("下载中断：{cause}"))),
+        }
+    }
+    if expected.is_some_and(|size| size != total) {
+        return Err(ObjectReadError::Failed("未收到完整文件，已停止下载。".into()));
+    }
+    file.flush().await
+        .map_err(|cause| format!("写入本地文件失败：{cause}"))?;
+    file.sync_all().await
+        .map_err(|cause| format!("写入本地文件失败：{cause}"))?;
+    Ok(total)
 }
 
 pub fn presign_part(
@@ -996,21 +1042,11 @@ async fn head_headers(
     target: &Target,
     path: &str,
     params: &[(String, String)],
+    budget_bucket: Option<&str>,
 ) -> Result<Vec<(String, String)>, String> {
     let host = host_of(&target.endpoint).ok_or_else(|| "Endpoint 无效。".to_string())?;
     let query = query_string(params);
     let payload_hash = sigv4::sha256_hex(b"");
-    let headers = sigv4::signed_headers(
-        "HEAD",
-        &host,
-        path,
-        &query,
-        &target.region,
-        &target.access_key_id,
-        &target.secret_access_key,
-        &payload_hash,
-        &[],
-    );
     let scheme = sigv4::scheme_of(&target.endpoint);
     let url = if query.is_empty() {
         format!("{scheme}://{host}{path}")
@@ -1020,9 +1056,23 @@ async fn head_headers(
     let account = rate_limit::account_key_for_connection(&target.connection_id);
     let lane = format!("{account}:r2-object-read");
     for attempt in 0..rate_limit::MAX_ATTEMPTS {
+        if let Some(bucket) = budget_bucket {
+            crate::usage::begin_checked_head(&target.connection_id, bucket).await?;
+        }
         let permit =
             rate_limit::acquire_lane(&lane, rate_limit::R2_READ_CONCURRENCY).await;
-        let mut request = http_client().head(&url);
+        let headers = sigv4::signed_headers(
+            "HEAD",
+            &host,
+            path,
+            &query,
+            &target.region,
+            &target.access_key_id,
+            &target.secret_access_key,
+            &payload_hash,
+            &[],
+        );
+        let mut request = http_clients::metadata().head(&url);
         for (name, value) in &headers {
             request = request.header(name, value);
         }
@@ -1088,7 +1138,15 @@ async fn head_headers(
 }
 
 pub async fn head_object(target: &Target, bucket: &str, key: &str) -> Result<Value, String> {
-    let headers = head_headers(target, &object_path(bucket, key), &[]).await?;
+    object_headers(target, bucket, key, false).await
+}
+
+pub(crate) async fn checked_head(target: &Target, bucket: &str, key: &str) -> Result<Value, String> {
+    object_headers(target, bucket, key, true).await
+}
+
+async fn object_headers(target: &Target, bucket: &str, key: &str, checked: bool) -> Result<Value, String> {
+    let headers = head_headers(target, &object_path(bucket, key), &[], checked.then_some(bucket)).await?;
     let header = |name: &str| {
         headers
             .iter()
@@ -1101,8 +1159,8 @@ pub async fn head_object(target: &Target, bucket: &str, key: &str) -> Result<Val
         "size".into(),
         json!(header("content-length").and_then(|value| value.parse::<u64>().ok()).unwrap_or(0)),
     );
-    if let Some(etag) = header("etag") {
-        map.insert("etag".into(), json!(etag.trim_matches('"').to_string()));
+    if let Some(etag) = header("etag").as_deref().and_then(strong_tag) {
+        map.insert("etag".into(), json!(etag));
     }
     for (field, name) in [
         ("lastModified", "last-modified"),
@@ -1137,60 +1195,9 @@ pub async fn object_exists(target: &Target, bucket: &str, key: &str) -> Result<b
     }
 }
 
-/// CopyObject uses a signed `x-amz-copy-source` header and an empty body.
-///
-/// `if_none_match` adds destination conditions so a copy created after the
-/// preflight check cannot overwrite the race winner. S3-compatible providers
-/// that do not understand destination conditions reject the request rather
-/// than silently overwriting; callers must surface that failure and keep the
-/// source object. R2 currently exposes destination conditions on CopyObject via
-/// the `cf-copy-destination-if-none-match` header (in addition to the standard
-/// `If-None-Match` used by AWS S3).
-pub async fn copy_object_with_options(
-    target: &Target,
-    source_bucket: &str,
-    source_key: &str,
-    target_bucket: &str,
-    target_key: &str,
-    if_none_match: bool,
-) -> Result<(), String> {
-    let source = format!(
-        "/{}/{}",
-        source_bucket,
-        sigv4::uri_encode(source_key, false)
-    );
-    let mut extra_headers = vec![("x-amz-copy-source".to_string(), source)];
-    if if_none_match {
-        extra_headers.push(("if-none-match".to_string(), "*".to_string()));
-        extra_headers.push(("cf-copy-destination-if-none-match".to_string(), "*".to_string()));
-    }
-    let xml = send(
-        target,
-        "PUT",
-        &object_path(target_bucket, target_key),
-        &[],
-        Some(Vec::new()),
-        &extra_headers,
-    )
-    .await
-    .map_err(|cause| {
-        if if_none_match && (cause.contains("412") || cause.contains("PreconditionFailed")) {
-            format!(
-                "目标 {target_bucket}/{target_key} 在检查后出现同名对象（412 PreconditionFailed），未覆盖目标，已保留源文件；请重新检查冲突后再试。原始错误：{cause}"
-            )
-        } else {
-            format!(
-                "复制未确认成功：{cause}。已保留源文件 {source_bucket}/{source_key}，请核对目标 {target_bucket}/{target_key}。"
-            )
-        }
-    })?;
-    parse_copy_confirmation(&xml).map_err(|cause| {
-        format!(
-            "无法确认复制成功：{cause}。已保留源文件 {source_bucket}/{source_key}，请核对目标 {target_bucket}/{target_key}，不要自动删除源文件。"
-        )
-    })?;
-    Ok(())
-}
+mod copy;
+pub use copy::copy_object_with_options;
+pub(crate) use copy::{guarded_copy, CopyError};
 
 /// CopyObject uses a signed `x-amz-copy-source` header and an empty body.
 pub async fn copy_object(
@@ -1293,78 +1300,8 @@ pub async fn update_object_metadata(
     head_object(target, bucket, key).await
 }
 
-fn parse_multipart_uploads(xml: &str) -> Vec<IncompleteUpload> {
-    let mut reader = Reader::from_str(xml);
-    reader.config_mut().trim_text(false);
-    let mut uploads = Vec::new();
-    let mut in_upload = false;
-    let mut tag = String::new();
-    let mut key = String::new();
-    let mut upload_id = String::new();
-    let mut initiated = String::new();
-    let mut buf = Vec::new();
-
-    loop {
-        match reader.read_event_into(&mut buf) {
-            Ok(Event::Start(event)) => {
-                let name = String::from_utf8_lossy(event.local_name().as_ref()).into_owned();
-                if name == "Upload" {
-                    in_upload = true;
-                    key.clear();
-                    upload_id.clear();
-                    initiated.clear();
-                } else if in_upload {
-                    tag = name;
-                }
-            }
-            Ok(Event::End(event)) => {
-                let name = String::from_utf8_lossy(event.local_name().as_ref()).into_owned();
-                if name == "Upload" && in_upload {
-                    in_upload = false;
-                    if !key.is_empty() && !upload_id.is_empty() {
-                        uploads.push(IncompleteUpload {
-                            key: key.clone(),
-                            upload_id: upload_id.clone(),
-                            initiated: initiated.clone(),
-                        });
-                    }
-                } else if in_upload && tag == name {
-                    tag.clear();
-                }
-            }
-            Ok(Event::Text(event)) if in_upload => {
-                let text = event.unescape().map(|s| s.into_owned()).unwrap_or_default();
-                match tag.as_str() {
-                    "Key" => key.push_str(&text),
-                    "UploadId" => upload_id.push_str(&text),
-                    "Initiated" => initiated.push_str(&text),
-                    _ => {}
-                }
-            }
-            Ok(Event::Eof) | Err(_) => break,
-            _ => {}
-        }
-        buf.clear();
-    }
-    uploads
-}
-
-/// List in-progress / incomplete multipart uploads in a bucket (`GET /{bucket}?uploads`).
-pub async fn list_multipart_uploads(
-    target: &Target,
-    bucket: &str,
-) -> Result<Vec<IncompleteUpload>, String> {
-    let xml = send(
-        target,
-        "GET",
-        &format!("/{bucket}"),
-        &[("uploads".to_string(), String::new())],
-        None,
-        &[],
-    )
-    .await?;
-    Ok(parse_multipart_uploads(&xml))
-}
+mod multipart;
+pub use multipart::list_multipart_uploads;
 
 /// Zero-byte marker object that makes a "folder" visible in listings.
 pub async fn create_folder(target: &Target, bucket: &str, key: &str) -> Result<(), String> {
@@ -1492,9 +1429,82 @@ pub async fn delete_bucket(target: &Target, bucket: &str) -> Result<(), String> 
     Ok(())
 }
 
-pub async fn delete_object(target: &Target, bucket: &str, key: &str) -> Result<(), String> {
-    send(target, "DELETE", &object_path(bucket, key), &[], None, &[]).await?;
-    Ok(())
+// No production endpoint has been verified to enforce DELETE If-Match.
+// A mock is opt-in, loopback-only, and compiled out of release builds.
+pub fn supports_conditional_delete(target: &Target) -> bool {
+    #[cfg(debug_assertions)]
+    if target.endpoint.strip_prefix("http://127.0.0.1:").and_then(|port| port.parse::<u16>().ok()).is_some()
+        && std::env::var("R2LAB_TEST_CONDITIONAL_ENDPOINT").as_deref() == Ok(target.endpoint.as_str())
+    {
+        return true;
+    }
+    let _ = target;
+    false
+}
+
+pub fn compare_versions(baseline:Option<&str>, current:Option<&str>) -> &'static str {
+    match (baseline.and_then(strong_tag),current.and_then(strong_tag)) {
+        (Some(a),Some(b)) if a == b => "ok",
+        (Some(_),Some(_)) => "changed",
+        _ => "unverified",
+    }
+}
+
+pub fn strong_tag(value: &str) -> Option<&str> {
+    let tag = value.strip_prefix('"').and_then(|s| s.strip_suffix('"')).unwrap_or(value);
+    (!tag.is_empty() && tag != "*" && !tag.starts_with("W/") &&
+        tag.bytes().all(|b| b.is_ascii_graphic() && b != b'"')).then_some(tag)
+}
+
+pub async fn check_version(target: &Target, bucket: &str, key: &str, expected: &str) -> Result<(), &'static str> {
+    let expected = strong_tag(expected).ok_or("unverified")?;
+    let meta = head_object(target, bucket, key).await.map_err(|e| {
+        if e.starts_with("S3 404") { "missing" } else { "unverified" }
+    })?;
+    crate::usage::record_operation(Some(&target.connection_id), 'B', 1);
+    let current = meta["etag"].as_str().and_then(strong_tag).ok_or("unverified")?;
+    if current == expected { Ok(()) } else { Err("remote_changed") }
+}
+
+pub async fn delete_version(target: &Target, bucket: &str, key: &str, expected: &str) -> Result<(), &'static str> {
+    if !supports_conditional_delete(target) { return Err("unsupported"); }
+    send_matched_delete(target, bucket, key, expected).await
+}
+
+async fn send_matched_delete(target: &Target, bucket: &str, key: &str, expected: &str) -> Result<(), &'static str> {
+    let tag = strong_tag(expected).ok_or("unverified")?;
+    let response = send_response(target, "DELETE", &object_path(bucket,key), &[], None,
+        &[("if-match".into(), quoted_etag(tag))]).await.map_err(|_| "outcome_unknown")?;
+    delete_outcome(response.status.as_u16(), &response.body)
+}
+
+#[test]
+fn delete_response_must_confirm_success() {
+    assert_eq!(delete_outcome(204, ""), Ok(()));
+    for (status, code) in [(404, "missing"), (403, "failed"), (412, "remote_changed"),
+        (501, "unsupported"), (503, "outcome_unknown"), (202, "outcome_unknown")] {
+        assert_eq!(delete_outcome(status, ""), Err(code));
+    }
+    assert_eq!(delete_outcome(200, "<Error/>"), Err("outcome_unknown"));
+}
+
+fn delete_outcome(status: u16, body: &str) -> Result<(), &'static str> {
+    match status {
+        200 | 204 if body.trim().is_empty() => Ok(()),
+        404 => Err("missing"),
+        409 | 412 => Err("remote_changed"),
+        400 | 405 | 501 => Err("unsupported"),
+        401 | 403 => Err("failed"),
+        _ => Err("outcome_unknown"),
+    }
+}
+
+// A user-selected bucket object is independent of any local receipt. Send
+// If-Match even on unverified providers, but never infer support from a 2xx.
+pub async fn delete_selected(target: &Target, bucket: &str, key: &str, expected: Option<&str>) -> Result<(), &'static str> {
+    let tag = expected.and_then(strong_tag).ok_or("version_missing")?;
+    check_version(target, bucket, key, tag).await?;
+    send_matched_delete(target, bucket, key, tag).await
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -2147,10 +2157,10 @@ mod tests {
             Some("0"),
             "",
         )]);
-        let cause = delete_object(&local_target(addr), "bucket", "key")
+        let cause = send_matched_delete(&local_target(addr), "bucket", "key", "v1")
             .await
             .unwrap_err();
-        assert!(cause.contains("503"), "{cause}");
+        assert_eq!(cause, "outcome_unknown");
         server.join().unwrap();
         assert_eq!(
             served.try_iter().collect::<Vec<_>>(),

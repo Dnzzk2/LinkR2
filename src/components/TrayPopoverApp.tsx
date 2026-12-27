@@ -32,7 +32,7 @@ import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Toaster } from "@/components/ui/sonner";
 import { useTheme } from "@/hooks/useTheme";
-import { api, readDesktopSyncToken } from "@/lib/api";
+import { api } from "@/lib/api";
 import { errorCodeOf, formatBytes, messageOf } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 import { bucketDisplayName } from "@/lib/paths";
@@ -98,7 +98,7 @@ export function TrayPopoverApp() {
       }`
     : t("选择上传位置");
 
-  const loadState = useCallback(async (syncTokenOverride?: string) => {
+  const loadState = useCallback(async () => {
     try {
       const auth = await api.authStatus();
       let status = auth.vault ?? {
@@ -110,15 +110,12 @@ export function TrayPopoverApp() {
       // If the main window already unlocked the vault, sync a valid HttpOnly
       // session cookie into this sibling WKWebView automatically.
       if (status.initialized && status.unlocked && !authenticated) {
-        const token = syncTokenOverride || readDesktopSyncToken();
-        if (token) {
-          try {
-            const synced = await api.syncDesktopSession(token);
-            status = synced.vault;
-            authenticated = Boolean(synced.vault.unlocked);
-          } catch {
-            // Fall back to locked view if sync is unavailable.
-          }
+        try {
+          const synced = await api.syncDesktopSession();
+          status = synced.vault;
+          authenticated = Boolean(synced.vault.unlocked);
+        } catch {
+          // Fall back to locked view if sync is unavailable.
         }
       }
 
@@ -211,7 +208,7 @@ export function TrayPopoverApp() {
       void loadState();
     };
     const onVaultState = (event: Event) => {
-      const detail = (event as CustomEvent<{ unlocked?: boolean; token?: string }>).detail;
+      const detail = (event as CustomEvent<{ unlocked?: boolean }>).detail;
       if (!detail || typeof detail.unlocked !== "boolean") return;
       if (!detail.unlocked) {
         setVault((prev) => (prev ? { ...prev, unlocked: false } : { initialized: true, unlocked: false }));
@@ -223,7 +220,7 @@ export function TrayPopoverApp() {
         setDestinationOpen(false);
         return;
       }
-      void loadState(typeof detail.token === "string" ? detail.token : undefined);
+      void loadState();
     };
     const onUploaded = () => {
       api

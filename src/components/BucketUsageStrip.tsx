@@ -5,13 +5,22 @@ import { Button } from "@/components/ui/button";
 import { ErrorBanner } from "@/components/ui/error-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api";
-import { BUCKET_USAGE_CACHE as usageCache } from "@/lib/bucketUsageCache";
-import { formatBytes, messageOf } from "@/lib/format";
+import { BUCKET_USAGE_CACHE as usageCache, subscribeBucketUsage } from "@/lib/bucketUsageCache";
+import { KpiValue } from "./KpiValue";
+import { formatStorage, formatGBMonths, storageIsKnown } from "@/lib/usage";
+import { messageOf } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import type { ConnectionQuota, Usage } from "@/types";
 
 const CACHE_TTL_MS = 2 * 60_000;
+
+function cachedUsage(key: string) {
+  const cached = usageCache.get(key);
+  if (!cached || Date.now() - cached.fetchedAt >= CACHE_TTL_MS) return null;
+  const { usage } = cached;
+  return usage.periodSource === "unknown" || Date.parse(usage.periodEnd ?? "") > Date.now() ? usage : null;
+}
 
 const EN_INT_FORMAT = new Intl.NumberFormat("en", { maximumFractionDigits: 0 });
 
@@ -39,6 +48,13 @@ function formatRatioPercent(value: number): string {
   return Math.round(value).toString();
 }
 
+export type BucketUsageState = {
+  connectionId: string;
+  bucket: string;
+  usage: Usage | null;
+  loading: boolean;
+};
+
 type BucketUsageStripProps = {
   connectionId: string;
   bucket: string;
@@ -47,10 +63,14 @@ type BucketUsageStripProps = {
   className?: string;
   onOpenUsage?: () => void;
   refreshRevision?: number;
-  onStateChange?: (state: { source?: Usage["source"]; loading: boolean }) => void;
+  onStateChange?: (state: BucketUsageState) => void;
 };
 
-export function BucketUsageStrip({
+export function BucketUsageStrip(props: BucketUsageStripProps) {
+  return <BucketUsage key={JSON.stringify([props.connectionId, props.bucket])} {...props} />;
+}
+
+function BucketUsage({
   connectionId,
   bucket,
   quota,
@@ -63,13 +83,9 @@ export function BucketUsageStrip({
   const { t } = useI18n();
   const cacheKey = `${connectionId}:${bucket}`;
 
-  const [usage, setUsage] = useState<Usage | null>(() => {
-    const cached = usageCache.get(cacheKey);
-    if (cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS) {
-      return cached.usage;
-    }
-    return null;
-  });
+  const [usage, setUsage] = useState<Usage | null>(() => cachedUsage(cacheKey));
+  const requestId = useRef(0);
+  const refreshing = useRef(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -77,23 +93,29 @@ export function BucketUsageStrip({
     async (refresh = false) => {
       if (!connectionId || !bucket) return;
       if (!refresh) {
-        const cached = usageCache.get(cacheKey);
-        if (cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS) {
-          setUsage(cached.usage);
+        const cached = cachedUsage(cacheKey);
+        if (cached) {
+          setUsage(cached);
           setError(null);
           return;
         }
       }
+      const request = ++requestId.current;
+      refreshing.current = refresh;
       setLoading(true);
-      setError(null);
       try {
         const res = await api.usage(connectionId, bucket, refresh);
+        if (request !== requestId.current) return;
         usageCache.set(cacheKey, { usage: res.usage, fetchedAt: Date.now() });
+        setError(null);
         setUsage(res.usage);
       } catch (cause) {
-        setError(messageOf(cause));
+        if (request === requestId.current) setError(messageOf(cause));
       } finally {
-        setLoading(false);
+        if (request === requestId.current) {
+          refreshing.current = false;
+          setLoading(false);
+        }
       }
     },
     [connectionId, bucket, cacheKey],
@@ -102,14 +124,20 @@ export function BucketUsageStrip({
   const lastRefreshRef = useRef(refreshRevision);
 
   useEffect(() => {
-    const cached = usageCache.get(cacheKey);
-    if (cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS) {
-      setUsage(cached.usage);
-      setError(null);
-      return;
-    }
-    setUsage(null);
     void load(false);
+    const unsubscribe = subscribeBucketUsage(cacheKey, (snapshot, refresh) => {
+      // Background reads may return a cached snapshot during a manual sync.
+      if (refreshing.current && !refresh) return;
+      requestId.current++;
+      refreshing.current = false;
+      setUsage(snapshot);
+      setLoading(false);
+      setError(null);
+    });
+    return () => {
+      requestId.current++;
+      unsubscribe();
+    };
   }, [cacheKey, load]);
 
   useEffect(() => {
@@ -119,36 +147,24 @@ export function BucketUsageStrip({
   }, [refreshRevision, load]);
 
   useEffect(() => {
-    onStateChange?.({ source: usage?.source, loading });
-  }, [usage?.source, loading, onStateChange]);
+    onStateChange?.({ connectionId, bucket, usage, loading });
+  }, [connectionId, bucket, usage, loading, onStateChange]);
 
-  const quotaBytes = Math.max(0, quota.storageGB) * 1024 * 1024 * 1024;
+  const quotaBytes = Math.max(0, quota.storageGB) * 1_000_000_000;
   // Cloudflare Analytics is account-wide, but its storage feed still contains a
   // snapshot per bucket. Prefer that for the two bucket-scoped cards; Class A/B
   // stay account-wide because the quota is shared and operations such as
   // ListBuckets cannot be attributed to one bucket. Local fallback scans are
   // already bucket-scoped in the top-level fields.
   const bucketSnapshot = usage?.buckets?.find((item) => item.name === bucket);
-  const hasBucketSnapshots = Boolean(usage?.buckets);
-  const bucketStorageBytes = usage
-    ? hasBucketSnapshots
-      ? (bucketSnapshot?.storageBytes ?? 0)
-      : usage.storageBytes
-    : 0;
-  const bucketObjectCount = usage
-    ? hasBucketSnapshots
-      ? (bucketSnapshot?.objectCount ?? 0)
-      : usage.objectCount
-    : 0;
-  const bucketAverageStorageBytes = usage
-    ? hasBucketSnapshots
-      ? bucketSnapshot?.averageStorageBytes
-      : usage.averageStorageBytes
-    : undefined;
-  const storageRatio =
-    usage && quotaBytes > 0 ? Math.min(100, (bucketStorageBytes / quotaBytes) * 100) : 0;
+  const observation = usage?.buckets ? bucketSnapshot : usage && storageIsKnown(usage) ? usage : null;
+  const storageLabel = observation ? formatStorage(observation.storageBytes) : "—";
+  const bucketObjectCount = observation?.objectCount ?? null;
+  const bucketEstimate = observation?.estimatedGBMonths;
+  const storageRatio = observation && quotaBytes > 0
+    ? Math.min(100, (observation.storageBytes / quotaBytes) * 100) : 0;
 
-  const isLoading = loading || (!usage && !error);
+  const isLoading = !usage && !error;
 
   if (mode === "footer" || mode === "compact") {
     if (mode === "compact" && error && !usage) return null;
@@ -194,6 +210,7 @@ export function BucketUsageStrip({
               variant="ghost"
               size="xs"
               className="h-6 px-2 text-xs text-muted-foreground hover:text-foreground"
+              disabled={loading}
               onClick={() => void load(true)}
             >
               {t("重试")}
@@ -228,7 +245,7 @@ export function BucketUsageStrip({
           >
             <div className="flex shrink-0 items-center gap-2">
               <span className="font-medium text-foreground tabular-nums">
-                {formatBytes(bucketStorageBytes)}
+                {t("当前存储")} {storageLabel}
               </span>
               {quotaBytes > 0 ? (
                 <div
@@ -250,6 +267,11 @@ export function BucketUsageStrip({
             <span className="shrink-0 tabular-nums">
               {t("{count} 个对象", { count: formatCount(bucketObjectCount) })}
             </span>
+            {bucketEstimate != null ? (
+              <span className="hidden shrink-0 tabular-nums lg:inline">
+                {t("周期估算 {amount}", { amount: formatGBMonths(bucketEstimate) })}
+              </span>
+            ) : null}
             {usage.classA !== null ? (
               <>
                 <span aria-hidden="true" className="hidden shrink-0 sm:inline">
@@ -292,14 +314,14 @@ export function BucketUsageStrip({
   }
 
   return (
-    <div>
+    <div className="space-y-3">
       {error && !usage ? (
         <ErrorBanner
           title={t("无法获取存储桶用量")}
           detail={error}
           className="min-h-[116px]"
           action={
-            <Button type="button" variant="outline" size="sm" onClick={() => void load(true)}>
+            <Button type="button" variant="outline" size="sm" disabled={loading} onClick={() => void load(true)}>
               {t("重试")}
             </Button>
           }
@@ -315,10 +337,10 @@ export function BucketUsageStrip({
                 >
                   <HardDrive className="size-3.5" />
                 </span>
-                <span className="font-medium text-foreground/85">{t("当前存储")}</span>
+                <span className="font-normal">{t("当前存储")}</span>
               </div>
-              {!isLoading && usage ? (
-                <span className="text-[11px] font-medium text-muted-foreground tabular-nums">
+              {!isLoading && observation ? (
+                <span className="text-xs font-normal text-muted-foreground tabular-nums">
                   {formatRatioPercent(storageRatio)}%
                 </span>
               ) : null}
@@ -330,10 +352,8 @@ export function BucketUsageStrip({
               </>
             ) : (
               <>
-                <div className="mt-3 flex items-baseline gap-1.5 tabular-nums">
-                  <span className="font-heading text-[22px] font-semibold leading-[1.2] tracking-[-0.025em] text-foreground">
-                    {usage ? formatBytes(bucketStorageBytes) : "—"}
-                  </span>
+                <div className="data-refresh-in mt-3 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 tabular-nums">
+                  <KpiValue value={storageLabel} />
                   <span className="text-xs text-muted-foreground">/ {quota.storageGB} GB</span>
                 </div>
                 <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-foreground/[0.07]">
@@ -354,7 +374,7 @@ export function BucketUsageStrip({
               >
                 <FolderOpen className="size-3.5" />
               </span>
-              <span className="font-medium text-foreground/85">{t("对象数量")}</span>
+              <span className="font-normal">{t("对象数量")}</span>
             </div>
             {isLoading ? (
               <>
@@ -363,12 +383,10 @@ export function BucketUsageStrip({
               </>
             ) : (
               <>
-                <p className="font-heading mt-3 text-[22px] font-semibold leading-[1.2] tracking-[-0.025em] text-foreground tabular-nums">
-                  {usage ? formatCount(bucketObjectCount) : "—"}
-                </p>
-                <p className="mt-2.5 truncate text-[11px] text-muted-foreground tabular-nums">
-                  {bucketAverageStorageBytes !== undefined
-                    ? t("本月计费均值 {avg}", { avg: formatBytes(bucketAverageStorageBytes) })
+                <KpiValue className="data-refresh-in mt-3" value={usage ? formatCount(bucketObjectCount) : "—"} />
+                <p className="mt-2.5 truncate text-xs text-muted-foreground tabular-nums">
+                  {bucketEstimate != null
+                    ? t("周期估算 {amount}", { amount: formatGBMonths(bucketEstimate) })
                     : t("当前桶内对象总数")}
                 </p>
               </>
@@ -383,7 +401,7 @@ export function BucketUsageStrip({
               >
                 <ArrowUpRight className="size-3.5" />
               </span>
-              <span className="font-medium text-foreground/85">{`${t("账号")} · ${t("本月 Class A")}`}</span>
+              <span className="font-normal">{`${t("账号")} · ${t("本周期 Class A")}`}</span>
             </div>
             {isLoading ? (
               <>
@@ -392,15 +410,13 @@ export function BucketUsageStrip({
               </>
             ) : (
               <>
-                <div className="mt-3 flex items-baseline gap-1.5 tabular-nums">
-                  <span className="font-heading text-[22px] font-semibold leading-[1.2] tracking-[-0.025em] text-foreground">
-                    {usage ? formatCount(usage.classA) : "—"}
-                  </span>
+                <div className="data-refresh-in mt-3 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 tabular-nums">
+                  <KpiValue value={usage ? formatCount(usage.classA) : "—"} />
                   <span className="text-xs text-muted-foreground">
                     / {formatCompactLimit(quota.classA)}
                   </span>
                 </div>
-                <p className="mt-2.5 text-[11px] text-muted-foreground tabular-nums">
+                <p className="mt-2.5 text-xs text-muted-foreground tabular-nums">
                   {t("账号限额 {limit}", { limit: formatCompactLimit(quota.classA) })}
                 </p>
               </>
@@ -415,7 +431,7 @@ export function BucketUsageStrip({
               >
                 <ArrowDownLeft className="size-3.5" />
               </span>
-              <span className="font-medium text-foreground/85">{`${t("账号")} · ${t("本月 Class B")}`}</span>
+              <span className="font-normal">{`${t("账号")} · ${t("本周期 Class B")}`}</span>
             </div>
             {isLoading ? (
               <>
@@ -424,15 +440,13 @@ export function BucketUsageStrip({
               </>
             ) : (
               <>
-                <div className="mt-3 flex items-baseline gap-1.5 tabular-nums">
-                  <span className="font-heading text-[22px] font-semibold leading-[1.2] tracking-[-0.025em] text-foreground">
-                    {usage ? formatCount(usage.classB) : "—"}
-                  </span>
+                <div className="data-refresh-in mt-3 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 tabular-nums">
+                  <KpiValue value={usage ? formatCount(usage.classB) : "—"} />
                   <span className="text-xs text-muted-foreground">
                     / {formatCompactLimit(quota.classB)}
                   </span>
                 </div>
-                <p className="mt-2.5 text-[11px] text-muted-foreground tabular-nums">
+                <p className="mt-2.5 text-xs text-muted-foreground tabular-nums">
                   {t("账号限额 {limit}", { limit: formatCompactLimit(quota.classB) })}
                 </p>
               </>

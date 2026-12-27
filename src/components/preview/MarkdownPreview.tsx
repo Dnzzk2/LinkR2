@@ -3,12 +3,10 @@ import ReactMarkdown from "react-markdown";
 import rehypeSanitize from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
 
-import {
-  ScrollArea,
-  StickyHorizontalScroll,
-  type ScrollLandmark,
-} from "@/components/ui/scroll-area";
+import { ScrollArea, type ScrollLandmark } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/utils";
+import { ImageSizing, labelTables } from "./RichEditor";
+import { sizedImages } from "@/lib/richDocument";
 import { CodeBlock } from "./CodeBlock";
 
 function MarkdownImage({ alt, className, onLoad, ...props }: ComponentPropsWithoutRef<"img">) {
@@ -18,6 +16,7 @@ function MarkdownImage({ alt, className, onLoad, ...props }: ComponentPropsWitho
       {...props}
       alt={alt ?? ""}
       loading="lazy"
+      onError={() => setLoaded(true)}
       onLoad={(event) => {
         setLoaded(true);
         onLoad?.(event);
@@ -50,6 +49,7 @@ export function MarkdownPreview({ text }: { text: string }) {
   useEffect(() => {
     const viewport = viewportRef.current;
     if (!viewport) return;
+    labelTables(viewport);
     const headings = Array.from(
       viewport.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6"),
     );
@@ -68,50 +68,37 @@ export function MarkdownPreview({ text }: { text: string }) {
   }, [text]);
 
   return (
-    <ScrollArea
-      axis="y"
-      className="h-full"
-      viewportRef={viewportRef}
-      viewportClassName="markdown-preview px-5 py-4 pr-8"
-      landmarks={landmarks}
-    >
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        rehypePlugins={[rehypeSanitize]}
-        components={{
-          code({ className, children, ...props }) {
-            const match = /language-([\w-]+)/.exec(className ?? "");
-            const value = String(children).replace(/\n$/, "");
-            if (match || value.includes("\n")) {
-              return <CodeBlock code={value} language={match?.[1]} embedded />;
-            }
-            return (
-              <code className={className} {...props}>
-                {children}
-              </code>
-            );
-          },
-          table({ children, ...props }) {
-            return (
-              <StickyHorizontalScroll className="my-3 w-full">
-                <table {...props}>{children}</table>
-              </StickyHorizontalScroll>
-            );
-          },
-          a({ children, ...props }) {
-            return (
-              <a {...props} target="_blank" rel="noreferrer noopener">
-                {children}
-              </a>
-            );
-          },
-          img(props) {
-            return <MarkdownImage {...props} />;
-          },
-        }}
+    <ImageSizing>
+      <ScrollArea
+        axis="y"
+        className="h-full"
+        viewportRef={viewportRef}
+        landmarks={landmarks}
       >
-        {text}
-      </ReactMarkdown>
-    </ScrollArea>
+        <article className="markdown-preview">
+          <ReactMarkdown
+            remarkPlugins={[remarkGfm, sizedImages]}
+            rehypePlugins={[rehypeSanitize]}
+            components={{
+              pre({ node }) {
+                const child = node?.children[0];
+                if (!child || child.type !== "element") return null;
+                const language = /language-([\w-]+)/.exec(String(child.properties.className ?? ""))?.[1];
+                const body = child.children[0];
+                return <CodeBlock code={body?.type === "text" ? body.value.replace(/\n$/, "") : ""} language={language} embedded />;
+              },
+              a({ children, href }) {
+                return <a href={href} target="_blank" rel="noreferrer noopener">{children}</a>;
+              },
+              img({ alt, src, width }) {
+                return <MarkdownImage alt={alt} src={src} width={width} referrerPolicy="no-referrer" />;
+              },
+            }}
+          >
+            {text}
+          </ReactMarkdown>
+        </article>
+      </ScrollArea>
+    </ImageSizing>
   );
 }

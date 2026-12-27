@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import test from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
@@ -470,6 +471,10 @@ test("unpacked extension captures hovered image and updates popup", async (t) =>
   const apiEnv = {
     ...process.env,
     VAULT_PATH: path.join(tempDir, "vault.json"),
+    R2LAB_DESKTOP_TOKEN: randomBytes(32).toString("hex"),
+    ACTIVITY_PATH: path.join(tempDir, "activity.jsonl"),
+    LEDGER_PATH: path.join(tempDir, "usage-ledger.json"),
+    THUMB_CACHE_DIR: path.join(tempDir, "thumbnails"),
     R2LAB_ENV_FILE: path.join(tempDir, "no-env-file"),
     SESSION_SECRET: "browser-smoke-session-secret",
     COOKIE_SECURE: "0",
@@ -481,7 +486,7 @@ test("unpacked extension captures hovered image and updates popup", async (t) =>
   };
   const api = await startApi(apiEnv);
   const apiBase = `http://127.0.0.1:${api.port}`;
-  const desktopHeaders = { origin: apiBase };
+  const desktopHeaders = { origin: apiBase, "x-linkr2-desktop-token": apiEnv.R2LAB_DESKTOP_TOKEN };
   const setup = await jsonRequest(apiBase, "/api/vault/setup", {
     method: "POST",
     headers: desktopHeaders,
@@ -515,7 +520,7 @@ test("unpacked extension captures hovered image and updates popup", async (t) =>
   const fontSync = await jsonRequest(apiBase, "/api/desktop/fonts", {
     method: "PUT",
     headers: desktopSessionHeaders,
-    body: { ui: "geist", mono: "jetbrains" },
+    body: { ui: "plex", mono: "plex" },
   });
   assert.equal(fontSync.response.status, 200, fontSync.text);
   const pair = await jsonRequest(apiBase, "/api/quick-upload/pair", {
@@ -537,7 +542,7 @@ test("unpacked extension captures hovered image and updates popup", async (t) =>
     chromeBinary,
     [
       "--headless=new",
-      "--no-sandbox",
+      "--host-resolver-rules=MAP * ~NOTFOUND,EXCLUDE 127.0.0.1",
       "--disable-gpu",
       "--disable-crash-reporter",
       "--no-first-run",
@@ -609,7 +614,9 @@ test("unpacked extension captures hovered image and updates popup", async (t) =>
         const box = document.querySelector(".brand-logo").getBoundingClientRect();
         return { width: box.width, height: box.height };
       })(),
-      wordmark: document.querySelector(".wordmark")?.textContent
+      wordmark: document.querySelector(".wordmark")?.textContent,
+      codeFont: getComputedStyle(document.querySelector(".code-input")).fontFamily,
+      wordmarkFont: getComputedStyle(document.querySelector(".wordmark")).fontFamily
     })`,
   );
   assert.equal(initial.status, "未连接", JSON.stringify(initial));
@@ -619,6 +626,8 @@ test("unpacked extension captures hovered image and updates popup", async (t) =>
   assert.equal(initial.hasRecentSection, false);
   assert.deepEqual(initial.logo, { width: 22, height: 22 });
   assert.equal(initial.wordmark, "LinkR2");
+  assert.match(initial.codeFont, /^ui-monospace, ["']?SF Mono/);
+  assert.match(initial.wordmarkFont, /LinkR2 Instrument Sans/);
   await popup.send("Emulation.setDeviceMetricsOverride", {
     width: 300,
     height: 300,
@@ -772,10 +781,28 @@ test("unpacked extension captures hovered image and updates popup", async (t) =>
     popup,
     `({
       desc: document.getElementById("font-consent-desc").textContent,
+      popupFamily: getComputedStyle(document.body).fontFamily,
+      monoFamily: getComputedStyle(document.documentElement).getPropertyValue("--mono").trim(),
       popupFontVar: document.documentElement.style.getPropertyValue("--font")
     })`,
   );
-  assert.match(beforeConsent.desc, /Geist/);
+  assert.match(beforeConsent.desc, /IBM Plex/);
+  assert.match(beforeConsent.popupFamily, /SF Pro/);
+  assert.doesNotMatch(beforeConsent.popupFamily, /IBM Plex Sans/);
+  assert.match(beforeConsent.monoFamily, /^ui-monospace, ["']?SF Mono/);
+  const overlayFonts = await evaluate(
+    testPage,
+    `(() => {
+      const style = getComputedStyle(document.getElementById("linkr2-capture-root"));
+      return {
+        ui: style.getPropertyValue("--l2-font"),
+        mono: style.getPropertyValue("--l2-mono").trim(),
+      };
+    })()`,
+  );
+  assert.match(overlayFonts.ui, /SF Pro/);
+  assert.doesNotMatch(overlayFonts.ui, /IBM Plex Sans/);
+  assert.match(overlayFonts.mono, /^ui-monospace, ["']?SF Mono/);
   assert.equal(
     beforeConsent.popupFontVar,
     "",
@@ -797,7 +824,8 @@ test("unpacked extension captures hovered image and updates popup", async (t) =>
       await evaluate(
         popup,
         `document.getElementById("font-consent-modal").hidden &&
-         document.documentElement.style.getPropertyValue("--font").includes("LinkR2 Geist")`,
+         document.documentElement.style.getPropertyValue("--font").includes("LinkR2 IBM Plex Sans") &&
+         document.documentElement.style.getPropertyValue("--mono").includes("LinkR2 IBM Plex Mono")`,
       ),
     { timeout: 5_000, label: "popup synced desktop font after consent" },
   );
@@ -805,10 +833,44 @@ test("unpacked extension captures hovered image and updates popup", async (t) =>
     async () =>
       await evaluate(
         testPage,
-        `document.getElementById("linkr2-capture-root").style.getPropertyValue("--l2-sync-ui-font").includes("LinkR2 Geist")`,
+        `document.getElementById("linkr2-capture-root").style.getPropertyValue("--l2-sync-ui-font").includes("LinkR2 IBM Plex Sans") &&
+         document.getElementById("linkr2-capture-root").style.getPropertyValue("--l2-sync-mono-font").includes("LinkR2 IBM Plex Mono")`,
       ),
     { timeout: 5_000, label: "content overlay synced desktop font after consent" },
   );
+  const loadedFonts = await evaluate(
+    popup,
+    `(async () => {
+      const families = [
+        "LinkR2 Instrument Sans",
+        "LinkR2 IBM Plex Sans",
+        "LinkR2 IBM Plex Mono",
+        "LinkR2 UI SC",
+      ];
+      await Promise.all([
+        document.fonts.load('600 14.5px "LinkR2 Instrument Sans"', "LinkR2"),
+        document.fonts.load('500 13px "LinkR2 IBM Plex Sans"', "LinkR2"),
+        document.fonts.load('400 12px "LinkR2 IBM Plex Mono"', "LinkR2"),
+        document.fonts.load('500 12px "LinkR2 IBM Plex Mono"', "LinkR2"),
+        document.fonts.load('400 13px "LinkR2 UI SC"', "素材"),
+        document.fonts.load('500 13px "LinkR2 UI SC"', "素材"),
+        document.fonts.load('600 13px "LinkR2 UI SC"', "素材"),
+      ]);
+      return Array.from(document.fonts)
+        .filter((face) => families.includes(face.family.replaceAll('"', "")))
+        .map((face) => \`\${face.family.replaceAll('"', "")}|\${face.weight}|\${face.status}\`)
+        .sort();
+    })()`,
+  );
+  assert.deepEqual(loadedFonts, [
+    "LinkR2 IBM Plex Mono|400|loaded",
+    "LinkR2 IBM Plex Mono|500|loaded",
+    "LinkR2 IBM Plex Sans|100 700|loaded",
+    "LinkR2 Instrument Sans|400 700|loaded",
+    "LinkR2 UI SC|400|loaded",
+    "LinkR2 UI SC|500|loaded",
+    "LinkR2 UI SC|600|loaded",
+  ]);
   const workerTarget = await waitFor(
     async () => {
       const targets = await listTargets(debugPort);
@@ -1042,7 +1104,7 @@ test("unpacked extension captures hovered image and updates popup", async (t) =>
   );
   assert.equal(reopenImmediate.pairedVisible, true);
   assert.equal(reopenImmediate.consentHidden, true);
-  assert.match(reopenImmediate.fontVar, /LinkR2 Geist/);
+  assert.match(reopenImmediate.fontVar, /LinkR2 IBM Plex Sans/);
   assert.equal(reopenImmediate.status, "已连接");
   assert.equal(reopenImmediate.bucketCount, 2);
   await sleep(300);
@@ -1111,6 +1173,7 @@ test("unpacked extension captures hovered image and updates popup", async (t) =>
     worker,
     `(async () => {
       const tabs = await chrome.tabs.query({ url: ${JSON.stringify(pageUrl)} });
+      await chrome.tabs.update(tabs[0].id, { active: true });
       await chrome.tabs.sendMessage(tabs[0].id, { type: "START_AREA_CAPTURE" });
       return true;
     })()`,
@@ -1151,7 +1214,13 @@ test("unpacked extension captures hovered image and updates popup", async (t) =>
       return true;
     })()`,
   );
-  await waitFor(() => s3.uploads.length === 3, {
+  await waitFor(async () => {
+    if (s3.uploads.length === 3) return true;
+    const feedback = await evaluate(testPage, `document.getElementById("linkr2-capture-root")
+      ?.shadowRoot.querySelector(".l2-toast[data-tone=error] .l2-toast-text")?.textContent?.trim()`);
+    if (feedback) throw new Error(feedback);
+    return false;
+  }, {
     timeout: 12_000,
     label: "area screenshot upload",
   });
@@ -1717,6 +1786,56 @@ test("unpacked extension captures hovered image and updates popup", async (t) =>
       ),
     { timeout: 4_000, label: "re-injected content script leaves exactly 1 root and 1 bar button" },
   );
+
+  // A per-host pause removes existing overlays, blocks direct requests, and
+  // survives navigation. The popup is a test tab, so explicitly select the webpage.
+  await evaluate(worker, `(async () => {
+    const [page] = await chrome.tabs.query({ url: ${JSON.stringify(pageUrl)} });
+    await chrome.tabs.update(page.id, {active: true});
+    return true;
+  })()`);
+  await waitFor(async () => await evaluate(popup, `
+    document.getElementById("site-host").textContent === "127.0.0.1" &&
+    document.getElementById("site-enabled").checked`), { label: "active page site control" });
+  await evaluate(popup, 'document.getElementById("site-enabled").click(); true');
+  await waitFor(async () => await evaluate(testPage, `!document.querySelector("#linkr2-capture-root,[data-linkr2-bar-btn]")`),
+    { label: "paused site removes all capture controls" });
+  assert.deepEqual(await evaluate(worker, '(async () => (await chrome.storage.local.get("disabledCaptureSites")).disabledCaptureSites)()'),
+    ["127.0.0.1"]);
+  for (const type of ["CAPTURE_IMAGE", "CAPTURE_VIDEO_FRAME", "START_AREA_CAPTURE_ACTIVE_TAB"]) {
+    const denied = await evaluate(popup, `chrome.runtime.sendMessage({
+      type: ${JSON.stringify(type)}, url: ${JSON.stringify(pageUrl)}, pageUrl: "https://another.example/"
+    })`);
+    assert.equal(denied.ok, false);
+    assert.match(denied.error, /此站点已暂停/);
+  }
+  await testPage.send("Page.reload", { ignoreCache: true });
+  await waitForPage(testPage);
+  await sleep(320);
+  assert.equal((await overlayState()).rootCount, 0);
+  assert.equal(s3.uploads.length, 5);
+  await evaluate(popup, 'document.getElementById("site-enabled").click(); true');
+  await waitFor(async () => (await overlayState()).rootCount === 1, {label: "resume without a page reload"});
+  await hover("人物头像", { altKey: true });
+  await waitFor(async () => (await overlayState()).show === "true", {label: "resumed capture"});
+  await releaseAlt();
+
+  // The same grant resumes after locking, including across a popup reopen.
+  const locked = await jsonRequest(apiBase, "/api/vault/lock", {
+    method: "POST", headers: desktopSessionHeaders,
+  });
+  assert.equal(locked.response.status, 200);
+  await evaluate(popup, 'document.getElementById("retry-btn").click(); true');
+  await waitFor(async () => await evaluate(popup, 'document.getElementById("status-text").textContent === "已锁定"'),
+    {label:"popup pauses on 423"});
+  assert.ok(await evaluate(popup, 'document.getElementById("area-shot-btn").disabled'));
+  const unlocked = await jsonRequest(apiBase, "/api/vault/unlock", {
+    method: "POST", headers: desktopHeaders, body: { password: "browser-smoke-password" },
+  });
+  assert.equal(unlocked.response.status, 200);
+  await evaluate(popup, 'document.getElementById("retry-btn").click(); true');
+  await waitFor(async () => await evaluate(popup, 'document.getElementById("status-text").textContent === "已连接"'),
+    { label: "same pairing after unlock" });
 
   await popup.send("Page.bringToFront");
   await evaluate(

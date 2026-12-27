@@ -451,8 +451,7 @@ export function ShareDialog({
                       type="button"
                       variant="ghost"
                       size="icon-xs"
-                      aria-label={t("复制链接")}
-                      title={expired ? t("复制时重新签发链接") : t("复制链接")}
+                      aria-label={expired ? t("复制时重新签发链接") : t("复制链接")}
                       onClick={() => void copyShareLink(item, item.id)}
                     >
                       {copied === item.id ? <Check /> : <Copy />}

@@ -1,106 +1,62 @@
-import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
+import { cancelGridMove, gridTranslation, playGridMoves, skipGridMotion } from "@/lib/motion";
+import { useLayoutEffect, type RefObject } from "react";
 
-const MAX_FLIP_ITEMS = 90;
+const MAX_FLIP_ITEMS = 80;
 
 function countGridColumns(gridEl: HTMLElement): number {
-  if (typeof window === "undefined") return 0;
   const raw = window.getComputedStyle(gridEl).gridTemplateColumns.trim();
   if (!raw || raw === "none") return 0;
-  return raw.split(/\s+/).filter(Boolean).length;
+  return raw.split(/\s+/).length;
 }
 
-/**
- * Smoothly FLIP-animates grid tiles whenever the CSS Grid column count changes
- * (e.g. toggling the right inspector drawer, collapsing the left sidebar, or
- * resizing the window), keeping non-wrapping tiles pixel-locked while wrapping
- * tiles glide into their new row/column instead of teleporting.
- */
+/** Measure one change of column count per drawer toggle. The grid may be
+ * absent until the directory finishes loading, so rebind on reset as well. */
 export function useGridColumnFlip(
   gridRef: RefObject<HTMLDivElement | null>,
-  itemRefs: RefObject<Map<string, HTMLDivElement>>,
+  itemRefs: RefObject<ReadonlyMap<string, HTMLElement>>,
   enabled: boolean,
   resetKey: string,
 ) {
-  const prevPosRef = useRef<Map<string, { left: number; top: number }>>(new Map());
-  const lastColsRef = useRef(0);
-
   useLayoutEffect(() => {
-    const gridEl = gridRef.current;
-    if (!enabled || !gridEl) {
-      prevPosRef.current.clear();
-      lastColsRef.current = 0;
-      return;
-    }
-    const cols = countGridColumns(gridEl);
-    lastColsRef.current = cols;
-    const snapshot = new Map<string, { left: number; top: number }>();
-    if (itemRefs.current.size <= MAX_FLIP_ITEMS) {
-      for (const [key, el] of itemRefs.current.entries()) {
-        snapshot.set(key, { left: el.offsetLeft, top: el.offsetTop });
-      }
-    }
-    prevPosRef.current = snapshot;
-  }, [enabled, resetKey, gridRef, itemRefs]);
+    const grid = gridRef.current;
+    if (!enabled || !grid || typeof ResizeObserver === "undefined") return;
+    let columns = 0;
+    let previous = new Map<string, { left: number; top: number }>();
 
-  useEffect(() => {
-    const gridEl = gridRef.current;
-    if (!enabled || !gridEl || typeof ResizeObserver === "undefined") return;
-
-    const ro = new ResizeObserver(() => {
-      const cols = countGridColumns(gridEl);
-      if (cols === 0) return;
-
+    const measure = () => {
+      const nextColumns = countGridColumns(grid);
       const items = itemRefs.current;
-      const reduced =
-        typeof window !== "undefined" &&
-        window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-
-      // First measurement after mount: record baseline without animating.
-      if (lastColsRef.current === 0) {
-        lastColsRef.current = cols;
-        const initial = new Map<string, { left: number; top: number }>();
-        if (items.size <= MAX_FLIP_ITEMS) {
-          for (const [key, el] of items.entries()) {
-            initial.set(key, { left: el.offsetLeft, top: el.offsetTop });
-          }
-        }
-        prevPosRef.current = initial;
+      if (items.size > MAX_FLIP_ITEMS || !nextColumns) {
+        columns = 0;
+        previous.clear();
         return;
       }
-
-      if (cols === lastColsRef.current) return;
-
-      const prev = prevPosRef.current;
+      const animate = columns > 0 && nextColumns !== columns && !skipGridMotion();
       const next = new Map<string, { left: number; top: number }>();
-      const shouldAnimate = !reduced && items.size <= MAX_FLIP_ITEMS;
+      const moves = [];
+      for (const [key, el] of items) {
+        const left = el.offsetLeft;
+        const top = el.offsetTop;
+        next.set(key, { left, top });
 
-      if (items.size <= MAX_FLIP_ITEMS) {
-        for (const [key, el] of items.entries()) {
-          const left = el.offsetLeft;
-          const top = el.offsetTop;
-          next.set(key, { left, top });
-
-          if (!shouldAnimate || typeof el.animate !== "function") continue;
-          const old = prev.get(key);
-          if (!old) continue;
-          const dx = old.left - left;
-          const dy = old.top - top;
-          if (Math.hypot(dx, dy) < 1.5) continue;
-          el.animate(
-            [{ translate: `${dx}px ${dy}px` }, { translate: "0px 0px" }],
-            {
-              duration: 240,
-              easing: "cubic-bezier(0.22, 1, 0.36, 1)",
-            },
-          );
-        }
+        const old = previous.get(key);
+        if (!animate || !old || typeof el.animate !== "function") continue;
+        const offset = gridTranslation(el);
+        const dx = old.left - left + offset.x;
+        const dy = old.top - top + offset.y;
+        if (Math.hypot(dx, dy) >= 1.5) moves.push({ el, dx, dy });
       }
+      if (nextColumns !== columns && columns > 0) {
+        for (const el of items.values()) cancelGridMove(el);
+        playGridMoves(moves);
+      }
+      previous = next;
+      columns = nextColumns;
+    };
 
-      prevPosRef.current = next;
-      lastColsRef.current = cols;
-    });
-
-    ro.observe(gridEl);
-    return () => ro.disconnect();
-  }, [enabled, gridRef, itemRefs]);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(grid);
+    return () => observer.disconnect();
+  }, [enabled, gridRef, itemRefs, resetKey]);
 }
